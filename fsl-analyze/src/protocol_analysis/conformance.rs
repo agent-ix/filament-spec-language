@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-991: replay evidence carried by a global-conformance result.
 
+mod recording_payload;
+
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_eval::model_subject::ProtocolSubject;
@@ -13,9 +15,8 @@ use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::TemporalCounterexample;
-use fsl_replay::{
-    CounterexampleKind, FamilyPayload, ProtocolConformanceOutput, ReplayLimits, TerminalRecord,
-};
+use fsl_replay::{CounterexampleKind, FamilyPayload, ReplayLimits, TerminalRecord};
+use fsl_replay::outcome::ProtocolConformanceOutput;
 use ix_trace_rs::implements;
 
 type AccountingCapture = Result<ItemAccounting, AccountingError>;
@@ -36,6 +37,8 @@ fn replay_accounting(accounting: &mut AccountingCapture, limits: ReplayLimits, r
 /// The terminal record remains the authority for item settlement. FR-125
 /// instancing refusals carry no obligation-level output.
 pub(crate) struct ConformanceReport {
+    pub(crate) recording_owner: Option<crate::analyze::RecordingReportOwner>,
+    pub(crate) shared_recording_output: Option<fsl_replay::outcome::SharedRecordingOutput>,
     pub(crate) terminal: TerminalRecord,
     pub(crate) output: Option<ProtocolConformanceOutput>,
     pub(crate) counterexample: Option<serde_json::Value>,
@@ -50,6 +53,8 @@ fn empty_population_report(
     use fsl_replay::TerminalRecord;
 
     crate::analyze::EngineReport::GlobalConformance(Box::new(ConformanceReport {
+        recording_owner: None,
+        shared_recording_output: None,
         terminal: TerminalRecord::inconclusive(
             index,
             fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
@@ -61,21 +66,82 @@ fn empty_population_report(
     }))
 }
 
-fn recording_payload(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let mut document: serde_json::Value = serde_json::from_slice(bytes)
-        .map_err(|error| format!("recording document is not valid JSON: {error}"))?;
-    let object = document
-        .as_object_mut()
-        .ok_or_else(|| "recording document must be an object".to_owned())?;
-    object.remove("identity");
-    serde_json::to_vec(&document).map_err(|error| format!("recording document: {error}"))
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+fn recording_payload(bytes: &[u8], max_input_bytes: u64) -> Result<&[u8], String> {
+    let document = filament_canonical::read(bytes, max_input_bytes)
+        .map_err(|error| format!("recording document admission: {error}"))?;
+    if !matches!(document.root().node(), filament_canonical::Node::Object(_)) {
+        return Err("recording document must be an object".to_owned());
+    }
+    Ok(bytes)
 }
 
-/// The refusal of a recording whose assessment the engine could not carry
-/// out: a bound it keeps (`stage_limit_exceeded`, the bound named in `fact`)
-/// or an evaluator fault (`runtime_invariant`), never a defect of the
-/// recording. `detail` names the join.
+#[cfg(test)]
+mod recording_payload_tests {
+    use super::recording_payload;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-1", "FSpec-FR-520-AC-22")]
+    fn original_recording_payload_preserves_tokens_and_refuses_raw_duplicates() {
+        for text in [
+            r#"{"protocol":"R","protocol":"S"}"#,
+            r#"{"execution_instance":{"authority":"A","authority":"B","kind":"workflow-instance","identity":[0,255]}}"#,
+            r#"{"observations":[{"instance":{"authority":"A","kind":"workflow-instance","identity":[0,255],"identity":[0,128]}}]}"#,
+            r#"{"identity":{"authority":"A","identity":"one","identity":"two"},"protocol":"R"}"#,
+        ] {
+            assert!(
+                recording_payload(text.as_bytes(), 1 << 20).is_err(),
+                "{text}"
+            );
+        }
+        for text in ["", "{", "[]", "null", "false", "42", "\"recording\""] {
+            assert!(
+                recording_payload(text.as_bytes(), 1 << 20).is_err(),
+                "{text}"
+            );
+        }
+        // Declaration identity shape remains with RecordingDocument/DocumentRef;
+        // this admission preserves every original token for that owner.
+        let bytes = br#" { "identity" : {"authority":"A", "identity":"recording"}, "execution_instance":{"authority":"A","kind":"workflow-instance","identity":[0,255,128]}, "observations":[{"definition":{"package":"P", "path":["\u0061", "b"], "occurrence":1e0}}] } "#;
+        let payload = recording_payload(bytes, u64::try_from(bytes.len()).unwrap()).unwrap();
+        assert_eq!(payload, bytes);
+        assert!(
+            std::ptr::eq(payload.as_ptr(), bytes.as_ptr()),
+            "borrow the original bytes"
+        );
+        assert!(recording_payload(bytes, u64::try_from(bytes.len() - 1).unwrap()).is_err());
+    }
+}
+
+/// Preserve the typed recording owner's ordinary input, assessment-bound or
+/// evaluator-fault classification. Retained lifecycle evidence is projected
+/// separately from its admitted assessment.
+#[implements("FR-531-AC-30", "FSpec-FR-737-AC-4", "FSpec-FR-737-AC-14")]
 fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyze::Refusal {
+    if refusal.is_recording_input() {
+        return crate::analyze::Refusal::declined_with_detail(
+            fsl_replay::ProofRefusalCause::InvalidInput,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            refusal.code(),
+            refusal
+                .pointer()
+                .map(|pointer| ("pointer".to_owned(), serde_json::json!(pointer)))
+                .into_iter()
+                .collect(),
+        );
+    }
+    if refusal.is_unavailable() {
+        return crate::analyze::Refusal::unsupported_with_detail(
+            refusal.code(),
+            [("detail".to_owned(), serde_json::json!(refusal.to_string()))]
+                .into_iter()
+                .collect(),
+        );
+    }
+    if refusal.native_join().is_some() {
+        return crate::analyze::Refusal::Recording(Box::new(refusal.clone()));
+    }
     if let Some((limit, value)) = refusal.reached_limit() {
         return crate::analyze::Refusal::Incomplete(fsl_replay::IncompleteCause::LimitReached {
             limit,
@@ -107,11 +173,118 @@ fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyz
     )
 }
 
+/// Transfer an original native source when the raw/native owner returns before
+/// any retained assessment exists. The legacy borrowed projection stays intact.
+#[implements("FR-531-AC-30", "FR-895-AC-57")]
+fn engine_refusal_owned(refusal: super::recording::RecordingRefusal) -> crate::analyze::Refusal {
+    if refusal.native_prefix().is_some() || refusal.native_join().is_some() {
+        crate::analyze::Refusal::Recording(Box::new(refusal))
+    } else {
+        engine_refusal(&refusal)
+    }
+}
+
+#[cfg(test)]
+mod native_refusal_tests {
+    use super::*;
+    use filament_contract_model::{
+        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    };
+    use ix_trace_rs::trace;
+    use std::error::Error;
+
+    fn original_denial(kind: NativeJoinChargeKind) {
+        let mut budget = NativeJoinBudget::new(3, 7);
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(9),
+            form: "original-recording-consumer",
+        };
+        let amount = match kind {
+            NativeJoinChargeKind::Work => 4,
+            NativeJoinChargeKind::Storage => 8,
+        };
+        let denied = budget.accounted_charge(kind, amount, locus).unwrap_err();
+        budget
+            .accounted_charge(
+                kind,
+                20,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(10),
+                    form: "later-denial",
+                },
+            )
+            .unwrap_err();
+        let row = fsl_package::NativeRowError::from_budget(&budget).unwrap();
+        let native = fsl_package::NativeJoinFailure::Rows(row).with_budget(&budget);
+        let limit = native.limit().unwrap().clone();
+        let original = super::super::recording::RecordingRefusal::native_denial(native);
+        let crate::analyze::Refusal::Recording(retained) = engine_refusal(&original) else {
+            panic!("the engine must retain its actual typed source");
+        };
+        let fsl_package::NativeJoinFailure::Rows(retained_row) =
+            retained.native_join().unwrap().native()
+        else {
+            panic!("original native row");
+        };
+        assert_eq!(retained_row.denied(), Some(denied));
+        assert_eq!(retained_row.locus(), Some(locus));
+        let replay = ConformanceReplayRefusal::recording(*retained);
+        assert_eq!(replay.code(), limit.catalog_code());
+        assert_eq!(replay.catalog_fields(), limit.catalog_fields());
+        assert_eq!(replay.native_join().unwrap().limit(), Some(&limit));
+        let source = replay
+            .source()
+            .unwrap()
+            .downcast_ref::<super::super::recording::RecordingRefusal>()
+            .unwrap();
+        assert_eq!(source.native_join(), original.native_join());
+        assert!(source
+            .source()
+            .unwrap()
+            .downcast_ref::<fsl_package::NativeJoinFailure>()
+            .is_some());
+    }
+
+    #[test]
+    #[trace("FR-531-AC-30")]
+    fn recording_consumer_preserves_original_work_denial_source() {
+        original_denial(NativeJoinChargeKind::Work);
+    }
+
+    #[test]
+    #[trace("FR-531-AC-30")]
+    fn recording_consumer_preserves_original_storage_denial_source() {
+        original_denial(NativeJoinChargeKind::Storage);
+    }
+
+    #[test]
+    #[trace("FR-531-AC-30")]
+    fn unavailable_recording_context_is_unsupported_before_generic_limit_mapping() {
+        let original = super::super::recording::RecordingRefusal::unavailable(
+            "original package authority absent",
+        );
+        let crate::analyze::Refusal::UnsupportedWithDetail(code, _) = engine_refusal(&original)
+        else {
+            panic!("unavailable context must remain unsupported");
+        };
+        assert_eq!(
+            code,
+            CatalogCode::new("unsupported_construct", "not-yet-implemented")
+        );
+        assert_eq!(ConformanceReplayRefusal::recording(original).code(), code);
+    }
+}
+
 /// The refusal of a whole incremental item when one of its prefixes is
 /// refused (FR-895 "Incremental assessment"): `invalid_runtime_input`, the
 /// recording refusal's own cause, and its detail and `prefix` index.
+#[implements("FR-531-AC-30")]
 fn prefix_refusal(refused: super::recording::PrefixRefusal) -> crate::analyze::Refusal {
-    if refused.refusal.is_limit() || refused.refusal.is_fault() {
+    if refused.refusal.is_unavailable()
+        || refused.refusal.native_join().is_some()
+        || refused.refusal.is_limit()
+        || refused.refusal.is_fault()
+    {
         return engine_refusal(&refused.refusal);
     }
     crate::analyze::Refusal::declined_with_detail(
@@ -139,9 +312,10 @@ fn prefix_refusal(refused: super::recording::PrefixRefusal) -> crate::analyze::R
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-37")]
 #[implements("FR-1032-AC-1", "FR-1032-AC-2")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn recording_result(
     index: fsl_foundation::RequestIndex,
-    package: &super::recording_input::Input<'_>,
+    package: &super::recording_input::Input<'_, '_>,
     selected_protocol: &str,
     subject: Option<&fsl_eval::model_subject::ProtocolSubject<'_>>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
@@ -152,20 +326,40 @@ fn recording_result(
     replay_limits: ReplayLimits,
     compensation_limits: crate::analyze::request::RecordingCompensationLimits,
     cancel: &Cancel,
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<
+        &super::recording_workflow_bindings::RecordingWorkflowBindings,
+    >,
+    max_messages: Option<u64>,
+    max_live_instances: Option<u64>,
+    assessed_root: Option<&fsl_replay::protocol_analysis::AssessedRootDraft>,
 ) -> crate::analyze::EngineReport {
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     let report = (|| {
-        use base64::Engine as _;
-        use fsl_replay::protocol_analysis::ProtocolAnalysisSettlement;
-        use fsl_replay::{
-            Certification, InconclusiveCause, ProofBasis, ResultLabel, SettlementBasis,
-            TerminalRecord, TerminalValue,
-        };
+        use fsl_replay::{InconclusiveCause, TerminalRecord};
 
         // The command-level provision wrapper owns the document identity. The
         // FR-737 recording payload passed to its strict assessor has only the
         // recording schema members.
-        let recording = match recording_payload(recording) {
+        if let Err(bound) = replay_byte_limit(recording.len(), replay_limits, &mut |reached| {
+            replay_accounting(&mut accounting, replay_limits, reached)
+        }) {
+            return crate::analyze::EngineReport::GlobalConformance(Box::new(ConformanceReport {
+                recording_owner: None,
+                shared_recording_output: None,
+                terminal: TerminalRecord::inconclusive(
+                    index,
+                    fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
+                    InconclusiveCause::from_replay_refusal(&fsl_replay::ReplayRefusal::Request(
+                        fsl_replay::ReplayRequestRefusal::BoundExceeded(bound),
+                    )),
+                ),
+                output: None,
+                counterexample: None,
+                stats: None,
+            }));
+        }
+        let recording = match recording_payload(recording, replay_limits.input_bytes) {
             Ok(recording) => recording,
             Err(detail) => {
                 return crate::analyze::EngineReport::Refused(
@@ -201,6 +395,25 @@ fn recording_result(
             },
             None => None,
         };
+        if let Some(subject) = subject {
+            return recording_result_with_subject(
+                index,
+                package,
+                selected_protocol,
+                subject,
+                recording_identity,
+                recording,
+                population.as_deref(),
+                incremental,
+                &compensation_limits,
+                cancel,
+                selected_execution_instance,
+                selected_workflow_bindings,
+                max_messages,
+                max_live_instances,
+                assessed_root,
+            );
+        }
         let capacities = subject.map_or(capacities, |subject| subject.capacities.as_slice());
         let assessment = match super::recording::assess_selected_recording(
             package,
@@ -209,10 +422,40 @@ fn recording_result(
             population.as_deref(),
             capacities,
             &compensation_limits,
+            selected_execution_instance,
+            selected_workflow_bindings,
         ) {
             Ok(assessment) => assessment,
             Err(refusal) => {
-                if refusal.is_limit() || refusal.is_fault() {
+                if refusal.is_selection() {
+                    let member = format!(
+                        "/request/items/{}{}",
+                        index.get(),
+                        refusal.pointer().unwrap_or("")
+                    );
+                    return crate::analyze::EngineReport::GlobalConformance(Box::new(
+                        ConformanceReport {
+                            recording_owner: None,
+                            shared_recording_output: None,
+                            terminal: TerminalRecord::disposition_invalid_request_by(
+                                index,
+                                Some(fsl_foundation::BackendId::new(super::manifest::BACKEND_ID)),
+                                refusal.code(),
+                                [("member".to_owned(), serde_json::json!(member))]
+                                    .into_iter()
+                                    .collect(),
+                            ),
+                            output: None,
+                            counterexample: None,
+                            stats: None,
+                        },
+                    ));
+                }
+                if refusal.is_unavailable()
+                    || refusal.native_join().is_some()
+                    || refusal.is_limit()
+                    || refusal.is_fault()
+                {
                     return crate::analyze::EngineReport::Refused(engine_refusal(&refusal))
                         .with_recording_identity(
                             recording_identity.filter(|_| refusal.header_admitted()),
@@ -224,6 +467,11 @@ fn recording_result(
                         refusal
                             .position()
                             .map(|position| ("position".to_owned(), serde_json::json!(position))),
+                    )
+                    .chain(
+                        refusal
+                            .pointer()
+                            .map(|pointer| ("pointer".to_owned(), serde_json::json!(pointer))),
                     )
                     .collect();
                 return crate::analyze::EngineReport::Refused(
@@ -245,6 +493,8 @@ fn recording_result(
                 population.as_deref(),
                 capacities,
                 &compensation_limits,
+                selected_execution_instance,
+                selected_workflow_bindings,
             ) {
                 Ok(prefixes) => Some(prefixes),
                 Err(refused) => {
@@ -269,128 +519,1340 @@ fn recording_result(
                 ),
             );
         };
-        let mut refused_replay: Option<fsl_replay::BoundExceeded> = None;
-        let replayed = if assessment.global.label == "refuted" {
-            match (subject, assessment.trace_position) {
-                (Some(subject), Some(trace_position)) => {
-                    match replay_counterexample_in(
-                        subject,
-                        &ConformanceCounterexample::Recording {
-                            recording: recording.to_vec(),
-                            trace_position,
-                        },
-                        None,
-                        replay_limits,
-                        cancel,
-                        &mut |reached| replay_accounting(&mut accounting, replay_limits, reached),
-                    ) {
-                        Ok(ConformanceReplay::Reproduced) => true,
-                        Ok(ConformanceReplay::ReplayParity { .. }) => {
-                            return crate::analyze::EngineReport::Refused(
-                                crate::analyze::Refusal::Failed(
-                                    filament_semantic_value::catalog::CatalogCode::new(
-                                        "runtime_invariant",
-                                        "established-invariant-broken",
-                                    ),
-                                ),
-                            );
-                        }
-                        Err(refusal) if refusal.bound.is_some() => {
-                            refused_replay = refusal.bound.map(|bound| *bound);
-                            false
-                        }
-                        Err(refusal) => {
-                            return crate::analyze::EngineReport::Refused(
-                                crate::analyze::Refusal::Declined(
-                                    fsl_replay::ProofRefusalCause::InvalidInput,
-                                    fsl_replay::DeclineCode::Fsl(
-                                        fsl_foundation::Code::InvalidRuntimeInput,
-                                    ),
-                                    refusal.code(),
-                                ),
-                            );
-                        }
-                    }
+        let mut output = recording_output(assessment, recording_identity);
+        output.prefixes = match prefixes {
+            Some(prefixes) => {
+                let mut outputs = Vec::with_capacity(prefixes.len());
+                for (position, prefix) in prefixes.into_iter().enumerate() {
+                    let mut prefix_terminal = recording_incomplete_input(index);
+                    let prefix_output = fsl_replay::ConformancePrefixOutput {
+                        observations: position + 1,
+                        label: prefix.global.label,
+                        obligations: obligation_outputs(prefix.obligations),
+                        instance_recovery: None,
+                        cause: None,
+                        diagnostic: None,
+                    };
+                    let Some(prefix_output) = prefix_output.with_incomplete_input(&mut prefix_terminal)
+                    else {
+                        return internal_fault();
+                    };
+                    outputs.push(prefix_output);
                 }
-                _ => false,
+                Some(outputs)
             }
-        } else {
-            false
+            None => None,
         };
-        let mut output = recording_output(assessment.clone(), recording_identity);
-        output.replay =
-            replayed.then_some(fsl_replay::ConformanceReplayOutput { reproduced: true });
-        output.prefixes = prefixes.map(|prefixes| {
-            prefixes
-                .into_iter()
-                .enumerate()
-                .map(|(index, prefix)| fsl_replay::ConformancePrefixOutput {
-                    observations: index + 1,
-                    label: prefix.global.label,
-                    obligations: obligation_outputs(prefix.obligations),
-                })
-                .collect()
-        });
-        let terminal = match assessment.global.label.as_str() {
-            _ if refused_replay.is_some() => TerminalRecord::inconclusive(
-                index,
-                fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
-                InconclusiveCause::from_replay_refusal(&fsl_replay::ReplayRefusal::Request(
-                    fsl_replay::ReplayRequestRefusal::BoundExceeded(
-                        refused_replay.expect("the replay refusal guard retains the bound"),
-                    ),
-                )),
-            ),
-            "proved" => TerminalRecord::of_protocol_analysis(
-                index,
-                fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
-                ProtocolAnalysisSettlement {
-                    value: TerminalValue::Proved {
-                        basis: ProofBasis::Exhaustive,
-                        certification: Certification::Uncertified,
-                    },
-                    label: ResultLabel::Proved,
-                    basis: SettlementBasis::ClosedScope,
-                    execution: fsl_replay::Execution::Completed,
-                    truth: fsl_replay::Truth::Satisfied,
-                },
-                None,
-                None,
-            ),
-            "refuted" => TerminalRecord::of_protocol_analysis(
-                index,
-                fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
-                ProtocolAnalysisSettlement {
-                    value: TerminalValue::Refuted,
-                    label: ResultLabel::Refuted,
-                    basis: SettlementBasis::DecisiveCounterexample,
-                    execution: fsl_replay::Execution::Completed,
-                    truth: fsl_replay::Truth::Violated,
-                },
-                None,
-                None,
-            ),
-            _ => TerminalRecord::inconclusive(
-                index,
-                fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
-                InconclusiveCause::OpenHistory,
-            ),
-        };
+        let terminal = recording_incomplete_input(index);
         crate::analyze::EngineReport::GlobalConformance(Box::new(ConformanceReport {
+            recording_owner: None,
+            shared_recording_output: None,
             terminal,
             output: Some(output),
-            counterexample: (assessment.global.label == "refuted" && refused_replay.is_none())
-                .then(|| {
-                    serde_json::json!({
-                        "kind": "recording",
-                        "recording": base64::engine::general_purpose::STANDARD.encode(recording),
-                        "trace_position": assessment.trace_position,
-                    })
-                }),
+            counterexample: None,
             stats: None,
         }))
     })();
     report.with_accounting(accounting)
+}
+
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
+fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRecord {
+    TerminalRecord::declined_with(
+        index,
+        fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
+        fsl_replay::ProofRefusalCause::IncompleteInput,
+        fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+        CatalogCode::new("invalid_runtime_input", "missing-member"),
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The original selected recording and native subject retain their existing domain inputs directly."
+)]
+#[implements("FR-895-AC-56", "FR-621-AC-42")]
+fn recording_result_with_subject<'a>(
+    index: fsl_foundation::RequestIndex,
+    package: &super::recording_input::Input<'a, '_>,
+    selected_protocol: &str,
+    subject: &'a ProtocolSubject<'a>,
+    recording_identity: Option<&fsl_semantics::model::observation::DocumentRef>,
+    recording: &[u8],
+    population: Option<&[crate::analyze::document::ActivatedRolePopulation]>,
+    incremental: bool,
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    cancel: &Cancel,
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<
+        &super::recording_workflow_bindings::RecordingWorkflowBindings,
+    >,
+    max_messages: Option<u64>,
+    max_live_instances: Option<u64>,
+    assessed_root: Option<&fsl_replay::protocol_analysis::AssessedRootDraft>,
+) -> crate::analyze::EngineReport {
+    let Some((budget, identity)) = subject.model.simulation.input.reference_budget() else {
+        return crate::analyze::EngineReport::Refused(
+            crate::analyze::Refusal::unsupported_with_detail(
+                CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+                [(
+                    "detail".to_owned(),
+                    serde_json::json!("original recording accounting authority is unavailable"),
+                )]
+                .into_iter()
+                .collect(),
+            ),
+        );
+    };
+    let original = (budget.clone(), identity);
+    let model = match ModelSystem::new(subject.model.simulation.clone()) {
+        Ok(model) => model,
+        Err(failure) => {
+            return crate::analyze::EngineReport::Refused(crate::analyze::admission(&failure));
+        }
+    };
+    model.cancel_plan_with(cancel);
+    let messages = max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
+    let live = live_instance_bound(max_live_instances);
+    macro_rules! run {
+        ($memory:expr, $messages:expr) => {{
+            let system = match conformance_system(model, subject, $memory) {
+                Ok(system) => system
+                    .with_identity_limits(identity)
+                    .with_channel_message_bound($messages)
+                    .with_max_live_instances(live),
+                Err(failure) => {
+                    return crate::analyze::EngineReport::Refused(
+                        crate::analyze::Refusal::unsupported_with_detail(
+                            CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+                            [("detail".to_owned(), serde_json::json!(failure.to_string()))]
+                                .into_iter()
+                                .collect(),
+                        ),
+                    );
+                }
+            };
+            recording_result_native_in(
+                index,
+                package,
+                selected_protocol,
+                &system,
+                recording_identity,
+                recording,
+                population,
+                &subject.capacities,
+                incremental,
+                compensation_limits,
+                cancel,
+                selected_execution_instance,
+                selected_workflow_bindings,
+                &original,
+                assessed_root,
+            )
+        }};
+    }
+    match SubjectMemory::of(&subject.memory, None, max_messages) {
+        SubjectMemory::Sc => run!(Sc, messages),
+        SubjectMemory::Tso(memory) => run!(memory, messages),
+        SubjectMemory::Ra(memory) => {
+            let messages = memory.max_messages();
+            run!(memory, messages)
+        }
+    }
+}
+
+type RecordingPartialPublication = (
+    usize,
+    fsl_replay::outcome::SharedRecordingOutput,
+    serde_json::Value,
+    fsl_replay::outcome::RecordingDiagnosticStorage,
+    fsl_replay::outcome::RecordingDocumentDiagnosticStorage,
+    fsl_replay::outcome::RecordingDiagnosticStorage,
+);
+type RecordingPrefixPublication = (
+    usize,
+    std::sync::Arc<Vec<fsl_replay::outcome::SharedConformancePrefixOutput>>,
+    Vec<serde_json::Value>,
+    String,
+    serde_json::Value,
+    fsl_replay::outcome::RecordingDiagnosticStorage,
+);
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The native entry consumes the actual original selected inputs without a context DTO."
+)]
+#[implements("FR-895-AC-56", "FR-621-AC-42")]
+fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
+    index: fsl_foundation::RequestIndex,
+    input: &super::recording_input::Input<'a, '_>,
+    protocol: &str,
+    system: &ProtocolSystem<'a, M>,
+    recording_identity: Option<&fsl_semantics::model::observation::DocumentRef>,
+    recording: &[u8],
+    population: Option<&[crate::analyze::document::ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    incremental: bool,
+    limits: &crate::analyze::request::RecordingCompensationLimits,
+    cancel: &Cancel,
+    execution: Option<&fsl_foundation::WorkflowInstanceKey>,
+    bindings: Option<&super::recording_workflow_bindings::RecordingWorkflowBindings>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    assessed_root: Option<&fsl_replay::protocol_analysis::AssessedRootDraft>,
+) -> crate::analyze::EngineReport {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    use std::sync::Arc;
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(index.get()),
+        form: "recording_native_assessment",
+    };
+    let Some(assessed_root) = assessed_root else {
+        return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Declined(
+            fsl_replay::ProofRefusalCause::InvalidInput,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            CatalogCode::new("invalid_runtime_input", "missing-member"),
+        ));
+    };
+    let Some(object) = assessed_root.object.as_ref() else {
+        return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Declined(
+            fsl_replay::ProofRefusalCause::InvalidInput,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            CatalogCode::new("invalid_runtime_input", "missing-member"),
+        ));
+    };
+    let belongs = match fsl_replay::native_protocol_recording_root_matches(
+        system, original, cancel, object, locus,
+    ) {
+        Ok(belongs) => belongs,
+        Err(error) => {
+            return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
+                Box::new(super::recording::RecordingRefusal::native_prefix_failure(
+                    error,
+                )),
+            ));
+        }
+    };
+    if !belongs {
+        return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Declined(
+            fsl_replay::ProofRefusalCause::InvalidInput,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            CatalogCode::new("invalid_runtime_input", "invalid-value"),
+        ));
+    }
+    // Prepare the existing terminal/diagnostic owners before the raw assessment
+    // exists. A refusal here has no already-computed row set to reconstruct.
+    let Some(identity) = recording_identity else {
+        return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Declined(
+            fsl_replay::ProofRefusalCause::InvalidInput,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            CatalogCode::new("invalid_runtime_input", "missing-member"),
+        ));
+    };
+    // Original text member tokens cannot exceed their original encoded input.
+    // Separately selected indexed members add the fixed invocation path and at
+    // most three usize decimal spellings (the bit width bounds those lengths).
+    let pointer_capacity = match recording.len().checked_add(
+        "/request/items//workflow_bindings/entries//activation".len() + 3 * usize::BITS as usize,
+    ) {
+        Some(capacity) => capacity,
+        None => return internal_fault(),
+    };
+    let terminal_storage = (|| {
+        let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
+            system,
+            original,
+            cancel,
+            index,
+            super::manifest::BACKEND_ID,
+            pointer_capacity,
+            locus,
+        )?;
+        let document = fsl_replay::outcome::RecordingDocumentDiagnosticStorage::prepare(
+            system,
+            original,
+            cancel,
+            &identity.authority,
+            &identity.identity,
+            None,
+            None,
+            pointer_capacity,
+            locus,
+        )?;
+        Ok::<_, fsl_replay::NativeProtocolPrefixRefusal>((diagnostic, document))
+    })();
+    let (mut diagnostic_storage, document_storage) = match terminal_storage {
+        Ok(storage) => storage,
+        Err(error) => {
+            return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
+                Box::new(super::recording::RecordingRefusal::native_prefix_failure(
+                    error,
+                )),
+            ));
+        }
+    };
+    let accounting = match fsl_replay::outcome::accounting::RecordingAccountingStorage::prepare(
+        system, original, cancel, locus,
+    ) {
+        Ok(accounting) => accounting,
+        Err(error) => {
+            return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
+                Box::new(super::recording::RecordingRefusal::native_prefix_failure(
+                    error,
+                )),
+            ));
+        }
+    };
+    let owned_root = match assessed_root.recording_copy_funded(system, original, cancel, locus) {
+        Ok(root) => root,
+        Err(error) => {
+            return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
+                Box::new(super::recording::RecordingRefusal::native_prefix_failure(
+                    error,
+                )),
+            ));
+        }
+    };
+    let mut owned_root = Some(
+        fsl_replay::protocol_analysis::AssessedRoot::new(Some(owned_root))
+            .expect("the original structurally checked selected root has all members"),
+    );
+    let mut prepared = None;
+    let mut prepared_counterexample = None;
+    let mut partial_publications: Vec<RecordingPartialPublication> = Vec::new();
+    let mut prepared_prefixes: Option<RecordingPrefixPublication> = None;
+    let mut before_prefix =
+        |assessment: &super::recording::RecordingAssessment,
+         admitted: &super::recording::AdmittedRecording,
+         deciding: Option<&filament_exact::NodeKey>| {
+            let mut admit = |kind, amount| {
+                fsl_replay::admit_native_protocol_charge(
+                    system, original, cancel, kind, amount, locus,
+                )
+                .map_err(super::recording::RecordingRefusal::native_prefix_failure)
+            };
+            let raw =
+                recording_output_funded(assessment, identity, system, original, cancel, locus)?;
+            let prepare_publication = (|| {
+                if prepared.is_none() && assessment.global.label == "refuted" {
+                    if assessment.trace_position.is_none() && !assessment.absence_is_eligible() {
+                        return Err(super::recording::RecordingRefusal::unavailable(
+                            "the original missing decision has no complete closing scope",
+                        ));
+                    }
+                    let deciding = deciding.ok_or_else(|| {
+                        super::recording::RecordingRefusal::unavailable(
+                            "the original checked deciding node is unavailable",
+                        )
+                    })?;
+                    prepared_counterexample = Some(prepare_recording_counterexample(
+                        assessment,
+                        admitted,
+                        deciding,
+                        owned_root
+                            .take()
+                            .expect("one original full assessment owns its caller root"),
+                        population,
+                        capacities,
+                        limits,
+                        execution,
+                        bindings,
+                        system,
+                        original,
+                        cancel,
+                        locus,
+                    )?);
+                }
+
+                let global = fsl_replay::ConformanceGlobalOutput {
+                    label: recording_output_text(&assessment.global.label, &mut admit)?,
+                    basis: recording_output_text(&assessment.global.basis, &mut admit)?,
+                    complete: assessment.global.complete,
+                    cause: assessment
+                        .global
+                        .cause
+                        .as_ref()
+                        .map(|cause| recording_output_text(cause, &mut admit))
+                        .transpose()?,
+                };
+                admit(
+                    NativeJoinChargeKind::Storage,
+                    (std::mem::size_of::<fsl_replay::ConformanceGlobalOutput>()
+                        + 2 * std::mem::size_of::<usize>()) as u128,
+                )?;
+                let global = Arc::new(global);
+                let (withheld_global, withheld_prefix_label) =
+                    if prepared.is_none() && global.label == "proved" {
+                        (
+                            Some(recording_payload::global_payload_funded(
+                                &global, true, system, original, cancel, locus,
+                            )?),
+                            Some(serde_json::Value::String(recording_output_text(
+                                "inconclusive",
+                                &mut admit,
+                            )?)),
+                        )
+                    } else {
+                        (None, None)
+                    };
+
+                let payload =
+                    recording_payload::raw_payload_funded(&raw, system, original, cancel, locus)?;
+                let publication = fsl_replay::outcome::SharedRecordingOutput::try_new(raw.clone())
+                    .ok_or_else(|| {
+                        super::recording::RecordingRefusal::fault(
+                            "recording-safe-publication",
+                            "the original funded raw publication contains no conclusions",
+                        )
+                    })?;
+                if prepared.is_none() {
+                    if incremental {
+                        let count = admitted.observation_count();
+                        partial_publications =
+                            recording_output_vec(count.saturating_sub(1), &mut admit)?;
+                        let views = recording_output_vec(count, &mut admit)?;
+                        let payloads = recording_output_vec(count, &mut admit)?;
+                        admit(
+                            NativeJoinChargeKind::Storage,
+                            (std::mem::size_of::<
+                                Vec<fsl_replay::outcome::SharedConformancePrefixOutput>,
+                            >() + 2 * std::mem::size_of::<usize>())
+                                as u128,
+                        )?;
+                        let key = recording_output_text("prefixes", &mut admit)?;
+                        admit(
+                            NativeJoinChargeKind::Storage,
+                            (4 * std::mem::size_of::<(String, serde_json::Value)>()) as u128,
+                        )?;
+                        let last_payload = recording_payload::raw_payload_funded(
+                            &raw, system, original, cancel, locus,
+                        )?;
+                        let last_metadata =
+                            fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
+                                system,
+                                original,
+                                cancel,
+                                index,
+                                super::manifest::BACKEND_ID,
+                                pointer_capacity,
+                                locus,
+                            )
+                            .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+                        prepared_prefixes = Some((
+                            count,
+                            Arc::new(views),
+                            payloads,
+                            key,
+                            last_payload,
+                            last_metadata,
+                        ));
+                    }
+                    prepared = Some((
+                        publication,
+                        global,
+                        payload,
+                        withheld_global,
+                        withheld_prefix_label,
+                    ));
+                } else {
+                    let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
+                        system,
+                        original,
+                        cancel,
+                        index,
+                        super::manifest::BACKEND_ID,
+                        pointer_capacity,
+                        locus,
+                    )
+                    .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+                    let document =
+                        fsl_replay::outcome::RecordingDocumentDiagnosticStorage::prepare(
+                            system,
+                            original,
+                            cancel,
+                            &identity.authority,
+                            &identity.identity,
+                            None,
+                            None,
+                            pointer_capacity,
+                            locus,
+                        )
+                        .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+                    let metadata = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
+                        system,
+                        original,
+                        cancel,
+                        index,
+                        super::manifest::BACKEND_ID,
+                        pointer_capacity,
+                        locus,
+                    )
+                    .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+                    assert!(partial_publications.len() < partial_publications.capacity());
+                    partial_publications.push((
+                        admitted.observation_count(),
+                        publication,
+                        payload,
+                        diagnostic,
+                        document,
+                        metadata,
+                    ));
+                }
+                Ok::<_, super::recording::RecordingRefusal>(())
+            })();
+            prepare_publication.map_err(|error| error.with_safe_output(raw.clone()))?;
+            Ok(raw)
+        };
+    let assessed = if incremental {
+        super::recording::assess_selected_recording_native_prefixes(
+            input,
+            protocol,
+            recording,
+            population,
+            capacities,
+            limits,
+            execution,
+            bindings,
+            system,
+            original,
+            cancel,
+            locus,
+            &mut before_prefix,
+        )
+    } else {
+        super::recording::assess_selected_recording_native(
+            input,
+            protocol,
+            recording,
+            population,
+            capacities,
+            limits,
+            execution,
+            bindings,
+            None,
+            system,
+            original,
+            cancel,
+            locus,
+            &mut before_prefix,
+        )
+        .map(|assessment| (assessment, None))
+    };
+    let (assessment, prefixes) = match assessed {
+        Ok(assessed) => assessed,
+        Err(refusal) if refusal.is_selection() => {
+            // This is the original pre-row invocation refusal, not the typed
+            // post-admission lifecycle evidence exception.
+            let member = format!(
+                "/request/items/{}{}",
+                index.get(),
+                refusal.pointer().unwrap_or("")
+            );
+            return crate::analyze::EngineReport::GlobalConformance(Box::new(ConformanceReport {
+                recording_owner: None,
+                shared_recording_output: None,
+                terminal: TerminalRecord::disposition_invalid_request_by(
+                    index,
+                    Some(fsl_foundation::BackendId::new(super::manifest::BACKEND_ID)),
+                    refusal.code(),
+                    [("member".to_owned(), serde_json::json!(member))]
+                        .into_iter()
+                        .collect(),
+                ),
+                output: None,
+                counterexample: None,
+                stats: None,
+            }));
+        }
+        Err(refusal) => {
+            return crate::analyze::EngineReport::Refused(engine_refusal_owned(refusal));
+        }
+    };
+    let (mut publication, global, mut payload, withheld_global, withheld_prefix_label) =
+        match prepared {
+            Some((publication, global, payload, withheld_global, withheld_prefix_label)) => (
+                publication,
+                Some(global),
+                Some(payload),
+                withheld_global,
+                withheld_prefix_label,
+            ),
+            None => {
+                let raw = assessment
+                    .safe_output()
+                    .expect("a callback preparation refusal retains its already-funded rows")
+                    .clone();
+                let publication = fsl_replay::outcome::SharedRecordingOutput::try_new(raw)
+                    .expect("the original safe projection has no conclusions");
+                (publication, None, None, None, None)
+            }
+        };
+    let Some(facts) = assessment.native_facts() else {
+        return internal_fault();
+    };
+    let mut preparation_refusal = None;
+    let terminal = if let Some(summaries) = facts.instance_recovery_handle() {
+        let global = global.expect("Complete requires successful pre-prefix metadata preparation");
+        if let Err(refusal) = recording_payload::complete_payload_funded(
+            payload
+                .as_mut()
+                .expect("Complete retains the original funded payload"),
+            &global,
+            summaries,
+            system,
+            original,
+            cancel,
+            locus,
+        ) {
+            // Keep the actual Complete engine assessment/terminal. This is a
+            // later acquisition failure, represented by the original owned source.
+            preparation_refusal = Some(refusal);
+        }
+        publication = publication.with_complete_metadata(global, summaries.clone());
+        recording_complete_terminal(
+            index,
+            &assessment,
+            diagnostic_storage
+                .take_backend()
+                .expect("original backend was prepared"),
+        )
+    } else if let Some(refusal) = facts.evidence_refusal() {
+        recording_evidence_terminal(index, refusal, diagnostic_storage, document_storage)
+    } else if let Some(stopped) = facts.stopped() {
+        recording_native_stop_terminal(index, stopped, diagnostic_storage)
+    } else if let Some(refusal) = facts.owner_refusal() {
+        recording_owner_refusal_terminal(index, refusal, diagnostic_storage)
+    } else {
+        recording_incomplete_input_with_backend(
+            index,
+            diagnostic_storage
+                .take_backend()
+                .expect("original backend was prepared"),
+        )
+    };
+    let (counterexample, counterexample_wire, counterexample_owner) =
+        if facts.instance_recovery_handle().is_some() && assessment.global.label == "refuted" {
+            let (wire, second_wire, owner) = prepared_counterexample
+                .expect("a Complete refutation retains its actual original checked counterexample");
+            (Some(wire), Some(second_wire), Some(owner))
+        } else {
+            (None, None, None)
+        };
+    // Prefix publication uses the actual retained prefix list. None on an
+    // incremental request is a retained preparation refusal, never Some([]).
+    if incremental {
+        return recording_incremental_native_report(
+            index,
+            assessment,
+            publication,
+            accounting,
+            terminal,
+            prefixes,
+            partial_publications,
+            prepared_prefixes,
+            payload,
+            preparation_refusal,
+            withheld_global,
+            withheld_prefix_label,
+            counterexample_owner,
+            counterexample_wire,
+            counterexample,
+            system,
+            original,
+            cancel,
+            locus,
+        );
+    }
+    crate::analyze::EngineReport::GlobalConformance(Box::new(ConformanceReport {
+        recording_owner: Some(crate::analyze::RecordingReportOwner {
+            native_prefixes: None,
+            withheld_global,
+            withheld_prefix_label,
+            native_counterexample: counterexample,
+            counterexample_owner,
+            counterexample_wire,
+            assessment,
+            accounting,
+            publication,
+            payload,
+            preparation_refusal,
+        }),
+        shared_recording_output: None,
+        terminal,
+        output: None,
+        counterexample: None,
+        stats: None,
+    }))
+}
+
+#[implements("FR-895-AC-58", "FR-896-AC-5", "FR-990-AC-19")]
+fn recording_terminal_for_retained(
+    index: fsl_foundation::RequestIndex,
+    assessment: &super::recording::RecordingAssessment,
+    mut diagnostic: fsl_replay::outcome::RecordingDiagnosticStorage,
+    document: fsl_replay::outcome::RecordingDocumentDiagnosticStorage,
+) -> TerminalRecord {
+    let facts = assessment
+        .native_facts()
+        .expect("the original retained native assessment has its owner");
+    if facts.instance_recovery_handle().is_some() {
+        recording_complete_terminal(
+            index,
+            assessment,
+            diagnostic
+                .take_backend()
+                .expect("original prefix backend was prepared"),
+        )
+    } else if let Some(refusal) = facts.evidence_refusal() {
+        recording_evidence_terminal(index, refusal, diagnostic, document)
+    } else if let Some(stopped) = facts.stopped() {
+        recording_native_stop_terminal(index, stopped, diagnostic)
+    } else if let Some(refusal) = facts.owner_refusal() {
+        recording_owner_refusal_terminal(index, refusal, diagnostic)
+    } else {
+        recording_incomplete_input_with_backend(
+            index,
+            diagnostic
+                .take_backend()
+                .expect("original prefix backend was prepared"),
+        )
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "move existing original producer owners without a context DTO"
+)]
+#[implements(
+    "FR-895-AC-58",
+    "FR-895-AC-61",
+    "FR-896-AC-5",
+    "FR-990-AC-19",
+    "FR-621-AC-42"
+)]
+fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::MemoryModel>(
+    index: fsl_foundation::RequestIndex,
+    assessment: std::sync::Arc<super::recording::RecordingAssessment>,
+    mut publication: fsl_replay::outcome::SharedRecordingOutput,
+    accounting: fsl_replay::outcome::accounting::RecordingAccountingStorage,
+    terminal: TerminalRecord,
+    native_prefixes: Option<Vec<std::sync::Arc<super::recording::RecordingAssessment>>>,
+    partials: Vec<RecordingPartialPublication>,
+    prepared: Option<RecordingPrefixPublication>,
+    mut payload: Option<serde_json::Value>,
+    mut preparation_refusal: Option<super::recording::RecordingRefusal>,
+    withheld_global: Option<serde_json::Value>,
+    withheld_prefix_label: Option<serde_json::Value>,
+    counterexample_owner: Option<RecordingCounterexampleOwner>,
+    counterexample_wire: Option<(serde_json::Value, fsl_foundation::BackendId)>,
+    counterexample: Option<Box<serde_json::Value>>,
+    system: &ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> crate::analyze::EngineReport {
+    // None is the original controller's actual retained preparation refusal.
+    // No partial prefix or empty success list replaces it.
+    if let Some(prefixes) = native_prefixes.as_ref() {
+        if preparation_refusal.is_none() {
+            let projected = (|| {
+                let (count, mut views, mut values, key, last_payload, last_metadata) = prepared
+                    .ok_or_else(|| {
+                        super::recording::RecordingRefusal::fault(
+                            "recording-prefix-publication-owner",
+                            "original prefix storage absent",
+                        )
+                    })?;
+                let target = std::sync::Arc::get_mut(&mut views).ok_or_else(|| {
+                    super::recording::RecordingRefusal::fault(
+                        "recording-prefix-publication-owner",
+                        "original prefix storage is unique",
+                    )
+                })?;
+                if prefixes.len() != partials.len() + usize::from(count != 0)
+                    || target.capacity() < prefixes.len()
+                    || values.capacity() < prefixes.len()
+                {
+                    return Err(super::recording::RecordingRefusal::fault(
+                        "recording-prefix-publication-owner",
+                        "actual prefix list and prepared storage agree",
+                    ));
+                }
+                for (owner, (observations, raw, owned_raw, diagnostic, document, metadata)) in
+                    prefixes.iter().zip(partials)
+                {
+                    let actual_raw = owner.safe_output().ok_or_else(|| {
+                        super::recording::RecordingRefusal::fault(
+                            "recording-prefix-publication-owner",
+                            "original prefix has funded rows",
+                        )
+                    })?;
+                    if !std::sync::Arc::ptr_eq(actual_raw, raw.raw_handle()) {
+                        return Err(super::recording::RecordingRefusal::fault(
+                            "recording-prefix-publication-owner",
+                            "prefix rows share the actual callback owner",
+                        ));
+                    }
+                    let record =
+                        recording_terminal_for_retained(index, owner, diagnostic, document);
+                    let summaries = owner
+                        .native_facts()
+                        .and_then(|facts| facts.instance_recovery_handle())
+                        .cloned();
+                    let view = metadata
+                        .finish_prefix(observations, actual_raw.clone(), &record, summaries)
+                        .ok_or_else(|| {
+                            super::recording::RecordingRefusal::fault(
+                                "recording-prefix-publication-owner",
+                                "prepared metadata matches the actual prefix terminal",
+                            )
+                        })?;
+                    let owned = view
+                        .payload_funded(owned_raw, system, original, cancel, locus)
+                        .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+                    target.push(view);
+                    values.push(owned);
+                }
+                if count != 0 {
+                    if !prefixes
+                        .last()
+                        .is_some_and(|last| std::sync::Arc::ptr_eq(last, &assessment))
+                    {
+                        return Err(super::recording::RecordingRefusal::fault(
+                            "recording-prefix-publication-owner",
+                            "last prefix is the actual settled owner",
+                        ));
+                    }
+                    let summaries = assessment
+                        .native_facts()
+                        .and_then(|facts| facts.instance_recovery_handle())
+                        .cloned();
+                    let view = last_metadata
+                        .finish_prefix(
+                            count,
+                            publication.raw_handle().clone(),
+                            &terminal,
+                            summaries,
+                        )
+                        .ok_or_else(|| {
+                            super::recording::RecordingRefusal::fault(
+                                "recording-prefix-publication-owner",
+                                "final metadata matches the actual terminal",
+                            )
+                        })?;
+                    let owned = view
+                        .payload_funded(last_payload, system, original, cancel, locus)
+                        .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+                    target.push(view);
+                    values.push(owned);
+                }
+                let root = payload
+                    .as_mut()
+                    .and_then(serde_json::Value::as_object_mut)
+                    .ok_or_else(|| {
+                        super::recording::RecordingRefusal::fault(
+                            "recording-prefix-publication-owner",
+                            "original funded item payload is present",
+                        )
+                    })?;
+                root.insert(key, serde_json::Value::Array(values));
+                Ok::<_, super::recording::RecordingRefusal>(views)
+            })();
+            match projected {
+                Ok(prefixes) => publication = publication.with_prefixes(prefixes),
+                Err(error) => preparation_refusal = Some(error),
+            }
+        }
+    }
+    crate::analyze::EngineReport::GlobalConformance(Box::new(ConformanceReport {
+        recording_owner: Some(crate::analyze::RecordingReportOwner {
+            native_prefixes,
+            withheld_global,
+            withheld_prefix_label,
+            native_counterexample: counterexample,
+            counterexample_owner,
+            counterexample_wire,
+            assessment,
+            accounting,
+            publication,
+            payload,
+            preparation_refusal,
+        }),
+        shared_recording_output: None,
+        terminal,
+        output: None,
+        counterexample: None,
+        stats: None,
+    }))
+}
+
+type RecordingCounterexampleOwner = (
+    Vec<usize>,
+    Option<usize>,
+    filament_exact::NodeKey,
+    fsl_replay::SeparatingWitnessRecord,
+    serde_json::Value,
+);
+
+#[implements(
+    "FR-895-AC-58",
+    "FR-895-AC-60",
+    "FR-895-AC-61",
+    "FR-896-AC-12",
+    "FR-991-AC-4"
+)]
+fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryModel>(
+    assessment: &super::recording::RecordingAssessment,
+    admitted: &super::recording::AdmittedRecording,
+    deciding: &filament_exact::NodeKey,
+    root: fsl_replay::protocol_analysis::AssessedRoot,
+    population: Option<&[crate::analyze::document::ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    execution: Option<&fsl_foundation::WorkflowInstanceKey>,
+    bindings: Option<&super::recording_workflow_bindings::RecordingWorkflowBindings>,
+    system: &ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<
+    (
+        Box<serde_json::Value>,
+        (serde_json::Value, fsl_foundation::BackendId),
+        RecordingCounterexampleOwner,
+    ),
+    super::recording::RecordingRefusal,
+> {
+    use base64::Engine as _;
+    use filament_contract_model::NativeJoinChargeKind as K;
+    use serde_json::Value;
+    let mut admit = |kind, amount| {
+        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+            .map_err(super::recording::RecordingRefusal::native_prefix_failure)
+    };
+    let (bytes, semantic, kept, position) =
+        super::recording::recording_counterexample_retained_funded(
+            assessment,
+            admitted,
+            Some(deciding),
+            system,
+            original,
+            cancel,
+            locus,
+        )?;
+    // This is the actual raw candidate replay, over the same original model
+    // input and its spent controls. It grants no native lifecycle authority.
+    let (replayed, same_deciding) = super::recording::assess_selected_recording_against_decision(
+        system.model().input(),
+        system.protocol_name(),
+        &bytes,
+        population,
+        capacities,
+        compensation_limits,
+        execution,
+        bindings,
+        deciding,
+        cancel,
+    )?;
+    if replayed.global.label != "refuted"
+        || replayed.trace_position != position
+        || !same_deciding
+        || (position.is_none() && !replayed.absence_is_eligible())
+    {
+        return Err(super::recording::RecordingRefusal::fault(
+            "recording-causal-counterexample-parity",
+            "the original causal subset must reproduce its actual checked deciding association",
+        ));
+    }
+    // Pinned Exact's NodeKey clone is an Arc-handle retention, not a key walk.
+    admit(K::Work, 1)?;
+    admit(
+        K::Storage,
+        std::mem::size_of::<filament_exact::NodeKey>() as u128,
+    )?;
+    let deciding = deciding.clone();
+    let record = root
+        .recording_record_funded(&deciding, position, system, original, cancel, locus)
+        .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+    let witness = record
+        .recording_wire_funded(system, original, cancel, locus)
+        .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+    let encoded_length = base64::encoded_len(bytes.len(), true).ok_or_else(|| {
+        super::recording::RecordingRefusal::native_prefix_failure(
+            fsl_replay::NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            ),
+        )
+    })?;
+    admit(K::Work, bytes.len() as u128 + encoded_length as u128)?;
+    admit(K::Storage, encoded_length as u128)?;
+    let mut encoded = String::new();
+    encoded
+        .try_reserve_exact(encoded_length)
+        .map_err(|_| recording_output_allocation(encoded_length))?;
+    base64::engine::general_purpose::STANDARD.encode_string(&bytes, &mut encoded);
+    assert_eq!(encoded.len(), encoded_length);
+    let mut body = serde_json::Map::new();
+    let mut member = |name: &'static str, value: Value| {
+        admit(K::Work, 1)?;
+        admit(
+            K::Storage,
+            (4 * std::mem::size_of::<(String, Value)>()) as u128,
+        )?;
+        let key = recording_output_text(name, &mut admit)?;
+        body.insert(key, value);
+        Ok::<_, super::recording::RecordingRefusal>(())
+    };
+    member(
+        "kind",
+        Value::String(recording_output_text("recording", &mut |kind, amount| {
+            fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+                .map_err(super::recording::RecordingRefusal::native_prefix_failure)
+        })?),
+    )?;
+    member("recording", Value::String(encoded))?;
+    if let Some(position) = position {
+        member(
+            "trace_position",
+            fsl_replay::project_native_protocol_output(system, original, cancel, &position, locus)
+                .map_err(super::recording::RecordingRefusal::native_prefix_failure)?,
+        )?;
+    }
+    member("separating_witness", witness)?;
+    let wire = Value::Object(body);
+    // Existing AnalyzeRecord stores the native counterexample and its wire in
+    // distinct owners. Pay the actual second owned copy before any prefix read.
+    let second_wire = fsl_replay::clone_recording_read_json(original, cancel, &wire, locus)
+        .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+    admit(K::Storage, std::mem::size_of::<serde_json::Value>() as u128)?;
+    let backend = fsl_foundation::BackendId::new(recording_output_text(
+        super::manifest::BACKEND_ID,
+        &mut admit,
+    )?);
+    Ok((
+        Box::new(wire),
+        (second_wire, backend),
+        (kept, position, deciding, record, semantic),
+    ))
+}
+
+/// Preserve the original post-raw lifecycle refusal and its original document
+/// association using only storage admitted before the native prefix.
+#[implements("FR-990-AC-20", "FR-895-AC-57", "FR-895-AC-58")]
+fn recording_evidence_terminal(
+    index: fsl_foundation::RequestIndex,
+    refusal: &super::recording::RecordingRefusal,
+    mut prepared: fsl_replay::outcome::RecordingDiagnosticStorage,
+    document: fsl_replay::outcome::RecordingDocumentDiagnosticStorage,
+) -> TerminalRecord {
+    assert!(
+        refusal.is_lifecycle_evidence(),
+        "the original native owner classified this lifecycle refusal"
+    );
+    let catalog = refusal.code();
+    let pointer = refusal
+        .pointer()
+        .expect("typed lifecycle evidence names its original member");
+    let backend = prepared
+        .take_backend()
+        .expect("one original backend was prepared");
+    let selection = refusal.is_selection();
+    let header = prepared.header_mut();
+    if selection {
+        assert!(
+            header.set_selection_member(index, pointer),
+            "the selected member buffer was admitted before prefix work"
+        );
+    } else {
+        assert!(
+            header.set_str("pointer", pointer),
+            "the recording pointer buffer was admitted before prefix work"
+        );
+    }
+    let diagnostic = prepared.finish(catalog);
+    let diagnostics = document.finish(diagnostic.clone(), selection).expect(
+        "the same admitted pointer and original document association fit the prepared owner",
+    );
+    let terminal = if selection {
+        TerminalRecord::disposition_invalid_request_by_recording(index, backend, diagnostic)
+    } else {
+        TerminalRecord::declined_with(
+            index,
+            backend,
+            fsl_replay::ProofRefusalCause::InvalidInput,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            catalog,
+        )
+        .with_recording_diagnostic(diagnostic)
+        .expect("the original lifecycle terminal and diagnostic use one catalog")
+    };
+    terminal
+        .with_recording_document_diagnostics(diagnostics)
+        .expect("the original item and document diagnostic share the same catalog")
+}
+
+/// Project actual native stop fields into storage admitted before the prefix.
+/// The original typed error remains on the immutable assessment; it is never
+/// cloned, replaced by a manufactured ReferenceOutputError, or string-parsed.
+#[implements("FR-990-AC-20", "FR-895-AC-57")]
+fn recording_native_stop_terminal(
+    index: fsl_foundation::RequestIndex,
+    failure: &fsl_replay::NativeProtocolPrefixRefusal,
+    mut prepared: fsl_replay::outcome::RecordingDiagnosticStorage,
+) -> TerminalRecord {
+    use fsl_eval::simulation::model::{ModelKeyError as K, ModelKeyExpansionError as X};
+    use fsl_eval::simulation::EncodingRefusal as E;
+    use fsl_replay::{IncompleteCause as I, NativeProtocolPrefixRefusal as P};
+    let catalog = super::recording::RecordingRefusal::native_prefix_code(failure);
+    let backend = prepared
+        .take_backend()
+        .expect("original recording backend was prepared once");
+    if matches!(
+        failure,
+        P::Key(K::Unsupported(_)) | P::Expansion(X::Key(K::Unsupported(_)))
+    ) {
+        return TerminalRecord::disposition_unsupported_by_recording(
+            index,
+            backend,
+            prepared.finish(catalog),
+        );
+    }
+    let header = prepared.header_mut();
+    let terminal = if let Some((setting, amount, consumed, bound, locus)) =
+        super::recording::RecordingRefusal::native_prefix_limit(failure)
+    {
+        assert!(header.set_static("kind", setting.kind().catalog_cause()));
+        assert!(header.set_u128("actual", amount));
+        assert!(header.set_u128("consumed", consumed));
+        assert!(header.set_u128("bound", bound));
+        assert!(header.set_static("setting", setting.name()));
+        if let Some(locus) = locus {
+            assert!(header.set_static("native_form", locus.form));
+        }
+        TerminalRecord::declined_with(
+            index,
+            backend,
+            fsl_replay::ProofRefusalCause::Refused,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
+            catalog,
+        )
+    } else {
+        match failure {
+            P::Key(K::Unsupported(_)) | P::Expansion(X::Key(K::Unsupported(_))) => {
+                TerminalRecord::unsupported(
+                    index,
+                    backend,
+                    fsl_replay::UnavailabilityCause::Disposition,
+                )
+            }
+            P::Cancelled(source)
+            | P::Key(K::Cancelled(source))
+            | P::Expansion(X::Key(K::Cancelled(source))) => {
+                assert!(header.set_static(
+                    "source",
+                    match source {
+                        filament_exact::CancelCause::Requested => "requested",
+                        filament_exact::CancelCause::Deadline => "deadline",
+                    }
+                ));
+                TerminalRecord::incomplete(index, backend, I::Cancelled { source: *source })
+            }
+            P::Key(K::Encoding(E::Limit(limit)))
+            | P::Expansion(X::Key(K::Encoding(E::Limit(limit)))) => {
+                assert!(header.set_static("kind", limit.kind().catalog_cause()));
+                assert!(header.set_u128("actual", limit.actual()));
+                assert!(header.set_u128("bound", u128::from(limit.configured_bound())));
+                assert!(header.set_static("setting", limit.setting().name()));
+                TerminalRecord::incomplete(
+                    index,
+                    backend,
+                    I::LimitReached {
+                        limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
+                        value: limit.configured_bound(),
+                        required: None,
+                    },
+                )
+            }
+            P::Key(K::Encoding(E::Allocation { requested }))
+            | P::Expansion(X::Key(K::Encoding(E::Allocation { requested }))) => {
+                assert!(header.set_numeric("requested", *requested as u128));
+                TerminalRecord::incomplete(index, backend, I::ResourceExhausted)
+            }
+            P::Expansion(X::Expansion(stop)) => {
+                if let Some(requested) = stop.allocation_requested {
+                    assert!(header.set_numeric("requested", requested as u128));
+                }
+                if let Some(limit) = stop.limit {
+                    assert!(header.set_static("resource", limit.limit_name()));
+                }
+                if stop.is_internal_failure() {
+                    TerminalRecord::failed_with(index, backend, catalog)
+                } else {
+                    TerminalRecord::incomplete(index, backend, I::ResourceExhausted)
+                }
+            }
+            P::Key(K::Denied | K::SizeOverflow)
+            | P::Expansion(X::Key(K::Denied | K::SizeOverflow))
+            | P::Limited { .. }
+            | P::NodeWire(fsl_foundation::node_wire::NodeWireError::Denied) => {
+                TerminalRecord::incomplete(index, backend, I::ResourceExhausted)
+            }
+            P::Poisoned
+            | P::MissingBudget
+            | P::ForeignBudget
+            | P::IdentityPolicy { .. }
+            | P::MissingCancellation
+            | P::ForeignCancellation => TerminalRecord::failed_with(index, backend, catalog),
+            P::Fault(invariant) => {
+                assert!(header.set_static("invariant", invariant));
+                TerminalRecord::failed_with(index, backend, catalog)
+            }
+            // Other typed original source families retain their actual catalog
+            // category. This is no general summary-omission/provenance exception;
+            // shared/context readers still enforce the finite admitted arms.
+            _ => match fsl_foundation::Code::from_code(catalog.code())
+                .map(fsl_foundation::Code::category)
+            {
+                Some(filament_semantic_value::catalog::Category::Unsupported) => {
+                    TerminalRecord::unsupported(
+                        index,
+                        backend,
+                        fsl_replay::UnavailabilityCause::Disposition,
+                    )
+                }
+                Some(filament_semantic_value::catalog::Category::Incomplete) => {
+                    TerminalRecord::incomplete(index, backend, I::ResourceExhausted)
+                }
+                Some(filament_semantic_value::catalog::Category::Refusal) => {
+                    TerminalRecord::declined_with(
+                        index,
+                        backend,
+                        fsl_replay::ProofRefusalCause::InvalidInput,
+                        fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                        catalog,
+                    )
+                }
+                _ => TerminalRecord::failed_with(index, backend, catalog),
+            },
+        }
+    };
+    terminal
+        .with_recording_diagnostic(prepared.finish(catalog))
+        .expect("the original terminal and shared diagnostic retain the same catalog")
+}
+
+/// Settle an original post-admission owner refusal without cloning its source
+/// or creating an owned detail map after the original admission denied.
+#[implements("FR-990-AC-20", "FR-895-AC-57", "FR-895-AC-58")]
+fn recording_owner_refusal_terminal(
+    index: fsl_foundation::RequestIndex,
+    refusal: &super::recording::RecordingRefusal,
+    mut prepared: fsl_replay::outcome::RecordingDiagnosticStorage,
+) -> TerminalRecord {
+    if let Some(native) = refusal.native_prefix() {
+        return recording_native_stop_terminal(index, native, prepared);
+    }
+    let backend = prepared
+        .take_backend()
+        .expect("original recording backend was prepared before assessment");
+    let catalog = refusal.code();
+    if refusal.is_unavailable() {
+        return TerminalRecord::disposition_unsupported_by_recording(
+            index,
+            backend,
+            prepared.finish(catalog),
+        );
+    }
+    let terminal = if let Some((limit, value)) = refusal.reached_limit() {
+        let header = prepared.header_mut();
+        assert!(header.set_static("resource", limit.as_str()));
+        assert!(header.set_static("setting", limit.setting()));
+        assert!(header.set_u128("bound", u128::from(value)));
+        TerminalRecord::incomplete(
+            index,
+            backend,
+            fsl_replay::IncompleteCause::LimitReached {
+                limit,
+                value,
+                required: None,
+            },
+        )
+    } else if refusal.is_fault() {
+        TerminalRecord::failed_with(index, backend, catalog)
+    } else {
+        // The actual owner keeps its source and catalog. No ordinary raw
+        // recording failure is promoted into lifecycle-evidence authority here.
+        TerminalRecord::declined_with(
+            index,
+            backend,
+            fsl_replay::ProofRefusalCause::Refused,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
+            catalog,
+        )
+    };
+    terminal
+        .with_recording_diagnostic(prepared.finish(catalog))
+        .expect("the original owner terminal retains its exact diagnostic catalog")
+}
+
+#[implements("FR-895-AC-1", "FR-895-AC-56")]
+fn recording_complete_terminal(
+    index: fsl_foundation::RequestIndex,
+    assessment: &super::recording::RecordingAssessment,
+    backend: fsl_foundation::BackendId,
+) -> TerminalRecord {
+    use fsl_replay::{Certification, ProofBasis, SettlementBasis, TerminalValue};
+    use fsl_replay::{Execution, ResultLabel, Truth};
+    let (value, label, basis, truth) = match assessment.global.label.as_str() {
+        "proved" => (
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Uncertified,
+            },
+            ResultLabel::Proved,
+            SettlementBasis::ClosedScope,
+            Truth::Satisfied,
+        ),
+        "refuted" => (
+            TerminalValue::Refuted,
+            ResultLabel::Refuted,
+            SettlementBasis::DecisiveCounterexample,
+            Truth::Violated,
+        ),
+        "inconclusive" => (
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::OpenHistory),
+            ResultLabel::Inconclusive,
+            SettlementBasis::Unsettled,
+            Truth::Pending,
+        ),
+        _ => return TerminalRecord::failed(index, backend),
+    };
+    TerminalRecord::of_protocol_analysis(
+        index,
+        backend,
+        fsl_replay::protocol_analysis::ProtocolAnalysisSettlement {
+            value,
+            label,
+            basis,
+            execution: Execution::Completed,
+            truth,
+        },
+        None,
+        None,
+    )
+}
+
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
+fn recording_incomplete_input_with_backend(
+    index: fsl_foundation::RequestIndex,
+    backend: fsl_foundation::BackendId,
+) -> TerminalRecord {
+    TerminalRecord::declined_with(
+        index,
+        backend,
+        fsl_replay::ProofRefusalCause::IncompleteInput,
+        fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+        CatalogCode::new("invalid_runtime_input", "missing-member"),
+    )
 }
 
 /// The recording arm of one global-conformance request.
@@ -398,6 +1860,7 @@ fn recording_result(
     clippy::too_many_arguments,
     reason = "one recording binds its selected protocol, subject, document, population, and replay limits"
 )]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 pub(crate) fn global_recording_item<'a>(
     index: fsl_foundation::RequestIndex,
     package: &'a fsl_package::CheckedPackage,
@@ -410,6 +1873,13 @@ pub(crate) fn global_recording_item<'a>(
     incremental: bool,
     replay_limits: ReplayLimits,
     compensation_limits: crate::analyze::request::RecordingCompensationLimits,
+    selected_execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<
+        super::recording_workflow_bindings::RecordingWorkflowBindings,
+    >,
+    max_messages: Option<u64>,
+    max_live_instances: Option<u64>,
+    assessed_root: Option<&'a fsl_replay::protocol_analysis::AssessedRootDraft>,
 ) -> crate::analyze::AnalyzeItem<'a> {
     global_recording_item_in(
         index,
@@ -423,13 +1893,25 @@ pub(crate) fn global_recording_item<'a>(
         incremental,
         replay_limits,
         compensation_limits,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        max_messages,
+        max_live_instances,
+        assessed_root,
     )
 }
 
 /// Recording settlement over authenticated admitted protocol facts.
 pub(crate) struct PackageRecordingRequest<'a> {
+    pub(crate) assessed_root: Option<&'a fsl_replay::protocol_analysis::AssessedRootDraft>,
+    pub(crate) max_messages: Option<u64>,
+    pub(crate) max_live_instances: Option<u64>,
     pub(crate) input: fsl_eval::simulation::model::ModelCheckInput<'a>,
     pub(crate) selected_protocol: String,
+    pub(crate) subject: Option<fsl_eval::model_subject::ProtocolSubject<'a>>,
+    pub(crate) selected_execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
+    pub(crate) selected_workflow_bindings:
+        Option<super::recording_workflow_bindings::RecordingWorkflowBindings>,
     pub(crate) recording_identity: Option<fsl_semantics::model::observation::DocumentRef>,
     pub(crate) recording: Option<&'a [u8]>,
     pub(crate) population: Option<serde_json::Value>,
@@ -438,6 +1920,7 @@ pub(crate) struct PackageRecordingRequest<'a> {
     pub(crate) compensation_limits: crate::analyze::request::RecordingCompensationLimits,
 }
 
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 pub(crate) fn package_global_recording_item<'a>(
     index: fsl_foundation::RequestIndex,
     request: PackageRecordingRequest<'a>,
@@ -447,13 +1930,18 @@ pub(crate) fn package_global_recording_item<'a>(
         super::recording_input::Input::Package(Box::new(request.input)),
         request.selected_protocol,
         Vec::new(),
-        None,
+        request.subject,
         request.recording_identity,
         request.recording,
         request.population,
         request.incremental,
         request.replay_limits,
         request.compensation_limits,
+        request.selected_execution_instance,
+        request.selected_workflow_bindings,
+        request.max_messages,
+        request.max_live_instances,
+        request.assessed_root,
     )
 }
 
@@ -647,9 +2135,10 @@ pub(crate) fn package_global_behavior_item<'a>(
     clippy::too_many_arguments,
     reason = "one recording binds its selected protocol, subject, document, population, and replay limits"
 )]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn global_recording_item_in<'a>(
     index: fsl_foundation::RequestIndex,
-    package: super::recording_input::Input<'a>,
+    package: super::recording_input::Input<'a, 'a>,
     selected_protocol: String,
     capacities: Vec<fsl_eval::model_subject::CapacityBinding>,
     subject: Option<fsl_eval::model_subject::ProtocolSubject<'a>>,
@@ -659,6 +2148,13 @@ fn global_recording_item_in<'a>(
     incremental: bool,
     replay_limits: ReplayLimits,
     compensation_limits: crate::analyze::request::RecordingCompensationLimits,
+    selected_execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<
+        super::recording_workflow_bindings::RecordingWorkflowBindings,
+    >,
+    max_messages: Option<u64>,
+    max_live_instances: Option<u64>,
+    assessed_root: Option<&'a fsl_replay::protocol_analysis::AssessedRootDraft>,
 ) -> crate::analyze::AnalyzeItem<'a> {
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
@@ -681,6 +2177,11 @@ fn global_recording_item_in<'a>(
                     replay_limits,
                     compensation_limits,
                     cancel,
+                    selected_execution_instance.as_ref(),
+                    selected_workflow_bindings.as_ref(),
+                    max_messages,
+                    max_live_instances,
+                    assessed_root,
                 ),
                 None => crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Declined(
                     fsl_replay::ProofRefusalCause::InvalidInput,
@@ -691,6 +2192,48 @@ fn global_recording_item_in<'a>(
                     ),
                 )),
             })
+        },
+    )
+}
+
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+pub(crate) fn recording_subject<'a>(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
+    binding: &crate::analyze::SubjectBinding<'a>,
+    limits: &crate::analyze::AnalyzeLimits,
+    form: &crate::analyze::TemporalItem,
+) -> Result<Option<ProtocolSubject<'a>>, super::SubjectRefusal> {
+    let Some(selected) = form.protocol.as_ref() else {
+        return Ok(None);
+    };
+    let Some(over) = selected.over.as_ref() else {
+        return Ok(None);
+    };
+    crate::analyze::protocol_item::subject_of(
+        input,
+        binding,
+        limits,
+        form.max_candidates,
+        selected,
+        &crate::analyze::protocol_item::over_instance(binding, over),
+    )
+    .map(Some)
+}
+
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+pub(crate) fn recording_subject_refusal<'a>(
+    index: fsl_foundation::RequestIndex,
+    refusal: super::SubjectRefusal,
+) -> crate::analyze::AnalyzeItem<'a> {
+    crate::analyze::AnalyzeItem::new(
+        index,
+        fsl_semantics::check::Capability::GlobalConformance,
+        Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        fsl_route::Mode::Bounded,
+        super::manifest::BACKEND_ID,
+        move |_| match &refusal {
+            super::SubjectRefusal::UnknownProtocol(name) => wrong_protocol_subject(index, name),
+            super::SubjectRefusal::Memory(_) => wrong_over_subject(),
         },
     )
 }
@@ -1110,9 +2653,10 @@ fn behavior_report(
     run_stats: fsl_replay::RunStats,
 ) -> crate::analyze::EngineReport {
     use fsl_replay::{
-        ConformanceClosureOutput, ConformanceGlobalOutput, ProtocolConformanceOutput,
+        ConformanceClosureOutput, ConformanceGlobalOutput,
         TerminalRecord,
     };
+    use fsl_replay::outcome::ProtocolConformanceOutput;
 
     let label = if record.value.incomplete_cause().is_some() {
         "incomplete"
@@ -1171,6 +2715,8 @@ fn behavior_report(
             )
         });
     crate::analyze::EngineReport::GlobalConformance(Box::new(ConformanceReport {
+        recording_owner: None,
+        shared_recording_output: None,
         terminal,
         output: Some(ProtocolConformanceOutput {
             obligations,
@@ -1213,7 +2759,7 @@ fn behavior_report(
                 .collect(),
                 producer: "engine".to_owned(),
             },
-            global: ConformanceGlobalOutput {
+            global: Some(ConformanceGlobalOutput {
                 label: label.to_owned(),
                 basis: if closed {
                     "closed-scope"
@@ -1233,7 +2779,7 @@ fn behavior_report(
                 } else {
                     None
                 },
-            },
+            }),
             max_messages: message_bound,
             projections: Some(
                 protocol
@@ -1246,6 +2792,7 @@ fn behavior_report(
                     })
                     .collect(),
             ),
+            instance_recovery: None,
             recording: None,
             replay: refuted.then_some(fsl_replay::ConformanceReplayOutput { reproduced: true }),
             prefixes: None,
@@ -1599,7 +3146,7 @@ fn every_behavior_result(
             &wire_protocol,
             &wire_over,
         )?;
-        let subject = fsl_replay::ProtocolWire {
+        let subject = fsl_replay::outcome::ProtocolWire {
             protocol: wire_protocol,
             over,
             roles: wire_roles,
@@ -1628,8 +3175,10 @@ pub enum ConformanceCounterexample {
     Recording {
         /// The FSpec FR-737 recording document bytes.
         recording: Vec<u8>,
-        /// Index of the first violating observation in causal order.
-        trace_position: usize,
+        /// Actual compact observation-array position, absent only for eligible closed absence.
+        trace_position: Option<usize>,
+        /// Actual checked deciding target; raw replay compares it with its own checked owner.
+        deciding_node: filament_exact::NodeKey,
     },
 }
 
@@ -1654,6 +3203,8 @@ pub struct ConformanceReplayRefusal {
     position: Option<usize>,
     detail: String,
     bound: Option<Box<fsl_replay::BoundExceeded>>,
+    #[source]
+    recording: Option<super::recording::RecordingRefusal>,
 }
 
 impl ConformanceReplayRefusal {
@@ -1664,6 +3215,7 @@ impl ConformanceReplayRefusal {
             position,
             detail: detail.into(),
             bound: None,
+            recording: None,
         }
     }
 
@@ -1676,6 +3228,7 @@ impl ConformanceReplayRefusal {
             position: None,
             detail: "the recording assessment reads source checked forms".to_owned(),
             bound: None,
+            recording: None,
         }
     }
 
@@ -1688,17 +3241,38 @@ impl ConformanceReplayRefusal {
             position: None,
             detail: bound.to_string(),
             bound: Some(Box::new(bound)),
+            recording: None,
         }
     }
 
+    #[implements("FR-531-AC-30")]
     fn recording(refusal: super::recording::RecordingRefusal) -> Self {
+        let native = refusal.native_join();
+        let code = native
+            .and_then(|failure| failure.limit())
+            .map_or_else(|| refusal.code(), CatalogCoded::catalog_code);
+        let cause = if native.is_some() || refusal.is_unavailable() {
+            code.cause().to_owned()
+        } else {
+            refusal.cause().to_owned()
+        };
+        let detail = native.map_or_else(|| refusal.to_string(), ToString::to_string);
         Self {
-            code: refusal.code(),
-            cause: refusal.cause().to_owned(),
+            code,
+            cause,
             position: refusal.position(),
-            detail: refusal.to_string(),
+            detail,
             bound: None,
+            recording: Some(refusal),
         }
+    }
+
+    /// The unchanged native denial, including its first unpaid charge and locus.
+    #[implements("FR-531-AC-30")]
+    pub fn native_join(&self) -> Option<&fsl_package::NativeJoinFailure> {
+        self.recording
+            .as_ref()
+            .and_then(super::recording::RecordingRefusal::native_join)
     }
 
     /// The FSpec catalog code for the refusal.
@@ -1717,6 +3291,20 @@ impl ConformanceReplayRefusal {
     }
 }
 
+impl CatalogCoded for ConformanceReplayRefusal {
+    #[implements("FR-531-AC-30")]
+    fn catalog_code(&self) -> CatalogCode {
+        self.code
+    }
+
+    #[implements("FR-531-AC-30")]
+    fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
+        self.native_join()
+            .and_then(|failure| failure.limit())
+            .and_then(CatalogCoded::catalog_fields)
+    }
+}
+
 /// Replay `counterexample` from the already-built protocol subject.
 ///
 /// The replay reads no source text and does not recompile the subject.
@@ -1729,13 +3317,29 @@ impl ConformanceReplayRefusal {
 /// subject cannot build its protocol system.
 #[ix_trace_rs::string_edge]
 #[implements("FR-255-AC-49")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 pub fn replay_counterexample(
     subject: &ProtocolSubject<'_>,
     counterexample: &ConformanceCounterexample,
     max_live_instances: Option<u64>,
     limits: ReplayLimits,
     cancel: &Cancel,
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<
+        &super::recording_workflow_bindings::RecordingWorkflowBindings,
+    >,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
+    let input = &subject.model.simulation.input;
+    if matches!(counterexample, ConformanceCounterexample::Recording { .. })
+        && input.source_package().is_none()
+        && input.reference_budget().is_none()
+    {
+        return Err(ConformanceReplayRefusal::recording(
+            super::recording::RecordingRefusal::unavailable(
+                "the original package invocation has no native accounting authority",
+            ),
+        ));
+    }
     replay_counterexample_in(
         subject,
         counterexample,
@@ -1743,6 +3347,8 @@ pub fn replay_counterexample(
         limits,
         cancel,
         &mut |_| {},
+        selected_execution_instance,
+        selected_workflow_bindings,
     )
 }
 
@@ -1798,7 +3404,8 @@ fn replay_protocol_counterexample_in(
         }
     }
 }
-
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+#[implements("FR-991-AC-4")]
 fn replay_counterexample_in(
     subject: &ProtocolSubject<'_>,
     counterexample: &ConformanceCounterexample,
@@ -1806,6 +3413,10 @@ fn replay_counterexample_in(
     limits: ReplayLimits,
     cancel: &Cancel,
     capture: &mut dyn FnMut(bool),
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<
+        &super::recording_workflow_bindings::RecordingWorkflowBindings,
+    >,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
     match counterexample {
         ConformanceCounterexample::Protocol(counterexample) => replay_protocol_counterexample_in(
@@ -1819,33 +3430,38 @@ fn replay_counterexample_in(
         ConformanceCounterexample::Recording {
             recording,
             trace_position,
+            deciding_node,
         } => {
             replay_byte_limit(recording.len(), limits, capture)
                 .map_err(ConformanceReplayRefusal::limit)?;
-            let package = subject
-                .model
-                .simulation
-                .source_package()
-                .ok_or_else(ConformanceReplayRefusal::package_route)?;
+            let input = &subject.model.simulation.input;
             let compensation_limits =
                 crate::analyze::request::RecordingCompensationLimits::default();
-            let assessment = super::recording::assess_selected_recording(
-                &super::recording_input::Input::Source(package),
-                &subject.protocol,
-                recording,
-                None,
-                &subject.capacities,
-                &compensation_limits,
-            )
-            .map_err(ConformanceReplayRefusal::recording)?;
+            let (assessment, same_deciding_node) =
+                super::recording::assess_selected_recording_against_decision(
+                    input,
+                    &subject.protocol,
+                    recording,
+                    None,
+                    &subject.capacities,
+                    &compensation_limits,
+                    selected_execution_instance,
+                    selected_workflow_bindings,
+                    deciding_node,
+                    cancel,
+                )
+                .map_err(ConformanceReplayRefusal::recording)?;
+            let eligible_absence = assessment.absence_is_eligible();
             if assessment.global.label == "refuted"
-                && assessment.trace_position == Some(*trace_position)
+                && assessment.trace_position == *trace_position
+                && same_deciding_node
+                && (trace_position.is_some() || eligible_absence)
             {
                 Ok(ConformanceReplay::Reproduced)
             } else {
                 Ok(ConformanceReplay::ReplayParity {
                     detail: format!(
-                        "recording assessment was {} at {:?}, expected refuted at {}",
+                        "recording assessment was {} at {:?}, expected refuted at {:?} with the same checked target",
                         assessment.global.label, assessment.trace_position, trace_position
                     ),
                 })
@@ -1922,6 +3538,7 @@ fn behavior_obligations(
             cause: row_cause,
             basis: basis.to_owned(),
             witness: row_witness,
+            attempt_outcomes: None,
             violations: Vec::new(),
             awaiting: Vec::new(),
         }
@@ -1973,22 +3590,22 @@ fn behavior_obligations(
         ));
     }
     for awaited in &protocol.awaits {
-        let node = protocol.order_keys.subject(awaited.node)?;
+        let node = protocol.order_keys.subject(awaited.node())?;
         let declaring = node.anchor.clone();
         rows.push((PublicationKey::new(Subject::Window { node, declaring }, Occurrence::Static),
-            output(serde_json::json!({"kind":"window","node":format!("{:?}",awaited.node),"clock":awaited.clock}), "explored", verdict, cause.clone(), witness.clone())));
+            output(serde_json::json!({"kind":"window","node":format!("{:?}",awaited.node()),"clock":awaited.clock()}), "explored", verdict, cause.clone(), witness.clone())));
     }
     for (index, compensation) in protocol.obligations.compensations.iter().enumerate() {
         rows.push((
             PublicationKey::new(
                 Subject::Compensation {
-                    effect: protocol.order_keys.subject(compensation.effect)?,
+                    effect: protocol.order_keys.subject(compensation.effect())?,
                     template: protocol.order_keys.compensation(index)?,
                 },
                 Occurrence::Static,
             ),
             output(
-                serde_json::json!({"kind":"compensation","template":compensation.name}),
+                serde_json::json!({"kind":"compensation","template":compensation.name(&protocol.obligations)?}),
                 "explored",
                 verdict,
                 cause.clone(),
@@ -2042,39 +3659,21 @@ fn behavior_obligations(
 }
 
 /// Convert a recording assessment to the shared FR-990 item representation.
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
 pub(crate) fn recording_output(
     assessment: super::recording::RecordingAssessment,
     recording_identity: &fsl_semantics::model::observation::DocumentRef,
 ) -> ProtocolConformanceOutput {
-    use fsl_replay::{ConformanceClosureOutput, ConformanceGlobalOutput};
-
-    ProtocolConformanceOutput {
-        obligations: obligation_outputs(assessment.obligations),
-        closure: ConformanceClosureOutput {
-            state: assessment.closure.state,
-            premises: assessment
-                .closure
-                .premises
-                .into_iter()
-                .map(|premise| serde_json::to_value(premise).expect("premises serialize"))
-                .collect(),
-            producer: assessment.closure.producer.to_owned(),
-        },
-        global: ConformanceGlobalOutput {
-            label: assessment.global.label,
-            basis: assessment.global.basis,
-            complete: assessment.global.complete,
-            cause: assessment.global.cause,
-        },
-        max_messages: None,
-        projections: None,
-        recording: Some(fsl_replay::ConformanceRecordingIdentity {
-            authority: recording_identity.authority.clone(),
-            identity: recording_identity.identity.clone(),
-        }),
-        replay: None,
-        prefixes: None,
-    }
+    project_recording_output(
+        &assessment,
+        recording_identity,
+        recording_output_plain,
+        recording_output_plain,
+        recording_output_plain,
+        recording_output_plain,
+        &mut |_, _| Ok(()),
+    )
+    .expect("the original plain recording projection serializes")
 }
 
 /// The wire results of a recording's obligations.
@@ -2082,41 +3681,290 @@ pub(crate) fn recording_output(
 #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 #[implements("FR-990-AC-15")]
 #[implements("FSpec-FR-059-AC-8")]
+#[implements("FR-990-AC-16")]
 fn obligation_outputs(
     obligations: Vec<super::recording::RecordingObligation>,
 ) -> Vec<fsl_replay::ConformanceObligationOutput> {
-    // Every assessment reaching here is already in publication order: the
-    // assessor sorts once, after selecting its facts, so this does not re-sort.
-    obligations
-        .into_iter()
-        .map(|mut obligation| {
-            let expose_empty_channel_witness = obligation.obligation.kind == "channel-premise";
-            if obligation.obligation.kind == "causal-edge" {
-                obligation.obligation.kind = "causal-order".to_owned();
-            } else if obligation.obligation.kind == "join" {
-                obligation.obligation.kind = "control".to_owned();
+    project_recording_obligations(
+        &obligations,
+        recording_output_plain,
+        recording_output_plain,
+        recording_output_plain,
+        &mut |_, _| Ok(()),
+    )
+    .expect("the original plain recording rows serialize")
+}
+
+fn recording_output_plain<T: serde::Serialize + ?Sized>(
+    value: &T,
+) -> Result<serde_json::Value, super::recording::RecordingRefusal> {
+    serde_json::to_value(value).map_err(|_| {
+        super::recording::RecordingRefusal::fault(
+            "recording-output-plain",
+            "the original plain recording shape serializes",
+        )
+    })
+}
+
+fn recording_output_native(
+    error: fsl_replay::NativeProtocolPrefixRefusal,
+) -> super::recording::RecordingRefusal {
+    super::recording::RecordingRefusal::native_prefix_failure(error)
+}
+
+/// Fund the existing raw recording publication before native prefix work can deny.
+#[implements("FR-621-AC-42", "FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
+pub(crate) fn recording_output_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+    assessment: &super::recording::RecordingAssessment,
+    recording_identity: &fsl_semantics::model::observation::DocumentRef,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<std::sync::Arc<ProtocolConformanceOutput>, super::recording::RecordingRefusal> {
+    let mut admit = |kind, amount| {
+        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+            .map_err(recording_output_native)
+    };
+    admit(
+        filament_contract_model::NativeJoinChargeKind::Storage,
+        (std::mem::size_of::<ProtocolConformanceOutput>() + 2 * std::mem::size_of::<usize>())
+            as u128,
+    )?;
+    let output = project_recording_output(
+        assessment,
+        recording_identity,
+        |value| {
+            fsl_replay::project_native_protocol_output(system, original, cancel, value, locus)
+                .map_err(recording_output_native)
+        },
+        |value| {
+            fsl_replay::project_native_protocol_output(system, original, cancel, value, locus)
+                .map_err(recording_output_native)
+        },
+        |value| {
+            fsl_replay::project_native_protocol_output(system, original, cancel, value, locus)
+                .map_err(recording_output_native)
+        },
+        |value| {
+            fsl_replay::project_native_protocol_output(system, original, cancel, value, locus)
+                .map_err(recording_output_native)
+        },
+        &mut admit,
+    )?;
+    Ok(std::sync::Arc::new(output))
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The original publication owner receives four exact closed encoders and original storage admission directly."
+)]
+#[implements("FR-621-AC-42")]
+fn project_recording_output(
+    assessment: &super::recording::RecordingAssessment,
+    recording_identity: &fsl_semantics::model::observation::DocumentRef,
+    identity: impl FnMut(
+        &super::recording::RecordingObligationId,
+    ) -> Result<serde_json::Value, super::recording::RecordingRefusal>,
+    witness: impl FnMut(&[usize]) -> Result<serde_json::Value, super::recording::RecordingRefusal>,
+    cause: impl FnMut(
+        &super::recording::RecordingCause,
+    ) -> Result<serde_json::Value, super::recording::RecordingRefusal>,
+    mut premise: impl FnMut(
+        &super::recording::RecordingPremise,
+    ) -> Result<serde_json::Value, super::recording::RecordingRefusal>,
+    admit: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), super::recording::RecordingRefusal>,
+) -> Result<ProtocolConformanceOutput, super::recording::RecordingRefusal> {
+    let obligations =
+        project_recording_obligations(&assessment.obligations, identity, witness, cause, admit)?;
+    let mut premises = recording_output_vec(assessment.closure.premises.len(), admit)?;
+    for original in &assessment.closure.premises {
+        premises.push(premise(original)?);
+    }
+    Ok(ProtocolConformanceOutput {
+        obligations,
+        closure: fsl_replay::ConformanceClosureOutput {
+            state: recording_output_text(&assessment.closure.state, admit)?,
+            premises,
+            producer: recording_output_text(assessment.closure.producer, admit)?,
+        },
+        global: None,
+        instance_recovery: None,
+        max_messages: None,
+        projections: None,
+        recording: Some(fsl_replay::ConformanceRecordingIdentity {
+            authority: recording_output_text(&recording_identity.authority, admit)?,
+            identity: recording_output_text(&recording_identity.identity, admit)?,
+        }),
+        replay: None,
+        prefixes: None,
+    })
+}
+
+/// Project original raw rows through their one publication owner.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The existing row writer receives four closed typed encoders and original allocation admission directly."
+)]
+#[implements("FR-621-AC-42", "FR-990-AC-16", "FR-990-AC-17")]
+fn project_recording_obligations(
+    obligations: &[super::recording::RecordingObligation],
+    mut identity: impl FnMut(
+        &super::recording::RecordingObligationId,
+    ) -> Result<serde_json::Value, super::recording::RecordingRefusal>,
+    mut witness: impl FnMut(&[usize]) -> Result<serde_json::Value, super::recording::RecordingRefusal>,
+    mut cause: impl FnMut(
+        &super::recording::RecordingCause,
+    ) -> Result<serde_json::Value, super::recording::RecordingRefusal>,
+    admit: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), super::recording::RecordingRefusal>,
+) -> Result<Vec<fsl_replay::ConformanceObligationOutput>, super::recording::RecordingRefusal> {
+    let mut rows = recording_output_vec(obligations.len(), admit)?;
+    for obligation in obligations {
+        let mut id = identity(&obligation.obligation)?;
+        let renamed = match obligation.obligation.kind.as_str() {
+            "causal-edge" => Some("causal-order"),
+            "join" => Some("control"),
+            _ => None,
+        };
+        if let Some(kind) = renamed {
+            let Some(member) = id.as_object_mut().and_then(|id| id.get_mut("kind")) else {
+                return Err(super::recording::RecordingRefusal::fault(
+                    "recording-output-identity",
+                    "the original closed obligation ID contains kind",
+                ));
+            };
+            *member = serde_json::Value::String(recording_output_text(kind, admit)?);
+        }
+        let witness = obligation.witness_output().map(&mut witness).transpose()?;
+        let cause = obligation
+            .cause
+            .as_ref()
+            .map(&mut cause)
+            .transpose()?
+            .map(|value| match value {
+                serde_json::Value::String(value) => Ok(value),
+                _ => Err(super::recording::RecordingRefusal::fault(
+                    "recording-output-cause",
+                    "the original closed cause enum serializes as text",
+                )),
+            })
+            .transpose()?;
+        let attempt_outcomes = obligation
+            .attempt_outcomes
+            .as_ref()
+            .map(|attempts| {
+                let mut output = recording_output_vec(attempts.len(), admit)?;
+                for attempt in attempts {
+                    if !fsl_replay::ConformanceAttemptOutcomeOutput::is_valid_outcome(
+                        &attempt.outcome,
+                    ) {
+                        return Err(super::recording::RecordingRefusal::fault(
+                            "recording-output-attempt",
+                            "original assessment contains an unknown attempt outcome",
+                        ));
+                    }
+                    output.push(fsl_replay::ConformanceAttemptOutcomeOutput {
+                        observation: attempt.observation,
+                        outcome: recording_output_text(&attempt.outcome, admit)?,
+                    });
+                }
+                Ok(output)
+            })
+            .transpose()?;
+        let mut strings = |values: &[String]| {
+            let mut output = recording_output_vec(values.len(), admit)?;
+            for value in values {
+                output.push(recording_output_text(value, admit)?);
             }
-            fsl_replay::ConformanceObligationOutput {
-                obligation: serde_json::to_value(obligation.obligation)
-                    .expect("recording obligation IDs serialize"),
-                verdict: match obligation.verdict {
+            Ok(output)
+        };
+        let violations = strings(&obligation.violations)?;
+        let awaiting = strings(&obligation.awaiting)?;
+        rows.push(fsl_replay::ConformanceObligationOutput {
+            obligation: id,
+            verdict: recording_output_text(
+                match obligation.verdict {
                     super::recording::RecordingVerdict::Satisfied => "satisfied",
                     super::recording::RecordingVerdict::Violated => "violated",
                     super::recording::RecordingVerdict::Pending => "pending",
-                }
-                .to_owned(),
-                cause: obligation
-                    .cause
-                    .map(|cause| serde_json::to_value(cause).expect("recording causes serialize"))
-                    .and_then(|cause| cause.as_str().map(str::to_owned)),
-                basis: "observed".to_owned(),
-                witness: (!obligation.witness.is_empty() || expose_empty_channel_witness)
-                    .then(|| serde_json::json!(obligation.witness)),
-                violations: obligation.violations,
-                awaiting: obligation.awaiting,
-            }
-        })
-        .collect()
+                },
+                admit,
+            )?,
+            cause,
+            basis: recording_output_text("observed", admit)?,
+            witness,
+            attempt_outcomes,
+            violations,
+            awaiting,
+        });
+    }
+    Ok(rows)
+}
+
+#[implements("FR-621-AC-42")]
+fn recording_output_text(
+    value: &str,
+    admit: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), super::recording::RecordingRefusal>,
+) -> Result<String, super::recording::RecordingRefusal> {
+    admit(
+        filament_contract_model::NativeJoinChargeKind::Work,
+        value.len() as u128,
+    )?;
+    admit(
+        filament_contract_model::NativeJoinChargeKind::Storage,
+        value.len() as u128,
+    )?;
+    let mut output = String::new();
+    output
+        .try_reserve_exact(value.len())
+        .map_err(|_| recording_output_allocation(value.len()))?;
+    output.push_str(value);
+    Ok(output)
+}
+
+#[implements("FR-621-AC-42")]
+fn recording_output_vec<T>(
+    count: usize,
+    admit: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), super::recording::RecordingRefusal>,
+) -> Result<Vec<T>, super::recording::RecordingRefusal> {
+    let bytes = count.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
+        recording_output_native(fsl_replay::NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+        ))
+    })?;
+    admit(
+        filament_contract_model::NativeJoinChargeKind::Work,
+        count as u128,
+    )?;
+    admit(
+        filament_contract_model::NativeJoinChargeKind::Storage,
+        bytes as u128,
+    )?;
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(count)
+        .map_err(|_| recording_output_allocation(bytes))?;
+    Ok(output)
+}
+
+fn recording_output_allocation(requested: usize) -> super::recording::RecordingRefusal {
+    recording_output_native(fsl_replay::NativeProtocolPrefixRefusal::Key(
+        fsl_eval::simulation::model::ModelKeyError::Encoding(
+            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+        ),
+    ))
 }
 
 fn protocol_refusal(refusal: ProtocolRefusal) -> ConformanceReplayRefusal {
@@ -2284,12 +4132,19 @@ mod tests {
                     obligation: super::super::recording::RecordingObligationId {
                         kind: "compensation".to_owned(),
                         node: Some("Flow::Main::Ship".to_owned()),
-                        instance: Some("w-1".to_owned()),
+                        instance: Some(
+                            fsl_foundation::WorkflowInstanceKey::try_new(
+                                "fixture-runtime".to_owned(),
+                                vec![0, 255, 128],
+                            )
+                            .expect("authored workflow key"),
+                        ),
                         role_instance: None,
                     },
                     verdict: super::super::recording::RecordingVerdict::Pending,
                     cause: None,
                     witness: vec![3],
+                    attempt_outcomes: Some(Vec::new()),
                     violations: Vec::new(),
                     awaiting: vec!["commit".to_owned()],
                 }],
@@ -2306,6 +4161,11 @@ mod tests {
                     cause: Some("violation".to_owned()),
                 },
                 trace_position: Some(3),
+                decisive_obligation: None,
+                closure_scope_complete: false,
+                decisive_finish_absence: false,
+                native: None,
+                safe_output: None,
             },
             &fsl_semantics::model::observation::DocumentRef {
                 authority: "test".to_owned(),
@@ -2321,8 +4181,9 @@ mod tests {
         assert_eq!(output.obligations[0].awaiting, ["commit".to_owned()]);
         assert_eq!(output.closure.state, "open");
         assert_eq!(output.closure.producer, "recording");
-        assert_eq!(output.global.label, "refuted");
-        assert!(!output.global.complete);
+        assert!(output.global.is_none());
+        assert!(output.instance_recovery.is_none());
+        assert_eq!(output.obligations[0].attempt_outcomes, Some(Vec::new()));
         assert!(output.projections.is_none());
         assert_eq!(
             output

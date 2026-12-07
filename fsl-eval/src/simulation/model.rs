@@ -88,6 +88,10 @@ pub use model_based_test::{
 mod key_budget;
 mod letters;
 pub use behaviours::{model_behaviours, BehaviourState, BehavioursEnd};
+pub(crate) use key_budget::{
+    own_clause_outcome, own_declaration, own_effective, own_reference, own_semantic_incomplete,
+    own_transition, own_value, OwnershipScope,
+};
 pub use key_budget::{
     ModelKeyBudget, ModelKeyError, ModelKeyExpansionError, ModelKeyPurpose, ModelKeyResultBudget,
 };
@@ -266,10 +270,10 @@ pub use contract::{
 pub use contracts::{verdict, Verdict};
 use encode::declaration_text;
 pub use encode::{
-    canonical_json, declaration_identity_text, encode_reference, package_value_json,
-    parse_reference, reference_canonical_text, run_declaration_name, run_value_bytes,
-    typed_value_json, typed_value_json_with_enum_members, value_json, ModelKey, RunValueBudget,
-    RunValueContext, SingleOwnerRunBudget,
+    admit_json_payload_ownership, canonical_json, declaration_identity_text, encode_reference,
+    package_value_json, parse_reference, reference_canonical_text, run_declaration_name,
+    run_value_bytes, typed_value_json, typed_value_json_with_enum_members, value_json, ModelKey,
+    RunValueBudget, RunValueContext, SingleOwnerRunBudget,
 };
 pub(crate) use footprints::DiagnosticFootprintError;
 pub use footprints::{FootprintError, FootprintViolation, WithinStop};
@@ -1953,6 +1957,16 @@ impl ModelSystem<'_> {
             .expect("request cancellation lock")
             .as_ref()
             .and_then(filament_exact::Cancel::cause)
+    }
+
+    /// The actual shared cancellation handle of the active native request.
+    /// Cloning the handle neither clears its cause nor replaces its owner.
+    #[implements("FR-226-AC-13")]
+    pub fn plan_cancel_handle(&self) -> Option<filament_exact::Cancel> {
+        self.request_cancel
+            .lock()
+            .expect("request cancellation lock")
+            .clone()
     }
 
     /// Share cancellation with expansion and every evaluation charge.
@@ -3667,6 +3681,367 @@ impl<'a> ModelSystem<'a> {
         };
         let result = key_budget::admit_state_clone(state, Some(&scope)).map(|()| state.clone());
         scope.finish_key(result)
+    }
+
+    /// Write an admitted typed value using this model's original typing owner.
+    ///
+    /// # Errors
+    /// Original identity, work, storage and cancellation refusals.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
+    pub fn write_value_with_budget<S: filament_canonical::Sink + ?Sized>(
+        &self,
+        value: &Value,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), ModelKeyError> {
+        encode::write_value_into(value, self.typing(), identity, budget, cancel, writer)
+    }
+
+    /// Resolve only a genuine admitted population member, cloning its stored
+    /// identity after the existing reference-copy owner grants the allocation.
+    /// Unknown or ambiguous labels, foreign types and unheld identities return None.
+    ///
+    /// # Errors
+    /// Original work, storage and cancellation refusals.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
+    pub fn recording_reference_with_budget(
+        &self,
+        population: &str,
+        key: &str,
+        declared: &EffectiveId,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<ObjectReference>, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            // Labels are compared against complete original declaration text;
+            // no segment splitting or suffix matching creates a binding.
+            let mut selected = None;
+            let mut populations = self.populations.iter();
+            loop {
+                scope.work(1)?;
+                let Some(candidate) = populations.next() else {
+                    break;
+                };
+                if scope
+                    .compare(candidate.key.node.as_bytes(), population.as_bytes())?
+                    .is_eq()
+                {
+                    if selected.is_some() {
+                        return Ok(None);
+                    }
+                    selected = Some(candidate);
+                }
+            }
+            let Some(selected) = selected else {
+                return Ok(None);
+            };
+            let Some(actual_key) = self.recording_population_key(selected, key, &scope)? else {
+                return Ok(None);
+            };
+            let held = self.recording_reference_components(
+                selected,
+                actual_key,
+                declared,
+                &scope,
+                |_, _| Ok(true),
+            )?;
+            let Some((universe, actual)) = held else {
+                return Ok(None);
+            };
+            key_budget::admit_reference_components_clone(actual, actual_key, Some(&scope))?;
+            // All three components originate in original admitted metadata. The
+            // existing copy owner grants the Box/owner-chain/text allocations.
+            let object = filament_exact::ObjectId::new(actual_key.to_owned())
+                .expect("an original admitted object key is nonempty");
+            Ok(Some(ObjectReference::new(
+                universe.clone(),
+                actual.clone(),
+                object,
+            )))
+        })();
+        scope.finish_key(result)
+    }
+
+    /// Check a borrowed caller root against this model's original admitted objects.
+    ///
+    /// All three identity components must match one original member. Population
+    /// names are read only from this owner; the supplied root creates no binding.
+    /// No reference or identity component is copied by this operation.
+    ///
+    /// # Errors
+    /// Original caller work, storage, allocation or cancellation refusals.
+    #[implements("FR-896-AC-12", "FR-895-AC-57", "FR-895-AC-58")]
+    pub fn recording_root_reference_with_budget(
+        &self,
+        reference: &ObjectReference,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<bool, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            let mut populations = self.populations.iter();
+            loop {
+                scope.work(1)?;
+                let Some(selected) = populations.next() else {
+                    return Ok(false);
+                };
+                let Some(actual_key) =
+                    self.recording_population_key(selected, reference.object().as_str(), &scope)?
+                else {
+                    continue;
+                };
+                let held = self.recording_reference_components(
+                    selected,
+                    actual_key,
+                    reference.object_type(),
+                    &scope,
+                    |universe, actual| {
+                        let mut before =
+                            |request| Self::recording_reference_funding(&scope, request);
+                        let universe_order = universe
+                            .root_type()
+                            .compare_with_funding(reference.universe().root_type(), &mut before)
+                            .map_err(|error| {
+                                Self::recording_reference_comparison_error(&scope, error)
+                            })?;
+                        if universe_order.is_ne() {
+                            return Ok(false);
+                        }
+                        actual
+                            .compare_with_funding(reference.object_type(), &mut before)
+                            .map(std::cmp::Ordering::is_eq)
+                            .map_err(|error| {
+                                Self::recording_reference_comparison_error(&scope, error)
+                            })
+                    },
+                )?;
+                if held.is_some() {
+                    return Ok(true);
+                }
+            }
+        })();
+        scope.finish_key(result)
+    }
+
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
+    fn recording_reference_funding(
+        scope: &key_budget::KeyScope<'_>,
+        request: filament_exact::ValueFundingRequest,
+    ) -> Result<(), crate::simulation::ExpansionStop> {
+        use key_budget::KeyPolicy;
+        match request {
+            filament_exact::ValueFundingRequest::Work { units } => scope.work(units),
+            filament_exact::ValueFundingRequest::Reserve { bytes } => scope.admit(bytes),
+            // Borrowed type and identity comparison initializes no owned payload.
+            _ => Err(scope.fail(ModelKeyError::Unsupported("owned conformance projection"))),
+        }
+    }
+
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
+    fn recording_reference_comparison_error(
+        scope: &key_budget::KeyScope<'_>,
+        error: filament_exact::ValueFundingError<crate::simulation::ExpansionStop>,
+    ) -> crate::simulation::ExpansionStop {
+        use key_budget::KeyPolicy;
+        match error {
+            filament_exact::IdentityCopyError::Policy(error) => error,
+            filament_exact::IdentityCopyError::Allocation { requested } => {
+                scope.fail(ModelKeyError::Encoding(
+                    crate::simulation::EncodingRefusal::Allocation { requested },
+                ))
+            }
+            filament_exact::IdentityCopyError::Capacity { .. } => {
+                scope.fail(ModelKeyError::SizeOverflow)
+            }
+        }
+    }
+
+    #[implements("FR-895-AC-56", "FR-895-AC-57", "FR-896-AC-12")]
+    fn recording_population_key<'m>(
+        &'m self,
+        selected: &fsl_semantics::model::state::StatePopulation,
+        key: &str,
+        scope: &key_budget::KeyScope<'_>,
+    ) -> Result<Option<&'m str>, crate::simulation::ExpansionStop> {
+        use key_budget::KeyPolicy;
+        let mut members = None;
+        let mut universes = self.universes.iter();
+        loop {
+            scope.work(1)?;
+            let Some((candidate, keys)) = universes.next() else {
+                break;
+            };
+            if scope
+                .compare(
+                    candidate.package.as_bytes(),
+                    selected.key.package.as_bytes(),
+                )?
+                .is_eq()
+                && scope
+                    .compare(candidate.node.as_bytes(), selected.key.node.as_bytes())?
+                    .is_eq()
+            {
+                members = Some(keys);
+                break;
+            }
+        }
+        let Some(members) = members else {
+            return Ok(None);
+        };
+        let mut actual_key = None;
+        let mut keys = members.iter();
+        loop {
+            scope.work(1)?;
+            let Some(candidate) = keys.next() else { break };
+            if scope.compare(candidate.as_bytes(), key.as_bytes())?.is_eq() {
+                actual_key = Some(candidate.as_str());
+                break;
+            }
+        }
+        let Some(actual_key) = actual_key else {
+            return Ok(None);
+        };
+        Ok(Some(actual_key))
+    }
+
+    #[implements("FR-895-AC-56", "FR-895-AC-57", "FR-896-AC-12")]
+    fn recording_reference_components<'m>(
+        &'m self,
+        selected: &fsl_semantics::model::state::StatePopulation,
+        actual_key: &str,
+        declared: &EffectiveId,
+        scope: &key_budget::KeyScope<'_>,
+        mut accept: impl FnMut(
+            &UniverseId,
+            &EffectiveId,
+        ) -> Result<bool, crate::simulation::ExpansionStop>,
+    ) -> Result<Option<(&'m UniverseId, &'m EffectiveId)>, crate::simulation::ExpansionStop> {
+        use key_budget::KeyPolicy;
+        let conforms = |actual: &EffectiveId, expected: &EffectiveId| {
+            self.types
+                .conforms_with_funding_ref(actual, expected, &mut |request| {
+                    Self::recording_reference_funding(scope, request)
+                })
+                .map_err(|error| match error {
+                    filament_semantic_value::declaration::AdmissionWorkError::Caller(error) => {
+                        error
+                    }
+                    filament_semantic_value::declaration::AdmissionWorkError::Environment(_) => {
+                        scope.fail(ModelKeyError::Unsupported(
+                            "native reference type admission",
+                        ))
+                    }
+                })
+        };
+        let mut covered =
+            |actual_type: &DeclarationKey,
+             universe: &UniverseId|
+             -> Result<Option<&EffectiveId>, crate::simulation::ExpansionStop> {
+                let Some(actual) = self
+                    .model
+                    .type_identity_with_work(actual_type, &mut |units| scope.work(units))?
+                else {
+                    return Ok(None);
+                };
+                if !accept(universe, actual)? {
+                    return Ok(None);
+                }
+                if !conforms(actual, declared)? {
+                    return Ok(None);
+                }
+                let mut member_types = selected.member_types.iter();
+                loop {
+                    scope.work(1)?;
+                    let Some(member_type) = member_types.next() else {
+                        return Ok(None);
+                    };
+                    let Some(member_type) = self
+                        .model
+                        .type_identity_with_work(member_type, &mut |units| scope.work(units))?
+                    else {
+                        continue;
+                    };
+                    if conforms(actual, member_type)? {
+                        return Ok(Some(actual));
+                    }
+                }
+            };
+        let mut held = None;
+        let mut admitted = self.admitted_types.iter();
+        loop {
+            scope.work(1)?;
+            let Some(((universe, member), actual_type)) = admitted.next() else {
+                break;
+            };
+            if !scope
+                .compare(member.as_bytes(), actual_key.as_bytes())?
+                .is_eq()
+            {
+                continue;
+            }
+            if let Some(actual) = covered(actual_type, universe)? {
+                if held.is_some() {
+                    return Ok(None);
+                }
+                held = Some((universe, actual));
+            }
+        }
+        let mut split = self.split_identities.iter();
+        loop {
+            scope.work(1)?;
+            let Some(((universe, member), records)) = split.next() else {
+                break;
+            };
+            if !scope
+                .compare(member.as_bytes(), actual_key.as_bytes())?
+                .is_eq()
+            {
+                continue;
+            }
+            let mut records = records.iter();
+            loop {
+                scope.work(1)?;
+                let Some((population, actual_type)) = records.next() else {
+                    break;
+                };
+                if !scope
+                    .compare(
+                        population.package.as_bytes(),
+                        selected.key.package.as_bytes(),
+                    )?
+                    .is_eq()
+                    || !scope
+                        .compare(population.node.as_bytes(), selected.key.node.as_bytes())?
+                        .is_eq()
+                {
+                    continue;
+                }
+                if let Some(actual) = covered(actual_type, universe)? {
+                    if held.is_some() {
+                        return Ok(None);
+                    }
+                    held = Some((universe, actual));
+                }
+            }
+        }
+        Ok(held)
     }
 
     /// Copy an existing reference after admitting its owned identity storage.

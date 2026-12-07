@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Genuine package-domain recording checks with explicit raw-observation oracles.
+
+use super::*;
+use fsl_analyze::protocol_analysis::recording::{
+    recording_assessment_package, RecordingAssessment, RecordingCause,
+};
+use fsl_eval::simulation::model::PackageModelInput;
+use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+use std::sync::{Arc, Mutex};
+
+fn both(body: &str, name: &str, recording: &Value, check: impl Fn(&RecordingAssessment)) {
+    let case = crate::protocol_system::Case::new(body, &[0]);
+    both_case(&case, name, recording, check);
+}
+
+fn both_case(
+    case: &crate::protocol_system::Case,
+    name: &str,
+    recording: &Value,
+    check: impl Fn(&RecordingAssessment),
+) {
+    let mut source_subject = case.subject(name);
+    source_subject.roles = case
+        .checked
+        .graph()
+        .protocol(name)
+        .unwrap()
+        .roles
+        .iter()
+        .map(|role| fsl_eval::model_subject::RoleBinding {
+            role: role.name.clone(),
+            model: crate::fill::PACKAGE.to_owned(),
+        })
+        .collect();
+    let graph = case.checked.graph();
+    let clocks = graph
+        .protocols()
+        .iter()
+        .flat_map(|protocol| {
+            protocol
+                .obligations
+                .compensations
+                .iter()
+                .map(|template| template.span)
+                .chain(protocol.awaits.iter().map(|awaited| awaited.span))
+        })
+        .map(|span| {
+            fsl_package::TemporalClockSelection::new(
+                graph.source().clone(),
+                span,
+                fsl_package::ClockConfiguration::Timed { unit: "s".into() },
+            )
+        })
+        .collect::<Vec<_>>();
+    let emitted = fsl_package::emit_checked_with_temporal_selections(
+        &case.checked,
+        &clocks,
+        EmitLimits::fixture(),
+    )
+    .unwrap();
+    let mut evidence = emitted.evidence().clone();
+    for (identity, document) in source_subject.model.simulation.packages.iter() {
+        evidence
+            .insert_domain_package_document(
+                identity.clone(),
+                document.to_json_bytes().into_boxed_slice(),
+            )
+            .unwrap();
+    }
+    let original = Arc::new(Mutex::new(V2ReadLimits::fixture().native_join_budget()));
+    let admitted = match filament_contract_model::read_checked_package_with_budget(
+        emitted.package().bytes(),
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence,
+        &mut original.lock().unwrap(),
+    ) {
+        filament_contract_model::CheckedPackageBudgetedDispatchResult::AdmittedV2(package) => {
+            package
+        }
+        other => panic!("actual emitted package must admit: {other:?}"),
+    };
+    let identities = emitted
+        .identity_rows(&admitted, &mut original.lock().unwrap())
+        .unwrap();
+    let equality = emitted
+        .equality_witness(&admitted, &mut original.lock().unwrap())
+        .unwrap();
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut original.lock().unwrap(),
+        )
+        .unwrap();
+    let owner = PackageModelInput::of_with_native_budget(
+        &bare,
+        source_subject.model.simulation.packages,
+        source_subject.model.simulation.normalization,
+        &mut original.lock().unwrap(),
+    )
+    .unwrap();
+    let input = owner.input().with_reference_budget(
+        Arc::clone(&original),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
+    assert!(input.package_owner().is_some());
+    let bytes = recording.to_string();
+    let source =
+        assess_recording(&case.checked, bytes.as_bytes(), Some(&workflow_key()), None).unwrap();
+    let before = original.lock().unwrap().consumed();
+    let package = recording_assessment_package(
+        &input,
+        name,
+        bytes.as_bytes(),
+        Some(&workflow_key()),
+        None,
+        &Default::default(),
+    )
+    .unwrap();
+    let after = original.lock().unwrap().consumed();
+    assert!(after.work > before.work);
+    assert!(after.storage > before.storage);
+    check(&source);
+    check(&package);
+    assert_eq!(
+        serde_json::to_value(&package.obligations).unwrap(),
+        serde_json::to_value(&source.obligations).unwrap()
+    );
+    assert_eq!(package.facts, source.facts);
+}
+
+fn flow() -> String {
+    order_protocol(true).replace("M::Core", "M::Cell")
+}
+
+#[test]
+#[trace("FR-895-AC-1", "FSpec-FR-059-AC-14")]
+fn admitted_package_duplicate_delivery_retains_distinct_delivery_keys() {
+    both(
+        &flow(),
+        "Flow",
+        &duplicate_delivery_recording(),
+        |assessment| {
+            assert!(assessment.facts.iter().any(|fact| matches!(fact,
+            RecordingFact::DuplicateDelivery { delivery_keys,.. } if delivery_keys == &vec![json!("d-0"),json!("d-1")]
+        )));
+            let row = assessment
+                .obligations
+                .iter()
+                .find(|row| row.obligation.kind == "channel-premise")
+                .unwrap();
+            assert_eq!(row.verdict, RecordingVerdict::Violated);
+            assert_eq!(row.cause, Some(RecordingCause::Duplicated));
+        },
+    );
+}
+
+#[test]
+#[trace("FR-895-AC-1", "FSpec-FR-059-AC-14")]
+fn admitted_package_fifo_uses_original_payload_binder_and_expression() {
+    let body = flow().replace("ordering unordered", "ordering fifo by (m: Ack) { m.ok }");
+    let recording = json!({
+        "format":"filament.protocol-recording/1","protocol":"Flow","execution_instance":workflow_key(),
+        "observations":[
+            {"kind":"send","node":"Flow::Main::Placed","role":"Buyer","instance":workflow_key(),"keys":{"message":"m-1","delivery":"d-1"},"record":{"ok":true}},
+            {"kind":"send","node":"Flow::Main::Placed","role":"Buyer","instance":workflow_key(),"keys":{"message":"m-2","delivery":"d-2"},"record":{"ok":true}},
+            {"kind":"receive","node":"Flow::Main::Got","role":"Seller","instance":workflow_key(),"keys":{"message":"m-2","delivery":"d-2"},"record":{"ok":true}},
+            {"kind":"receive","node":"Flow::Main::Got","role":"Seller","instance":workflow_key(),"keys":{"message":"m-1","delivery":"d-1"},"record":{"ok":true}}
+        ],"local_order":{"Buyer":[0,1],"Seller":[2,3]},"correlations":[{"send":0,"receive":3},{"send":1,"receive":2}],
+        "closure":{"state":"open","premises":[]}
+    });
+    both(&body, "Flow", &recording, |assessment| {
+        let row = assessment
+            .obligations
+            .iter()
+            .find(|row| row.obligation.kind == "channel-premise")
+            .unwrap();
+        assert_eq!(row.verdict, RecordingVerdict::Violated);
+        assert_eq!(row.cause, Some(RecordingCause::Misordered));
+        assert_eq!(row.witness, [2, 3, 0, 1]);
+    });
+    let mut distinct = recording;
+    distinct["observations"][1]["record"]["ok"] = json!(false);
+    distinct["observations"][2]["record"]["ok"] = json!(false);
+    both(&body, "Flow", &distinct, |assessment| {
+        let row = assessment
+            .obligations
+            .iter()
+            .find(|row| row.obligation.kind == "channel-premise")
+            .unwrap();
+        assert_ne!(row.cause, Some(RecordingCause::Misordered));
+    });
+}
+
+#[test]
+#[trace("FR-895-AC-47", "FR-990-AC-17", "FSpec-FR-059-AC-10")]
+fn admitted_package_compensation_preserves_interleaved_attempts_and_recovery() {
+    let body = crate::protocol_compensation::pay("true");
+    let recording = paid_recording(json!([
+        paid_effect("effect-1", "operation-1"),
+        compensation_attempt("comp-1", "failed", None),
+        recovery("failed"),
+        compensation_attempt("comp-2", "timed-out", Some("comp-1"))
+    ]));
+    both(&body, "Pay", &recording, |assessment| {
+        let row = assessment
+            .obligations
+            .iter()
+            .find(|row| row.obligation.kind == "compensation")
+            .unwrap();
+        assert_eq!(row.witness, [0, 1, 2, 3]);
+        assert_eq!(row.verdict, RecordingVerdict::Violated);
+        assert_eq!(row.violations, ["retry-bound-exceeded"]);
+        let attempts = row.attempt_outcomes.as_ref().unwrap();
+        assert_eq!(
+            serde_json::to_value(attempts).unwrap(),
+            json!([
+                {"observation":1,"outcome":"failed"},{"observation":3,"outcome":"timed-out"}
+            ])
+        );
+    });
+}
+
+#[test]
+#[trace("FR-895-AC-47", "FSpec-FR-059-AC-10")]
+fn admitted_package_duplicate_effect_keeps_its_distinct_raw_fact() {
+    let body = crate::protocol_compensation::pay("true");
+    let recording = paid_recording(json!([
+        paid_effect("effect-1", "operation-1"),
+        paid_effect("effect-2", "operation-1"),
+        compensation_attempt("comp-1", "successful", None),
+        recovery("successful")
+    ]));
+    both(&body, "Pay", &recording, |assessment| {
+        let effects = assessment
+            .facts
+            .iter()
+            .filter_map(|fact| match fact {
+                RecordingFact::DuplicateBusinessEffect {
+                    business_effect_keys,
+                    ..
+                } => Some(business_effect_keys),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(effects, [&vec![json!("effect-1"), json!("effect-2")]]);
+        let row = assessment
+            .obligations
+            .iter()
+            .find(|row| row.obligation.kind == "compensation")
+            .unwrap();
+        assert_eq!(row.witness, [0, 2, 3]);
+        assert_eq!(
+            serde_json::to_value(row.attempt_outcomes.as_ref().unwrap()).unwrap(),
+            json!([{"observation":2,"outcome":"successful"}])
+        );
+    });
+}
+
+#[test]
+#[trace("FR-990-AC-12", "FR-990-AC-15", "FR-895-AC-47")]
+fn admitted_package_distinct_templates_keep_equal_public_rows_separate() {
+    let first =
+        crate::protocol_compensation::refund("Main::Paid", "dec", 1, "false", "never", "true");
+    let second = first.replace("compensate Refund ", "compensate RefundAgain ");
+    assert_ne!(first, second);
+    let body = crate::fill::contracts("self.v = 0")
+        + crate::protocol_compensation::REFUND
+        + &crate::fill::protocol(
+            "Pay",
+            &(first + &second),
+            &crate::protocol_compensation::pay_run(""),
+            "d",
+        );
+    let recording = paid_recording(json!([
+        paid_effect("effect-1", "operation-1"),
+        compensation_attempt("comp-1", "successful", None),
+        recovery("successful")
+    ]));
+    both(&body, "Pay", &recording, |assessment| {
+        let rows = assessment
+            .obligations
+            .iter()
+            .filter(|row| row.obligation.kind == "compensation")
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row.obligation.node.as_deref(), Some("Pay::Main::Paid"));
+            assert_eq!(row.verdict, RecordingVerdict::Satisfied);
+            assert_eq!(row.witness, [0, 1, 2]);
+        }
+    });
+}
+
+#[test]
+#[trace("FR-895-AC-52", "FSpec-FR-059-AC-9")]
+fn admitted_package_await_keeps_actual_clock_bounds_and_empty_missing_reading_witness() {
+    let body = crate::protocol_replay_mode::await_protocol();
+    let mut case = crate::protocol_system::Case::new(&body, &[0]);
+    case.checked = crate::fill::package_with(
+        &format!(
+            "{}profile t0 = \"filament.temporal.timed/v1\";\n",
+            crate::fill::PROTOCOL_PROFILE,
+        ),
+        &body,
+    );
+    let mut recording = crate::protocol_replay_mode::await_recording(&[
+        "Start",
+        "W1::Seen1",
+        "W1::Seen1",
+        "W1::Seen1",
+        "End",
+    ]);
+    recording["closure"] = json!({"state":"open","premises":[]});
+    recording["observations"][1]["clocks"] = json!({"c":0});
+    recording["observations"][2]["clocks"] = json!({"c":2});
+    both_case(&case, "P", &recording, |assessment| {
+        let rows = assessment
+            .obligations
+            .iter()
+            .filter(|row| {
+                row.obligation.kind == "window"
+                    && row.obligation.node.as_deref() == Some("P::Main::W1")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            (rows[0].verdict, rows[0].witness.as_slice()),
+            (RecordingVerdict::Satisfied, [1].as_slice())
+        );
+        assert_eq!(
+            (rows[1].verdict, rows[1].witness.as_slice()),
+            (RecordingVerdict::Violated, [2].as_slice())
+        );
+        assert_eq!(
+            (rows[2].verdict, rows[2].witness.as_slice()),
+            (RecordingVerdict::Pending, [].as_slice())
+        );
+    });
+}

@@ -1260,6 +1260,33 @@ pub fn await_anchor(node: &CheckedSemanticNodeV2) -> Result<AwaitAnchor<'_>, Vie
     Ok(AwaitAnchor { kind, target })
 }
 
+/// The exact closed integer deadline carried by an admitted await or compensation.
+///
+/// # Errors
+/// Refuses absent, noninteger, negative, out-of-range or reversed bounds.
+pub fn within(node: &CheckedSemanticNodeV2) -> Result<(u64, u64), ViewRefusal> {
+    let deadline = required(node, "within")?;
+    let bound = |name| {
+        group_member(deadline, name)
+            .and_then(integer)
+            .ok_or_else(|| malformed(&node.node_id, "within"))
+    };
+    let lower = bound("lower")?;
+    let upper = bound("upper")?;
+    if lower > upper {
+        return Err(malformed(&node.node_id, "within"));
+    }
+    Ok((lower, upper))
+}
+
+/// The authored clock name carried by an admitted await or compensation.
+///
+/// # Errors
+/// Refuses an absent or nontext clock member; no clock is inferred.
+pub fn clock_name(node: &CheckedSemanticNodeV2) -> Result<&str, ViewRefusal> {
+    text(required(node, "clock")?).ok_or_else(|| malformed(&node.node_id, "clock"))
+}
+
 /// The texts of the Group of texts `name` of `node`.
 fn group_texts<'n>(node: &'n Node, name: &'static str) -> Result<Vec<&'n str>, ViewRefusal> {
     members(node, name, required(node, name)?)?
@@ -1996,6 +2023,20 @@ pub fn repeat_decision_reads(
     }
     let visible = references(node, "visible")?;
     reads_from(&Index::new(package), &node.node_id, "visible", &visible)
+}
+
+/// The original checked role that owns a repeat decision.
+///
+/// # Errors
+///
+/// [`ViewRefusal`] naming `operator` when `node` is not a repeat, or `owner`
+/// when its original admitted owner is absent or is not a reference.
+#[implements("FR-990-AC-12")]
+pub fn repeat_owner(node: &CheckedSemanticNodeV2) -> Result<&CheckedNodeId, ViewRefusal> {
+    if control_operation(node)? != ControlOperation::Repeat {
+        return Err(malformed(&node.node_id, "operator"));
+    }
+    single(node, "owner")
 }
 
 /// Whether the FIFO key of the channel node `channel` reads the message

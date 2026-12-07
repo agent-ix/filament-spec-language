@@ -63,6 +63,14 @@ pub struct NativeRowError {
 }
 
 impl NativeRowError {
+    /// Retain an actual denial from its original allowance, without allocating.
+    #[must_use]
+    pub fn from_budget(budget: &NativeJoinBudget) -> Option<Self> {
+        budget
+            .first_unpaid()
+            .map(|denied| Self::exhausted(denied, budget))
+    }
+
     /// Stable typed condition.
     #[must_use]
     pub fn code(self) -> NativeRowErrorCode {

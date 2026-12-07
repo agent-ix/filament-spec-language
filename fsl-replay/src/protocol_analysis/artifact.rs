@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::CheckedNodeId;
 use filament_exact::ObjectReference;
 use fsl_package::protocol_view::PortRef;
+use ix_trace_rs::implements;
 
 use super::{
     node_text, Action, BranchMerge, ChoiceBasis, DecisionKind, GlobalStructure, MissingMember,
@@ -273,6 +274,94 @@ pub struct AssessedRootDraft {
 }
 
 impl AssessedRootDraft {
+    /// Copy caller-selected recording root components through the original native
+    /// resource owner. This supplies representation ownership, never native facts.
+    ///
+    /// # Errors
+    ///
+    /// Returns the original resource refusal or a failure to allocate the copy.
+    #[implements("FR-896-AC-12", "FR-895-AC-58")]
+    pub fn recording_copy_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+        &self,
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+        use crate::NativeProtocolPrefixRefusal as P;
+        use filament_contract_model::NativeJoinChargeKind as K;
+        let mut charge = |kind, amount| {
+            crate::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+        };
+        charge(K::Work, 1)?;
+        let mut text = |value: &str| {
+            charge(K::Work, value.len() as u128)?;
+            charge(K::Storage, value.len() as u128)?;
+            let mut copy = String::new();
+            copy.try_reserve_exact(value.len()).map_err(|_| {
+                P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                        requested: value.len(),
+                    },
+                ))
+            })?;
+            copy.push_str(value);
+            Ok::<_, P>(copy)
+        };
+        let observation = self
+            .observation
+            .as_ref()
+            .map(|observation| {
+                Ok::<_, P>(ObservationIdentity {
+                    authority: text(&observation.authority)?,
+                    identity: text(&observation.identity)?,
+                })
+            })
+            .transpose()?;
+        let object = self
+            .object
+            .as_ref()
+            .map(|object| {
+                object
+                    .try_clone_with_funding(&mut |request| {
+                        match request {
+                            filament_exact::ValueFundingRequest::Work { units } => {
+                                charge(K::Work, u128::from(units))
+                            }
+                            filament_exact::ValueFundingRequest::Reserve { bytes } => {
+                                charge(K::Storage, bytes as u128)
+                            }
+                            filament_exact::ValueFundingRequest::InitializePayload {
+                                initialized_bytes,
+                            } => charge(K::Storage, initialized_bytes as u128),
+                            // ObjectReference copies identifiers and structural-key handles;
+                            // its original Exact owner never copies a numeric value buffer.
+                            filament_exact::ValueFundingRequest::InitializeInteger { .. } => {
+                                Err(P::Fault(
+                                    "object root identity copy requested numeric value storage",
+                                ))
+                            }
+                        }
+                    })
+                    .map_err(|error| match error {
+                        filament_exact::ValueFundingError::Policy(error) => error,
+                        filament_exact::ValueFundingError::Allocation { requested } => {
+                            P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                            ))
+                        }
+                        filament_exact::ValueFundingError::Capacity { .. } => {
+                            P::Key(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)
+                        }
+                    })
+            })
+            .transpose()?;
+        Ok(Self {
+            observation,
+            object,
+        })
+    }
+
     /// Read FR-351's object-root wire shape from a native-analyze request.
     ///
     /// # Errors
@@ -347,6 +436,93 @@ pub struct AssessedRoot {
 }
 
 impl AssessedRoot {
+    /// Move the already-funded caller root into its recording witness. The
+    /// actual checked deciding key is encoded by the original native owner.
+    /// The caller must establish whether an absent position is applicable.
+    ///
+    /// # Errors
+    ///
+    /// Returns the original resource refusal, encoding failure or size overflow.
+    #[implements("FR-896-AC-12", "FR-895-AC-60", "FR-895-AC-61")]
+    pub fn recording_record_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+        self,
+        deciding: &filament_exact::NodeKey,
+        position: Option<usize>,
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<SeparatingWitnessRecord, crate::NativeProtocolPrefixRefusal> {
+        use crate::NativeProtocolPrefixRefusal as P;
+        use filament_contract_model::NativeJoinChargeKind as K;
+        use std::fmt::Write;
+        let text =
+            crate::project_native_protocol_node_text(system, original, cancel, deciding, locus)?;
+        let trace_position = position
+            .map(|position| {
+                let position = u64::try_from(position).map_err(|_| {
+                    P::Key(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)
+                })?;
+                let mut remaining = position;
+                let mut digits = 0;
+                loop {
+                    crate::admit_native_protocol_charge(
+                        system,
+                        original,
+                        cancel,
+                        K::Work,
+                        1,
+                        locus,
+                    )?;
+                    digits += 1;
+                    if remaining < 10 {
+                        break;
+                    }
+                    remaining /= 10;
+                }
+                crate::admit_native_protocol_charge(
+                    system,
+                    original,
+                    cancel,
+                    K::Work,
+                    digits as u128,
+                    locus,
+                )?;
+                crate::admit_native_protocol_charge(
+                    system,
+                    original,
+                    cancel,
+                    K::Storage,
+                    digits as u128,
+                    locus,
+                )?;
+                let mut text = String::new();
+                text.try_reserve_exact(digits).map_err(|_| {
+                    P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation { requested: digits },
+                    ))
+                })?;
+                write!(&mut text, "{position}")
+                    .map_err(|_| P::Fault("a reserved recording position could not be written"))?;
+                Ok::<_, P>(TracePosition::new(text))
+            })
+            .transpose()?;
+        Ok(SeparatingWitnessRecord {
+            quantifier: None,
+            deciding_comparison: None,
+            operands: None,
+            decision_path: None,
+            deciding_element: DecidingElement::Protocol(text),
+            index: None,
+            value_path: RuntimeValuePath {
+                observation: self.observation,
+                subject: ValuePathSubject::Object(self.object),
+                steps: Vec::new(),
+            },
+            trace_position,
+        })
+    }
+
     /// Build the root, refusing the first absent component.
     ///
     /// # Errors

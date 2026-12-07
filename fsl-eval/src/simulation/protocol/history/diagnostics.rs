@@ -48,6 +48,13 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             published_point_nodes: RefCell::new(Vec::new()),
         }
     }
+
+    /// Borrow the actual request-wide diagnostic owner for a typed output
+    /// reservation prepared before this producer starts its frontier.
+    #[implements("FR-226-AC-13")]
+    pub fn diagnostic_budget(&self) -> &'owner DiagnosticBudget {
+        self.owner
+    }
     /// Use this request's SAME arena to project the original native family.
     /// A projection failure returns both original owners, never a replacement
     /// semantic cause or a fresh allowance.

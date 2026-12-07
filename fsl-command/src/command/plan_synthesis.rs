@@ -1176,6 +1176,7 @@ mod tests {
         });
         let retained = SharedClauseOutcome::from_shared("goal".to_owned(), original);
         let error = super::super::RunError {
+            recording_retained: None,
             cause: plan_failure(PlanSearchError::RetainedNativeEvaluation(retained)),
             sources: crate::Sources::default(),
         };
@@ -1275,6 +1276,7 @@ mod tests {
             };
             assert_eq!(cause.code(), Code::ResourceExhausted);
             let error = super::super::RunError {
+                recording_retained: None,
                 cause,
                 sources: crate::Sources::default(),
             };
@@ -1330,6 +1332,7 @@ mod tests {
             }
         ));
         let error = super::super::RunError {
+            recording_retained: None,
             cause: RunCause::NativeConstructionRetained(source()),
             sources: crate::Sources::default(),
         };

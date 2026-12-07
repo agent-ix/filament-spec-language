@@ -147,6 +147,15 @@ pub struct ItemOptions {
     pub traces: Option<fsl_semantics::model::observation::DocumentRef>,
     /// The provisioned FR-737 execution assessed by `global-conformance`.
     pub recording: Option<fsl_semantics::model::observation::DocumentRef>,
+    /// The caller's original object-root wire value for a recording claim.
+    pub assessed_root: Option<serde_json::Value>,
+    /// The checked root draft consumed by the recording producer.
+    pub assessed_root_draft: Option<fsl_replay::protocol_analysis::AssessedRootDraft>,
+    /// The explicitly selected origin workflow key (FSpec FR-520-AC-22).
+    pub execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
+    /// The unadmitted on-each workflow selection (FSpec FR-520-AC-23).
+    pub workflow_bindings:
+        Option<crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings>,
     /// The caller's activated role population for a recording assessment.
     pub population: Option<serde_json::Value>,
     /// How the recording is assessed, when the item names a mode.
@@ -672,6 +681,7 @@ pub(crate) fn analyze_bound<'a>(
 #[implements("FR-620-AC-21")]
 #[implements("FR-620-AC-19")]
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
+#[implements("FR-621-AC-42")]
 pub(crate) fn with_analyze_bound<'a, R>(
     mut analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
@@ -894,12 +904,23 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);
         let details = settled.iter_mut().map(super::ItemDetail::of).collect();
-        let protocol_conformance = settled
+        let shared_recording_outputs = settled
             .iter()
             .filter_map(|record| {
                 record
+                    .recording_owner
+                    .as_ref()
+                    .map(|owner| owner.publication.clone())
+                    .or_else(|| record.shared_recording_output.clone())
+                    .map(|output| (record.request_index, output))
+            })
+            .collect();
+        let protocol_conformance = settled
+            .iter_mut()
+            .filter_map(|record| {
+                record
                     .protocol_conformance
-                    .clone()
+                    .take()
                     .map(|output| (record.request_index, output))
             })
             .collect();
@@ -927,15 +948,15 @@ pub(crate) fn with_analyze_bound<'a, R>(
             })
             .collect();
         let diagnostic_items = if limits.diagnostics.is_some() {
-            settled
-                .iter()
-                .map(super::AnalyzeRecord::diagnostic_context)
-                .collect()
+            settled.iter().map(super::AnalyzeRecord::diagnostic_context).collect()
         } else {
             Vec::new()
         };
-        let (records, counterexamples) = super::split_records(settled, package);
+        let (records, counterexamples, recording_settlements) =
+            super::split_records_retaining(settled, package);
         Ok(Staged::new(super::AnalyzeOutcome {
+            recording_settlements,
+            shared_recording_outputs,
             records,
             diagnostic_items,
             counterexamples,
@@ -1358,6 +1379,7 @@ pub(super) fn protocol_analysis_item<'a>(
 #[implements("FR-940-AC-55")]
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-520-AC-11")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -1455,35 +1477,44 @@ fn work<'a>(
                                 .as_ref()
                                 .and_then(|reference| binding.snapshots.get(reference));
                             let recording_identity = item.options.recording.as_ref().cloned();
-                            match recording {
-                                Some(recording) => {
-                                    crate::protocol_analysis::conformance::global_recording_item(
-                                        item.request_index,
-                                        package,
-                                        protocol.name.clone(),
-                                        _form.protocol.as_ref().map_or_else(Vec::new, |binding| {
-                                            binding.capacities.clone()
-                                        }),
-                                        None,
-                                        recording_identity,
-                                        Some(recording),
-                                        item.options.population.clone(),
-                                        item.options.assessment
-                                            == Some(AssessmentMode::Incremental),
-                                        limits.replay,
-                                        _form.recording_compensation_limits,
-                                    )
-                                }
-                                None => {
-                                    crate::protocol_analysis::conformance::global_behavior_item(
-                                        item.request_index,
-                                        analysis,
-                                        binding.clone(),
-                                        *limits,
-                                        protocol,
-                                        _form,
-                                    )
-                                }
+                            if item.options.recording.is_some() {
+                                let subject = match crate::protocol_analysis::conformance::recording_subject(
+                                    input, binding, limits, _form,
+                                ) {
+                                    Ok(subject) => subject,
+                                    Err(refusal) => return crate::protocol_analysis::conformance::recording_subject_refusal(
+                                        item.request_index, refusal,
+                                    ),
+                                };
+                                crate::protocol_analysis::conformance::global_recording_item(
+                                    item.request_index,
+                                    package,
+                                    protocol.name.clone(),
+                                    _form.protocol.as_ref().map_or_else(Vec::new, |binding| {
+                                        binding.capacities.clone()
+                                    }),
+                                    subject,
+                                    recording_identity,
+                                    recording.map(Vec::as_slice),
+                                    item.options.population.clone(),
+                                    item.options.assessment == Some(AssessmentMode::Incremental),
+                                    limits.replay,
+                                    _form.recording_compensation_limits,
+                                    item.options.execution_instance.clone(),
+                                    item.options.workflow_bindings.clone(),
+                                    _form.max_messages,
+                                    _form.max_live_instances,
+                                    item.options.assessed_root_draft.as_ref(),
+                                )
+                            } else {
+                                crate::protocol_analysis::conformance::global_behavior_item(
+                                    item.request_index,
+                                    analysis,
+                                    binding.clone(),
+                                    *limits,
+                                    protocol,
+                                    _form,
+                                )
                             }
                         }
                     }

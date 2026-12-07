@@ -34,6 +34,7 @@ mod protocol_analysis;
 mod protocol_refinement;
 mod qualify_corpus;
 mod read_result;
+mod recording_analysis;
 mod refinement_gate;
 mod replay;
 #[cfg(all(test, feature = "test-support"))]
@@ -335,7 +336,7 @@ fn compile_native_request(
 }
 
 /// Stage a public product request with only its explicitly listed dependencies.
-#[implements("FR-350-AC-26", "FR-350-AC-27")]
+#[implements("FR-350-AC-26", "FR-350-AC-27", "FR-350-AC-73")]
 fn listed_request_directory(
     inputs: &Inputs<'_>,
     request_file: &InputFile,
@@ -364,6 +365,35 @@ fn listed_request_directory(
         }
     }
     let request_directory = request_relative.parent().unwrap_or(Path::new(""));
+    if let Some(package) = request
+        .get("format")
+        .and_then(Value::as_str)
+        .filter(|format| {
+            *format == fsl_foundation::wire_format::WireFormat::AnalyzeRequest.as_str()
+        })
+        .and_then(|_| request.pointer("/request/package"))
+    {
+        let directory = package
+            .get("directory")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                Failure::decode(
+                    "/request/package/directory",
+                    "requires a listed package directory",
+                )
+            })?;
+        let directory = safe_input_path(directory, "/request/package/directory")?;
+        let resolved = request_directory.join(directory);
+        if !available_files
+            .iter()
+            .any(|path| path != &resolved && path.starts_with(&resolved))
+        {
+            return Err(Failure::decode(
+                "/request/package/directory",
+                "native request references an unlisted package handoff",
+            ));
+        }
+    }
     for referenced in referenced_files {
         let referenced = safe_input_path(&referenced, "/request")?;
         let resolved = request_directory.join(referenced);

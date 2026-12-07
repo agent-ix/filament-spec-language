@@ -66,14 +66,26 @@ fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     })
 }
 
+struct SettledModelCheckForTest(fsl_replay::SettledModelCheck);
+
+impl SettledModelCheckForTest {
+    fn record(&self) -> &fsl_replay::ModelCheckRecord {
+        self.0.record()
+    }
+
+    fn into_source(self) -> Option<ModelCheckOutcome> {
+        self.0.into_source()
+    }
+}
+
 fn settle_without_replay(
     outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
     request: &CertificateRequest<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &Cancel,
-) -> fsl_replay::SettledModelCheck {
-    fsl_replay::settle_model_check_with_source(
+) -> SettledModelCheckForTest {
+    SettledModelCheckForTest(fsl_replay::settle_model_check_with_source(
         outcome,
         limits,
         request,
@@ -81,7 +93,7 @@ fn settle_without_replay(
         cancel,
         |_, _output_owner| panic!("a proof replays nothing"),
     )
-    .expect("the fixture native construction succeeds")
+    .expect("the fixture native construction succeeds"))
 }
 
 /// A Counter subject over the counters `keys`, from one initial snapshot.

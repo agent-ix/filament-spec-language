@@ -15,6 +15,57 @@ pub(super) fn execute(
     operands: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution, Failure> {
+    execute_selected(inputs, file, bytes, operands, analysis, false)
+}
+
+/// Recording qualification also accepts the original listed package handoff.
+#[implements("FR-350-AC-73")]
+pub(super) fn execute_recording(
+    inputs: &Inputs<'_>,
+    file: &InputFile,
+    bytes: &[u8],
+    operands: &[String],
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+) -> Result<Execution, Failure> {
+    execute_selected(inputs, file, bytes, operands, analysis, true)
+}
+
+#[implements("FR-350-AC-27", "FR-350-AC-73", "FR-567-AC-12")]
+#[ix_trace_rs::string_edge]
+fn execute_selected(
+    inputs: &Inputs<'_>,
+    file: &InputFile,
+    bytes: &[u8],
+    operands: &[String],
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    package_allowed: bool,
+) -> Result<Execution, Failure> {
+    let document = fsl_command::unique_json::read(bytes)
+        .map_err(|message| Failure::decode("/input/files", message))?;
+    let request = super::object(&document["request"], "/request")?;
+    let source = request.contains_key("program");
+    let package = request.contains_key("package");
+    if source == package || (package && !package_allowed) {
+        return Err(Failure::decode(
+            "/request",
+            if package_allowed {
+                "recording analysis requires one source program or package handoff"
+            } else {
+                "native analysis requires a source-backed program"
+            },
+        ));
+    }
+    if package_allowed
+        && !request
+            .get("items")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|items| items.iter().any(|item| item.get("recording").is_some()))
+    {
+        return Err(Failure::decode(
+            "/request/items",
+            "recording analysis requires a selected recording",
+        ));
+    }
     let directory = super::listed_request_directory(inputs, file, bytes, &[])?;
     let limits = command_limits(operands)?;
     let cancel = fsl_replay::Cancel::new();

@@ -174,6 +174,7 @@ pub(super) fn no_std_recursive_count_on_small_stack() -> Result<Evaluation, Call
             },
             backend: ExecutionBackendChoice::Interpreter,
         };
+        let mut meter = Meter::new(limits(50_000_000)).with_cancel(cancel.clone());
         let limits = ExecuteLimits {
             prepare: fsl_eval::execution::PrepareLimits::default(),
             session: SessionLimits::default(),
@@ -188,7 +189,7 @@ pub(super) fn no_std_recursive_count_on_small_stack() -> Result<Evaluation, Call
             &request,
             &SuppliedBackends::default(),
             &limits,
-            &mut filament_exact::Meter::new(self::limits(50_000_000)).with_cancel(cancel.clone()),
+            &mut meter,
             &mut run,
             &cancel,
         )?;

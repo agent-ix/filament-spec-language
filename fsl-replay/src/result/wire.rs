@@ -853,10 +853,190 @@ pub(crate) fn decode_state_value(package: &CheckedPackage, text: &str) -> Option
 pub(crate) struct ProtocolWitnessWire {
     deciding_element: String,
     value_path: RuntimeValuePathWire,
-    trace_position: String,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    trace_position: Option<String>,
 }
 
 impl ProtocolWitnessWire {
+    /// Representation-only recording projection. The caller retains the actual
+    /// typed witness and native facts; no shape or supplied root grants authority.
+    #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
+    pub(crate) fn recording_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+        record: &SeparatingWitnessRecord,
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+        use crate::NativeProtocolPrefixRefusal as P;
+        use filament_contract_model::NativeJoinChargeKind as K;
+        crate::admit_native_protocol_charge(system, original, cancel, K::Work, 1, locus)?;
+        if record.quantifier.is_some()
+            || record.index.is_some()
+            || record.deciding_comparison.is_some()
+            || record.operands.is_some()
+            || record.decision_path.is_some()
+            || !record.value_path.steps.is_empty()
+        {
+            return Err(P::Fault("recording witness has a foreign family member"));
+        }
+        let DecidingElement::Protocol(node) = &record.deciding_element else {
+            return Err(P::Fault(
+                "recording witness lost its original checked deciding node",
+            ));
+        };
+        let ValuePathSubject::Object(object) = &record.value_path.subject else {
+            return Err(P::Fault("recording witness lost its caller object root"));
+        };
+        crate::read_native_protocol_node_key(system, original, cancel, node, locus)?;
+        if let Some(position) = &record.trace_position {
+            crate::admit_native_protocol_charge(
+                system,
+                original,
+                cancel,
+                K::Work,
+                position.as_str().len() as u128,
+                locus,
+            )?;
+            if canonical_decimal(position.as_str()).is_none() {
+                return Err(P::Fault(
+                    "recording witness has a noncanonical trace position",
+                ));
+            }
+        }
+        let mut copy = |value: &str| {
+            crate::admit_native_protocol_charge(
+                system,
+                original,
+                cancel,
+                K::Work,
+                value.len() as u128,
+                locus,
+            )?;
+            crate::admit_native_protocol_charge(
+                system,
+                original,
+                cancel,
+                K::Storage,
+                value.len() as u128,
+                locus,
+            )?;
+            let mut text = String::new();
+            text.try_reserve_exact(value.len()).map_err(|_| {
+                P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                        requested: value.len(),
+                    },
+                ))
+            })?;
+            text.push_str(value);
+            Ok::<_, P>(text)
+        };
+        let deciding_element = copy(node)?;
+        let mut path_funding = |request: filament_exact::ValueFundingRequest| {
+            let (kind, amount) = match request {
+                filament_exact::ValueFundingRequest::Work { units } => (K::Work, units as u128),
+                filament_exact::ValueFundingRequest::Reserve { bytes }
+                | filament_exact::ValueFundingRequest::InitializePayload {
+                    initialized_bytes: bytes,
+                } => (K::Storage, bytes as u128),
+                filament_exact::ValueFundingRequest::InitializeInteger {
+                    initialized_limbs32,
+                    ..
+                } => (
+                    K::Storage,
+                    (initialized_limbs32 as u128)
+                        .checked_mul(4)
+                        .ok_or(P::Fault("recording witness path storage bound overflowed"))?,
+                ),
+            };
+            crate::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+        };
+        let value_path = RuntimeValuePathWire::project(&record.value_path, &mut path_funding)
+            .map_err(|error| match error {
+                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                    filament_exact::ValueFundingError::Policy(error),
+                ) => error,
+                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                    filament_exact::ValueFundingError::Allocation { requested },
+                ) => P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                )),
+                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                    filament_exact::ValueFundingError::Capacity { requested },
+                ) => {
+                    let _ = requested;
+                    P::Fault("recording witness path exceeds representable capacity")
+                }
+                fsl_foundation::runtime_value_path_wire::PathProjectionError::Wire(_) => {
+                    P::Fault("recording witness path has no wire spelling")
+                }
+            })?;
+        if !value_path.is_object_root_without_steps() {
+            return Err(P::Fault("recording witness path is not an object root"));
+        }
+        let trace_position = record
+            .trace_position
+            .as_ref()
+            .map(|position| copy(position.as_str()))
+            .transpose()?;
+        Ok(Self {
+            deciding_element,
+            value_path,
+            trace_position,
+        })
+    }
+
+    /// Encode the same existing protocol witness field table without a Serde
+    /// Value roundtrip. Valid protocol witnesses already have an object root
+    /// and empty steps; recording's optional position is representation only.
+    #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
+    pub(crate) fn encode_recording_into<S: filament_canonical::Sink + ?Sized>(
+        &self,
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
+        let Some(path) = self.value_path.object_root() else {
+            return Err(filament_canonical::Error::ReservationDenied { requested: 0 });
+        };
+        writer.begin_object()?;
+        writer.name("deciding_element")?;
+        writer.string(&self.deciding_element)?;
+        writer.name("value_path")?;
+        writer.begin_object()?;
+        writer.name("kind")?;
+        writer.string("runtime_value")?;
+        writer.name("root")?;
+        writer.begin_object()?;
+        writer.name("observation")?;
+        writer.begin_object()?;
+        writer.name("authority")?;
+        writer.string(path.authority)?;
+        writer.name("identity")?;
+        writer.string(path.identity)?;
+        writer.end_object()?;
+        writer.name("subject")?;
+        writer.begin_object()?;
+        writer.name("tag")?;
+        writer.string("object")?;
+        writer.name("universe")?;
+        writer.string(path.universe)?;
+        writer.name("type")?;
+        writer.string(path.object_type)?;
+        writer.name("object_identity")?;
+        writer.string(path.object_identity)?;
+        writer.end_object()?;
+        writer.end_object()?;
+        writer.name("steps")?;
+        writer.begin_array()?;
+        writer.end_array()?;
+        writer.end_object()?;
+        if let Some(position) = &self.trace_position {
+            writer.name("trace_position")?;
+            writer.string(position)?;
+        }
+        writer.end_object()
+    }
+
     /// The wire form of a protocol family's record.
     pub(crate) fn of(record: &SeparatingWitnessRecord) -> Result<Self, CauseCodecError> {
         let DecidingElement::Protocol(node) = &record.deciding_element else {
@@ -875,7 +1055,7 @@ impl ProtocolWitnessWire {
         let wire = Self {
             deciding_element: node.clone(),
             value_path: RuntimeValuePathWire::of(&record.value_path)?,
-            trace_position: position.as_str().to_owned(),
+            trace_position: Some(position.as_str().to_owned()),
         };
         wire.validate()?;
         Ok(wire)
@@ -884,7 +1064,18 @@ impl ProtocolWitnessWire {
     /// Refuse a deciding element that is not a node id's canonical text, a
     /// value path whose root subject is not `object` or that has a step, and
     /// a trace position that is not a canonical decimal string.
+    #[implements("FSpec-FR-351-AC-5", "FR-574-AC-2")]
     pub(crate) fn validate(&self) -> Result<(), CauseCodecError> {
+        self.trace_position
+            .as_ref()
+            .ok_or(CauseCodecError::Shape("trace_position"))?;
+        self.validate_recording()
+    }
+
+    /// Recording syntax may omit an absent observation position. This is
+    /// representation only; the original recording owner proves applicability.
+    #[implements("FR-895-AC-60", "FR-895-AC-61")]
+    pub(crate) fn validate_recording(&self) -> Result<(), CauseCodecError> {
         crate::protocol_analysis::read_node_text(&self.deciding_element)
             .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
         if !self.value_path.is_object_root_without_steps() {
@@ -893,7 +1084,9 @@ impl ProtocolWitnessWire {
         self.value_path
             .validate_shape()
             .map_err(|_| CauseCodecError::Shape("value_path"))?;
-        canonical_decimal(&self.trace_position).ok_or(CauseCodecError::Shape("trace_position"))?;
+        if let Some(position) = &self.trace_position {
+            canonical_decimal(position).ok_or(CauseCodecError::Shape("trace_position"))?;
+        }
         Ok(())
     }
 
@@ -927,21 +1120,25 @@ impl ProtocolWitnessWire {
         if path.object_identity.is_empty() {
             return Err(CauseCodecError::Empty("object_identity"));
         }
-        let position = record
-            .trace_position
-            .as_ref()
-            .ok_or(CauseCodecError::Shape("trace_position"))?;
         let left_node = read_protocol_node(&self.deciding_element, owner)?;
         let right_node = read_protocol_node(node, owner)?;
         let node_equal = protocol_nodes_equal(&left_node, &right_node, owner)?;
-        owner
-            .admit_work(
-                u64::try_from(self.trace_position.len())
-                    .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
-            )
-            .map_err(CauseCodecError::OutputAdmission)?;
-        canonical_decimal(&self.trace_position).ok_or(CauseCodecError::Shape("trace_position"))?;
-        let position_equal = text_equal(&self.trace_position, position.as_str(), owner)?;
+        let position_equal = match (&self.trace_position, &record.trace_position) {
+            (Some(wire), Some(native)) => {
+                owner
+                    .admit_work(
+                        u64::try_from(wire.len())
+                            .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
+                    )
+                    .map_err(CauseCodecError::OutputAdmission)?;
+                if canonical_decimal(wire).is_none() {
+                    return Err(CauseCodecError::Shape("trace_position"));
+                }
+                text_equal(wire, native.as_str(), owner)?
+            }
+            (None, None) => true,
+            _ => false,
+        };
         let universe = read_protocol_universe(path.universe, owner)?;
         let universe_equal = universe
             .compare_with_funding(object.universe().root_type(), &mut |event| {
@@ -988,16 +1185,22 @@ impl ProtocolWitnessWire {
         let ln = read_protocol_node(&self.deciding_element, owner)?;
         let rn = read_protocol_node(&other.deciding_element, owner)?;
         let node = protocol_nodes_equal(&ln, &rn, owner)?;
-        for position in [&self.trace_position, &other.trace_position] {
-            owner
-                .admit_work(
-                    u64::try_from(position.len())
-                        .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
-                )
-                .map_err(CauseCodecError::OutputAdmission)?;
-            canonical_decimal(position).ok_or(CauseCodecError::Shape("trace_position"))?;
-        }
-        let position = text_equal(&self.trace_position, &other.trace_position, owner)?;
+        let position = match (&self.trace_position, &other.trace_position) {
+            (Some(left), Some(right)) => {
+                for value in [left, right] {
+                    owner
+                        .admit_work(
+                            u64::try_from(value.len())
+                                .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
+                        )
+                        .map_err(CauseCodecError::OutputAdmission)?;
+                    canonical_decimal(value).ok_or(CauseCodecError::Shape("trace_position"))?;
+                }
+                text_equal(left, right, owner)?
+            }
+            (None, None) => true,
+            _ => false,
+        };
         let lu = read_protocol_universe(left_path.universe, owner)?;
         let ru = read_protocol_universe(right_path.universe, owner)?;
         let universe = lu
@@ -1020,7 +1223,7 @@ impl ProtocolWitnessWire {
 
     /// The trace position, `None` for a record that did not validate.
     pub(crate) fn trace_position(&self) -> Option<u64> {
-        canonical_decimal(&self.trace_position)
+        self.trace_position.as_deref().and_then(canonical_decimal)
     }
 }
 
@@ -1122,9 +1325,11 @@ impl RecordWire<ElementSlot> {
             ProtocolWitnessWire {
                 deciding_element: node.to_owned(),
                 value_path: record.value_path,
-                trace_position: record
-                    .trace_position
-                    .ok_or(CauseCodecError::Shape("trace_position"))?,
+                trace_position: Some(
+                    record
+                        .trace_position
+                        .ok_or(CauseCodecError::Shape("trace_position"))?,
+                ),
             }
             .validate()
         } else {
@@ -1711,5 +1916,79 @@ mod hybrid_duplicate_member_tests {
                 "{refusal}"
             );
         }
+    }
+}
+#[cfg(test)]
+mod recording_protocol_trace_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-351-AC-5")]
+    fn recording_trace_syntax_is_optional_only_in_its_scoped_reader_and_never_null() {
+        let record = SeparatingWitnessRecord {
+            quantifier: None,
+            deciding_comparison: None,
+            operands: None,
+            decision_path: None,
+            deciding_element: DecidingElement::Protocol(
+                crate::id_text::node_text(&crate::fixture_node(7)).unwrap(),
+            ),
+            index: None,
+            value_path: RuntimeValuePath {
+                observation: ObservationIdentity {
+                    authority: "test".to_owned(),
+                    identity: "syntax-only".to_owned(),
+                },
+                subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
+                    crate::fixture_universe(1),
+                    crate::fixture_effective(2),
+                    filament_exact::ObjectId::new("object").unwrap(),
+                )),
+                steps: Vec::new(),
+            },
+            trace_position: None,
+        };
+        assert!(matches!(
+            ProtocolWitnessWire::of(&record),
+            Err(CauseCodecError::Shape("trace_position"))
+        ));
+        let DecidingElement::Protocol(deciding) = &record.deciding_element else {
+            unreachable!()
+        };
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: u64::MAX,
+                output_bytes: u64::MAX,
+            },
+        );
+        let value = serde_json::json!({
+            "deciding_element": deciding,
+            "value_path": crate::runtime_value_path_json(
+                &record.value_path,
+                Some(&mut output_owner),
+            )
+            .expect("the test owner admits value-path output"),
+        });
+        let wire: ProtocolWitnessWire = serde_json::from_value(value.clone()).unwrap();
+        wire.validate_recording().unwrap();
+        assert!(matches!(
+            wire.validate(),
+            Err(CauseCodecError::Shape("trace_position"))
+        ));
+        let mut null = value.clone();
+        null["trace_position"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<ProtocolWitnessWire>(null).is_err());
+        let mut present = value;
+        present["trace_position"] = serde_json::json!("3");
+        let wire: ProtocolWitnessWire = serde_json::from_value(present.clone()).unwrap();
+        wire.validate().unwrap();
+        wire.validate_recording().unwrap();
+        present["trace_position"] = serde_json::json!("03");
+        let malformed: ProtocolWitnessWire = serde_json::from_value(present).unwrap();
+        assert!(matches!(
+            malformed.validate_recording(),
+            Err(CauseCodecError::Shape("trace_position"))
+        ));
     }
 }

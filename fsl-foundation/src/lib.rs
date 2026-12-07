@@ -35,6 +35,7 @@ pub mod node_identity;
 pub mod node_wire;
 pub mod reduction;
 pub mod request_index;
+pub mod runtime_subject;
 pub mod scalar_wire;
 pub mod selection;
 pub mod semantic_incomplete;
@@ -75,6 +76,7 @@ pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[
 pub use intake_limits::{IntakeLimits, DEFAULT_INTAKE_INPUT_BYTES, DEFAULT_SEQUENCE_MAXIMUM};
 pub use reduction::ReductionKind;
 pub use request_index::RequestIndex;
+pub use runtime_subject::{WorkflowInstanceKey, WorkflowKeyCode, WorkflowKeyReadError};
 pub use setting::{
     AccountingSetting, CountKind, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
     DEFAULT_I2_READ_STORAGE_BYTES,

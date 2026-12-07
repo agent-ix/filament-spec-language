@@ -170,7 +170,7 @@ fn respell_references(
             Task::Enter(mut value, place) => {
                 let mut respelled = false;
                 if let Some(object) = value.as_object_mut() {
-                    if object.get("type").and_then(Value::as_str) == Some("reference") {
+                    if reference_kind(object.get("type").and_then(Value::as_str)) {
                         if let Some(Value::String(identity)) = object.get_mut("identity") {
                             *identity =
                                 spell(identity).ok_or_else(|| RespellRefusal::Identity {
@@ -236,11 +236,7 @@ fn respell_references(
                     }
                 };
                 if respelled {
-                    let sorted = match value.get("type").and_then(Value::as_str) {
-                        Some("set" | "bag") => Some(("elements", None)),
-                        Some("map") => Some(("entries", Some("key"))),
-                        _ => None,
-                    };
+                    let sorted = respelled_collection(value.get("type").and_then(Value::as_str));
                     if let Some((member, key)) = sorted {
                         if let Some(Value::Array(items)) = value.get_mut(member) {
                             sort_by_bytes(items, key, limits).ok_or_else(|| {
@@ -1148,4 +1144,758 @@ mod deep_tests {
             })
         );
     }
+}
+
+// The legacy mutating renderer and strict borrowed writer use these same
+// reference and collection rules. They define no protocol field schema.
+fn reference_kind(kind: Option<&str>) -> bool {
+    kind == Some("reference")
+}
+
+fn respelled_collection(kind: Option<&str>) -> Option<(&'static str, Option<&'static str>)> {
+    match kind {
+        Some("set" | "bag") => Some(("elements", None)),
+        Some("map") => Some(("entries", Some("key"))),
+        _ => None,
+    }
+}
+
+/// Fund the original native transition projection and its existing wire spelling.
+#[implements("FR-286-AC-41")]
+pub(crate) fn protocol_transition_wire_with_budget(
+    transition: &fsl_eval::simulation::protocol::ProtocolTransition,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
+    let native = fsl_eval::simulation::protocol::transition_bytes_with_budget(
+        transition, identity, budget, cancel,
+    )?;
+    protocol_wire_from_native(&native, identity, budget, cancel)
+}
+
+/// Fund the original native send projection and its existing wire spelling.
+#[implements("FR-286-AC-41")]
+pub(crate) fn protocol_send_record_wire_with_budget(
+    record: &fsl_eval::simulation::protocol::SendRecord,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
+    let native = fsl_eval::simulation::protocol::send_record_bytes_with_budget(
+        record, identity, budget, cancel,
+    )?;
+    protocol_wire_from_native(&native, identity, budget, cancel)
+}
+
+pub(crate) fn protocol_wire_from_native(
+    native: &[u8],
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
+    let scope = ProtocolWireScope {
+        budget: std::cell::RefCell::new(budget),
+        cancel,
+        identity,
+        refused: std::cell::RefCell::new(None),
+    };
+    // This is the shared canonical reader of the actual native writer's
+    // bytes, not another protocol decoder or a supplied-state parser.
+    let result = filament_canonical::read_with_reservation(
+        native,
+        identity.input_bytes,
+        &mut ProtocolWireReservation(&scope),
+    );
+    let document = scope.finish_read(result)?;
+    let ceiling = written_ceiling(native.len())
+        .ok_or(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+    let (arena, root) = ProtocolWireArena::project(document.root(), &scope, ceiling)?;
+    scope.canonical(ceiling, |writer| arena.write(root, writer))
+}
+
+struct ProtocolWireScope<'a> {
+    budget: std::cell::RefCell<&'a mut dyn fsl_eval::simulation::model::ModelKeyBudget>,
+    cancel: &'a filament_exact::Cancel,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    refused: std::cell::RefCell<Option<fsl_eval::simulation::model::ModelKeyError>>,
+}
+
+impl ProtocolWireScope<'_> {
+    fn poll(&self) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        if let Some(error) = self.refused.borrow().as_ref() {
+            return Err(error.clone());
+        }
+        self.cancel.poll();
+        self.cancel.tripped().map_or(Ok(()), |cause| {
+            Err(fsl_eval::simulation::model::ModelKeyError::Cancelled(cause))
+        })
+    }
+    fn work(&self, units: usize) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        self.poll()?;
+        let units = u64::try_from(units)
+            .map_err(|_| fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+        filament_exact::IntegerDecimalBudget::work(&mut **self.budget.borrow_mut(), units)
+            .map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)?;
+        self.poll()
+    }
+    fn admit(&self, bytes: usize) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        self.poll()?;
+        filament_exact::Reservation::reserve(&mut **self.budget.borrow_mut(), bytes)
+            .map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)?;
+        self.poll()
+    }
+    fn reserve<T>(
+        &self,
+        list: &mut Vec<T>,
+        extra: usize,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        let needed = list
+            .len()
+            .checked_add(extra)
+            .ok_or(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+        if needed > list.capacity() {
+            let target = list
+                .capacity()
+                .checked_mul(2)
+                .ok_or(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?
+                .max(needed);
+            let bytes = target
+                .checked_mul(size_of::<T>())
+                .ok_or(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+            self.admit(bytes)?;
+            list.try_reserve_exact(target - list.len()).map_err(|_| {
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                )
+            })?;
+        }
+        Ok(())
+    }
+    fn push<T>(
+        &self,
+        list: &mut Vec<T>,
+        value: T,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        self.work(1)?;
+        self.reserve(list, 1)?;
+        list.push(value);
+        Ok(())
+    }
+    fn fail(&self, error: fsl_eval::simulation::model::ModelKeyError) -> filament_canonical::Error {
+        let mut first = self.refused.borrow_mut();
+        if first.is_none() {
+            *first = Some(error);
+        }
+        filament_canonical::Error::ReservationDenied { requested: 0 }
+    }
+    fn finish<T>(
+        &self,
+        result: Result<T, filament_canonical::Error>,
+    ) -> Result<T, fsl_eval::simulation::model::ModelKeyError> {
+        let physical = self.refused.borrow().is_none()
+            && matches!(result, Err(filament_canonical::Error::Allocation { .. }));
+        if self.refused.borrow().is_none() && !physical {
+            self.poll()?;
+        }
+        if let Some(error) = self.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        result.map_err(|error| match error {
+            filament_canonical::Error::Limit(_) | filament_canonical::Error::Allocation { .. } => {
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::of(&error, self.identity),
+                )
+            }
+            filament_canonical::Error::ReservationDenied { .. } => {
+                fsl_eval::simulation::model::ModelKeyError::Denied
+            }
+            _ => {
+                fsl_eval::simulation::model::ModelKeyError::Unsupported("protocol wire projection")
+            }
+        })
+    }
+    fn finish_read(
+        &self,
+        result: Result<filament_canonical::Document, filament_canonical::ReadError>,
+    ) -> Result<filament_canonical::Document, fsl_eval::simulation::model::ModelKeyError> {
+        let physical = self.refused.borrow().is_none()
+            && matches!(
+                result,
+                Err(filament_canonical::ReadError::Allocation { .. })
+            );
+        if self.refused.borrow().is_none() && !physical {
+            self.poll()?;
+        }
+        if let Some(error) = self.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        result.map_err(|error| match error {
+            filament_canonical::ReadError::Allocation { requested } => {
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                )
+            }
+            filament_canonical::ReadError::Limit(limit) => {
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::of(
+                        &filament_canonical::Error::Limit(limit),
+                        self.identity,
+                    ),
+                )
+            }
+            filament_canonical::ReadError::ReservationDenied { .. }
+            | filament_canonical::ReadError::AdmissionDenied { .. } => {
+                fsl_eval::simulation::model::ModelKeyError::Denied
+            }
+            _ => fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                "native canonical protocol document",
+            ),
+        })
+    }
+    fn canonical(
+        &self,
+        limits: filament_canonical::Limits,
+        write: impl FnOnce(
+            &mut filament_canonical::Writer<'_, ProtocolWireOutput<'_, '_>>,
+        ) -> Result<(), filament_canonical::Error>,
+    ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
+        self.poll()?;
+        let mut output = ProtocolWireOutput {
+            scope: self,
+            bytes: Vec::new(),
+        };
+        let mut admission = ProtocolWireReservation(self);
+        let mut writer =
+            filament_canonical::Writer::with_reservation(&mut output, limits, &mut admission);
+        let result = write(&mut writer).and_then(|()| writer.finish().map(|_| ()));
+        self.finish(result)?;
+        Ok(output.bytes)
+    }
+    fn lookup<'d>(
+        &self,
+        node: filament_canonical::NodeRef<'d>,
+        name: &str,
+    ) -> Result<Option<filament_canonical::NodeRef<'d>>, fsl_eval::simulation::model::ModelKeyError>
+    {
+        self.work(1)?;
+        if let filament_canonical::Node::Object(members) = node.node() {
+            let mut members = members.into_iter();
+            loop {
+                self.work(1)?;
+                let Some((field, value)) = members.next() else {
+                    break;
+                };
+                self.work(field.len().min(name.len()).saturating_add(1))?;
+                if field == name {
+                    return Ok(Some(value));
+                }
+            }
+        }
+        Ok(None)
+    }
+    fn kind<'d>(
+        &self,
+        node: filament_canonical::NodeRef<'d>,
+    ) -> Result<Option<&'d str>, fsl_eval::simulation::model::ModelKeyError> {
+        Ok(match self.lookup(node, "type")?.map(|node| node.node()) {
+            Some(filament_canonical::Node::String(text)) => Some(text),
+            _ => None,
+        })
+    }
+    fn hex(&self, text: &str) -> Result<String, fsl_eval::simulation::model::ModelKeyError> {
+        let Some(digits) = identity_digits(text) else {
+            return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                "native reference wire identity",
+            ));
+        };
+        let count = text
+            .len()
+            .checked_mul(2)
+            .ok_or(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+        self.work(count)?;
+        self.admit(count)?;
+        let mut written = String::new();
+        written.try_reserve_exact(count).map_err(|_| {
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested: count },
+            )
+        })?;
+        written.extend(digits);
+        Ok(written)
+    }
+}
+struct ProtocolWireReservation<'s, 'a>(&'s ProtocolWireScope<'a>);
+impl filament_canonical::Reservation for ProtocolWireReservation<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        self.0.admit(bytes).map_err(|error| {
+            self.0.fail(error);
+            filament_canonical::ReservationDenied
+        })
+    }
+    fn request(
+        &mut self,
+        request: filament_canonical::ReservationRequest,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
+        let result = match request {
+            filament_canonical::ReservationRequest::Work { units, .. } => self.0.work(units),
+            filament_canonical::ReservationRequest::Capacity { bytes }
+            | filament_canonical::ReservationRequest::Initialized { bytes, .. } => {
+                self.0.admit(bytes)
+            }
+            _ => Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                "canonical admission request",
+            )),
+        };
+        result.map_err(|error| {
+            self.0.fail(error);
+            filament_canonical::ReservationDenied
+        })
+    }
+}
+struct ProtocolWireOutput<'s, 'a> {
+    scope: &'s ProtocolWireScope<'a>,
+    bytes: Vec<u8>,
+}
+impl filament_canonical::Sink for ProtocolWireOutput<'_, '_> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
+        self.scope
+            .work(bytes.len())
+            .and_then(|()| self.scope.reserve(&mut self.bytes, bytes.len()))
+            .map_err(|error| self.scope.fail(error))?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+// Flat codec arena: references borrow the one canonical reader; transformed
+// names are the original names, and only hexadecimal identity text is owned.
+// Neither construction nor drop recurses through the document.
+enum ProtocolWireNode<'d> {
+    Native(filament_canonical::NodeRef<'d>),
+    Hex(String),
+    Array(Vec<usize>),
+    Object(Vec<(&'d str, usize)>),
+}
+struct ProtocolWireArena<'d> {
+    nodes: Vec<ProtocolWireNode<'d>>,
+}
+impl<'d> ProtocolWireArena<'d> {
+    fn store(
+        &mut self,
+        node: ProtocolWireNode<'d>,
+        scope: &ProtocolWireScope<'_>,
+    ) -> Result<usize, fsl_eval::simulation::model::ModelKeyError> {
+        let index = self.nodes.len();
+        scope.push(&mut self.nodes, node)?;
+        Ok(index)
+    }
+    fn project(
+        root: filament_canonical::NodeRef<'d>,
+        scope: &ProtocolWireScope<'_>,
+        ceiling: filament_canonical::Limits,
+    ) -> Result<(Self, usize), fsl_eval::simulation::model::ModelKeyError> {
+        enum Task<'d> {
+            Enter(filament_canonical::NodeRef<'d>, bool),
+            Array(
+                filament_canonical::NodeRef<'d>,
+                filament_canonical::Items<'d>,
+                usize,
+            ),
+            Object(
+                filament_canonical::NodeRef<'d>,
+                filament_canonical::Members<'d>,
+                usize,
+                bool,
+            ),
+        }
+        let mut arena = Self { nodes: Vec::new() };
+        let mut tasks = Vec::new();
+        let mut results: Vec<(usize, bool)> = Vec::new();
+        scope.push(&mut tasks, Task::Enter(root, false))?;
+        loop {
+            scope.work(1)?;
+            let Some(task) = tasks.pop() else { break };
+            match task {
+                Task::Enter(node, hex) => match node.node() {
+                    filament_canonical::Node::String(text) if hex => {
+                        let text = scope.hex(text)?;
+                        let index = arena.store(ProtocolWireNode::Hex(text), scope)?;
+                        scope.push(&mut results, (index, true))?;
+                    }
+                    filament_canonical::Node::Array(items) => {
+                        scope.push(&mut tasks, Task::Array(node, items, results.len()))?
+                    }
+                    filament_canonical::Node::Object(members) => {
+                        let kind = scope.kind(node)?;
+                        scope.work(kind.map_or(1, |kind| kind.len().min("reference".len()) + 1))?;
+                        scope.push(
+                            &mut tasks,
+                            Task::Object(node, members, results.len(), reference_kind(kind)),
+                        )?;
+                    }
+                    _ => {
+                        let index = arena.store(ProtocolWireNode::Native(node), scope)?;
+                        scope.push(&mut results, (index, false))?;
+                    }
+                },
+                Task::Array(node, mut items, start) => {
+                    scope.work(1)?;
+                    if let Some(child) = items.next() {
+                        scope.push(&mut tasks, Task::Array(node, items, start))?;
+                        scope.push(&mut tasks, Task::Enter(child, false))?;
+                        continue;
+                    }
+                    let filament_canonical::Node::Array(original) = node.node() else {
+                        return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                            "native array projection",
+                        ));
+                    };
+                    if results.len().checked_sub(start) != Some(original.len()) {
+                        return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                            "native array child count",
+                        ));
+                    }
+                    let mut changed = false;
+                    let mut children = Vec::new();
+                    let mut drained = results.drain(start..);
+                    loop {
+                        scope.work(1)?;
+                        let Some((index, different)) = drained.next() else {
+                            break;
+                        };
+                        changed |= different;
+                        scope.push(&mut children, index)?;
+                    }
+                    drop(drained);
+                    let value = if changed {
+                        ProtocolWireNode::Array(children)
+                    } else {
+                        ProtocolWireNode::Native(node)
+                    };
+                    let index = arena.store(value, scope)?;
+                    scope.push(&mut results, (index, changed))?;
+                }
+                Task::Object(node, mut members, start, reference) => {
+                    scope.work(1)?;
+                    if let Some((name, child)) = members.next() {
+                        scope.work(name.len().min("identity".len()) + 1)?;
+                        let hex = reference && name == "identity";
+                        scope.push(&mut tasks, Task::Object(node, members, start, reference))?;
+                        scope.push(&mut tasks, Task::Enter(child, hex))?;
+                        continue;
+                    }
+                    let filament_canonical::Node::Object(original) = node.node() else {
+                        return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                            "native object projection",
+                        ));
+                    };
+                    if results.len().checked_sub(start) != Some(original.len()) {
+                        return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                            "native object child count",
+                        ));
+                    }
+                    let mut changed = false;
+                    let mut fields = Vec::new();
+                    let mut drained = original.zip(results.drain(start..));
+                    loop {
+                        scope.work(1)?;
+                        let Some(((name, _), (index, different))) = drained.next() else {
+                            break;
+                        };
+                        changed |= different;
+                        scope.push(&mut fields, (name, index))?;
+                    }
+                    drop(drained);
+                    if changed {
+                        let kind = scope.kind(node)?;
+                        scope.work(10)?;
+                        if let Some((member, key)) = respelled_collection(kind) {
+                            let mut members = fields.iter();
+                            loop {
+                                scope.work(1)?;
+                                let Some((name, index)) = members.next() else {
+                                    break;
+                                };
+                                scope.work(name.len().min(member.len()) + 1)?;
+                                if *name == member {
+                                    arena.sort_array(*index, key, scope, ceiling)?;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    let value = if changed {
+                        ProtocolWireNode::Object(fields)
+                    } else {
+                        ProtocolWireNode::Native(node)
+                    };
+                    let index = arena.store(value, scope)?;
+                    scope.push(&mut results, (index, changed))?;
+                }
+            }
+        }
+        match results.as_slice() {
+            [(root, _)] => Ok((arena, *root)),
+            _ => Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                "native wire projection root",
+            )),
+        }
+    }
+
+    fn lookup(
+        &self,
+        index: usize,
+        name: &str,
+        scope: &ProtocolWireScope<'_>,
+    ) -> Result<Option<usize>, fsl_eval::simulation::model::ModelKeyError> {
+        scope.work(1)?;
+        match self.nodes.get(index) {
+            Some(ProtocolWireNode::Object(fields)) => {
+                let mut members = fields.iter();
+                loop {
+                    scope.work(1)?;
+                    let Some((field, value)) = members.next() else {
+                        break;
+                    };
+                    scope.work(field.len().min(name.len()) + 1)?;
+                    if *field == name {
+                        return Ok(Some(*value));
+                    }
+                }
+                Ok(None)
+            }
+            _ => Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                "projected map entry",
+            )),
+        }
+    }
+
+    fn sort_array(
+        &mut self,
+        index: usize,
+        key: Option<&str>,
+        scope: &ProtocolWireScope<'_>,
+        ceiling: filament_canonical::Limits,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        let native = match self.nodes.get(index) {
+            Some(ProtocolWireNode::Native(node)) => Some(*node),
+            Some(ProtocolWireNode::Array(_)) => None,
+            _ => return Ok(()),
+        };
+        let mut children = if let Some(native) = native {
+            let filament_canonical::Node::Array(items) = native.node() else {
+                return Ok(());
+            };
+            let mut children = Vec::new();
+            let mut items = items.into_iter();
+            loop {
+                scope.work(1)?;
+                let Some(item) = items.next() else { break };
+                let child = self.store(ProtocolWireNode::Native(item), scope)?;
+                scope.push(&mut children, child)?;
+            }
+            children
+        } else {
+            let Some(ProtocolWireNode::Array(children)) = self.nodes.get_mut(index) else {
+                return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                    "projected collection",
+                ));
+            };
+            std::mem::take(children)
+        };
+        let mut keyed = Vec::new();
+        let mut ordered = children.iter().copied().enumerate();
+        loop {
+            scope.work(1)?;
+            let Some((ordinal, child)) = ordered.next() else {
+                break;
+            };
+            let bytes = scope.canonical(ceiling, |writer| match key {
+                None => self.write(child, writer),
+                Some(key) => match self.nodes.get(child) {
+                    Some(ProtocolWireNode::Native(node)) => {
+                        let selected = scope
+                            .lookup(*node, key)
+                            .map_err(|error| scope.fail(error))?
+                            .ok_or_else(|| {
+                                scope.fail(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                                    "native map entry key",
+                                ))
+                            })?;
+                        filament_canonical::Encode::encode_into(&selected, writer)
+                    }
+                    _ => {
+                        let selected = self
+                            .lookup(child, key, scope)
+                            .map_err(|error| scope.fail(error))?
+                            .ok_or_else(|| {
+                                scope.fail(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                                    "projected map entry key",
+                                ))
+                            })?;
+                        self.write(selected, writer)
+                    }
+                },
+            })?;
+            scope.push(&mut keyed, (bytes, ordinal, child))?;
+        }
+        sort_protocol_wire_keys(&mut keyed, scope)?;
+        let mut ordered = children.iter_mut().zip(keyed);
+        loop {
+            scope.work(1)?;
+            let Some((slot, (_, _, child))) = ordered.next() else {
+                break;
+            };
+            *slot = child;
+        }
+        drop(ordered);
+        self.nodes[index] = ProtocolWireNode::Array(children);
+        Ok(())
+    }
+
+    fn write<S: filament_canonical::Sink + ?Sized>(
+        &self,
+        root: usize,
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
+        enum Task<'a> {
+            Node(usize),
+            Name(&'a str),
+            EndArray,
+            EndObject,
+        }
+        let mut tasks = Vec::new();
+        writer.reserve_list(&mut tasks, 1)?;
+        writer.admit_initialized(
+            filament_canonical::InitializedKind::EncodeTask,
+            size_of::<Task<'_>>(),
+        )?;
+        tasks.push(Task::Node(root));
+        loop {
+            writer.admit_work(filament_canonical::WorkKind::DocumentVisit, 1)?;
+            let Some(task) = tasks.pop() else { break };
+            match task {
+                Task::Name(name) => writer.name(name)?,
+                Task::EndArray => writer.end_array()?,
+                Task::EndObject => writer.end_object()?,
+                Task::Node(index) => match self.nodes.get(index) {
+                    Some(ProtocolWireNode::Native(node)) => {
+                        filament_canonical::Encode::encode_into(node, writer)?
+                    }
+                    Some(ProtocolWireNode::Hex(text)) => writer.string(text)?,
+                    Some(ProtocolWireNode::Array(children)) => {
+                        writer.begin_array()?;
+                        let count = children.len().checked_add(1).ok_or(
+                            filament_canonical::Error::Allocation {
+                                requested: usize::MAX,
+                            },
+                        )?;
+                        writer.reserve_list(&mut tasks, count)?;
+                        writer.admit_initialized(
+                            filament_canonical::InitializedKind::EncodeTask,
+                            count.checked_mul(size_of::<Task<'_>>()).ok_or(
+                                filament_canonical::Error::Allocation {
+                                    requested: usize::MAX,
+                                },
+                            )?,
+                        )?;
+                        tasks.push(Task::EndArray);
+                        let mut children = children.iter().rev();
+                        loop {
+                            writer.admit_work(filament_canonical::WorkKind::DocumentVisit, 1)?;
+                            let Some(index) = children.next() else { break };
+                            tasks.push(Task::Node(*index));
+                        }
+                    }
+                    Some(ProtocolWireNode::Object(fields)) => {
+                        writer.begin_object()?;
+                        let count = fields
+                            .len()
+                            .checked_mul(2)
+                            .and_then(|count| count.checked_add(1))
+                            .ok_or(filament_canonical::Error::Allocation {
+                                requested: usize::MAX,
+                            })?;
+                        writer.reserve_list(&mut tasks, count)?;
+                        writer.admit_initialized(
+                            filament_canonical::InitializedKind::EncodeTask,
+                            count.checked_mul(size_of::<Task<'_>>()).ok_or(
+                                filament_canonical::Error::Allocation {
+                                    requested: usize::MAX,
+                                },
+                            )?,
+                        )?;
+                        tasks.push(Task::EndObject);
+                        let mut members = fields.iter().rev();
+                        loop {
+                            writer.admit_work(filament_canonical::WorkKind::DocumentVisit, 1)?;
+                            let Some((name, index)) = members.next() else {
+                                break;
+                            };
+                            tasks.push(Task::Node(*index));
+                            tasks.push(Task::Name(name));
+                        }
+                    }
+                    None => {
+                        return Err(filament_canonical::Error::Serialize(
+                            "native wire arena node".into(),
+                        ));
+                    }
+                },
+            }
+        }
+        Ok(())
+    }
+}
+
+fn sort_protocol_wire_keys<T>(
+    keyed: &mut [(Vec<u8>, usize, T)],
+    scope: &ProtocolWireScope<'_>,
+) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+    fn sift<T>(
+        keyed: &mut [(Vec<u8>, usize, T)],
+        mut root: usize,
+        scope: &ProtocolWireScope<'_>,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        while root < keyed.len() / 2 {
+            scope.work(1)?;
+            let mut child = root * 2 + 1;
+            if child + 1 < keyed.len() {
+                scope.work(
+                    keyed[child]
+                        .0
+                        .len()
+                        .min(keyed[child + 1].0.len())
+                        .saturating_add(2),
+                )?;
+                if (&keyed[child].0, keyed[child].1) < (&keyed[child + 1].0, keyed[child + 1].1) {
+                    child += 1;
+                }
+            }
+            scope.work(
+                keyed[root]
+                    .0
+                    .len()
+                    .min(keyed[child].0.len())
+                    .saturating_add(2),
+            )?;
+            if (&keyed[root].0, keyed[root].1) >= (&keyed[child].0, keyed[child].1) {
+                break;
+            }
+            scope.work(1)?;
+            keyed.swap(root, child);
+            root = child;
+        }
+        Ok(())
+    }
+    for root in (0..keyed.len() / 2).rev() {
+        sift(keyed, root, scope)?;
+    }
+    for end in (1..keyed.len()).rev() {
+        scope.work(1)?;
+        keyed.swap(0, end);
+        sift(&mut keyed[..end], 0, scope)?;
+    }
+    Ok(())
 }

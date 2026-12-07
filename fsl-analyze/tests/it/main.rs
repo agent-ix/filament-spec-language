@@ -82,6 +82,7 @@ mod protocol_counted_support;
 mod protocol_item_bounds;
 mod protocol_por;
 mod protocol_read_back;
+mod protocol_recording_fixture_handoffs;
 mod protocol_reduction_precheck;
 mod provider_external_contract;
 mod provider_schema_support;
@@ -89,6 +90,8 @@ mod provider_test_support;
 mod provision_contract;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
+mod recording_public_refusals;
+mod recording_root_input;
 mod reference_literal_binding;
 mod reference_model;
 #[path = "../../../tests/support/refinement_cas.rs"]

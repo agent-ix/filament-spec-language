@@ -1,0 +1,414 @@
+{
+  "closure": {
+    "premises": [],
+    "state": "open"
+  },
+  "correlations": [],
+  "execution_instance": {
+    "authority": "test/workflow",
+    "identity": [
+      119,
+      45,
+      49
+    ],
+    "kind": "workflow-instance"
+  },
+  "format": "filament.protocol-recording/1",
+  "identity": {
+    "authority": "test",
+    "identity": "recording"
+  },
+  "lifecycle": {
+    "bindings": [
+      {
+        "observation": 0,
+        "transition": 0
+      },
+      {
+        "observation": 1,
+        "transition": 1
+      },
+      {
+        "observation": 2,
+        "transition": 2
+      },
+      {
+        "observation": 3,
+        "transition": 2
+      },
+      {
+        "observation": 4,
+        "transition": 3
+      },
+      {
+        "observation": 5,
+        "transition": 4
+      }
+    ],
+    "horizon": {
+      "checkpoint": 5,
+      "observations": 6
+    },
+    "initial_state": 0,
+    "prefix": [
+      {
+        "post_state": {
+          "key": "eyJib3VuZHMiOnsiZW50cmllcyI6W10sInR5cGUiOiJtYXAifSwiY29udHJvbCI6eyJlbnRyaWVzIjpbeyJrZXkiOnsiaW5zdGFuY2UiOiIwIiwic3RlcHMiOltdLCJ0eXBlIjoidGhyZWFkLXBhdGgifSwidmFsdWUiOnsiZGlzcG9zaXRpb24iOiJydW5uaW5nIiwicmVzdCI6eyJraW5kIjoibm9kZSIsIm5vZGUiOiJNYWluL1BhaWQiLCJ0eXBlIjoicmVzdCJ9LCJ0eXBlIjoidGhyZWFkLXN0YXRlIn19LHsia2V5Ijp7Im9yZGluYWwiOiIwIiwidHlwZSI6InByb3RvY29sLWluc3RhbmNlIn0sInZhbHVlIjp7ImZpbmlzaGVkIjpmYWxzZSwicmVjb3Zlcnlfc3VtbWFyeSI6InVudHJpZ2dlcmVkIiwidHlwZSI6Imluc3RhbmNlLXN0YXRlIn19XSwidHlwZSI6Im1hcCJ9LCJtZW1vcnkiOnsiZW50cmllcyI6W10sInR5cGUiOiJtYXAifSwib2JzZXJ2YXRpb25zIjp7ImVudHJpZXMiOlt7ImtleSI6eyJub2RlIjoiTWFpbi9DIiwidGhyZWFkIjp7Imluc3RhbmNlIjoiMCIsInN0ZXBzIjpbXSwidHlwZSI6InRocmVhZC1wYXRoIn0sInR5cGUiOiJiaW5kZXIifSwidmFsdWUiOnsiYXJndW1lbnRzIjpbXSwicmVjZWl2ZXIiOnsiaWRlbnRpdHkiOiJjIiwib2JqZWN0X3R5cGUiOnsib3JpZ2luYWwiOnsibm9kZSI6Iml4Oi8vdGVzdC9maWxsL0NlbGwiLCJwYWNrYWdlIjoidGVzdC9maWxsIn0sIm93bmVyX2VmZmVjdGl2ZV90eXBlIjpudWxsfSwidHlwZSI6InJlZmVyZW5jZSIsInVuaXZlcnNlIjp7Im9yZGluYWwiOjAsInBhY2thZ2UiOiJ0ZXN0L2ZpbGwiLCJwYXRoIjpbIm1vZGVsIiwib2JqZWN0X3R5cGUiLCJpeDovL3Rlc3QvZmlsbC9DZWxsIl19fSwidHlwZSI6ImF0dGVtcHQtcmVjb3JkIn19XSwidHlwZSI6Im1hcCJ9LCJxdWV1ZXMiOnsiZW50cmllcyI6W10sInR5cGUiOiJtYXAifSwicm9sZXMiOnsiZW50cmllcyI6W3sia2V5Ijp7Imluc3RhbmNlIjoiMCIsInJvbGUiOiJ3IiwidHlwZSI6InJvbGUifSwidmFsdWUiOnsic2VsZWN0aW9uIjoidGVzdC9maWxsIiwidHlwZSI6Im1vZGVsLWJpbmRpbmcifX1dLCJ0eXBlIjoibWFwIn0sInNlbWFudGljIjp7ImVudHJpZXMiOlt7ImtleSI6eyJ0eXBlIjoidGV4dCIsInZhbHVlIjoie1wibm9kZVwiOlwiaXg6Ly90ZXN0L2ZpbGwvY2VsbHNcIixcInBhY2thZ2VcIjpcInRlc3QvZmlsbFwifSJ9LCJ2YWx1ZSI6eyJlbnRyaWVzIjpbeyJrZXkiOnsiaWRlbnRpdHkiOiJjIiwib2JqZWN0X3R5cGUiOnsib3JpZ2luYWwiOnsibm9kZSI6Iml4Oi8vdGVzdC9maWxsL0NlbGwiLCJwYWNrYWdlIjoidGVzdC9maWxsIn0sIm93bmVyX2VmZmVjdGl2ZV90eXBlIjpudWxsfSwidHlwZSI6InJlZmVyZW5jZSIsInVuaXZlcnNlIjp7Im9yZGluYWwiOjAsInBhY2thZ2UiOiJ0ZXN0L2ZpbGwiLCJwYXRoIjpbIm1vZGVsIiwib2JqZWN0X3R5cGUiLCJpeDovL3Rlc3QvZmlsbC9DZWxsIl19fSwidmFsdWUiOnsiZmllbGRzIjpbeyJuYW1lIjoidiIsInZhbHVlIjp7InR5cGUiOiJpbnRlZ2VyIiwidmFsdWUiOiIxIn19LHsibmFtZSI6InciLCJ2YWx1ZSI6eyJ0eXBlIjoiaW50ZWdlciIsInZhbHVlIjoiMCJ9fV0sIm5hbWUiOiJ7XCJub2RlXCI6XCJpeDovL3Rlc3QvZmlsbC9DZWxsXCIsXCJwYWNrYWdlXCI6XCJ0ZXN0L2ZpbGxcIn0iLCJ0eXBlIjoicmVjb3JkIn19XSwidHlwZSI6Im1hcCJ9fSx7ImtleSI6eyJ0eXBlIjoidGV4dCIsInZhbHVlIjoie1wibm9kZVwiOlwiaXg6Ly90ZXN0L2ZpbGwvaWRsZXNcIixcInBhY2thZ2VcIjpcInRlc3QvZmlsbFwifSJ9LCJ2YWx1ZSI6eyJlbnRyaWVzIjpbXSwidHlwZSI6Im1hcCJ9fV0sInR5cGUiOiJtYXAifSwidHlwZSI6InNpbXVsYXRpb24tc3RhdGUifQ"
+        },
+        "transition": {
+          "arguments": [],
+          "node": "Main/C",
+          "operation": "{\"node\":\"ix://test/fill/Cell/inc\",\"package\":\"test/fill\"}",
+          "receiver": {
+            "identity": "63",
+            "object_type": {
+              "original": {
+                "node": "ix://test/fill/Cell",
+                "package": "test/fill"
+              },
+              "owner_effective_type": null
+            },
+            "type": "reference",
+            "universe": {
+              "ordinal": 0,
+              "package": "test/fill",
+              "path": [
+                "model",
+                "object_type",
+                "ix://test/fill/Cell"
+              ]
+            }
+          },
+          "step": "attempt",
+          "thread": {
+            "instance": "0",
+            "steps": [],
+            "type": "thread-path"
+          },
+          "type": "protocol-transition"
+        }
+      },
+      {
+        "post_state": {
+          "key": "eyJib3VuZHMiOnsiZW50cmllcyI6W3sia2V5Ijp7Im5vZGUiOiJNYWluL1BhaWQiLCJ0aHJlYWQiOnsiaW5zdGFuY2UiOiIwIiwic3RlcHMiOltdLCJ0eXBlIjoidGhyZWFkLXBhdGgifSwidHlwZSI6ImJ1c2luZXNzLWVmZmVjdC1vcmRpbmFsIn0sInZhbHVlIjp7InR5cGUiOiJpbnRlZ2VyIiwidmFsdWUiOiIxIn19XSwidHlwZSI6Im1hcCJ9LCJjb250cm9sIjp7ImVudHJpZXMiOlt7ImtleSI6eyJpbnN0YW5jZSI6IjAiLCJzdGVwcyI6W10sInR5cGUiOiJ0aHJlYWQtcGF0aCJ9LCJ2YWx1ZSI6eyJkaXNwb3NpdGlvbiI6InJ1bm5pbmciLCJyZXN0Ijp7ImtpbmQiOiJub2RlIiwibm9kZSI6Ik1haW4vRmFpbCIsInR5cGUiOiJyZXN0In0sInR5cGUiOiJ0aHJlYWQtc3RhdGUifX0seyJrZXkiOnsib3JkaW5hbCI6IjAiLCJ0ZW1wbGF0ZSI6IlBheTo6UmVmdW5kIiwidGhyZWFkIjp7Imluc3RhbmNlIjoiMCIsInN0ZXBzIjpbXSwidHlwZSI6InRocmVhZC1wYXRoIn0sInR5cGUiOiJyZWdpc3RyYXRpb24ifSwidmFsdWUiOnsiYXR0ZW1wdHMiOltdLCJjYXB0dXJlcyI6eyJlbnRyaWVzIjpbXSwidHlwZSI6Im1hcCJ9LCJzdGF0dXMiOiJyZWdpc3RlcmVkIiwidHlwZSI6InJlZ2lzdHJhdGlvbi1zdGF0ZSJ9fSx7ImtleSI6eyJvcmRpbmFsIjoiMCIsInR5cGUiOiJwcm90b2NvbC1pbnN0YW5jZSJ9LCJ2YWx1ZSI6eyJmaW5pc2hlZCI6ZmFsc2UsInJlY292ZXJ5X3N1bW1hcnkiOiJ1bnRyaWdnZXJlZCIsInR5cGUiOiJpbnN0YW5jZS1zdGF0ZSJ9fV0sInR5cGUiOiJtYXAifSwibWVtb3J5Ijp7ImVudHJpZXMiOltdLCJ0eXBlIjoibWFwIn0sIm9ic2VydmF0aW9ucyI6eyJlbnRyaWVzIjpbXSwidHlwZSI6Im1hcCJ9LCJxdWV1ZXMiOnsiZW50cmllcyI6W10sInR5cGUiOiJtYXAifSwicm9sZXMiOnsiZW50cmllcyI6W3sia2V5Ijp7Imluc3RhbmNlIjoiMCIsInJvbGUiOiJ3IiwidHlwZSI6InJvbGUifSwidmFsdWUiOnsic2VsZWN0aW9uIjoidGVzdC9maWxsIiwidHlwZSI6Im1vZGVsLWJpbmRpbmcifX1dLCJ0eXBlIjoibWFwIn0sInNlbWFudGljIjp7ImVudHJpZXMiOlt7ImtleSI6eyJ0eXBlIjoidGV4dCIsInZhbHVlIjoie1wibm9kZVwiOlwiaXg6Ly90ZXN0L2ZpbGwvY2VsbHNcIixcInBhY2thZ2VcIjpcInRlc3QvZmlsbFwifSJ9LCJ2YWx1ZSI6eyJlbnRyaWVzIjpbeyJrZXkiOnsiaWRlbnRpdHkiOiJjIiwib2JqZWN0X3R5cGUiOnsib3JpZ2luYWwiOnsibm9kZSI6Iml4Oi8vdGVzdC9maWxsL0NlbGwiLCJwYWNrYWdlIjoidGVzdC9maWxsIn0sIm93bmVyX2VmZmVjdGl2ZV90eXBlIjpudWxsfSwidHlwZSI6InJlZmVyZW5jZSIsInVuaXZlcnNlIjp7Im9yZGluYWwiOjAsInBhY2thZ2UiOiJ0ZXN0L2ZpbGwiLCJwYXRoIjpbIm1vZGVsIiwib2JqZWN0X3R5cGUiLCJpeDovL3Rlc3QvZmlsbC9DZWxsIl19fSwidmFsdWUiOnsiZmllbGRzIjpbeyJuYW1lIjoidiIsInZhbHVlIjp7InR5cGUiOiJpbnRlZ2VyIiwidmFsdWUiOiIxIn19LHsibmFtZSI6InciLCJ2YWx1ZSI6eyJ0eXBlIjoiaW50ZWdlciIsInZhbHVlIjoiMCJ9fV0sIm5hbWUiOiJ7XCJub2RlXCI6XCJpeDovL3Rlc3QvZmlsbC9DZWxsXCIsXCJwYWNrYWdlXCI6XCJ0ZXN0L2ZpbGxcIn0iLCJ0eXBlIjoicmVjb3JkIn19XSwidHlwZSI6Im1hcCJ9fSx7ImtleSI6eyJ0eXBlIjoidGV4dCIsInZhbHVlIjoie1wibm9kZVwiOlwiaXg6Ly90ZXN0L2ZpbGwvaWRsZXNcIixcInBhY2thZ2VcIjpcInRlc3QvZmlsbFwifSJ9LCJ2YWx1ZSI6eyJlbnRyaWVzIjpbXSwidHlwZSI6Im1hcCJ9fV0sInR5cGUiOiJtYXAifSwidHlwZSI6InNpbXVsYXRpb24tc3RhdGUifQ"
+        },
+        "transition": {
+          "business_effect": {
+            "instance": "0",
+            "node": "Main/Paid",
+            "ordinal": "0",
+            "path": {
+              "instance": "0",
+              "steps": [],
+              "type": "thread-path"
+            },
+            "type": "business-effect-occurrence"
+          },
+          "node": "Main/Paid",
+          "step": "event",
+          "thread": {
+            "instance": "0",
+            "steps": [],
+            "type": "thread-path"
+          },
+          "type": "protocol-transition"
+        }
+      },
+      {
+        "post_state": {
+          "key": "eyJib3VuZHMiOnsiZW50cmllcyI6W3sia2V5Ijp7Im5vZGUiOiJNYWluL1BhaWQiLCJ0aHJlYWQiOnsiaW5zdGFuY2UiOiIwIiwic3RlcHMiOltdLCJ0eXBlIjoidGhyZWFkLXBhdGgifSwidHlwZSI6ImJ1c2luZXNzLWVmZmVjdC1vcmRpbmFsIn0sInZhbHVlIjp7InR5cGUiOiJpbnRlZ2VyIiwidmFsdWUiOiIxIn19LHsia2V5Ijp7InRocmVhZCI6eyJpbnN0YW5jZSI6IjAiLCJzdGVwcyI6W3sib3JkaW5hbCI6IjAiLCJ0ZW1wbGF0ZSI6IlBheTo6UmVmdW5kIn1dLCJ0eXBlIjoidGhyZWFkLXBhdGgifSwidHlwZSI6ImF0dGVtcHQtY291bnQifSwidmFsdWUiOnsidHlwZSI6ImludGVnZXIiLCJ2YWx1ZSI6IjAifX1dLCJ0eXBlIjoibWFwIn0sImNvbnRyb2wiOnsiZW50cmllcyI6W3sia2V5Ijp7Imluc3RhbmNlIjoiMCIsInN0ZXBzIjpbXSwidHlwZSI6InRocmVhZC1wYXRoIn0sInZhbHVlIjp7ImRpc3Bvc2l0aW9uIjoicnVubmluZyIsInJlc3QiOnsia2luZCI6Im5vZGUiLCJub2RlIjoiRG9uZSIsInR5cGUiOiJyZXN0In0sInR5cGUiOiJ0aHJlYWQtc3RhdGUifX0seyJrZXkiOnsiaW5zdGFuY2UiOiIwIiwic3RlcHMiOlt7Im9yZGluYWwiOiIwIiwidGVtcGxhdGUiOiJQYXk6OlJlZnVuZCJ9XSwidHlwZSI6InRocmVhZC1wYXRoIn0sInZhbHVlIjp7ImRpc3Bvc2l0aW9uIjoicnVubmluZyIsInJlZ2lzdHJhdGlvbiI6eyJvcmRpbmFsIjoiMCIsInRlbXBsYXRlIjoiUGF5OjpSZWZ1bmQiLCJ0aHJlYWQiOnsiaW5zdGFuY2UiOiIwIiwic3RlcHMiOltdLCJ0eXBlIjoidGhyZWFkLXBhdGgifSwidHlwZSI6InJlZ2lzdHJhdGlvbiJ9LCJyZXN0Ijp7ImtpbmQiOiJub2RlIiwibm9kZSI6IlBheTo6UmVmdW5kIiwidHlwZSI6InJlc3QifSwidHlwZSI6InRocmVhZC1zdGF0ZSJ9fSx7ImtleSI6eyJvcmRpbmFsIjoiMCIsInRlbXBsYXRlIjoiUGF5OjpSZWZ1bmQiLCJ0aHJlYWQiOnsiaW5zdGFuY2UiOiIwIiwic3RlcHMiOltdLCJ0eXBlIjoidGhyZWFkLXBhdGgifSwidHlwZSI6InJlZ2lzdHJhdGlvbiJ9LCJ2YWx1ZSI6eyJhdHRlbXB0cyI6W10sImNhcHR1cmVzIjp7ImVudHJpZXMiOltdLCJ0eXBlIjoibWFwIn0sInJlY292ZXJ5IjoicGVuZGluZyIsInN0YXR1cyI6ImFjdGl2YXRlZCIsInR5cGUiOiJyZWdpc3RyYXRpb24tc3RhdGUifX0seyJrZXkiOnsib3JkaW5hbCI6IjAiLCJ0eXBlIjoicHJvdG9jb2wtaW5zdGFuY2UifSwidmFsdWUiOnsiZmluaXNoZWQiOmZhbHNlLCJyZWNvdmVyeV9zdW1tYXJ5IjoicGVuZGluZyIsInR5cGUiOiJpbnN0YW5jZS1zdGF0ZSJ9fV0sInR5cGUiOiJtYXAifSwibWVtb3J5Ijp7ImVudHJpZXMiOltdLCJ0eXBlIjoibWFwIn0sIm9ic2VydmF0aW9ucyI6eyJlbnRyaWVzIjpbXSwidHlwZSI6Im1hcCJ9LCJxdWV1ZXMiOnsiZW50cmllcyI6W10sInR5cGUiOiJtYXAifSwicm9sZXMiOnsiZW50cmllcyI6W3sia2V5Ijp7Imluc3RhbmNlIjoiMCIsInJvbGUiOiJ3IiwidHlwZSI6InJvbGUifSwidmFsdWUiOnsic2VsZWN0aW9uIjoidGVzdC9maWxsIiwidHlwZSI6Im1vZGVsLWJpbmRpbmcifX1dLCJ0eXBlIjoibWFwIn0sInNlbWFudGljIjp7ImVudHJpZXMiOlt7ImtleSI6eyJ0eXBlIjoidGV4dCIsInZhbHVlIjoie1wibm9kZVwiOlwiaXg6Ly90ZXN0L2ZpbGwvY2VsbHNcIixcInBhY2thZ2VcIjpcInRlc3QvZmlsbFwifSJ9LCJ2YWx1ZSI6eyJlbnRyaWVzIjpbeyJrZXkiOnsiaWRlbnRpdHkiOiJjIiwib2JqZWN0X3R5cGUiOnsib3JpZ2luYWwiOnsibm9kZSI6Iml4Oi8vdGVzdC9maWxsL0NlbGwiLCJwYWNrYWdlIjoidGVzdC9maWxsIn0sIm93bmVyX2VmZmVjdGl2ZV90eXBlIjpudWxsfSwidHlwZSI6InJlZmVyZW5jZSIsInVuaXZlcnNlIjp7Im9yZGluYWwiOjAsInBhY2thZ2UiOiJ0ZXN0L2ZpbGwiLCJwYXRoIjpbIm1vZGVsIiwib2JqZWN0X3R5cGUiLCJpeDovL3Rlc3QvZmlsbC9DZWxsIl19fSwidmFsdWUiOnsiZmllbGRzIjpbeyJuYW1lIjoidiIsInZhbHVlIjp7InR5cGUiOiJpbnRlZ2VyIiwidmFsdWUiOiIxIn19LHsibmFtZSI6InciLCJ2YWx1ZSI6eyJ0eXBlIjoiaW50ZWdlciIsInZhbHVlIjoiMCJ9fV0sIm5hbWUiOiJ7XCJub2RlXCI6XCJpeDovL3Rlc3QvZmlsbC9DZWxsXCIsXCJwYWNrYWdlXCI6XCJ0ZXN0L2ZpbGxcIn0iLCJ0eXBlIjoicmVjb3JkIn19XSwidHlwZSI6Im1hcCJ9fSx7ImtleSI6eyJ0eXBlIjoidGV4dCIsInZhbHVlIjoie1wibm9kZVwiOlwiaXg6Ly90ZXN0L2ZpbGwvaWRsZXNcIixcInBhY2thZ2VcIjpcInRlc3QvZmlsbFwifSJ9LCJ2YWx1ZSI6eyJlbnRyaWVzIjpbXSwidHlwZSI6Im1hcCJ9fV0sInR5cGUiOiJtYXAifSwidHlwZSI6InNpbXVsYXRpb24tc3RhdGUifQ"
+        },
+        "transition": {
+          "node": "Main/Fail",
+          "record": {
+            "type": "boolean",
+            "value": true
+          },
+          "step": "event",
+          "thread": {
+            "instance": "0",
+            "steps": [],
+            "type": "thread-path"
+          },
+          "type": "protocol-transition"
+        }
+      },
+      {
+        "post_state": {
+          "key": "eyJib3VuZHMiOnsiZW50cmllcyI6W3sia2V5Ijp7Im5vZGUiOiJNYWluL1BhaWQiLCJ0aHJlYWQiOnsiaW5zdGFuY2UiOiIwIiwic3RlcHMiOltdLCJ0eXBlIjoidGhyZWFkLXBhdGgifSwidHlwZSI6ImJ1c2luZXNzLWVmZmVjdC1vcmRpbmFsIn0sInZhbHVlIjp7InR5cGUiOiJpbnRlZ2VyIiwidmFsdWUiOiIxIn19LHsia2V5Ijp7InRocmVhZCI6eyJpbnN0YW5jZSI6IjAiLCJzdGVwcyI6W3sib3JkaW5hbCI6IjAiLCJ0ZW1wbGF0ZSI6IlBheTo6UmVmdW5kIn1dLCJ0eXBlIjoidGhyZWFkLXBhdGgifSwidHlwZSI6ImF0dGVtcHQtY291bnQifSwidmFsdWUiOnsidHlwZSI6ImludGVnZXIiLCJ2YWx1ZSI6IjEifX1dLCJ0eXBlIjoibWFwIn0sImNvbnRyb2wiOnsiZW50cmllcyI6W3sia2V5Ijp7Imluc3RhbmNlIjoiMCIsInN0ZXBzIjpbXSwidHlwZSI6InRocmVhZC1wYXRoIn0sInZhbHVlIjp7ImRpc3Bvc2l0aW9uIjoicnVubmluZyIsInJlc3QiOnsia2luZCI6Im5vZGUiLCJub2RlIjoiRG9uZSIsInR5cGUiOiJyZXN0In0sInR5cGUiOiJ0aHJlYWQtc3RhdGUifX0seyJrZXkiOnsiaW5zdGFuY2UiOiIwIiwic3RlcHMiOlt7Im9yZGluYWwiOiIwIiwidGVtcGxhdGUiOiJQYXk6OlJlZnVuZCJ9XSwidHlwZSI6InRocmVhZC1wYXRoIn0sInZhbHVlIjp7ImRpc3Bvc2l0aW9uIjoicnVubmluZyIsInJlZ2lzdHJhdGlvbiI6eyJvcmRpbmFsIjoiMCIsInRlbXBsYXRlIjoiUGF5OjpSZWZ1bmQiLCJ0aHJlYWQiOnsiaW5zdGFuY2UiOiIwIiwic3RlcHMiOltdLCJ0eXBlIjoidGhyZWFkLXBhdGgifSwidHlwZSI6InJlZ2lzdHJhdGlvbiJ9LCJyZXN0Ijp7ImtpbmQiOiJyZXRyeS1wb2ludCIsIm5vZGUiOiJQYXk6OlJlZnVuZCIsInR5cGUiOiJyZXN0In0sInR5cGUiOiJ0aHJlYWQtc3RhdGUifX0seyJrZXkiOnsib3JkaW5hbCI6IjAiLCJ0ZW1wbGF0ZSI6IlBheTo6UmVmdW5kIiwidGhyZWFkIjp7Imluc3RhbmNlIjoiMCIsInN0ZXBzIjpbXSwidHlwZSI6InRocmVhZC1wYXRoIn0sInR5cGUiOiJyZWdpc3RyYXRpb24ifSwidmFsdWUiOnsiYXR0ZW1wdHMiOlt7Im91dGNvbWUiOiJzdWNjZXNzZnVsIiwicmVjb3JkIjp7ImZpZWxkcyI6W3sibmFtZSI6Im4iLCJ2YWx1ZSI6eyJ0eXBlIjoiaW50ZWdlciIsInZhbHVlIjoiMCJ9fV0sIm5hbWUiOiJ7XCJub2RlXCI6XCJBdHRlbXB0XCIsXCJwYWNrYWdlXCI6XCJhbmFseXplLXVuaXRcIn0iLCJ0eXBlIjoicmVjb3JkIn0sInR5cGUiOiJjb21wZW5zYXRpb24tYXR0ZW1wdCJ9XSwiY2FwdHVyZXMiOnsiZW50cmllcyI6W10sInR5cGUiOiJtYXAifSwicmVjb3ZlcnkiOiJwZW5kaW5nIiwic3RhdHVzIjoiYWN0aXZhdGVkIiwidHlwZSI6InJlZ2lzdHJhdGlvbi1zdGF0ZSJ9fSx7ImtleSI6eyJvcmRpbmFsIjoiMCIsInR5cGUiOiJwcm90b2NvbC1pbnN0YW5jZSJ9LCJ2YWx1ZSI6eyJmaW5pc2hlZCI6ZmFsc2UsInJlY292ZXJ5X3N1bW1hcnkiOiJwZW5kaW5nIiwidHlwZSI6Imluc3RhbmNlLXN0YXRlIn19XSwidHlwZSI6Im1hcCJ9LCJtZW1vcnkiOnsiZW50cmllcyI6W10sInR5cGUiOiJtYXAifSwib2JzZXJ2YXRpb25zIjp7ImVudHJpZXMiOltdLCJ0eXBlIjoibWFwIn0sInF1ZXVlcyI6eyJlbnRyaWVzIjpbXSwidHlwZSI6Im1hcCJ9LCJyb2xlcyI6eyJlbnRyaWVzIjpbeyJrZXkiOnsiaW5zdGFuY2UiOiIwIiwicm9sZSI6InciLCJ0eXBlIjoicm9sZSJ9LCJ2YWx1ZSI6eyJzZWxlY3Rpb24iOiJ0ZXN0L2ZpbGwiLCJ0eXBlIjoibW9kZWwtYmluZGluZyJ9fV0sInR5cGUiOiJtYXAifSwic2VtYW50aWMiOnsiZW50cmllcyI6W3sia2V5Ijp7InR5cGUiOiJ0ZXh0IiwidmFsdWUiOiJ7XCJub2RlXCI6XCJpeDovL3Rlc3QvZmlsbC9jZWxsc1wiLFwicGFja2FnZVwiOlwidGVzdC9maWxsXCJ9In0sInZhbHVlIjp7ImVudHJpZXMiOlt7ImtleSI6eyJpZGVudGl0eSI6ImMiLCJvYmplY3RfdHlwZSI6eyJvcmlnaW5hbCI6eyJub2RlIjoiaXg6Ly90ZXN0L2ZpbGwvQ2VsbCIsInBhY2thZ2UiOiJ0ZXN0L2ZpbGwifSwib3duZXJfZWZmZWN0aXZlX3R5cGUiOm51bGx9LCJ0eXBlIjoicmVmZXJlbmNlIiwidW5pdmVyc2UiOnsib3JkaW5hbCI6MCwicGFja2FnZSI6InRlc3QvZmlsbCIsInBhdGgiOlsibW9kZWwiLCJvYmplY3RfdHlwZSIsIml4Oi8vdGVzdC9maWxsL0NlbGwiXX19LCJ2YWx1ZSI6eyJmaWVsZHMiOlt7Im5hbWUiOiJ2IiwidmFsdWUiOnsidHlwZSI6ImludGVnZXIiLCJ2YWx1ZSI6IjAifX0seyJuYW1lIjoidyIsInZhbHVlIjp7InR5cGUiOiJpbnRlZ2VyIiwidmFsdWUiOiIwIn19XSwibmFtZSI6IntcIm5vZGVcIjpcIml4Oi8vdGVzdC9maWxsL0NlbGxcIixcInBhY2thZ2VcIjpcInRlc3QvZmlsbFwifSIsInR5cGUiOiJyZWNvcmQifX1dLCJ0eXBlIjoibWFwIn19LHsia2V5Ijp7InR5cGUiOiJ0ZXh0IiwidmFsdWUiOiJ7XCJub2RlXCI6XCJpeDovL3Rlc3QvZmlsbC9pZGxlc1wiLFwicGFja2FnZVwiOlwidGVzdC9maWxsXCJ9In0sInZhbHVlIjp7ImVudHJpZXMiOltdLCJ0eXBlIjoibWFwIn19XSwidHlwZSI6Im1hcCJ9LCJ0eXBlIjoic2ltdWxhdGlvbi1zdGF0ZSJ9"
+        },
+        "transition": {
+          "arguments": [],
+          "operation": "{\"node\":\"ix://test/fill/Cell/dec\",\"package\":\"test/fill\"}",
+          "receiver": {
+            "identity": "63",
+            "object_type": {
+              "original": {
+                "node": "ix://test/fill/Cell",
+                "package": "test/fill"
+              },
+              "owner_effective_type": null
+            },
+            "type": "reference",
+            "universe": {
+              "ordinal": 0,
+              "package": "test/fill",
+              "path": [
+                "model",
+                "object_type",
+                "ix://test/fill/Cell"
+              ]
+            }
+          },
+          "record": {
+            "fields": [
+              {
+                "name": "n",
+                "value": {
+                  "type": "integer",
+                  "value": "0"
+                }
+              }
+            ],
+            "name": "{\"node\":\"Attempt\",\"package\":\"analyze-unit\"}",
+            "type": "record"
+          },
+          "registration": {
+            "ordinal": "0",
+            "template": "Pay::Refund",
+            "thread": {
+              "instance": "0",
+              "steps": [],
+              "type": "thread-path"
+            },
+            "type": "registration"
+          },
+          "step": "cattempt",
+          "template": "Pay::Refund",
+          "thread": {
+            "instance": "0",
+            "steps": [
+              {
+                "ordinal": "0",
+                "template": "Pay::Refund"
+              }
+            ],
+            "type": "thread-path"
+          },
+          "type": "protocol-transition"
+        }
+      },
+      {
+        "post_state": {
+          "key": "eyJib3VuZHMiOnsiZW50cmllcyI6W3sia2V5Ijp7Im5vZGUiOiJNYWluL1BhaWQiLCJ0aHJlYWQiOnsiaW5zdGFuY2UiOiIwIiwic3RlcHMiOltdLCJ0eXBlIjoidGhyZWFkLXBhdGgifSwidHlwZSI6ImJ1c2luZXNzLWVmZmVjdC1vcmRpbmFsIn0sInZhbHVlIjp7InR5cGUiOiJpbnRlZ2VyIiwidmFsdWUiOiIxIn19XSwidHlwZSI6Im1hcCJ9LCJjb250cm9sIjp7ImVudHJpZXMiOlt7ImtleSI6eyJpbnN0YW5jZSI6IjAiLCJzdGVwcyI6W10sInR5cGUiOiJ0aHJlYWQtcGF0aCJ9LCJ2YWx1ZSI6eyJkaXNwb3NpdGlvbiI6InJ1bm5pbmciLCJyZXN0Ijp7ImtpbmQiOiJub2RlIiwibm9kZSI6IkRvbmUiLCJ0eXBlIjoicmVzdCJ9LCJ0eXBlIjoidGhyZWFkLXN0YXRlIn19LHsia2V5Ijp7Im9yZGluYWwiOiIwIiwidGVtcGxhdGUiOiJQYXk6OlJlZnVuZCIsInRocmVhZCI6eyJpbnN0YW5jZSI6IjAiLCJzdGVwcyI6W10sInR5cGUiOiJ0aHJlYWQtcGF0aCJ9LCJ0eXBlIjoicmVnaXN0cmF0aW9uIn0sInZhbHVlIjp7ImF0dGVtcHRzIjpbeyJvdXRjb21lIjoic3VjY2Vzc2Z1bCIsInJlY29yZCI6eyJmaWVsZHMiOlt7Im5hbWUiOiJuIiwidmFsdWUiOnsidHlwZSI6ImludGVnZXIiLCJ2YWx1ZSI6IjAifX1dLCJuYW1lIjoie1wibm9kZVwiOlwiQXR0ZW1wdFwiLFwicGFja2FnZVwiOlwiYW5hbHl6ZS11bml0XCJ9IiwidHlwZSI6InJlY29yZCJ9LCJ0eXBlIjoiY29tcGVuc2F0aW9uLWF0dGVtcHQifV0sImNhcHR1cmVzIjp7ImVudHJpZXMiOltdLCJ0eXBlIjoibWFwIn0sInJlY292ZXJ5Ijoic3VjY2Vzc2Z1bCIsInN0YXR1cyI6InJlY292ZXJlZCIsInR5cGUiOiJyZWdpc3RyYXRpb24tc3RhdGUifX0seyJrZXkiOnsib3JkaW5hbCI6IjAiLCJ0eXBlIjoicHJvdG9jb2wtaW5zdGFuY2UifSwidmFsdWUiOnsiZmluaXNoZWQiOmZhbHNlLCJyZWNvdmVyeV9zdW1tYXJ5IjoicmVjb3ZlcmVkIiwidHlwZSI6Imluc3RhbmNlLXN0YXRlIn19XSwidHlwZSI6Im1hcCJ9LCJtZW1vcnkiOnsiZW50cmllcyI6W10sInR5cGUiOiJtYXAifSwib2JzZXJ2YXRpb25zIjp7ImVudHJpZXMiOltdLCJ0eXBlIjoibWFwIn0sInF1ZXVlcyI6eyJlbnRyaWVzIjpbXSwidHlwZSI6Im1hcCJ9LCJyb2xlcyI6eyJlbnRyaWVzIjpbeyJrZXkiOnsiaW5zdGFuY2UiOiIwIiwicm9sZSI6InciLCJ0eXBlIjoicm9sZSJ9LCJ2YWx1ZSI6eyJzZWxlY3Rpb24iOiJ0ZXN0L2ZpbGwiLCJ0eXBlIjoibW9kZWwtYmluZGluZyJ9fV0sInR5cGUiOiJtYXAifSwic2VtYW50aWMiOnsiZW50cmllcyI6W3sia2V5Ijp7InR5cGUiOiJ0ZXh0IiwidmFsdWUiOiJ7XCJub2RlXCI6XCJpeDovL3Rlc3QvZmlsbC9jZWxsc1wiLFwicGFja2FnZVwiOlwidGVzdC9maWxsXCJ9In0sInZhbHVlIjp7ImVudHJpZXMiOlt7ImtleSI6eyJpZGVudGl0eSI6ImMiLCJvYmplY3RfdHlwZSI6eyJvcmlnaW5hbCI6eyJub2RlIjoiaXg6Ly90ZXN0L2ZpbGwvQ2VsbCIsInBhY2thZ2UiOiJ0ZXN0L2ZpbGwifSwib3duZXJfZWZmZWN0aXZlX3R5cGUiOm51bGx9LCJ0eXBlIjoicmVmZXJlbmNlIiwidW5pdmVyc2UiOnsib3JkaW5hbCI6MCwicGFja2FnZSI6InRlc3QvZmlsbCIsInBhdGgiOlsibW9kZWwiLCJvYmplY3RfdHlwZSIsIml4Oi8vdGVzdC9maWxsL0NlbGwiXX19LCJ2YWx1ZSI6eyJmaWVsZHMiOlt7Im5hbWUiOiJ2IiwidmFsdWUiOnsidHlwZSI6ImludGVnZXIiLCJ2YWx1ZSI6IjAifX0seyJuYW1lIjoidyIsInZhbHVlIjp7InR5cGUiOiJpbnRlZ2VyIiwidmFsdWUiOiIwIn19XSwibmFtZSI6IntcIm5vZGVcIjpcIml4Oi8vdGVzdC9maWxsL0NlbGxcIixcInBhY2thZ2VcIjpcInRlc3QvZmlsbFwifSIsInR5cGUiOiJyZWNvcmQifX1dLCJ0eXBlIjoibWFwIn19LHsia2V5Ijp7InR5cGUiOiJ0ZXh0IiwidmFsdWUiOiJ7XCJub2RlXCI6XCJpeDovL3Rlc3QvZmlsbC9pZGxlc1wiLFwicGFja2FnZVwiOlwidGVzdC9maWxsXCJ9In0sInZhbHVlIjp7ImVudHJpZXMiOltdLCJ0eXBlIjoibWFwIn19XSwidHlwZSI6Im1hcCJ9LCJ0eXBlIjoic2ltdWxhdGlvbi1zdGF0ZSJ9"
+        },
+        "transition": {
+          "record": {
+            "fields": [
+              {
+                "name": "bal",
+                "value": {
+                  "type": "integer",
+                  "value": "0"
+                }
+              }
+            ],
+            "name": "{\"node\":\"Recovery\",\"package\":\"analyze-unit\"}",
+            "type": "record"
+          },
+          "registration": {
+            "ordinal": "0",
+            "template": "Pay::Refund",
+            "thread": {
+              "instance": "0",
+              "steps": [],
+              "type": "thread-path"
+            },
+            "type": "registration"
+          },
+          "step": "cend",
+          "template": "Pay::Refund",
+          "thread": {
+            "instance": "0",
+            "steps": [
+              {
+                "ordinal": "0",
+                "template": "Pay::Refund"
+              }
+            ],
+            "type": "thread-path"
+          },
+          "type": "protocol-transition"
+        }
+      }
+    ]
+  },
+  "local_order": {
+    "w": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "observations": [
+    {
+      "instance": {
+        "authority": "test/workflow",
+        "identity": [
+          119,
+          45,
+          49
+        ],
+        "kind": "workflow-instance"
+      },
+      "keys": {
+        "attempt": "charge-1"
+      },
+      "kind": "attempt",
+      "node": "Pay::Main::C",
+      "outcome": "successful",
+      "role": "w"
+    },
+    {
+      "instance": {
+        "authority": "test/workflow",
+        "identity": [
+          119,
+          45,
+          49
+        ],
+        "kind": "workflow-instance"
+      },
+      "keys": {
+        "attempt": "charge-1",
+        "business_effect": "effect-1",
+        "registration": "registration-1"
+      },
+      "kind": "effect",
+      "node": "Pay::Main::Paid",
+      "occurrence": {
+        "ordinal": 0,
+        "path": {
+          "instance": "0",
+          "steps": [],
+          "type": "thread-path"
+        }
+      },
+      "record": {
+        "reference": {
+          "key": "c",
+          "population": "ix://test/fill/cells"
+        }
+      },
+      "role": "w"
+    },
+    {
+      "instance": {
+        "authority": "test/workflow",
+        "identity": [
+          119,
+          45,
+          49
+        ],
+        "kind": "workflow-instance"
+      },
+      "keys": {},
+      "kind": "event",
+      "node": "Pay::Main::Fail",
+      "record": true,
+      "role": "w"
+    },
+    {
+      "evidence": {
+        "checkpoint": 3,
+        "definition": {
+          "ordinal": 0,
+          "package": "analyze-unit",
+          "path": [
+            "Pay",
+            "compensate",
+            "Refund"
+          ]
+        },
+        "trigger": 2
+      },
+      "instance": {
+        "authority": "test/workflow",
+        "identity": [
+          119,
+          45,
+          49
+        ],
+        "kind": "workflow-instance"
+      },
+      "keys": {
+        "registration": "registration-1"
+      },
+      "kind": "activate",
+      "node": "Pay::Main::Paid",
+      "role": "w"
+    },
+    {
+      "clocks": {
+        "c": "1"
+      },
+      "instance": {
+        "authority": "test/workflow",
+        "identity": [
+          119,
+          45,
+          49
+        ],
+        "kind": "workflow-instance"
+      },
+      "keys": {
+        "compensation_attempt": "a-1",
+        "registration": "registration-1"
+      },
+      "kind": "compensation-attempt",
+      "node": "Pay::Main::Paid",
+      "outcome": "successful",
+      "record": {
+        "n": 0
+      },
+      "role": "w"
+    },
+    {
+      "evidence": {
+        "checkpoint": 5,
+        "definition": {
+          "ordinal": 0,
+          "package": "analyze-unit",
+          "path": [
+            "Pay",
+            "compensate",
+            "Refund"
+          ]
+        }
+      },
+      "instance": {
+        "authority": "test/workflow",
+        "identity": [
+          119,
+          45,
+          49
+        ],
+        "kind": "workflow-instance"
+      },
+      "keys": {
+        "registration": "registration-1"
+      },
+      "kind": "recovery",
+      "node": "Pay::Main::Paid",
+      "outcome": "successful",
+      "record": {
+        "bal": 0
+      },
+      "role": "w"
+    }
+  ],
+  "protocol": "Pay"
+}

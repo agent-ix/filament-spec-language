@@ -264,6 +264,42 @@ pub fn fold_with_funding<F: Fold, E>(
     }
 }
 
+/// Run the same fold with admission before every walk, frame, result and
+/// queued-child growth. The reservation's original refusal is returned
+/// unchanged; callback errors remain the inner result.
+pub fn fold_reserved<F: Fold>(
+    site: &mut F,
+    root: F::Node,
+    reservation: &mut dyn Reservation,
+) -> Result<Result<F::Out, F::Err>, Refusal> {
+    let shared = RefCell::new(reservation);
+    let mut adapter = Adapter {
+        site,
+        frames: Vec::new(),
+        results: Vec::new(),
+        before: None,
+        overflow: None,
+        stopped: &|| false,
+        reservation: Some(&shared),
+    };
+    let start = Slot {
+        node: root,
+        parent: None,
+    };
+    let walked = walk_reserved(&mut adapter, start, &mut SharedReservation(&shared))?;
+    match walked {
+        ControlFlow::Break(Stop::Callback(error)) => Ok(Err(error)),
+        ControlFlow::Break(Stop::Reservation(error)) => Err(error),
+        ControlFlow::Break(Stop::Funding(_)) => {
+            unreachable!("reserved folds do not use the value-funding callback")
+        }
+        ControlFlow::Continue(()) => Ok(Ok(adapter
+            .results
+            .pop()
+            .expect("a finished walk leaves the root's value on the result stack"))),
+    }
+}
+
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 fn fold_using<F: Fold>(
     site: &mut F,
@@ -279,6 +315,7 @@ fn fold_using<F: Fold>(
         before,
         overflow,
         stopped,
+        reservation: None,
     };
     let start = Slot {
         node: root,
@@ -302,8 +339,11 @@ fn fold_using<F: Fold>(
         }
     }?;
     match walked {
-        ControlFlow::Break(Ok(error)) => Ok(Err(error)),
-        ControlFlow::Break(Err(error)) => Err(error),
+        ControlFlow::Break(Stop::Callback(error)) => Ok(Err(error)),
+        ControlFlow::Break(Stop::Funding(error)) => Err(error),
+        ControlFlow::Break(Stop::Reservation(_)) => {
+            unreachable!("funded folds do not use the reservation adapter")
+        }
         ControlFlow::Continue(()) => Ok(Ok(adapter
             .results
             .pop()
@@ -381,22 +421,70 @@ struct Marker {
     parent: Option<usize>,
 }
 
-struct Adapter<'s, F: Fold> {
+enum Stop<E> {
+    Callback(E),
+    Reservation(Refusal),
+    Funding(ValueFundingError<ReservationDenied>),
+}
+
+struct SharedReservation<'a, 'r>(&'a RefCell<&'r mut dyn Reservation>);
+impl Reservation for SharedReservation<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), Denied> {
+        self.0.borrow_mut().reserve(bytes)
+    }
+}
+
+fn grow<T>(
+    reservation: &RefCell<&mut dyn Reservation>,
+    list: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), Refusal> {
+    let needed = list
+        .len()
+        .checked_add(additional)
+        .ok_or(Refusal::Allocation {
+            requested: usize::MAX,
+        })?;
+    if needed <= list.capacity() {
+        return Ok(());
+    }
+    let capacity = list
+        .capacity()
+        .checked_mul(2)
+        .map(|capacity| capacity.max(needed).max(4))
+        .ok_or(Refusal::Allocation {
+            requested: usize::MAX,
+        })?;
+    let bytes = capacity
+        .checked_mul(core::mem::size_of::<T>())
+        .ok_or(Refusal::Allocation {
+            requested: usize::MAX,
+        })?;
+    reservation
+        .borrow_mut()
+        .reserve(bytes)
+        .map_err(|_| Refusal::Denied { requested: bytes })?;
+    list.try_reserve_exact(capacity - list.len())
+        .map_err(|_| Refusal::Allocation { requested: bytes })
+}
+
+struct Adapter<'s, 'r, F: Fold> {
     site: &'s mut F,
     frames: Vec<Open<F::Frame>>,
     results: Vec<F::Out>,
     before: Option<&'s dyn Fn(ValueFundingRequest) -> Result<(), ReservationDenied>>,
     overflow: Option<&'s dyn Fn() -> ReservationDenied>,
     stopped: &'s dyn Fn() -> bool,
+    reservation: Option<&'s RefCell<&'r mut dyn Reservation>>,
 }
 
-impl<F: Fold> Adapter<'_, F> {
+impl<F: Fold> Adapter<'_, '_, F> {
     /// A node finished with its value on top of the result stack: tell its
     /// parent.
     fn finished(
         &mut self,
         parent: Option<usize>,
-    ) -> ControlFlow<Result<F::Err, ValueFundingError<ReservationDenied>>> {
+    ) -> ControlFlow<Stop<F::Err>> {
         let Some(parent) = parent else {
             return ControlFlow::Continue(());
         };
@@ -409,15 +497,15 @@ impl<F: Fold> Adapter<'_, F> {
                 open.skip = true;
                 ControlFlow::Continue(())
             }
-            Err(err) => ControlFlow::Break(Ok(err)),
+            Err(err) => ControlFlow::Break(Stop::Callback(err)),
         }
     }
 }
 
-impl<F: Fold> Walk for Adapter<'_, F> {
+impl<F: Fold> Walk for Adapter<'_, '_, F> {
     type Node = Slot<F::Node>;
     type Frame = Marker;
-    type Stop = Result<F::Err, ValueFundingError<ReservationDenied>>;
+    type Stop = Stop<F::Err>;
 
     fn enter(
         &mut self,
@@ -440,22 +528,30 @@ impl<F: Fold> Walk for Adapter<'_, F> {
         };
         let entered = self.site.enter(slot.node, &mut kids);
         if (self.stopped)() {
-            return ControlFlow::Break(Err(ValueFundingError::Policy(ReservationDenied)));
+            return ControlFlow::Break(Stop::Funding(ValueFundingError::Policy(
+                ReservationDenied,
+            )));
         }
         match entered {
-            Err(err) => ControlFlow::Break(Ok(err)),
+            Err(err) => ControlFlow::Break(Stop::Callback(err)),
             Ok(Entered::Open(frame)) => {
-                if let Err(error) = push_ready(
+                let open = Open {
+                    frame,
+                    base: self.results.len(),
+                    skip: false,
+                };
+                if let Some(reservation) = self.reservation {
+                    if let Err(error) = grow(reservation, &mut self.frames, 1) {
+                        return ControlFlow::Break(Stop::Reservation(error));
+                    }
+                    self.frames.push(open);
+                } else if let Err(error) = push_ready(
                     &mut self.frames,
-                    Open {
-                        frame,
-                        base: self.results.len(),
-                        skip: false,
-                    },
+                    open,
                     self.before,
                     self.overflow,
                 ) {
-                    return ControlFlow::Break(Err(error));
+                    return ControlFlow::Break(Stop::Funding(error));
                 }
                 ControlFlow::Continue(Marker {
                     kind: Kind::Open,
@@ -467,8 +563,13 @@ impl<F: Fold> Walk for Adapter<'_, F> {
                     kids.pushed, 0,
                     "Fold::enter returned Entered::Done after naming children; a leaf names none"
                 );
-                if let Err(error) = push_ready(&mut self.results, out, self.before, self.overflow) {
-                    return ControlFlow::Break(Err(error));
+                if let Some(reservation) = self.reservation {
+                    if let Err(error) = grow(reservation, &mut self.results, 1) {
+                        return ControlFlow::Break(Stop::Reservation(error));
+                    }
+                    self.results.push(out);
+                } else if let Err(error) = push_ready(&mut self.results, out, self.before, self.overflow) {
+                    return ControlFlow::Break(Stop::Funding(error));
                 }
                 ControlFlow::Continue(Marker {
                     kind: Kind::Leaf,
@@ -489,11 +590,16 @@ impl<F: Fold> Walk for Adapter<'_, F> {
                     .expect("an exited node is the top open frame");
                 let out = match self.site.exit(open.frame, &mut self.results[open.base..]) {
                     Ok(out) => out,
-                    Err(err) => return ControlFlow::Break(Ok(err)),
+                    Err(err) => return ControlFlow::Break(Stop::Callback(err)),
                 };
                 self.results.truncate(open.base);
-                if let Err(error) = push_ready(&mut self.results, out, self.before, self.overflow) {
-                    return ControlFlow::Break(Err(error));
+                if let Some(reservation) = self.reservation {
+                    if let Err(error) = grow(reservation, &mut self.results, 1) {
+                        return ControlFlow::Break(Stop::Reservation(error));
+                    }
+                    self.results.push(out);
+                } else if let Err(error) = push_ready(&mut self.results, out, self.before, self.overflow) {
+                    return ControlFlow::Break(Stop::Funding(error));
                 }
                 self.finished(marker.parent)
             }
@@ -512,6 +618,112 @@ mod tests {
     use super::{fold, Entered, Flow, Fold, Kids};
     use alloc::vec;
     use alloc::vec::Vec;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-356-AC-11")]
+    fn reserved_fold_admits_hidden_growth_and_stops_before_denied_expansion() {
+        use super::{fold_reserved, Denied, Refusal, Reservation};
+
+        struct Census {
+            entered: Vec<usize>,
+            exited: Vec<usize>,
+            queued: usize,
+        }
+        impl Fold for Census {
+            type Node = usize;
+            type Frame = [u8; 73];
+            type Out = u16;
+            type Err = Refusal;
+
+            fn enter(
+                &mut self,
+                node: usize,
+                kids: &mut Kids<'_, '_, usize>,
+            ) -> Result<Entered<Self::Frame, Self::Out>, Self::Err> {
+                self.entered.push(node);
+                if node == 0 {
+                    for child in [1, 2] {
+                        kids.try_push(child)
+                            .map_err(|_| Refusal::Denied { requested: 0 })?;
+                        self.queued += 1;
+                    }
+                    Ok(Entered::Open([0; 73]))
+                } else {
+                    Ok(Entered::Done(node as u16))
+                }
+            }
+
+            fn exit(&mut self, _: Self::Frame, children: &mut [u16]) -> Result<u16, Refusal> {
+                self.exited.push(0);
+                Ok(children.iter().sum())
+            }
+        }
+
+        struct Charges {
+            asks: Vec<usize>,
+            deny: Option<usize>,
+        }
+        impl Reservation for Charges {
+            fn reserve(&mut self, bytes: usize) -> Result<(), Denied> {
+                let index = self.asks.len();
+                self.asks.push(bytes);
+                if self.deny == Some(index) {
+                    Err(Denied)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let fresh = || Census {
+            entered: Vec::new(),
+            exited: Vec::new(),
+            queued: 0,
+        };
+        let mut plain = fresh();
+        assert_eq!(fold(&mut plain, 0), Ok(3));
+        let mut admitted = fresh();
+        let mut charges = Charges {
+            asks: Vec::new(),
+            deny: None,
+        };
+        assert_eq!(fold_reserved(&mut admitted, 0, &mut charges), Ok(Ok(3)));
+        assert_eq!(admitted.entered, plain.entered);
+        assert_eq!(admitted.exited, plain.exited);
+        assert_eq!(admitted.queued, 2);
+        let frame_bytes = 4 * core::mem::size_of::<super::Open<[u8; 73]>>();
+        let output_bytes = 4 * core::mem::size_of::<u16>();
+        assert!(charges.asks.contains(&frame_bytes));
+        assert!(charges.asks.contains(&output_bytes));
+
+        for denied_at in 0..charges.asks.len() {
+            let mut refused = fresh();
+            let mut denial = Charges {
+                asks: Vec::new(),
+                deny: Some(denied_at),
+            };
+            let result = fold_reserved(&mut refused, 0, &mut denial);
+            assert_eq!(
+                result,
+                Err(Refusal::Denied {
+                    requested: charges.asks[denied_at],
+                })
+            );
+            assert_eq!(denial.asks, charges.asks[..=denied_at]);
+            assert!(plain.entered.starts_with(&refused.entered));
+            assert!(refused.exited.is_empty());
+            if charges.asks[denied_at] == frame_bytes {
+                assert_eq!(refused.entered, [0]);
+            }
+            if charges.asks[denied_at] == output_bytes {
+                assert_eq!(refused.entered, [0, 1]);
+            }
+            if denied_at == 1 {
+                assert_eq!(refused.queued, 0);
+            }
+        }
+    }
 
     const DEPTH: usize = 100_000;
     const SMALL_STACK: usize = 512 * 1024;

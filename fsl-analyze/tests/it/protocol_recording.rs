@@ -9,6 +9,155 @@ use serde_json::{json, Value};
 
 use crate::analyze_cli_support::order_protocol;
 
+mod package;
+
+fn workflow_key() -> fsl_foundation::WorkflowInstanceKey {
+    fsl_foundation::WorkflowInstanceKey::try_new("recording-test".into(), vec![0, 255, 128])
+        .unwrap()
+}
+
+fn second_workflow_key() -> fsl_foundation::WorkflowInstanceKey {
+    fsl_foundation::WorkflowInstanceKey::try_new("recording-test".into(), vec![0, 255, 129])
+        .unwrap()
+}
+
+#[test]
+#[trace("FSpec-FR-520-AC-22")]
+fn origin_recording_requires_selection_and_inherits_the_exact_header_key() {
+    let package = protocol();
+    let mut run = duplicate_delivery_recording();
+    for observation in run["observations"].as_array_mut().unwrap() {
+        observation.as_object_mut().unwrap().remove("instance");
+    }
+    let missing = assess_recording(&package, run.to_string().as_bytes(), None, None).unwrap_err();
+    assert!(missing.is_selection());
+    assert_eq!(missing.pointer(), Some("/execution_instance"));
+    let assessment = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .unwrap();
+    assert!(assessment
+        .obligations
+        .iter()
+        .any(|row| { row.obligation.instance.as_ref() == Some(&workflow_key()) }));
+    let wrong_header = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&second_workflow_key()),
+        None,
+    )
+    .unwrap_err();
+    assert!(!wrong_header.is_selection());
+    assert_eq!(wrong_header.pointer(), Some("/execution_instance"));
+    run["observations"][1]["instance"] = json!(second_workflow_key());
+    let wrong_observation = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .unwrap_err();
+    assert!(!wrong_observation.is_selection());
+    assert_eq!(
+        wrong_observation.pointer(),
+        Some("/observations/1/instance")
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-520-AC-22")]
+fn origin_empty_recording_still_requires_selection_and_closure_omits_instance() {
+    let package = protocol();
+    let mut run = recording(json!([]), json!({}), "closed");
+    run["correlations"] = json!([]);
+    let refusal = assess_recording(&package, run.to_string().as_bytes(), None, None).unwrap_err();
+    assert!(refusal.is_selection());
+    assert_eq!(refusal.pointer(), Some("/execution_instance"));
+    run["closure"]["premises"][0]["instance"] = json!(workflow_key());
+    let refusal = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .unwrap_err();
+    assert!(!refusal.is_selection());
+    assert_eq!(refusal.pointer(), Some("/closure/premises/0/instance"));
+}
+
+#[test]
+#[trace("FSpec-FR-520-AC-23")]
+fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_observations() {
+    use fsl_analyze::protocol_analysis::recording::assess_recording_incrementally;
+    use fsl_analyze::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
+
+    let package = crate::litmus::package_called(
+        "analysis-unit",
+        &order_protocol(true).replace("on origin", "on each (trigger: M::Cell)"),
+    );
+    let run = json!({
+        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "observations":[
+            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":second_workflow_key(),
+             "keys":{"message":"m", "delivery":"d"}, "record":{"ok":true}},
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":workflow_key(),
+             "keys":{"message":"m", "delivery":"d"}, "record":{"ok":true}}
+        ],
+        "local_order":{"Buyer":[1], "Seller":[0]}, "correlations":[{"send":1,"receive":0}],
+        "closure":{"state":"open","premises":[]}
+    });
+    let bindings: RecordingWorkflowBindings = serde_json::from_value(json!({
+        "authority":"recording-test", "entries":[
+            {"observation":0,"instance":workflow_key(),"activation":7},
+            {"observation":1,"instance":workflow_key(),"activation":7}
+        ]
+    }))
+    .unwrap();
+    let refusal =
+        assess_recording_incrementally(&package, run.to_string().as_bytes(), None, Some(&bindings))
+            .unwrap_err();
+    assert_eq!(refusal.prefix, 2);
+    assert!(refusal.refusal.is_selection());
+    assert_eq!(
+        refusal.refusal.pointer(),
+        Some("/workflow_bindings/entries/0/instance")
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-520-AC-23")]
+fn empty_on_each_selection_binds_no_instance_and_supplies_no_lifecycle_authority() {
+    use fsl_analyze::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
+
+    let package = crate::litmus::package_called(
+        "analysis-unit",
+        &order_protocol(true).replace("on origin", "on each (trigger: M::Cell)"),
+    );
+    let run = json!({
+        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "observations":[], "local_order":{}, "correlations":[],
+        "closure":{"state":"closed","premises":[]}
+    });
+    let empty: RecordingWorkflowBindings = serde_json::from_value(json!({
+        "authority":"recording-test", "entries":[]
+    }))
+    .unwrap();
+    for bindings in [None, Some(&empty)] {
+        let assessment =
+            assess_recording(&package, run.to_string().as_bytes(), None, bindings).unwrap();
+        assert_eq!(assessment.global.label, "inconclusive");
+        assert_eq!(assessment.global.cause.as_deref(), Some("incomplete-input"));
+        assert!(!assessment.global.complete);
+        assert!(assessment
+            .obligations
+            .iter()
+            .all(|row| row.obligation.instance.is_none()));
+    }
+}
+
 fn protocol() -> fsl_package::CheckedPackage {
     crate::litmus::package_called("analysis-unit", &order_protocol(true))
 }
@@ -24,7 +173,7 @@ fn recording(observations: Value, local_order: Value, closure_state: &str) -> Va
         json!([])
     };
     json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Flow",
         "observations": observations,
         "local_order": local_order,
@@ -68,7 +217,7 @@ fn paid_recording(observations: Value) -> Value {
     let local_order: Vec<usize> =
         (0..observations.as_array().expect("observations").len()).collect();
     json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Pay",
         "observations": observations,
         "local_order": {"w": local_order},
@@ -99,7 +248,7 @@ fn global_pay_item(name: &str, body: &str, mut recording: Value) -> Value {
         &crate::fill::document(),
         &snapshots,
         json!({"items":[{"claim":"Pay", "kind":"global-conformance",
-                       "recording":{"authority":"test", "identity":"recording"}}],
+                       "execution_instance": workflow_key(), "recording":{"authority":"test","identity":"recording"}}],
               "clocks":{"c":{"kind":"timed", "unit":"s"}},
               "documents":entries}),
     );
@@ -108,17 +257,17 @@ fn global_pay_item(name: &str, body: &str, mut recording: Value) -> Value {
 
 fn duplicate_delivery_recording() -> Value {
     json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Flow",
         "observations": [
             {"kind": "send", "node": "Flow::Main::Placed", "role": "Buyer",
-             "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-0"},
+             "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-0"},
              "record": {"ok": true}},
             {"kind": "receive", "node": "Flow::Main::Got", "role": "Seller",
-             "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-0"},
+             "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-0"},
              "record": {"ok": true}},
             {"kind": "receive", "node": "Flow::Main::Got", "role": "Seller",
-             "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+             "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-1"},
              "record": {"ok": true}}
         ],
         "local_order": {"Buyer": [0], "Seller": [1, 2]},
@@ -132,7 +281,13 @@ fn assess_duplicate_delivery(
 ) -> fsl_analyze::protocol_analysis::recording::RecordingAssessment {
     let package = delivery_protocol(policy);
     let run = duplicate_delivery_recording();
-    assess_recording(&package, run.to_string().as_bytes()).expect("readable delivery recording")
+    assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable delivery recording")
 }
 
 fn compensation_attempt(identity: &str, outcome: &str, retry_of: Option<&str>) -> Value {
@@ -147,7 +302,7 @@ fn compensation_attempt(identity: &str, outcome: &str, retry_of: Option<&str>) -
         "kind": "compensation-attempt",
         "node": "Pay::Main::Paid",
         "role": "w",
-        "instance": "instance-1",
+        "instance": workflow_key(),
         "keys": keys,
         "outcome": outcome
     })
@@ -158,7 +313,7 @@ fn recovery(outcome: &str) -> Value {
         "kind": "recovery",
         "node": "Pay::Main::Paid",
         "role": "w",
-        "instance": "instance-1",
+        "instance": workflow_key(),
         "keys": {"registration": "registration-1"},
         "outcome": outcome
     })
@@ -173,7 +328,7 @@ fn paid_effect_at(identity: &str, attempt: &str, ordinal: u64) -> Value {
         "kind": "effect",
         "node": "Pay::Main::Paid",
         "role": "w",
-        "instance": "instance-1",
+        "instance": workflow_key(),
         "keys": {
             "business_effect": identity,
             "attempt": attempt,
@@ -188,21 +343,27 @@ fn assess_paid(
 ) -> fsl_analyze::protocol_analysis::recording::RecordingAssessment {
     let package = paid_protocol();
     let run = paid_recording(observations);
-    assess_recording(&package, run.to_string().as_bytes()).expect("readable paid recording")
+    assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable paid recording")
 }
 
 fn complete_observations() -> Value {
     json!([
         {"kind": "send", "node": "Flow::Main::Placed", "role": "Buyer",
-         "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+         "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-1"},
          "record": {"ok": true}},
         {"kind": "receive", "node": "Flow::Main::Got", "role": "Seller",
-         "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+         "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-1"},
          "record": {"ok": true}},
         {"kind": "case", "node": "Flow::Main::Decide::yes", "role": "Seller",
-         "instance": "w-1", "keys": {}},
+         "instance": workflow_key(), "keys": {}},
         {"kind": "finish", "node": "Flow::Done", "role": "Seller",
-         "instance": "w-1", "keys": {}, "record": {"zz": true}}
+         "instance": workflow_key(), "keys": {}, "record": {"zz": true}}
     ])
 }
 
@@ -216,7 +377,13 @@ fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
         json!({"Buyer": [0], "Seller": [1, 2, 3]}),
         "closed",
     );
-    let assessed = assess_recording(&package, closed.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        closed.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert_eq!(
         assessed.global.label, "proved",
         "{:#?}",
@@ -230,7 +397,13 @@ fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
     let mut cut = complete_observations();
     cut.as_array_mut().expect("array").truncate(2);
     let open = recording(cut, json!({"Buyer": [0], "Seller": [1]}), "open");
-    let assessed = assess_recording(&package, open.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        open.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert_eq!(
         assessed.global.label, "inconclusive",
         "{:#?}",
@@ -248,29 +421,36 @@ fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
 #[trace("FR-895-AC-1")]
 #[test]
 fn a_false_control_guard_on_a_second_instance_refutes() {
-    let package = protocol();
+    let package = crate::litmus::package_called(
+        "analysis-unit",
+        &order_protocol(true).replace("on origin", "on each (trigger: M::Cell)"),
+    );
     let run = json!({
         "format": "filament.protocol-recording/1",
         "protocol": "Flow",
         "observations": [
-            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
-            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
-            {"kind":"case", "node":"Flow::Main::Decide::yes", "role":"Seller", "instance":"w-1", "keys":{}},
-            {"kind":"finish", "node":"Flow::Done", "role":"Seller", "instance":"w-1", "keys":{}, "record":{"zz":true}},
-            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":"w-2", "keys":{"message":"m-2", "delivery":"d-2"}, "record":{"ok":false}},
-            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":"w-2", "keys":{"message":"m-2", "delivery":"d-2"}, "record":{"ok":false}},
-            {"kind":"case", "node":"Flow::Main::Decide::yes", "role":"Seller", "instance":"w-2", "keys":{}},
-            {"kind":"finish", "node":"Flow::Done", "role":"Seller", "instance":"w-2", "keys":{}, "record":{"zz":true}}
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
+            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
+            {"kind":"case", "node":"Flow::Main::Decide::yes", "role":"Seller", "instance": workflow_key(), "keys":{}},
+            {"kind":"finish", "node":"Flow::Done", "role":"Seller", "instance": workflow_key(), "keys":{}, "record":{"zz":true}},
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance": second_workflow_key(), "keys":{"message":"m-2", "delivery":"d-2"}, "record":{"ok":false}},
+            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance": second_workflow_key(), "keys":{"message":"m-2", "delivery":"d-2"}, "record":{"ok":false}},
+            {"kind":"case", "node":"Flow::Main::Decide::yes", "role":"Seller", "instance": second_workflow_key(), "keys":{}},
+            {"kind":"finish", "node":"Flow::Done", "role":"Seller", "instance": second_workflow_key(), "keys":{}, "record":{"zz":true}}
         ],
         "local_order":{"Buyer":[0,4], "Seller":[1,2,3,5,6,7]},
         "correlations":[{"send":0,"receive":1}, {"send":4,"receive":5}],
         "closure":{"state":"closed", "premises":[
-            {"kind":"execution", "node":"Flow::Done"},
-            {"kind":"branch", "node":"Flow::Main::Decide::no"},
-            {"kind":"branch", "node":"Flow::Main::Decide::yes"}
+            {"kind":"execution", "node":"Flow::Done", "instance":workflow_key()},
+            {"kind":"branch", "node":"Flow::Main::Decide::no", "instance":workflow_key()},
+            {"kind":"branch", "node":"Flow::Main::Decide::yes", "instance":workflow_key()},
+            {"kind":"execution", "node":"Flow::Done", "instance":second_workflow_key()},
+            {"kind":"branch", "node":"Flow::Main::Decide::no", "instance":second_workflow_key()},
+            {"kind":"branch", "node":"Flow::Main::Decide::yes", "instance":second_workflow_key()}
         ]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed =
+        assess_recording(&package, run.to_string().as_bytes(), None, None).expect("readable run");
     assert_eq!(
         assessed.global.label, "refuted",
         "{:#?}",
@@ -278,7 +458,7 @@ fn a_false_control_guard_on_a_second_instance_refutes() {
     );
     assert!(assessed.obligations.iter().any(|entry| {
         entry.obligation.kind == "control"
-            && entry.obligation.instance.as_deref() == Some("w-2")
+            && entry.obligation.instance.as_ref() == Some(&second_workflow_key())
             && entry.obligation.node.as_deref() == Some("Flow::Main::Decide")
             && entry.verdict == RecordingVerdict::Violated
     }));
@@ -290,7 +470,7 @@ fn a_false_control_guard_on_a_second_instance_refutes() {
 fn an_empty_closed_recording_does_not_prove_vacuously() {
     let package = protocol();
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Flow",
         "observations":[], "local_order":{}, "correlations":[],
         "closure":{"state":"closed", "premises":[
             {"kind":"execution", "node":"Flow::Done"},
@@ -298,7 +478,13 @@ fn an_empty_closed_recording_does_not_prove_vacuously() {
             {"kind":"branch", "node":"Flow::Main::Decide::yes"}
         ]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert_ne!(
         assessed.global.label, "proved",
         "{:#?}",
@@ -316,12 +502,17 @@ fn an_empty_closed_recording_does_not_prove_vacuously() {
 fn an_incomplete_closure_is_admitted_and_keeps_closure_pending() {
     let package = protocol();
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Flow",
         "observations":[], "local_order":{}, "correlations":[],
         "closure":{"state":"incomplete", "premises":[]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes())
-        .expect("incomplete is an admitted closure state");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("incomplete is an admitted closure state");
     assert_eq!(assessed.closure.state, "incomplete");
     assert_eq!(
         assessed.global.label, "inconclusive",
@@ -349,7 +540,7 @@ fn fanout_branch_closure_premises_include_each_role_instance() {
     let package = crate::fill::package(&source);
     let member = |identity: &str| json!({"authority":"test", "identity":identity});
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"R",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"R",
         "observations":[
             {"kind":"event", "node":"R::Main::Both::left::Left::LeftWork", "role":"r", "role_instance":member("cell-a"), "keys":{}, "record":true},
             {"kind":"event", "node":"R::Main::Both::left::Left::LeftWork", "role":"r", "role_instance":member("cell-b"), "keys":{}, "record":true},
@@ -365,8 +556,13 @@ fn fanout_branch_closure_premises_include_each_role_instance() {
             {"kind":"branch", "node":"R::Main::Both::right", "role_instance":member("cell-b")}
         ]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes())
-        .expect("complete per-member fan-out premise set");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("complete per-member fan-out premise set");
     let role_instance =
         |identity: &str| fsl_analyze::protocol_analysis::recording::RecordingRoleInstance {
             authority: "test".to_owned(),
@@ -414,8 +610,13 @@ fn fanout_branch_closure_premises_include_each_role_instance() {
         .as_array_mut()
         .expect("closure premises")
         .remove(2);
-    let refusal = assess_recording(&package, omitted.to_string().as_bytes())
-        .expect_err("an omitted observed fan-out member is refused");
+    let refusal = assess_recording(
+        &package,
+        omitted.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect_err("an omitted observed fan-out member is refused");
     assert!(
         format!("{refusal}").contains("closure premise set"),
         "{refusal:?}"
@@ -423,8 +624,13 @@ fn fanout_branch_closure_premises_include_each_role_instance() {
 
     let mut crossed = run;
     crossed["closure"]["premises"][1]["role_instance"] = member("cell-z");
-    let refusal = assess_recording(&package, crossed.to_string().as_bytes())
-        .expect_err("a cross-wired fan-out member is refused");
+    let refusal = assess_recording(
+        &package,
+        crossed.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect_err("a cross-wired fan-out member is refused");
     assert!(
         format!("{refusal}").contains("closure premise set"),
         "{refusal:?}"
@@ -445,7 +651,7 @@ fn fanout_join_policies_do_not_reuse_a_member_closure_for_another_member() {
         ),
     ];
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"R",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"R",
         "observations":[
             {"kind":"event", "node":"R::Main::Both::left::Left::LeftWork", "role":"r", "role_instance":{"authority":"test","identity":"cell-a"}, "keys":{}, "record":true},
             {"kind":"event", "node":"R::Main::Both::left::Left::LeftWork", "role":"r", "role_instance":{"authority":"test","identity":"cell-b"}, "keys":{}, "record":true},
@@ -474,8 +680,13 @@ fn fanout_join_policies_do_not_reuse_a_member_closure_for_another_member() {
             );
         }
         let package = crate::fill::package(&source);
-        let assessed = assess_recording(&package, run.to_string().as_bytes())
-            .expect("readable partial fan-out closure");
+        let assessed = assess_recording(
+            &package,
+            run.to_string().as_bytes(),
+            Some(&workflow_key()),
+            None,
+        )
+        .expect("readable partial fan-out closure");
         assert!(
             assessed.obligations.iter().any(|entry| {
                 entry.obligation.kind == "join"
@@ -496,13 +707,18 @@ fn an_undeclared_role_is_a_correspondence_refusal() {
     let run = recording(
         json!([{
             "kind": "send", "node": "Flow::Main::Placed", "role": "Courier",
-            "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"}
+            "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-1"}
         }]),
         json!({"Courier": [0]}),
         "open",
     );
-    let refusal =
-        assess_recording(&package, run.to_string().as_bytes()).expect_err("role is absent");
+    let refusal = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect_err("role is absent");
     assert_eq!(refusal.code().cause(), "missing-name");
     assert_eq!(refusal.position(), Some(0));
 }
@@ -513,19 +729,24 @@ fn an_undeclared_role_is_a_correspondence_refusal() {
 fn a_declared_but_wrongly_owned_role_is_an_unexpected_observation() {
     let package = protocol();
     let run = json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Flow",
         "observations": [{
             "kind": "send", "node": "Flow::Main::Placed", "role": "Seller",
-            "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+            "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-1"},
             "record": {"ok": true}
         }],
         "local_order": {"Seller": [0]},
         "correlations": [],
         "closure": {"state": "open", "premises": []}
     });
-    let assessed =
-        assess_recording(&package, run.to_string().as_bytes()).expect("known role and node");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("known role and node");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "enabledness"
@@ -545,15 +766,21 @@ fn a_declared_but_wrongly_owned_role_is_an_unexpected_observation() {
 fn a_node_repeated_outside_a_repeat_is_unexpected() {
     let package = protocol();
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Flow",
         "observations":[
-            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}},
-            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":"w-1", "keys":{"message":"m-2", "delivery":"d-2"}}
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}},
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance": workflow_key(), "keys":{"message":"m-2", "delivery":"d-2"}}
         ],
         "local_order":{"Buyer":[0,1]}, "correlations":[],
         "closure":{"state":"open", "premises":[]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert!(assessed.obligations.iter().any(|entry| {
         entry.obligation.kind == "enabledness"
             && entry.obligation.node.as_deref() == Some("Flow::Main::Placed")
@@ -569,18 +796,24 @@ fn a_node_repeated_outside_a_repeat_is_unexpected() {
 fn two_cases_of_one_choice_are_not_a_single_decision() {
     let package = protocol();
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Flow",
         "observations":[
-            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
-            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
-            {"kind":"case", "node":"Flow::Main::Decide::yes", "role":"Seller", "instance":"w-1", "keys":{}},
-            {"kind":"case", "node":"Flow::Main::Decide::no", "role":"Seller", "instance":"w-1", "keys":{}}
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
+            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
+            {"kind":"case", "node":"Flow::Main::Decide::yes", "role":"Seller", "instance": workflow_key(), "keys":{}},
+            {"kind":"case", "node":"Flow::Main::Decide::no", "role":"Seller", "instance": workflow_key(), "keys":{}}
         ],
         "local_order":{"Buyer":[0], "Seller":[1,2,3]},
         "correlations":[{"send":0,"receive":1}],
         "closure":{"state":"open", "premises":[]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert_eq!(
         assessed.global.label, "refuted",
         "{:#?}",
@@ -599,18 +832,24 @@ fn two_cases_of_one_choice_are_not_a_single_decision() {
 fn a_send_in_an_unselected_choice_branch_is_unexpected() {
     let package = told_protocol();
     let run = json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Flow",
         "observations": [{
             "kind": "send", "node": "Flow::Main::Decide::yes::Ship::Told", "role": "Seller",
-            "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+            "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-1"},
             "record": {"ok": true}
         }],
         "local_order": {"Seller": [0]},
         "correlations": [],
         "closure": {"state": "open", "premises": []}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("known send node");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("known send node");
     assert_eq!(assessed.global.label, "refuted");
     assert!(
         assessed.obligations.iter().any(|entry| {
@@ -631,12 +870,12 @@ fn a_send_in_an_unselected_choice_branch_is_unexpected() {
 fn a_closed_path_does_not_require_actions_in_an_unselected_case() {
     let package = told_protocol();
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Flow",
         "observations":[
-            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":false}},
-            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":false}},
-            {"kind":"case", "node":"Flow::Main::Decide::no", "role":"Seller", "instance":"w-1", "keys":{}},
-            {"kind":"finish", "node":"Flow::Done", "role":"Seller", "instance":"w-1", "keys":{}, "record":{"zz":true}}
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":false}},
+            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":false}},
+            {"kind":"case", "node":"Flow::Main::Decide::no", "role":"Seller", "instance": workflow_key(), "keys":{}},
+            {"kind":"finish", "node":"Flow::Done", "role":"Seller", "instance": workflow_key(), "keys":{}, "record":{"zz":true}}
         ],
         "local_order":{"Buyer":[0], "Seller":[1,2,3]},
         "correlations":[{"send":0,"receive":1}],
@@ -646,7 +885,13 @@ fn a_closed_path_does_not_require_actions_in_an_unselected_case() {
             {"kind":"branch", "node":"Flow::Main::Decide::yes"}
         ]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert_ne!(
         assessed.global.label, "refuted",
         "{:#?}",
@@ -673,19 +918,24 @@ fn a_false_bound_event_constraint_is_a_violated_obligation() {
     );
     let package = crate::litmus::package_called("analysis-unit", &source);
     let run = json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Flow",
         "observations": [{
             "kind": "send", "node": "Flow::Main::Placed", "role": "Buyer",
-            "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+            "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-1"},
             "record": {"ok": false}
         }],
         "local_order": {"Buyer": [0]},
         "correlations": [],
         "closure": {"state": "open", "premises": []}
     });
-    let assessed =
-        assess_recording(&package, run.to_string().as_bytes()).expect("known event node");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("known event node");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "constraint"
@@ -715,20 +965,20 @@ fn receive_before_send_is_a_causal_order_violation() {
         );
     let package = crate::litmus::package_called("analysis-unit", &source);
     let run = json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Flow",
         "observations": [
             {"kind": "receive", "node": "Flow::Main::Got", "role": "Seller",
-             "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+             "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-1"},
              "record": {"ok": true}},
             {"kind": "send", "node": "Flow::Main::Confirm", "role": "Seller",
-             "instance": "w-1", "keys": {"message": "m-2", "delivery": "d-2"},
+             "instance": workflow_key(), "keys": {"message": "m-2", "delivery": "d-2"},
              "record": {"ok": true}},
             {"kind": "receive", "node": "Flow::Main::Confirmed", "role": "Buyer",
-             "instance": "w-1", "keys": {"message": "m-2", "delivery": "d-2"},
+             "instance": workflow_key(), "keys": {"message": "m-2", "delivery": "d-2"},
              "record": {"ok": true}},
             {"kind": "send", "node": "Flow::Main::Placed", "role": "Buyer",
-             "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+             "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-1"},
              "record": {"ok": true}}
         ],
         "local_order": {"Seller": [0, 1], "Buyer": [2, 3]},
@@ -739,8 +989,13 @@ fn receive_before_send_is_a_causal_order_violation() {
             {"kind":"branch", "node":"Flow::Main::Decide::yes"}
         ]}
     });
-    let assessed =
-        assess_recording(&package, run.to_string().as_bytes()).expect("well-formed recording");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("well-formed recording");
     assert_eq!(assessed.global.label, "refuted");
     assert_eq!(
         assessed.trace_position,
@@ -762,7 +1017,7 @@ fn receive_before_send_is_a_causal_order_violation() {
 }
 
 /// Trace: FR-895-AC-6.
-#[trace("FR-895-AC-6")]
+#[trace("FR-895-AC-6", "FR-895-AC-52", "FR-990-AC-16", "FSpec-FR-059-AC-9")]
 #[test]
 fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading() {
     let package = paid_protocol_window();
@@ -772,7 +1027,18 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
         let observations = json!([attempt]);
         let mut run = paid_recording(observations.clone());
         run["closure"]["state"] = json!(closure);
-        assess_recording(&package, run.to_string().as_bytes()).expect("readable recording")
+        if closure == "closed" {
+            run["closure"]["premises"] = json!([
+                {"kind":"execution", "node":"Pay::Done"}
+            ]);
+        }
+        assess_recording(
+            &package,
+            run.to_string().as_bytes(),
+            Some(&workflow_key()),
+            None,
+        )
+        .expect("readable recording")
     };
 
     let out_of_window = assess(json!({"c": 130}), "open");
@@ -789,24 +1055,57 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
     let missing_reading = assess(json!({}), "open");
     assert!(
         missing_reading.obligations.iter().any(|entry| {
-            entry.obligation.kind == "window" && entry.verdict == RecordingVerdict::Pending
+            entry.obligation.kind == "window"
+                && entry.verdict == RecordingVerdict::Pending
+                && entry.witness.is_empty()
         }),
         "{:#?}",
         missing_reading.obligations
     );
+    let serialized = serde_json::to_value(&missing_reading).expect("assessment serializes");
+    let window = serialized["obligations"]
+        .as_array()
+        .expect("obligations")
+        .iter()
+        .find(|row| row["obligation"]["kind"] == "window")
+        .expect("window row");
+    assert_eq!(window["witness"], json!([]));
+
+    let closed_missing = assess(json!({}), "closed");
+    let window = closed_missing
+        .obligations
+        .iter()
+        .find(|entry| entry.obligation.kind == "window")
+        .expect("window row");
+    assert_eq!(window.verdict, RecordingVerdict::Violated);
+    assert_eq!(
+        window.cause,
+        Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Missing)
+    );
+    assert!(window.witness.is_empty());
 
     let assert_batch_incremental_parity = |clocks: Value| {
         let mut observation = compensation_attempt("comp-1", "successful", None);
         observation["clocks"] = clocks;
         let recording = paid_recording(json!([observation]));
-        let batch =
-            assess_recording(&package, recording.to_string().as_bytes()).expect("batch assessment");
+        let batch = assess_recording(
+            &package,
+            recording.to_string().as_bytes(),
+            Some(&workflow_key()),
+            None,
+        )
+        .expect("batch assessment");
         let mut incremental = None;
         for observations in recording["observations"].as_array().expect("observations") {
             let prefix = paid_recording(json!([observations]));
             incremental = Some(
-                assess_recording(&package, prefix.to_string().as_bytes())
-                    .expect("incremental assessment"),
+                assess_recording(
+                    &package,
+                    prefix.to_string().as_bytes(),
+                    Some(&workflow_key()),
+                    None,
+                )
+                .expect("incremental assessment"),
             );
         }
         assert_eq!(incremental.expect("one recorded attempt"), batch);
@@ -841,7 +1140,7 @@ fn two_effect_keys_for_one_paid_occurrence_report_a_duplicate_fact() {
         .collect();
     assert_eq!(duplicates.len(), 1, "{:#?}", assessed.facts);
     assert_eq!(duplicates[0].0, &Some(json!("registration-1")));
-    assert_eq!(duplicates[0].1.instance, "instance-1");
+    assert_eq!(duplicates[0].1.instance, workflow_key());
     assert_eq!(duplicates[0].1.node, "Pay::Main::Paid");
     assert_eq!(duplicates[0].1.path, json!([]));
     assert_eq!(duplicates[0].1.ordinal, 0);
@@ -969,7 +1268,7 @@ fn distinct_effect_occurrences_and_repeated_effect_keys_are_not_duplicates() {
 }
 
 /// Trace: FR-894-AC-5, TC-2529.
-#[trace("TC-2529", "FR-894-AC-5")]
+#[trace("TC-2529", "FR-894-AC-5", "FR-990-AC-16")]
 #[test]
 fn v1_protocol_017_duplicate_delivery_is_classified_against_the_channel_premise() {
     let admitted = assess_duplicate_delivery("at-least-once");
@@ -987,6 +1286,14 @@ fn v1_protocol_017_duplicate_delivery_is_classified_against_the_channel_premise(
             && entry.obligation.node.as_deref() == Some("Order")
             && entry.verdict == RecordingVerdict::Pending
     }));
+    let serialized = serde_json::to_value(&admitted).expect("assessment serializes");
+    let channel = serialized["obligations"]
+        .as_array()
+        .expect("obligations")
+        .iter()
+        .find(|entry| entry["obligation"]["kind"] == "channel-premise")
+        .expect("channel premise");
+    assert_eq!(channel["witness"], json!([]));
 
     let refused = assess_duplicate_delivery("exactly-once-premise");
     assert!(refused
@@ -1008,7 +1315,7 @@ fn v1_protocol_017_duplicate_delivery_is_classified_against_the_channel_premise(
 fn a_closed_empty_recording_reports_static_causal_edges_as_missing() {
     let package = protocol();
     let run = json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Flow",
         "observations": [],
         "local_order": {},
@@ -1019,8 +1326,13 @@ fn a_closed_empty_recording_reports_static_causal_edges_as_missing() {
             {"kind":"branch", "node":"Flow::Main::Decide::yes"}
         ]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes())
-        .expect("empty recording remains assessable");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("empty recording remains assessable");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "causal-edge"
@@ -1038,15 +1350,20 @@ fn a_closed_empty_recording_reports_static_causal_edges_as_missing() {
 #[trace("FR-895-AC-6")]
 #[test]
 fn compensation_windows_are_assessed_for_each_instance() {
-    let package = paid_protocol_window();
+    let source = crate::protocol_compensation::pay("true")
+        .replace("within [0, 10]", "within [0, 120]")
+        .replace("on origin", "on each (trigger: M::Cell)");
+    let package = crate::fill::package(&source);
     let mut first = compensation_attempt("comp-1", "successful", None);
-    first["instance"] = json!("instance-1");
+    first["instance"] = json!(workflow_key());
     first["clocks"] = json!({"c": 10});
     let mut second = compensation_attempt("comp-2", "successful", None);
-    second["instance"] = json!("instance-2");
+    second["instance"] = json!(second_workflow_key());
     second["clocks"] = json!({"c": 130});
-    let run = paid_recording(json!([first, second]));
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let mut run = paid_recording(json!([first, second]));
+    run.as_object_mut().unwrap().remove("execution_instance");
+    let assessed =
+        assess_recording(&package, run.to_string().as_bytes(), None, None).expect("readable run");
     let windows = assessed
         .obligations
         .iter()
@@ -1054,14 +1371,14 @@ fn compensation_windows_are_assessed_for_each_instance() {
         .collect::<Vec<_>>();
     assert!(
         windows.iter().any(|entry| {
-            entry.obligation.instance.as_deref() == Some("instance-1")
+            entry.obligation.instance.as_ref() == Some(&workflow_key())
                 && entry.verdict == RecordingVerdict::Satisfied
         }),
         "{windows:#?}"
     );
     assert!(
         windows.iter().any(|entry| {
-            entry.obligation.instance.as_deref() == Some("instance-2")
+            entry.obligation.instance.as_ref() == Some(&second_workflow_key())
                 && entry.verdict == RecordingVerdict::Violated
         }),
         "{windows:#?}"
@@ -1074,8 +1391,13 @@ fn compensation_windows_are_assessed_for_each_instance() {
 fn v1_protocol_022_open_untriggered_compensation_awaits_attempt_but_closed_is_satisfied() {
     let package = paid_protocol();
     let open = paid_recording(json!([paid_effect("effect-1", "operation-1")]));
-    let assessed_open = assess_recording(&package, open.to_string().as_bytes())
-        .expect("readable open paid recording");
+    let assessed_open = assess_recording(
+        &package,
+        open.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable open paid recording");
     assert!(
         assessed_open.obligations.iter().any(|entry| {
             entry.obligation.kind == "compensation"
@@ -1093,12 +1415,17 @@ fn v1_protocol_022_open_untriggered_compensation_awaits_attempt_but_closed_is_sa
         {"kind":"execution", "node":"Pay::Done"},
         {"kind":"workflow", "node":"Pay::Main::Paid"}
     ]);
-    let assessed =
-        assess_recording(&package, closed.to_string().as_bytes()).expect("readable paid recording");
+    let assessed = assess_recording(
+        &package,
+        closed.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable paid recording");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "compensation"
-                && entry.obligation.instance.as_deref() == Some("instance-1")
+                && entry.obligation.instance.as_ref() == Some(&workflow_key())
                 && entry.verdict == RecordingVerdict::Satisfied
                 && entry.cause.is_none()
                 && entry.awaiting.is_empty()
@@ -1127,8 +1454,13 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
         compensation_attempt("comp-0", "successful", None),
         recovery("successful")
     ]));
-    let replay_assessed =
-        assess_recording(&package, replay.to_string().as_bytes()).expect("equal replay");
+    let replay_assessed = assess_recording(
+        &package,
+        replay.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("equal replay");
     let replay_entry = replay_assessed
         .obligations
         .iter()
@@ -1143,8 +1475,13 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
         compensation_attempt("comp-2", "timed-out", Some("comp-1")),
         recovery("failed")
     ]));
-    let retry_assessed =
-        assess_recording(&package, retry.to_string().as_bytes()).expect("readable retry run");
+    let retry_assessed = assess_recording(
+        &package,
+        retry.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable retry run");
     let retry_entry = retry_assessed
         .obligations
         .iter()
@@ -1163,8 +1500,13 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
         paid_effect("effect-2", "operation-2"),
         recovery("successful")
     ]));
-    let before_assessed = assess_recording(&package, before_effect.to_string().as_bytes())
-        .expect("readable ordering violation");
+    let before_assessed = assess_recording(
+        &package,
+        before_effect.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable ordering violation");
     let before_entry = before_assessed
         .obligations
         .iter()
@@ -1190,8 +1532,13 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
         {"kind":"execution", "node":"Pay::Done"},
         {"kind":"workflow", "node":"Pay::Main::Paid"}
     ]);
-    let missing_assessed = assess_recording(&package, missing_recovery.to_string().as_bytes())
-        .expect("closed compensation attempt missing recovery");
+    let missing_assessed = assess_recording(
+        &package,
+        missing_recovery.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("closed compensation attempt missing recovery");
     let missing_entry = missing_assessed
         .obligations
         .iter()
@@ -1212,17 +1559,22 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
         );
     let commit_package = crate::fill::package(&commit_source);
     let ordered_violations = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Pay",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Pay",
         "observations":[
-            {"kind":"commit","node":"Pay::Main::Committed","role":"w","instance":"instance-1","keys":{}},
+            {"kind":"commit","node":"Pay::Main::Committed","role":"w","instance": workflow_key(),"keys":{}},
             compensation_attempt("attempt-ordered", "successful", None),
             paid_effect("effect-ordered", "operation-ordered")
         ],
         "local_order":{"w":[0,1,2]}, "correlations":[],
         "closure":{"state":"open","premises":[]}
     });
-    let assessed = assess_recording(&commit_package, ordered_violations.to_string().as_bytes())
-        .expect("three compensation ordering violations are assessed");
+    let assessed = assess_recording(
+        &commit_package,
+        ordered_violations.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("three compensation ordering violations are assessed");
     let entry = assessed
         .obligations
         .iter()
@@ -1291,8 +1643,13 @@ fn conflicting_registration_binding_is_refused_before_assessment() {
         second
     ]));
 
-    let refusal = assess_recording(&package, run.to_string().as_bytes())
-        .expect_err("a registration cannot bind two forward effect occurrences");
+    let refusal = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect_err("a registration cannot bind two forward effect occurrences");
     assert_eq!(refusal.cause(), "invalid-value");
     assert_eq!(refusal.position(), Some(1));
     assert!(refusal.to_string().contains("registration key"));
@@ -1312,8 +1669,13 @@ fn closed_compensation_without_forward_effect_is_misordered() {
         {"kind":"execution", "node":"Pay::Done"}
     ]);
 
-    let assessed =
-        assess_recording(&package, run.to_string().as_bytes()).expect("readable closed recording");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable closed recording");
     let entry = assessed
         .obligations
         .iter()
@@ -1339,8 +1701,13 @@ fn an_unregistered_compensation_is_not_required_when_its_effect_was_not_observed
     let mut closed = run;
     closed["closure"]["state"] = json!("closed");
     closed["closure"]["premises"] = json!([{"kind":"execution", "node":"Pay::Done"}]);
-    let assessed =
-        assess_recording(&package, closed.to_string().as_bytes()).expect("readable paid recording");
+    let assessed = assess_recording(
+        &package,
+        closed.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable paid recording");
     assert!(!assessed
         .obligations
         .iter()
@@ -1348,12 +1715,12 @@ fn an_unregistered_compensation_is_not_required_when_its_effect_was_not_observed
 }
 
 /// Trace: FR-895-AC-2.
-#[trace("FR-895-AC-2")]
+#[trace("FR-895-AC-2", "FR-895-AC-47")]
 #[test]
 fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
     let package = paid_protocol();
     let run = json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Pay",
         "observations": [
             recovery("successful"),
@@ -1364,16 +1731,183 @@ fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
         "correlations": [],
         "closure": {"state": "open", "premises": []}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "compensation"
                 && entry.verdict == RecordingVerdict::Satisfied
-                && entry.witness == [2, 1, 0]
+                && entry.witness == [2, 0, 1]
         }),
         "{:#?}",
         assessed.obligations
     );
+}
+
+#[trace(
+    "FR-895-AC-47",
+    "FR-895-AC-49",
+    "FR-895-AC-51",
+    "FR-894-AC-3",
+    "FR-990-AC-17"
+)]
+#[test]
+fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_selected_commit() {
+    let body = crate::protocol_compensation::pay("true")
+        .replace("attempts 1 of M::Attempt;", "attempts 2 of M::Attempt;")
+        .replace("commit never;", "commit Main::Committed;")
+        .replace(
+            "event Fail by w as (failed: Boolean) { true };",
+            "commit Committed by w as (ok: M::Cell) { true }; event Fail by w as (failed: Boolean) { true };",
+        );
+    let package = crate::fill::package(&body);
+    let first = compensation_attempt("comp-1", "failed", None);
+    let completion = recovery("successful");
+    let observations = json!([
+        paid_effect("effect-1", "operation-1"),
+        first.clone(),
+        completion.clone(),
+        compensation_attempt("comp-2", "successful", Some("comp-1")),
+        first,
+        completion,
+        {"kind":"commit","node":"Pay::Main::Committed","role":"w",
+         "instance": workflow_key(),"keys":{}}
+    ]);
+    let original = paid_recording(observations.clone());
+    for (run, expected, outcomes) in [
+        (
+            original,
+            vec![0, 1, 2, 3, 6],
+            json!([
+                {"observation":1,"outcome":"failed"},
+                {"observation":3,"outcome":"successful"}
+            ]),
+        ),
+        (
+            {
+                let permutation = [6, 2, 3, 0, 1, 4, 5];
+                let reordered: Vec<_> = permutation
+                    .iter()
+                    .map(|index| observations[*index].clone())
+                    .collect();
+                let mut run = paid_recording(json!(reordered));
+                run["local_order"]["w"] = json!([3, 4, 1, 2, 5, 6, 0]);
+                run
+            },
+            vec![3, 1, 2, 4, 0],
+            json!([
+                {"observation":2,"outcome":"successful"},
+                {"observation":4,"outcome":"failed"}
+            ]),
+        ),
+    ] {
+        let assessment = assess_recording(
+            &package,
+            run.to_string().as_bytes(),
+            Some(&workflow_key()),
+            None,
+        )
+        .expect("recording");
+        let entry = assessment
+            .obligations
+            .iter()
+            .find(|entry| entry.obligation.kind == "compensation")
+            .expect("compensation row");
+        assert_eq!(entry.witness, expected);
+        assert_eq!(entry.verdict, RecordingVerdict::Satisfied);
+        let direct = serde_json::to_value(entry).expect("direct compensation row");
+        assert_eq!(direct["attempt_outcomes"], outcomes);
+        let mut labels: Vec<_> = assessment
+            .facts
+            .iter()
+            .filter_map(|fact| match fact {
+                RecordingFact::AttemptOutcome { outcome, .. } => Some(outcome.as_str()),
+                _ => None,
+            })
+            .collect();
+        labels.sort_unstable();
+        assert_eq!(labels, ["failed", "failed", "successful"]);
+    }
+}
+
+#[trace("FR-990-AC-17")]
+#[test]
+fn direct_compensation_without_attempts_keeps_the_empty_attempt_array() {
+    let assessment = assess_paid(json!([paid_effect("effect-1", "operation-1")]));
+    let mut compensation_count = 0;
+    for entry in &assessment.obligations {
+        let direct = serde_json::to_value(entry).expect("direct obligation");
+        if entry.obligation.kind == "compensation" {
+            compensation_count += 1;
+            assert_eq!(entry.attempt_outcomes.as_deref(), Some([].as_slice()));
+            assert_eq!(direct["attempt_outcomes"], json!([]));
+        } else {
+            assert!(entry.attempt_outcomes.is_none());
+            assert!(direct.get("attempt_outcomes").is_none());
+        }
+    }
+    assert_eq!(compensation_count, 1);
+}
+
+#[trace("FR-895-AC-53", "FR-990-AC-17")]
+#[test]
+fn compensation_attempts_require_the_original_closed_outcome_label() {
+    let package = paid_protocol();
+    for outcome in ["successful", "failed", "timed-out", "pending"] {
+        let run = paid_recording(json!([compensation_attempt("comp-1", outcome, None)]));
+        let assessment = assess_recording(
+            &package,
+            run.to_string().as_bytes(),
+            Some(&workflow_key()),
+            None,
+        )
+        .expect("admitted FR-236 attempt label");
+        let entry = assessment
+            .obligations
+            .iter()
+            .find(|entry| entry.obligation.kind == "compensation")
+            .expect("compensation row");
+        let direct = serde_json::to_value(entry).expect("original attempt evidence");
+        assert_eq!(
+            direct["attempt_outcomes"],
+            json!([{"observation":0,"outcome":outcome}])
+        );
+    }
+    for (label, expected_cause) in [
+        (None, "missing-member"),
+        (Some("recovered"), "invalid-value"),
+        (Some("Successful"), "invalid-value"),
+        (Some(""), "invalid-value"),
+    ] {
+        let mut attempt = compensation_attempt("comp-1", "failed", None);
+        if let Some(label) = label {
+            attempt["outcome"] = json!(label);
+        } else {
+            attempt.as_object_mut().expect("attempt").remove("outcome");
+        }
+        let run = paid_recording(json!([attempt]));
+        let refusal = assess_recording(
+            &package,
+            run.to_string().as_bytes(),
+            Some(&workflow_key()),
+            None,
+        )
+        .expect_err("invalid original attempt label");
+        assert_eq!(
+            refusal.code(),
+            filament_semantic_value::catalog::CatalogCode::new(
+                "invalid_runtime_input",
+                expected_cause
+            )
+        );
+        assert_eq!(refusal.cause(), expected_cause);
+        assert_eq!(refusal.position(), Some(0));
+    }
 }
 
 /// Trace: FR-895-AC-1.
@@ -1383,10 +1917,10 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
     let base = crate::analyze_cli_support::order_protocol(true);
     let package = crate::litmus::package_called("analysis-unit", &base);
     let send_only = json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Flow",
         "observations": [{"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer",
-            "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}}],
+            "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}}],
         "local_order": {"Buyer":[0]}, "correlations": [],
         "closure": {"state":"closed", "premises":[
             {"kind":"execution", "node":"Flow::Done"},
@@ -1394,8 +1928,13 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
             {"kind":"branch", "node":"Flow::Main::Decide::yes"}
         ]}
     });
-    let assessed =
-        assess_recording(&package, send_only.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        send_only.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "channel-premise"
@@ -1411,7 +1950,8 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
     let zero_capacity = base.replace("capacity 4", "capacity 0");
     let package = crate::litmus::package_called("analysis-unit", &zero_capacity);
     let open = send_only.clone().to_string().replace("closed", "open");
-    let assessed = assess_recording(&package, open.as_bytes()).expect("readable run");
+    let assessed = assess_recording(&package, open.as_bytes(), Some(&workflow_key()), None)
+        .expect("readable run");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "channel-premise"
@@ -1429,11 +1969,11 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
         .replace("overflow reject", "overflow loss new");
     let package = crate::litmus::package_called("analysis-unit", &loss_source);
     let lossy = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Flow",
         "observations":[
-            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
-            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":"w-1", "keys":{"message":"m-2", "delivery":"d-2"}, "record":{"ok":true}},
-            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}}
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance": workflow_key(), "keys":{"message":"m-2", "delivery":"d-2"}, "record":{"ok":true}},
+            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}}
         ],
         "local_order":{"Buyer":[0,1], "Seller":[2]},
         "correlations":[{"send":0,"receive":2}],
@@ -1443,7 +1983,13 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
             {"kind":"branch", "node":"Flow::Main::Decide::yes"}
         ]}
     });
-    let assessed = assess_recording(&package, lossy.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        lossy.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "channel-premise"
@@ -1464,20 +2010,25 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
 fn a_receive_correlated_to_a_send_on_another_channel_is_wrongly_correlated() {
     let package = told_protocol();
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Flow",
         "observations":[
             {"kind":"send", "node":"Flow::Main::Decide::yes::Ship::Told", "role":"Seller",
-             "instance":"w-1",
+             "instance": workflow_key(),
              "keys":{"message":"m-1","delivery":"d-1"}, "record":{"ok":true}},
             {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller",
-             "instance":"w-1",
+             "instance": workflow_key(),
              "keys":{"message":"m-1","delivery":"d-1"}, "record":{"ok":true}}
         ],
         "local_order":{"Seller":[0,1]}, "correlations":[{"send":0,"receive":1}],
         "closure":{"state":"open","premises":[]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes())
-        .expect("the cross-channel correlation is a conformance violation");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("the cross-channel correlation is a conformance violation");
     assert!(assessed.obligations.iter().any(|entry| {
         entry.obligation.kind == "channel-premise"
             && entry.obligation.node.as_deref() == Some("Order")
@@ -1496,13 +2047,13 @@ fn repeat_control_reports_a_run_over_its_checked_maximum() {
     let effect = |identity: &str, ordinal: u64| {
         json!({
             "kind":"effect", "node":"Pay::Main::Loop::Body::Paid", "role":"w",
-            "instance":"w-1", "keys":{"business_effect":identity, "attempt":identity,
+            "instance": workflow_key(), "keys":{"business_effect":identity, "attempt":identity,
                 "registration":format!("reg-{ordinal}")},
             "occurrence":{"path":[], "ordinal":ordinal}
         })
     };
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Pay",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Pay",
         "observations":[effect("effect-0",0), effect("effect-1",1), effect("effect-2",2)],
         "local_order":{"w":[0,1,2]}, "correlations":[],
         "closure":{"state":"closed", "premises":[
@@ -1510,7 +2061,13 @@ fn repeat_control_reports_a_run_over_its_checked_maximum() {
             {"kind":"workflow", "node":"Pay::Main::Loop::Body::Paid"}
         ]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "control"
@@ -1532,13 +2089,13 @@ fn repeated_nodes_within_the_checked_repeat_bound_remain_enabled() {
     let effect = |identity: &str, ordinal: u64| {
         json!({
             "kind":"effect", "node":"Pay::Main::Loop::Body::Paid", "role":"w",
-            "instance":"w-1", "keys":{"business_effect":identity, "attempt":identity,
+            "instance": workflow_key(), "keys":{"business_effect":identity, "attempt":identity,
                 "registration":format!("reg-{ordinal}")},
             "occurrence":{"path":[], "ordinal":ordinal}
         })
     };
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Pay",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Pay",
         "observations":[
             effect("effect-0", 0),
             effect("effect-1", 1)
@@ -1546,7 +2103,13 @@ fn repeated_nodes_within_the_checked_repeat_bound_remain_enabled() {
         "local_order":{"w":[0,1]}, "correlations":[],
         "closure":{"state":"open", "premises":[]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert!(
         !assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "enabledness"
@@ -1568,16 +2131,22 @@ fn mixed_cases_across_repeat_iterations_remain_pending() {
     );
     let package = crate::fill::package(&source);
     let run = json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Pay",
         "observations": [
-            {"kind":"case", "node":"Pay::Main::Loop::Body::Decide::no", "role":"w", "instance":"w-1", "keys":{}},
-            {"kind":"case", "node":"Pay::Main::Loop::Body::Decide::yes", "role":"w", "instance":"w-1", "keys":{}}
+            {"kind":"case", "node":"Pay::Main::Loop::Body::Decide::no", "role":"w", "instance": workflow_key(), "keys":{}},
+            {"kind":"case", "node":"Pay::Main::Loop::Body::Decide::yes", "role":"w", "instance": workflow_key(), "keys":{}}
         ],
         "local_order":{"w":[0,1]}, "correlations":[],
         "closure":{"state":"open", "premises":[]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert_ne!(
         assessed.global.label, "refuted",
         "{:#?}",
@@ -1587,7 +2156,7 @@ fn mixed_cases_across_repeat_iterations_remain_pending() {
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "control"
                 && entry.obligation.node.as_deref() == Some("Pay::Main::Loop::Body::Decide")
-                && entry.obligation.instance.as_deref() == Some("w-1")
+                && entry.obligation.instance.as_ref() == Some(&workflow_key())
                 && entry.verdict == RecordingVerdict::Pending
         }),
         "{:#?}",
@@ -1609,7 +2178,7 @@ fn fanout_choice_guard_uses_the_binder_for_its_role_instance() {
     let package = crate::fill::package(&source);
     let member = |identity: &str| json!({"authority":"test", "identity":identity});
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"R",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"R",
         "observations":[
             {"kind":"event", "node":"R::Main::Ready", "role":"r", "role_instance":member("cell-b"), "keys":{}, "record":false},
             {"kind":"event", "node":"R::Main::Ready", "role":"r", "role_instance":member("cell-a"), "keys":{}, "record":true},
@@ -1619,8 +2188,13 @@ fn fanout_choice_guard_uses_the_binder_for_its_role_instance() {
         "local_order":{"r":[0,1,2,3]}, "correlations":[],
         "closure":{"state":"open", "premises":[]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes())
-        .expect("readable replicated-role choice observations");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable replicated-role choice observations");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "control"
@@ -1652,7 +2226,7 @@ fn repeated_same_case_checks_each_guard_observation() {
     );
     let package = crate::litmus::package_called("analysis-unit", &source);
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Flow",
         "observations":[
             {"kind":"send", "node":"Flow::Main::Loop::Body::Placed", "role":"Buyer", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
             {"kind":"receive", "node":"Flow::Main::Loop::Body::Got", "role":"Seller", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
@@ -1665,8 +2239,13 @@ fn repeated_same_case_checks_each_guard_observation() {
         "correlations":[{"send":0,"receive":1}, {"send":3,"receive":4}],
         "closure":{"state":"open", "premises":[]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes())
-        .expect("readable repeated-choice recording");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable repeated-choice recording");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "control"
@@ -1685,7 +2264,7 @@ fn repeated_same_case_checks_each_guard_observation() {
     let path = crate::analyze_cli_support::litmus_request(
         &ws,
         &source,
-        json!({"items":[{"claim":"Flow","kind":"global-conformance","recording":{"authority":"test","identity":"recording"}}],"documents":[{"file":"recording.json"}]}),
+        json!({"items":[{"claim":"Flow","kind":"global-conformance","execution_instance": workflow_key(), "recording":{"authority":"test","identity":"recording"}}],"documents":[{"file":"recording.json"}]}),
     );
     let result = crate::analyze_cli_support::analyze(&path);
     let item = result.item(0);
@@ -1726,10 +2305,10 @@ fn parallel_join_obligation_reads_branch_closure_premises() {
     );
     let package = crate::litmus::package_called("analysis-unit", &source);
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Flow",
         "observations":[
-            {"kind":"event", "node":"Flow::Main::Both::left::Left::L", "role":"Buyer", "instance":"w-1", "keys":{}, "record":{"ok":true}},
-            {"kind":"event", "node":"Flow::Main::Both::right::Right::R", "role":"Seller", "instance":"w-1", "keys":{}, "record":{"ok":true}}
+            {"kind":"event", "node":"Flow::Main::Both::left::Left::L", "role":"Buyer", "instance": workflow_key(), "keys":{}, "record":{"ok":true}},
+            {"kind":"event", "node":"Flow::Main::Both::right::Right::R", "role":"Seller", "instance": workflow_key(), "keys":{}, "record":{"ok":true}}
         ],
         "local_order":{"Buyer":[0], "Seller":[1]}, "correlations":[],
         "closure":{"state":"closed", "premises":[
@@ -1738,7 +2317,13 @@ fn parallel_join_obligation_reads_branch_closure_premises() {
             {"kind":"branch", "node":"Flow::Main::Both::right"}
         ]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "join"
@@ -1764,13 +2349,18 @@ fn check_control_evaluates_its_checked_body_against_prior_recorded_state() {
         );
         let package = crate::fill::package(&source);
         let run = json!({
-            "format":"filament.protocol-recording/1", "protocol":"Pay",
-            "observations":[{"kind":"event", "node":"Pay::Main::Fail", "role":"w", "instance":"w-1", "keys":{}, "record":true}],
+            "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Pay",
+            "observations":[{"kind":"event", "node":"Pay::Main::Fail", "role":"w", "instance": workflow_key(), "keys":{}, "record":true}],
             "local_order":{"w":[0]}, "correlations":[],
             "closure":{"state":"open", "premises":[]}
         });
-        let assessed =
-            assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+        let assessed = assess_recording(
+            &package,
+            run.to_string().as_bytes(),
+            Some(&workflow_key()),
+            None,
+        )
+        .expect("readable run");
         assert!(
             assessed.obligations.iter().any(|entry| {
                 entry.obligation.kind == "control"
@@ -1797,10 +2387,10 @@ fn predicate_join_evaluates_the_checked_function_over_branch_premises() {
     );
     let package = crate::litmus::package_called("analysis-unit", &source);
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Flow",
         "observations":[
-            {"kind":"event", "node":"Flow::Main::Both::left::Left::L", "role":"Buyer", "instance":"w-1", "keys":{}, "record":{"ok":true}},
-            {"kind":"event", "node":"Flow::Main::Both::right::Right::R", "role":"Seller", "instance":"w-1", "keys":{}, "record":{"ok":true}}
+            {"kind":"event", "node":"Flow::Main::Both::left::Left::L", "role":"Buyer", "instance": workflow_key(), "keys":{}, "record":{"ok":true}},
+            {"kind":"event", "node":"Flow::Main::Both::right::Right::R", "role":"Seller", "instance": workflow_key(), "keys":{}, "record":{"ok":true}}
         ],
         "local_order":{"Buyer":[0], "Seller":[1]}, "correlations":[],
         "closure":{"state":"closed", "premises":[
@@ -1809,7 +2399,13 @@ fn predicate_join_evaluates_the_checked_function_over_branch_premises() {
             {"kind":"branch", "node":"Flow::Main::Both::right"}
         ]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "join"
@@ -1825,8 +2421,13 @@ fn predicate_join_evaluates_the_checked_function_over_branch_premises() {
         {"kind":"execution", "node":"Flow::Done"},
         {"kind":"branch", "node":"Flow::Main::Both::left"}
     ]);
-    let refusal = assess_recording(&package, incomplete.to_string().as_bytes())
-        .expect_err("omitted closure premise is refused");
+    let refusal = assess_recording(
+        &package,
+        incomplete.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect_err("omitted closure premise is refused");
     assert!(
         format!("{refusal}").contains("closure premise set"),
         "{refusal:?}"
@@ -1841,18 +2442,24 @@ fn v1_protocol_017_fifo_channel_premise_detects_reversed_delivery_order() {
         .replace("ordering unordered", "ordering fifo by (m: Ack) { m.ok }");
     let package = crate::litmus::package_called("analysis-unit", &source);
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Flow",
         "observations":[
-            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
-            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":"w-1", "keys":{"message":"m-2", "delivery":"d-2"}, "record":{"ok":true}},
-            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":"w-1", "keys":{"message":"m-2", "delivery":"d-2"}, "record":{"ok":true}},
-            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":"w-1", "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}}
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}},
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance": workflow_key(), "keys":{"message":"m-2", "delivery":"d-2"}, "record":{"ok":true}},
+            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance": workflow_key(), "keys":{"message":"m-2", "delivery":"d-2"}, "record":{"ok":true}},
+            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance": workflow_key(), "keys":{"message":"m-1", "delivery":"d-1"}, "record":{"ok":true}}
         ],
         "local_order":{"Buyer":[0,1], "Seller":[2,3]},
         "correlations":[{"send":0,"receive":3}, {"send":1,"receive":2}],
         "closure":{"state":"open", "premises":[]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert!(
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "channel-premise"
@@ -1872,11 +2479,17 @@ fn v1_protocol_017_fifo_channel_premise_detects_reversed_delivery_order() {
 fn closure_workflow_premise_is_retained_as_recorded_fact() {
     let package = paid_protocol();
     let run = json!({
-        "format":"filament.protocol-recording/1", "protocol":"Pay",
+        "format":"filament.protocol-recording/1", "execution_instance": workflow_key(), "protocol":"Pay",
         "observations":[], "local_order":{}, "correlations":[],
         "closure":{"state":"open", "premises":[{"kind":"workflow", "node":"Pay::Main::Spend"}]}
     });
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     assert_eq!(assessed.closure.premises.len(), 1);
     assert_eq!(
         assessed.closure.premises[0].kind,
@@ -1912,7 +2525,13 @@ fn requirement_item(closure: &str) -> (RecordingVerdict, RecordingGlobalResult) 
         json!({"Buyer": [0], "Seller": [1, 2, 3]}),
         closure,
     );
-    let assessed = assess_recording(&package, run.to_string().as_bytes()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("readable run");
     let verdict = assessed
         .obligations
         .iter()
@@ -1981,7 +2600,7 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
         &crate::fill::unit_text(&body),
         &crate::fill::document(),
         &snapshots,
-        json!({"items":[{"claim":"Pay", "kind":"global-conformance", "recording":{"authority":"test","identity":"recording"}}], "documents":[{"file":"recording.json"}]}),
+        json!({"items":[{"claim":"Pay", "kind":"global-conformance", "execution_instance": workflow_key(), "recording":{"authority":"test","identity":"recording"}}], "documents":[{"file":"recording.json"}]}),
     );
     let run = analyze(&path);
     let item = run.item(0);
@@ -2011,8 +2630,13 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
         .as_object_mut()
         .expect("recording object")
         .remove("identity");
-    let assessment = assess_recording(&crate::fill::package(&body), payload.to_string().as_bytes())
-        .expect("same actual assessment before publication");
+    let assessment = assess_recording(
+        &crate::fill::package(&body),
+        payload.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("same actual assessment before publication");
     assert_eq!(item["global"]["label"], assessment.global.label);
     assert_eq!(item["global"]["complete"], assessment.global.complete);
     assert_eq!(
@@ -2021,13 +2645,25 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
     );
 }
 
-#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14", "FSpec-FR-059-AC-9")]
+#[trace(
+    "FR-990-AC-12",
+    "FR-990-AC-13",
+    "FR-990-AC-14",
+    "FR-990-AC-16",
+    "FR-895-AC-52",
+    "FSpec-FR-059-AC-9"
+)]
 #[test]
 fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
     use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
     let body = crate::protocol_replay_mode::await_protocol();
-    let mut recording =
-        crate::protocol_replay_mode::await_recording(&["Start", "W1::Seen1", "W1::Seen1", "End"]);
+    let mut recording = crate::protocol_replay_mode::await_recording(&[
+        "Start",
+        "W1::Seen1",
+        "W1::Seen1",
+        "W1::Seen1",
+        "End",
+    ]);
     recording["closure"] = json!({"state":"open","premises":[]});
     recording["identity"] = json!({"authority":"test","identity":"recording"});
     recording["observations"][1]["clocks"] = json!({"c":0});
@@ -2042,7 +2678,7 @@ fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
         &crate::fill::unit_text(&body),
         &crate::fill::document(),
         &snapshots,
-        json!({"items":[{"claim":"P","kind":"global-conformance","recording":{"authority":"test","identity":"recording"}}],"documents":[{"file":"recording.json"}]}),
+        json!({"items":[{"claim":"P","kind":"global-conformance","execution_instance": workflow_key(), "recording":{"authority":"test","identity":"recording"}}],"documents":[{"file":"recording.json"}]}),
     );
     let result = analyze(&path);
     let item = result.item(0);
@@ -2056,19 +2692,22 @@ fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
             row["obligation"]["kind"] == "window" && row["obligation"]["node"] == "P::Main::W1"
         })
         .collect();
-    assert_eq!(observed.len(), 2);
+    assert_eq!(observed.len(), 3);
     assert_eq!(observed[0]["witness"], json!([1]));
     assert_eq!(observed[0]["verdict"], "satisfied");
     assert_eq!(observed[1]["witness"], json!([2]));
     assert_eq!(observed[1]["verdict"], "violated");
     assert_eq!(observed[1]["cause"], "unexpected");
+    assert_eq!(observed[2]["witness"], json!([]));
+    assert_eq!(observed[2]["verdict"], "pending");
+    assert!(observed[2].get("cause").is_none());
     let absent = rows
         .iter()
         .find(|row| {
             row["obligation"]["kind"] == "window" && row["obligation"]["node"] == "P::Main::W2"
         })
         .expect("unobserved await window remains");
-    assert!(absent.get("witness").is_none());
+    assert_eq!(absent["witness"], json!([]));
     assert_eq!(absent["verdict"], "pending");
     assert_eq!(item["record"]["obligations"], item["obligations"]);
 }

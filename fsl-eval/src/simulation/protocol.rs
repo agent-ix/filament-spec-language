@@ -42,6 +42,7 @@ pub use preparation::ProtocolPreparation;
 mod ra;
 mod race;
 mod reach;
+mod recording_view;
 mod roles;
 mod selection;
 mod settle;
@@ -72,9 +73,7 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::footprint::Location;
 use crate::simulation::key::{self, EncodingRefusal};
-use crate::simulation::model::encode::{
-    self, map_enc, reference_enc, value_enc, Canonicalizer, Enc,
-};
+use crate::simulation::model::encode::{self, map_enc, value_enc, Canonicalizer, Enc};
 use crate::simulation::model::{
     verdict, BoundedDomain, ClauseOutcome, ModelEvaluator, ModelFinding, ModelSimState,
     ModelSystem, Observed, TerminalClass, Verdict, BROKEN,
@@ -102,8 +101,8 @@ pub use footprint::{
 pub use identity::{
     Actor, BlockedThread, BusinessEffectOccurrence, CarriedComponent, DeliveryIdentity,
     MessageOccurrence, PathStep, PositionAnchor, ProtocolRecommendation, ProtocolTransition,
-    QueueFlow, RegistrationKey, RestKind, RestPoint, SendOutcome, SendRecord, StepKind, ThreadPath,
-    WaitCause,
+    ProtocolWireEncode, QueueFlow, RegistrationKey, RestKind, RestPoint, SendOutcome, SendRecord,
+    StepKind, ThreadPath, VisibilityRead, WaitCause,
 };
 pub use memory::{
     Access, CarriedKey, Chosen, FootprintStep, GatedStep, MemoryBranch, MemoryChoice, MemoryModel,
@@ -117,12 +116,17 @@ use program::{Program, Rest, Terminal};
 pub use ra::{CarriedView, Ra, RaComponent};
 pub use race::{AccessRecord, Conflict, DataRace, EarlierKind};
 pub use reach::{ReachRefusal, Reachable, ReachedState};
+pub use recording_view::{
+    RecordingAttemptView, RecordingCaptureView, RecordingCompensationThreadView,
+    RecordingRegistrationView,
+};
 pub use selection::{
     MemorySelection, MemorySelectionRefusal, ResolvedMemory, ResolvedParallel, SubjectMemory,
 };
 pub use tso::{Buffered, Tso, TsoComponent, DEFAULT_MEMORY_BOUND};
 pub use wire::{
-    blocked_json, fairness_json, location_json, over_reference, send_record_json, transition_json,
+    blocked_json, fairness_json, location_json, over_reference, send_record_bytes_with_budget,
+    send_record_json, transition_bytes_with_budget, transition_json,
 };
 
 /// A construct this protocol system does not step yet.
@@ -476,12 +480,18 @@ struct Entry {
 /// A compensation registration's status (ADR-027 CP-1 to CP-5, FSpec
 /// FR-427).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Status {
+pub enum Status {
+    /// The forward effect registered the template without activating it.
     Registered,
+    /// A trigger activated the registration's compensation lifecycle.
     Activated,
+    /// The selected commit closed the registration.
     Closed,
+    /// The native Boolean recovery predicate completed with true.
     Recovered,
+    /// The native Boolean recovery predicate completed with false.
     Unrecovered,
+    /// The native compensation lifecycle expired.
     TimedOut,
 }
 
@@ -3266,30 +3276,11 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// FSpec FR-425's `<rest>` of `rest`.
     fn rest_point(&self, rest: Rest) -> Result<RestPoint, ProtocolRefusal> {
-        let named = |kind, node| -> Result<RestPoint, ProtocolRefusal> {
-            Ok(RestPoint {
-                kind,
-                node: Some(self.program.text(node)?.to_owned()),
-            })
-        };
-        match rest {
-            Rest::Node(node) | Rest::Await(node) | Rest::Check(node) => named(RestKind::Node, node),
-            Rest::Fork(node) => named(RestKind::Fork, node),
-            Rest::Join(node) => named(RestKind::Join, node),
-            Rest::Finish => named(RestKind::Node, self.program.finish.node),
-            Rest::Compensate(template) => Ok(RestPoint {
-                kind: RestKind::Node,
-                node: Some(self.program.template(template)?.name.clone()),
-            }),
-            Rest::Retry(template) => Ok(RestPoint {
-                kind: RestKind::RetryPoint,
-                node: Some(self.program.template(template)?.name.clone()),
-            }),
-            Rest::End => Ok(RestPoint {
-                kind: RestKind::End,
-                node: None,
-            }),
-        }
+        let (kind, node) = self.borrowed_rest(rest)?;
+        Ok(RestPoint {
+            kind,
+            node: node.map(str::to_owned),
+        })
     }
 
     /// The canonical key of the registration `key` (FSpec FR-425).
@@ -3313,534 +3304,14 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// `{"type":"attempt-record","thread"}`.
     #[implements("FR-205-AC-9")]
     fn key_members(&self, state: &ProtocolState<M>, quotient: bool) -> Vec<(&'static str, Enc)> {
-        let text = |value: &str| Enc::tagged("text", vec![("value", Enc::text(value))]);
-        let mut control = Vec::new();
-        let mut observations = Vec::new();
-        let mut roles = Vec::new();
-        let mut queues = Vec::new();
-        let mut bounds = Vec::new();
-        if self.over_values.len() > 1 {
-            observations.push((
-                Enc::tagged("protocol-over", Vec::new()),
-                value_enc(&state.over, self.model.typing()),
-            ));
-        }
-        for (ordinal, instance) in &state.instances {
-            control.push((
-                Enc::tagged(
-                    "protocol-instance",
-                    vec![("ordinal", Enc::text(ordinal.to_string()))],
-                ),
-                Enc::tagged(
-                    "instance-state",
-                    vec![
-                        ("finished", Enc::Bool(false)),
-                        ("recovery_summary", Enc::text(instance.recovery_summary())),
-                    ],
-                ),
-            ));
-            for (path, thread) in &instance.threads {
-                let rest = self
-                    .rest_point(thread.rest)
-                    .map_or(Enc::Unencodable("a rest point"), |rest| rest.enc());
-                let mut members = vec![
-                    ("rest", rest),
-                    ("disposition", Enc::text(thread.disposition.text())),
-                ];
-                if let Some(pending) = &thread.pending_access {
-                    let transition = &pending.transition;
-                    let reads = pending
-                        .locations
-                        .iter()
-                        .filter_map(|location| {
-                            let read = pending.reads.get(location)?;
-                            Some(Enc::tagged(
-                                "pending-access-read",
-                                vec![
-                                    (
-                                        "location",
-                                        access::location_enc(
-                                            location,
-                                            self.potential.cell(location),
-                                        ),
-                                    ),
-                                    (
-                                        "value",
-                                        read.value.as_ref().map_or(Enc::Null, |value| {
-                                            value_enc(value, self.model.typing())
-                                        }),
-                                    ),
-                                    ("read_depth", Enc::text(read.choice.depth.to_string())),
-                                ],
-                            ))
-                        })
-                        .collect();
-                    members.push((
-                        "pending_access",
-                        Enc::tagged(
-                            "pending-access",
-                            vec![
-                                (
-                                    "transition",
-                                    Enc::tagged(
-                                        "model-transition",
-                                        vec![
-                                            (
-                                                "operation",
-                                                Enc::text(transition.operation().to_owned()),
-                                            ),
-                                            (
-                                                "receiver",
-                                                transition
-                                                    .receiver()
-                                                    .map_or(Enc::Null, |receiver| {
-                                                        Enc::text(receiver.to_owned())
-                                                    }),
-                                            ),
-                                            (
-                                                "arguments",
-                                                Enc::Array(
-                                                    transition
-                                                        .arguments()
-                                                        .iter()
-                                                        .cloned()
-                                                        .map(Enc::text)
-                                                        .collect(),
-                                                ),
-                                            ),
-                                        ],
-                                    ),
-                                ),
-                                ("receiver", pending.receiver.clone()),
-                                ("arguments", Enc::Array(pending.arguments.clone())),
-                                (
-                                    "locations",
-                                    Enc::Array(
-                                        pending
-                                            .locations
-                                            .iter()
-                                            .map(|location| {
-                                                access::location_enc(
-                                                    location,
-                                                    self.potential.cell(location),
-                                                )
-                                            })
-                                            .collect(),
-                                    ),
-                                ),
-                                ("reads", Enc::Array(reads)),
-                            ],
-                        ),
-                    ));
-                }
-                // A compensation thread's registration decides its steps,
-                // so its thread state names it (see `key_members`).
-                if let Some(compensating) = instance.lifecycle.compensating.get(path) {
-                    members.push((
-                        "registration",
-                        self.registration_key(&compensating.registration)
-                            .map_or(Enc::Unencodable("a registration"), |key| key.enc()),
-                    ));
-                }
-                control.push((path.enc(), Enc::tagged("thread-state", members)));
-            }
-            for ((path, node), pending) in &instance.pending_sends {
-                let node = self
-                    .program
-                    .text(*node)
-                    .map_or(Enc::Unencodable("a pending send node"), Enc::text);
-                control.push((
-                    Enc::tagged(
-                        "send-pending",
-                        vec![
-                            ("instance", Enc::text(ordinal.to_string())),
-                            ("thread", path.enc()),
-                            ("node", node),
-                        ],
-                    ),
-                    Enc::tagged(
-                        "pending-send-state",
-                        vec![
-                            ("remaining", Enc::text(pending.remaining.to_string())),
-                            ("payload", pending.enc.clone()),
-                            ("message", pending.message.enc()),
-                            (
-                                "next_delivery",
-                                Enc::text(pending.next_delivery.to_string()),
-                            ),
-                        ],
-                    ),
-                ));
-            }
-            for (key, parallel) in &instance.parallels {
-                let node = self
-                    .program
-                    .text(key.node)
-                    .map_or(Enc::Unencodable("a parallel node"), Enc::text);
-                control.push((
-                    Enc::tagged(
-                        "parallel-instance",
-                        vec![
-                            ("parent", key.parent.enc()),
-                            ("node", node),
-                            ("ordinal", Enc::text(key.ordinal.to_string())),
-                        ],
-                    ),
-                    Enc::tagged(
-                        "parallel-state",
-                        vec![
-                            ("settled", Enc::Bool(parallel.settled)),
-                            (
-                                "dispositions",
-                                map_enc(
-                                    parallel
-                                        .dispositions
-                                        .iter()
-                                        .map(|(label, disposition)| {
-                                            (text(label), text(disposition.text()))
-                                        })
-                                        .collect(),
-                                ),
-                            ),
-                        ],
-                    ),
-                ));
-            }
-            for (thread, node, bound) in
-                instance
-                    .environments
-                    .iter()
-                    .flat_map(|(thread, environment)| {
-                        environment
-                            .iter()
-                            .map(move |(node, bound)| (thread, node, bound))
-                    })
-            {
-                let node = self
-                    .program
-                    .text(*node)
-                    .map_or(Enc::Unencodable("a binder node"), Enc::text);
-                observations.push((
-                    Enc::tagged("binder", vec![("node", node), ("thread", thread.enc())]),
-                    bound.enc.clone(),
-                ));
-            }
-            for ((node, thread), counter) in &instance.counters {
-                let node = self
-                    .program
-                    .text(*node)
-                    .map_or(Enc::Unencodable("a repeat node"), Enc::text);
-                bounds.push((
-                    Enc::tagged(
-                        "repeat-counter",
-                        vec![("node", node), ("thread", thread.enc())],
-                    ),
-                    Enc::tagged("integer", vec![("value", Enc::text(counter.to_string()))]),
-                ));
-            }
-            for ((node, thread), value) in &instance.loop_variants {
-                let node = self
-                    .program
-                    .text(*node)
-                    .map_or(Enc::Unencodable("a repeat node"), Enc::text);
-                bounds.push((
-                    Enc::tagged(
-                        "loop-proof-variant",
-                        vec![("node", node), ("thread", thread.enc())],
-                    ),
-                    value_enc(value, self.model.typing()),
-                ));
-            }
-            if let Some(violation) = &instance.loop_proof_violation {
-                let node = self
-                    .program
-                    .text(violation.repeat)
-                    .map_or(Enc::Unencodable("a repeat node"), Enc::text);
-                bounds.push((
-                    Enc::tagged("loop-proof-violation", vec![("node", node)]),
-                    Enc::tagged(
-                        "failure",
-                        vec![
-                            (
-                                "kind",
-                                Enc::text(match violation.kind {
-                                    ProtocolLoopProofKind::Invariant => "invariant",
-                                    ProtocolLoopProofKind::Termination => "termination",
-                                }),
-                            ),
-                            (
-                                "failure",
-                                Enc::text(match &violation.failure {
-                                    ProtocolLoopProofFailure::InvariantFalse => "invariant-false",
-                                    ProtocolLoopProofFailure::Undefined => "undefined",
-                                    ProtocolLoopProofFailure::VariantDidNotDecrease => {
-                                        "variant-did-not-decrease"
-                                    }
-                                    ProtocolLoopProofFailure::VariantBelowFloor => {
-                                        "variant-below-floor"
-                                    }
-                                    ProtocolLoopProofFailure::EvaluationIncomplete => {
-                                        "evaluation-incomplete"
-                                    }
-                                    ProtocolLoopProofFailure::FamilyIncomplete(_) => {
-                                        "family-semantic-incomplete"
-                                    }
-                                    ProtocolLoopProofFailure::EvaluationRefused => {
-                                        "evaluation-refused"
-                                    }
-                                }),
-                            ),
-                        ],
-                    ),
-                ));
-            }
-            for ((node, thread), counter) in &instance.message_ordinals {
-                let node = self
-                    .program
-                    .text(*node)
-                    .map_or(Enc::Unencodable("a send node"), Enc::text);
-                bounds.push((
-                    Enc::tagged(
-                        "message-ordinal",
-                        vec![("node", node), ("thread", thread.enc())],
-                    ),
-                    Enc::tagged("integer", vec![("value", Enc::text(counter.to_string()))]),
-                ));
-            }
-            for ((node, thread), counter) in &instance.effect_ordinals {
-                if quotient && !self.effect_reads.reads(*node) {
-                    continue;
-                }
-                let node = self
-                    .program
-                    .text(*node)
-                    .map_or(Enc::Unencodable("an effect node"), Enc::text);
-                bounds.push((
-                    Enc::tagged(
-                        "business-effect-ordinal",
-                        vec![("node", node), ("thread", thread.enc())],
-                    ),
-                    Enc::tagged("integer", vec![("value", Enc::text(counter.to_string()))]),
-                ));
-            }
-            for (message, next) in &instance.next_deliveries {
-                bounds.push((
-                    Enc::tagged("next-delivery", vec![("message", message.enc())]),
-                    Enc::tagged("integer", vec![("value", Enc::text(next.to_string()))]),
-                ));
-            }
-            for (capture, bound) in self.program.captures.iter().zip(&instance.captures) {
-                observations.push((
-                    Enc::tagged(
-                        "capture",
-                        vec![
-                            ("instance", Enc::text(ordinal.to_string())),
-                            ("name", Enc::text(capture.name.clone())),
-                        ],
-                    ),
-                    bound.enc.clone(),
-                ));
-            }
-            if let (true, Some(trigger)) = (self.program.trigger_read, &instance.trigger) {
-                observations.push((
-                    Enc::tagged(
-                        "activation",
-                        vec![("instance", Enc::text(ordinal.to_string()))],
-                    ),
-                    trigger.enc.clone(),
-                ));
-            }
-            for (key, registration) in &instance.lifecycle.registrations {
-                let entry = self
-                    .registration_key(key)
-                    .and_then(|named| Ok((named, self.program.template(key.template)?)));
-                let Ok((named, template)) = entry else {
-                    control.push((Enc::Unencodable("a registration"), Enc::Null));
-                    continue;
-                };
-                let names = template
-                    .registration
-                    .iter()
-                    .chain(&template.activation)
-                    .map(|(name, _)| name);
-                let captures = names
-                    .zip(&registration.captures)
-                    .map(|(name, bound)| (text(name), bound.enc.clone()))
-                    .collect();
-                let attempts = registration
-                    .attempts
-                    .iter()
-                    .map(|attempt| {
-                        let mut members = vec![
-                            ("record", attempt.record.clone()),
-                            ("outcome", Enc::text(attempt.outcome)),
-                        ];
-                        if let Some(retry_of) = attempt.retry_of {
-                            members.push(("retry_of", Enc::text(retry_of.to_string())));
-                        }
-                        Enc::tagged("compensation-attempt", members)
-                    })
-                    .collect();
-                let mut registration_members = vec![
-                    ("status", Enc::text(registration.status.text())),
-                    ("captures", map_enc(captures)),
-                    ("attempts", Enc::Array(attempts)),
-                ];
-                let recovery = match registration.status {
-                    Status::Activated => Some("pending"),
-                    Status::Recovered => Some("successful"),
-                    Status::Unrecovered => Some("failed"),
-                    Status::TimedOut => Some("timed-out"),
-                    Status::Registered | Status::Closed => None,
-                };
-                if let Some(recovery) = recovery {
-                    registration_members.push(("recovery", Enc::text(recovery)));
-                }
-                control.push((
-                    named.enc(),
-                    Enc::tagged("registration-state", registration_members),
-                ));
-            }
-            for node in &instance.lifecycle.committed {
-                let node = self
-                    .program
-                    .text(*node)
-                    .map_or(Enc::Unencodable("a commit node"), Enc::text);
-                control.push((
-                    Enc::tagged(
-                        "commit",
-                        vec![("instance", Enc::text(ordinal.to_string())), ("node", node)],
-                    ),
-                    Enc::tagged("commit-state", vec![("occurred", Enc::Bool(true))]),
-                ));
-            }
-            for (thread, compensating) in &instance.lifecycle.compensating {
-                if let Some(attempt) = &compensating.attempt {
-                    observations.push((
-                        Enc::tagged("attempt-record", vec![("thread", thread.enc())]),
-                        attempt.enc.clone(),
-                    ));
-                }
-                bounds.push((
-                    Enc::tagged("attempt-count", vec![("thread", thread.enc())]),
-                    Enc::tagged(
-                        "integer",
-                        vec![("value", Enc::text(compensating.count.to_string()))],
-                    ),
-                ));
-            }
-            for (key, entries) in &instance.queues {
-                let Some(channel) = self.program.channels.get(key.channel) else {
-                    queues.push((Enc::Unencodable("a queue's channel"), Enc::Null));
-                    continue;
-                };
-                let (kind, fifo) = match &key.fifo {
-                    Some(fifo) => ("sequence", fifo.enc.clone()),
-                    None if channel.send_ordered => ("sequence", Enc::Null),
-                    None => ("bag", Enc::Null),
-                };
-                queues.push((
-                    Enc::tagged(
-                        "queue",
-                        vec![
-                            ("instance", Enc::text(ordinal.to_string())),
-                            ("channel", Enc::text(channel.name.clone())),
-                            ("fifo_key", fifo),
-                        ],
-                    ),
-                    Enc::tagged(
-                        kind,
-                        vec![(
-                            "elements",
-                            Enc::Array(
-                                entries
-                                    .iter()
-                                    .map(|entry| match &entry.carried {
-                                        Some(carried) => Enc::Object(vec![
-                                            ("entry", entry.enc.clone()),
-                                            (
-                                                self.memory.carried_member(),
-                                                self.memory.carried_key(&state.memory, carried).0,
-                                            ),
-                                        ]),
-                                        None => entry.enc.clone(),
-                                    })
-                                    .collect(),
-                            ),
-                        )],
-                    ),
-                ));
-            }
-            for (index, replicated) in self.program.replicated.iter().enumerate() {
-                let instances = instance
-                    .lifecycle
-                    .roles
-                    .get(&index)
-                    .into_iter()
-                    .flatten()
-                    .map(|(object, status)| {
-                        (
-                            reference_enc(object),
-                            Enc::tagged("text", vec![("value", Enc::text(status.text()))]),
-                        )
-                    })
-                    .collect();
-                roles.push((
-                    Enc::tagged(
-                        "role",
-                        vec![
-                            ("instance", Enc::text(ordinal.to_string())),
-                            ("role", Enc::text(replicated.name.clone())),
-                        ],
-                    ),
-                    map_enc(instances),
-                ));
-            }
-            for (role, model) in &self.roles {
-                roles.push((
-                    Enc::tagged(
-                        "role",
-                        vec![
-                            ("instance", Enc::text(ordinal.to_string())),
-                            ("role", Enc::text(role.clone())),
-                        ],
-                    ),
-                    Enc::tagged(
-                        "model-binding",
-                        vec![("selection", Enc::text(model.clone()))],
-                    ),
-                ));
-            }
-        }
-        // Static whole-model role selections belong to the checked protocol
-        // subject, not to a live instance. Keep their typed identities in a
-        // terminal state's key after the last instance has been removed.
-        if state.instances.is_empty() {
-            for (role, model) in &self.whole_model_roles {
-                roles.push((
-                    Enc::tagged(
-                        "role",
-                        vec![
-                            ("instance", Enc::text("0")),
-                            ("role", Enc::text(role.clone())),
-                        ],
-                    ),
-                    Enc::tagged(
-                        "model-binding",
-                        vec![("selection", Enc::text(model.clone()))],
-                    ),
-                ));
-            }
-        }
-        vec![
-            ("type", Enc::text("simulation-state")),
-            ("semantic", self.model.semantic_enc(&state.model)),
-            ("control", map_enc(control)),
-            ("queues", map_enc(queues)),
-            ("roles", map_enc(roles)),
-            ("observations", map_enc(observations)),
-            ("bounds", map_enc(bounds)),
-        ]
+        let members = match self.borrowed_key_members(state, quotient, &LegacyKeyParts) {
+            Ok(members) => members,
+            Err(never) => match never {},
+        };
+        members
+            .into_iter()
+            .map(|(name, part)| (name, part.retained(self, state)))
+            .collect()
     }
 
     /// The value of each binder slot the node `reader` of the thread `path`
@@ -4926,6 +4397,925 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     }
 }
 
+// Codec-only scratch. It borrows native values and identity coordinates;
+// neither this tree nor its nodes can be supplied by a replay caller.
+enum BorrowedKeyPart<'a> {
+    Null,
+    Bool(bool),
+    Text(&'a str),
+    Identity(identity::IdentityValue<'a>),
+    Tree(&'a Enc),
+    Value(&'a Value),
+    Semantic(&'a ModelSimState),
+    Object(
+        Option<&'static str>,
+        Vec<(&'static str, BorrowedKeyPart<'a>)>,
+    ),
+    Array(Vec<BorrowedKeyPart<'a>>),
+    Map(Vec<(BorrowedKeyPart<'a>, BorrowedKeyPart<'a>)>),
+    Location(&'a Location, Option<&'a crate::simulation::model::Cell>),
+    Carried(&'a ra::CarriedView),
+    Unsupported(&'static str),
+}
+
+trait KeyPartsAdmission {
+    type Error;
+    fn work(&self, units: usize) -> Result<(), Self::Error>;
+    fn reserve<T>(&self, list: &mut Vec<T>, extra: usize) -> Result<(), Self::Error>;
+    fn strict_identity(&self, reason: &'static str) -> Result<(), Self::Error>;
+
+    fn push<T>(&self, list: &mut Vec<T>, value: T) -> Result<(), Self::Error> {
+        self.work(1)?;
+        self.reserve(list, 1)?;
+        list.push(value);
+        Ok(())
+    }
+    fn object<'a, const N: usize>(
+        &self,
+        tag: Option<&'static str>,
+        fields: [(&'static str, BorrowedKeyPart<'a>); N],
+    ) -> Result<BorrowedKeyPart<'a>, Self::Error> {
+        let mut members = Vec::new();
+        self.work(N)?;
+        self.reserve(&mut members, N)?;
+        members.extend(fields);
+        Ok(BorrowedKeyPart::Object(tag, members))
+    }
+}
+
+// The original infallible key route keeps its original allocation behavior.
+// This policy cannot be selected by the strict writer or prefix factory.
+struct LegacyKeyParts;
+impl KeyPartsAdmission for LegacyKeyParts {
+    type Error = std::convert::Infallible;
+    fn work(&self, _: usize) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn reserve<T>(&self, list: &mut Vec<T>, extra: usize) -> Result<(), Self::Error> {
+        list.reserve(extra);
+        Ok(())
+    }
+    fn strict_identity(&self, _: &'static str) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+impl KeyPartsAdmission for ProtocolKeyScope<'_> {
+    type Error = crate::simulation::model::ModelKeyError;
+    fn work(&self, units: usize) -> Result<(), Self::Error> {
+        ProtocolKeyScope::work(self, units)
+    }
+    fn reserve<T>(&self, list: &mut Vec<T>, extra: usize) -> Result<(), Self::Error> {
+        ProtocolKeyScope::reserve(self, list, extra)
+    }
+    fn strict_identity(&self, reason: &'static str) -> Result<(), Self::Error> {
+        Err(crate::simulation::model::ModelKeyError::Unsupported(reason))
+    }
+}
+
+struct ProtocolKeyScope<'a> {
+    budget: std::cell::RefCell<&'a mut dyn crate::simulation::model::ModelKeyBudget>,
+    cancel: &'a filament_exact::Cancel,
+    identity: IdentityLimits,
+    refused: std::cell::RefCell<Option<crate::simulation::model::ModelKeyError>>,
+}
+
+impl ProtocolKeyScope<'_> {
+    fn poll(&self) -> Result<(), crate::simulation::model::ModelKeyError> {
+        if let Some(error) = self.refused.borrow().as_ref() {
+            return Err(error.clone());
+        }
+        self.cancel.poll();
+        match self.cancel.tripped() {
+            Some(cause) => Err(crate::simulation::model::ModelKeyError::Cancelled(cause)),
+            None => Ok(()),
+        }
+    }
+
+    fn work(&self, count: usize) -> Result<(), crate::simulation::model::ModelKeyError> {
+        self.poll()?;
+        filament_exact::IntegerDecimalBudget::work(
+            &mut **self.budget.borrow_mut(),
+            u64::try_from(count)
+                .map_err(|_| crate::simulation::model::ModelKeyError::SizeOverflow)?,
+        )
+        .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
+        self.poll()
+    }
+
+    fn admit(&self, bytes: usize) -> Result<(), crate::simulation::model::ModelKeyError> {
+        self.poll()?;
+        filament_exact::Reservation::reserve(&mut **self.budget.borrow_mut(), bytes)
+            .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
+        self.poll()
+    }
+
+    fn reserve<T>(
+        &self,
+        list: &mut Vec<T>,
+        count: usize,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        let needed = list
+            .len()
+            .checked_add(count)
+            .ok_or(crate::simulation::model::ModelKeyError::SizeOverflow)?;
+        if needed > list.capacity() {
+            let target = list
+                .capacity()
+                .checked_mul(2)
+                .ok_or(crate::simulation::model::ModelKeyError::SizeOverflow)?
+                .max(needed);
+            let bytes = target
+                .checked_mul(size_of::<T>())
+                .ok_or(crate::simulation::model::ModelKeyError::SizeOverflow)?;
+            self.admit(bytes)?;
+            list.try_reserve_exact(target - list.len()).map_err(|_| {
+                crate::simulation::model::ModelKeyError::Encoding(EncodingRefusal::Allocation {
+                    requested: bytes,
+                })
+            })?;
+        }
+        Ok(())
+    }
+
+    fn fail(&self, error: crate::simulation::model::ModelKeyError) -> Error {
+        let mut first = self.refused.borrow_mut();
+        if first.is_none() {
+            *first = Some(error);
+        }
+        Error::ReservationDenied { requested: 0 }
+    }
+
+    fn finish<T>(
+        &self,
+        result: Result<T, Error>,
+    ) -> Result<T, crate::simulation::model::ModelKeyError> {
+        let native_allocation =
+            self.refused.borrow().is_none() && matches!(&result, Err(Error::Allocation { .. }));
+        if self.refused.borrow().is_none() && !native_allocation {
+            self.poll()?;
+        }
+        if let Some(error) = self.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        result.map_err(|error| match error {
+            Error::Allocation { .. } | Error::Limit(_) => {
+                crate::simulation::model::ModelKeyError::Encoding(EncodingRefusal::of(
+                    &error,
+                    self.identity,
+                ))
+            }
+            Error::ReservationDenied { .. } => crate::simulation::model::ModelKeyError::Denied,
+            _ => crate::simulation::model::ModelKeyError::Unsupported("protocol key encoding"),
+        })
+    }
+
+    fn canonical(
+        &self,
+        encode: impl FnOnce(&mut Writer<'_, ProtocolKeyOutput<'_, '_>>) -> Result<(), Error>,
+    ) -> Result<Vec<u8>, crate::simulation::model::ModelKeyError> {
+        self.poll()?;
+        let mut output = ProtocolKeyOutput {
+            scope: self,
+            bytes: Vec::new(),
+        };
+        let mut admission = ProtocolKeyReservation(self);
+        let mut writer = Writer::with_reservation(
+            &mut output,
+            filament_canonical::Limits::new(self.identity.input_bytes),
+            &mut admission,
+        );
+        let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
+        self.finish(result)?;
+        Ok(output.bytes)
+    }
+}
+
+struct ProtocolKeyReservation<'s, 'a>(&'s ProtocolKeyScope<'a>);
+impl filament_canonical::Reservation for ProtocolKeyReservation<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        self.0.admit(bytes).map_err(|error| {
+            self.0.fail(error);
+            filament_canonical::ReservationDenied
+        })
+    }
+    fn request(
+        &mut self,
+        request: filament_canonical::ReservationRequest,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
+        let result = match request {
+            filament_canonical::ReservationRequest::Work { units, .. } => self.0.work(units),
+            filament_canonical::ReservationRequest::Capacity { bytes }
+            | filament_canonical::ReservationRequest::Initialized { bytes, .. } => {
+                self.0.admit(bytes)
+            }
+            _ => Err(crate::simulation::model::ModelKeyError::Unsupported(
+                "canonical admission request",
+            )),
+        };
+        result.map_err(|error| {
+            self.0.fail(error);
+            filament_canonical::ReservationDenied
+        })
+    }
+}
+struct ProtocolKeyOutput<'s, 'a> {
+    scope: &'s ProtocolKeyScope<'a>,
+    bytes: Vec<u8>,
+}
+impl Sink for ProtocolKeyOutput<'_, '_> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.scope
+            .work(bytes.len())
+            .and_then(|()| self.scope.reserve(&mut self.bytes, bytes.len()))
+            .map_err(|error| self.scope.fail(error))?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+struct ProtocolModelBudget<'s, 'a>(&'s ProtocolKeyScope<'a>);
+impl filament_exact::Reservation for ProtocolModelBudget<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        self.0.admit(bytes).map_err(|error| {
+            self.0.fail(error);
+            filament_exact::ReservationDenied
+        })
+    }
+}
+impl filament_exact::IntegerDecimalBudget for ProtocolModelBudget<'_, '_> {
+    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        let units = usize::try_from(units).map_err(|_| filament_exact::ReservationDenied)?;
+        self.0.work(units).map_err(|error| {
+            self.0.fail(error);
+            filament_exact::ReservationDenied
+        })
+    }
+}
+impl crate::simulation::model::ModelKeyBudget for ProtocolModelBudget<'_, '_> {
+    fn integer(&mut self, value: &Integer) -> Result<(), filament_exact::ReservationDenied> {
+        self.0.poll().map_err(|error| {
+            self.0.fail(error);
+            filament_exact::ReservationDenied
+        })?;
+        let result = self.0.budget.borrow_mut().integer(value);
+        result.map_err(|error| {
+            self.0.fail(crate::simulation::model::ModelKeyError::Denied);
+            error
+        })?;
+        self.0.poll().map_err(|error| {
+            self.0.fail(error);
+            filament_exact::ReservationDenied
+        })
+    }
+}
+
+impl BorrowedKeyPart<'_> {
+    fn retained<M: MemoryModel>(
+        self,
+        system: &ProtocolSystem<'_, M>,
+        state: &ProtocolState<M>,
+    ) -> Enc {
+        match self {
+            Self::Null => Enc::Null,
+            Self::Bool(value) => Enc::Bool(value),
+            Self::Text(text) => Enc::text(text),
+            Self::Identity(value) => value.retained(),
+            Self::Tree(value) => value.clone(),
+            Self::Value(value) => value_enc(value, system.model.typing()),
+            Self::Semantic(value) => system.model.semantic_enc(value),
+            Self::Object(tag, members) => {
+                let members = members
+                    .into_iter()
+                    .map(|(name, value)| (name, value.retained(system, state)))
+                    .collect();
+                match tag {
+                    Some(tag) => Enc::tagged(tag, members),
+                    None => Enc::Object(members),
+                }
+            }
+            Self::Array(items) => Enc::Array(
+                items
+                    .into_iter()
+                    .map(|value| value.retained(system, state))
+                    .collect(),
+            ),
+            Self::Map(items) => map_enc(
+                items
+                    .into_iter()
+                    .map(|(key, value)| {
+                        (key.retained(system, state), value.retained(system, state))
+                    })
+                    .collect(),
+            ),
+            Self::Location(location, cell) => access::location_enc(location, cell),
+            Self::Carried(carried) => system.memory.carried_key(&state.memory, carried).0,
+            Self::Unsupported(reason) => Enc::Unencodable(reason),
+        }
+    }
+
+    fn write<M: MemoryModel, S: Sink + ?Sized>(
+        &self,
+        system: &ProtocolSystem<'_, M>,
+        state: &ProtocolState<M>,
+        scope: &ProtocolKeyScope<'_>,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), Error> {
+        scope.work(1).map_err(|error| scope.fail(error))?;
+        match self {
+            Self::Null => writer.null(),
+            Self::Bool(value) => writer.bool(*value),
+            Self::Text(value) => writer.string(value),
+            Self::Identity(value) => value.write_funded(writer, &mut |reason| {
+                scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason))
+            }),
+            Self::Tree(value) => value.encode_protocol_wire_into(writer, &mut |reason| {
+                scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason))
+            }),
+            Self::Value(value) => {
+                let cancel = scope.cancel;
+                encode::write_value_into(
+                    value,
+                    system.model.typing(),
+                    scope.identity,
+                    &mut ProtocolModelBudget(scope),
+                    cancel,
+                    writer,
+                )
+                .map_err(|error| scope.fail(error))
+            }
+            Self::Semantic(value) => {
+                let cancel = scope.cancel;
+                system
+                    .model
+                    .write_semantic_into(
+                        value,
+                        scope.identity,
+                        &mut ProtocolModelBudget(scope),
+                        cancel,
+                        writer,
+                    )
+                    .map_err(|error| scope.fail(error))
+            }
+            Self::Object(tag, members) => {
+                writer.begin_object()?;
+                if let Some(tag) = tag {
+                    writer.name("type")?;
+                    writer.string(tag)?;
+                }
+                for (name, value) in members {
+                    writer.name(name)?;
+                    value.write(system, state, scope, writer)?;
+                }
+                writer.end_object()
+            }
+            Self::Array(items) => {
+                writer.begin_array()?;
+                for item in items {
+                    item.write(system, state, scope, writer)?;
+                }
+                writer.end_array()
+            }
+            Self::Map(entries) => {
+                let mut keys = Vec::new();
+                for (at, (key, _)) in entries.iter().enumerate() {
+                    scope.work(1).map_err(|error| scope.fail(error))?;
+                    let bytes = scope
+                        .canonical(|writer| key.write(system, state, scope, writer))
+                        .map_err(|error| scope.fail(error))?;
+                    scope
+                        .push(&mut keys, (bytes, at))
+                        .map_err(|error| scope.fail(error))?;
+                }
+                encode::sort_admitted(
+                    &mut keys,
+                    |left, right| left.0.len().min(right.0.len()).saturating_add(1),
+                    |left, right| left.0.cmp(&right.0),
+                    writer,
+                )?;
+                writer.begin_object()?;
+                writer.name("type")?;
+                writer.string("map")?;
+                writer.name("entries")?;
+                writer.begin_array()?;
+                for (_, at) in keys {
+                    writer.begin_object()?;
+                    writer.name("key")?;
+                    entries[at].0.write(system, state, scope, writer)?;
+                    writer.name("value")?;
+                    entries[at].1.write(system, state, scope, writer)?;
+                    writer.end_object()?;
+                }
+                writer.end_array()?;
+                writer.end_object()
+            }
+            Self::Location(..) | Self::Carried(_) => Err(scope.fail(
+                crate::simulation::model::ModelKeyError::Unsupported(
+                    "memory access/carried-view identity projection",
+                ),
+            )),
+            Self::Unsupported(reason) => {
+                Err(scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason)))
+            }
+        }
+    }
+}
+
+impl<M: MemoryModel> ProtocolSystem<'_, M> {
+    /// The original native full-state identity, without the exploration quotient.
+    ///
+    /// The budget and cancellation token must be the operation's original
+    /// controls. Memory owners without an admitted projection refuse explicitly.
+    /// This method imports no state and changes no state or search policy.
+    ///
+    /// # Errors
+    /// Returns the original construction/admission/cancellation refusal.
+    #[implements("FR-120-AC-42")]
+    pub fn concrete_key_with_budget(
+        &self,
+        state: &ProtocolState<M>,
+        identity: IdentityLimits,
+        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<crate::simulation::StateKey, crate::simulation::model::ModelKeyError> {
+        let scope = ProtocolKeyScope {
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            identity,
+            refused: std::cell::RefCell::new(None),
+        };
+        let members = self.borrowed_key_members(state, false, &scope)?;
+        let bytes = scope.canonical(|writer| {
+            writer.begin_object()?;
+            for (name, value) in &members {
+                writer.name(name)?;
+                value.write(self, state, &scope, writer)?;
+            }
+            writer.name(Envelope::<M::Component>::MEMORY)?;
+            self.memory
+                .write_component_into(&state.memory, identity, writer)
+                .map_err(|error| scope.fail(error))?;
+            writer.end_object()
+        })?;
+        let result = crate::simulation::StateKey::from_canonical_bytes_with_budget(
+            bytes,
+            &mut ProtocolModelBudget(&scope),
+            cancel,
+        );
+        let refused = scope.refused.borrow_mut().take();
+        match refused {
+            Some(error) => Err(error),
+            None => result,
+        }
+    }
+
+    fn borrowed_rest(&self, rest: Rest) -> Result<(RestKind, Option<&str>), ProtocolRefusal> {
+        let named = |kind, node| Ok((kind, Some(self.program.text(node)?)));
+        match rest {
+            Rest::Node(node) | Rest::Await(node) | Rest::Check(node) => named(RestKind::Node, node),
+            Rest::Fork(node) => named(RestKind::Fork, node),
+            Rest::Join(node) => named(RestKind::Join, node),
+            Rest::Finish => named(RestKind::Node, self.program.finish.node),
+            Rest::Compensate(template) => {
+                Ok((RestKind::Node, Some(&self.program.template(template)?.name)))
+            }
+            Rest::Retry(template) => Ok((
+                RestKind::RetryPoint,
+                Some(&self.program.template(template)?.name),
+            )),
+            Rest::End => Ok((RestKind::End, None)),
+        }
+    }
+
+    // This is the sole PS-8 field table. The legacy route retains its trees;
+    // the strict route writes the same borrowed entries under original controls.
+    #[implements("FR-205-AC-9")]
+    fn borrowed_key_members<'p, A: KeyPartsAdmission>(
+        &'p self,
+        state: &'p ProtocolState<M>,
+        quotient: bool,
+        scope: &A,
+    ) -> Result<Vec<(&'static str, BorrowedKeyPart<'p>)>, A::Error> {
+        use identity::IdentityValue as Id;
+        use BorrowedKeyPart as Part;
+        macro_rules! tag {
+            ($tag:expr $(, $name:literal => $value:expr)* $(,)?) => {
+                scope.object(Some($tag), [$(($name, $value)),*])?
+            };
+        }
+        let node = |node, reason| {
+            self.program
+                .text(node)
+                .map_or(Part::Unsupported(reason), Part::Text)
+        };
+        let ordinal = |value| Part::Identity(Id::Ordinal(value));
+        let mut control = Vec::new();
+        let mut observations = Vec::new();
+        let mut roles = Vec::new();
+        let mut queues = Vec::new();
+        let mut bounds = Vec::new();
+        if self.over_values.len() > 1 {
+            scope.push(
+                &mut observations,
+                (tag!("protocol-over"), Part::Value(&state.over)),
+            )?;
+        }
+        for (instance_ordinal, instance) in &state.instances {
+            scope.work(instance.lifecycle.registrations.len().saturating_add(1))?;
+            scope.push(
+                &mut control,
+                (
+                    tag!("protocol-instance", "ordinal" => ordinal(*instance_ordinal)),
+                    tag!("instance-state", "finished" => Part::Bool(false),
+                    "recovery_summary" => Part::Text(instance.recovery_summary())),
+                ),
+            )?;
+            for (path, thread) in &instance.threads {
+                scope.work(1)?;
+                let rest = match self.borrowed_rest(thread.rest) {
+                    Ok((kind, node)) => Part::Identity(Id::Rest(kind, node)),
+                    Err(_) => Part::Unsupported("a rest point"),
+                };
+                let mut members = Vec::new();
+                scope.push(&mut members, ("rest", rest))?;
+                scope.push(
+                    &mut members,
+                    ("disposition", Part::Text(thread.disposition.text())),
+                )?;
+                if let Some(pending) = &thread.pending_access {
+                    // Pending weak-memory reads require that memory owner's
+                    // own identity capability. Do not inspect or clone them
+                    // on the strict path while that capability is unavailable.
+                    scope.strict_identity("pending memory access identity")?;
+                    let transition = &pending.transition;
+                    let mut reads = Vec::new();
+                    for location in &pending.locations {
+                        scope.work(1)?;
+                        let Some(read) = pending.reads.get(location) else {
+                            continue;
+                        };
+                        scope.push(&mut reads, tag!("pending-access-read",
+                            "location" => Part::Location(location,self.potential.cell(location)),
+                            "value" => read.value.as_ref().map_or(Part::Null,Part::Value),
+                            "read_depth" => ordinal(read.choice.depth),
+                        ))?;
+                    }
+                    let mut transition_arguments = Vec::new();
+                    for argument in transition.arguments() {
+                        scope.push(&mut transition_arguments, Part::Text(argument))?;
+                    }
+                    let mut arguments = Vec::new();
+                    for argument in &pending.arguments {
+                        scope.push(&mut arguments, Part::Tree(argument))?;
+                    }
+                    let mut locations = Vec::new();
+                    for location in &pending.locations {
+                        scope.push(
+                            &mut locations,
+                            Part::Location(location, self.potential.cell(location)),
+                        )?;
+                    }
+                    scope.push(&mut members,("pending_access",tag!("pending-access",
+                        "transition" => tag!("model-transition",
+                            "operation" => Part::Text(transition.operation()),
+                            "receiver" => transition.receiver().map_or(Part::Null,Part::Text),
+                            "arguments" => Part::Array(transition_arguments),
+                        ),
+                        "receiver" => Part::Tree(&pending.receiver),
+                        "arguments" => Part::Array(arguments),
+                        "locations" => Part::Array(locations),
+                        "reads" => Part::Array(reads),
+                    )))?;
+                }
+                scope.work(path.steps.len())?;
+                let path_work = path.steps.iter().fold(2usize, |units, step| {
+                    units.saturating_add(step.text_len()).saturating_add(2)
+                });
+                let tree_height =
+                    (usize::BITS - instance.lifecycle.compensating.len().leading_zeros()) as usize;
+                scope.work(
+                    path_work.saturating_mul(tree_height.saturating_mul(2).saturating_add(1)),
+                )?;
+                if let Some(compensating) = instance.lifecycle.compensating.get(path) {
+                    let registered = &compensating.registration;
+                    let key = match self.program.template(registered.template) {
+                        Ok(template) => Part::Identity(Id::RegistrationParts(
+                            &template.name,
+                            &registered.thread,
+                            registered.ordinal,
+                        )),
+                        Err(_) => Part::Unsupported("a registration"),
+                    };
+                    scope.push(&mut members, ("registration", key))?;
+                }
+                scope.push(
+                    &mut control,
+                    (
+                        Part::Identity(Id::Thread(path)),
+                        Part::Object(Some("thread-state"), members),
+                    ),
+                )?;
+            }
+            for ((path, at), pending) in &instance.pending_sends {
+                scope.work(1)?;
+                scope.push(
+                    &mut control,
+                    (
+                        tag!("send-pending", "instance" => ordinal(*instance_ordinal),
+                        "thread" => Part::Identity(Id::Thread(path)),
+                        "node" => node(*at,"a pending send node")),
+                        tag!("pending-send-state", "remaining" => ordinal(pending.remaining),
+                        "payload" => Part::Tree(&pending.enc),
+                        "message" => Part::Identity(Id::Message(&pending.message)),
+                        "next_delivery" => ordinal(pending.next_delivery)),
+                    ),
+                )?;
+            }
+            for (key, parallel) in &instance.parallels {
+                scope.work(1)?;
+                let mut dispositions = Vec::new();
+                for (label, disposition) in &parallel.dispositions {
+                    scope.push(
+                        &mut dispositions,
+                        (
+                            tag!("text", "value" => Part::Text(label)),
+                            tag!("text", "value" => Part::Text(disposition.text())),
+                        ),
+                    )?;
+                }
+                scope.push(&mut control,(
+                    tag!("parallel-instance", "parent" => Part::Identity(Id::Thread(&key.parent)),
+                        "node" => node(key.node,"a parallel node"), "ordinal" => ordinal(key.ordinal)),
+                    tag!("parallel-state", "settled" => Part::Bool(parallel.settled),
+                        "dispositions" => Part::Map(dispositions)),
+                ))?;
+            }
+            for (thread, environment) in &instance.environments {
+                scope.work(1)?;
+                for (at, bound) in environment {
+                    scope.work(1)?;
+                    scope.push(&mut observations,(
+                        tag!("binder", "node" => node(*at,"a binder node"), "thread" => Part::Identity(Id::Thread(thread))),
+                        Part::Tree(&bound.enc),
+                    ))?;
+                }
+            }
+            for ((at, thread), counter) in &instance.counters {
+                scope.work(1)?;
+                scope.push(&mut bounds,(
+                    tag!("repeat-counter", "node" => node(*at,"a repeat node"), "thread" => Part::Identity(Id::Thread(thread))),
+                    tag!("integer", "value" => ordinal(*counter)),
+                ))?;
+            }
+            for ((at, thread), value) in &instance.loop_variants {
+                scope.work(1)?;
+                scope.push(&mut bounds,(
+                    tag!("loop-proof-variant", "node" => node(*at,"a repeat node"), "thread" => Part::Identity(Id::Thread(thread))),
+                    Part::Value(value),
+                ))?;
+            }
+            if let Some(violation) = &instance.loop_proof_violation {
+                scope.push(&mut bounds,(
+                    tag!("loop-proof-violation", "node" => node(violation.repeat,"a repeat node")),
+                    tag!("failure",
+                        "kind" => Part::Text(match violation.kind { ProtocolLoopProofKind::Invariant => "invariant", ProtocolLoopProofKind::Termination => "termination" }),
+                        "failure" => Part::Text(match &violation.failure {
+                            ProtocolLoopProofFailure::InvariantFalse => "invariant-false",
+                            ProtocolLoopProofFailure::Undefined => "undefined",
+                            ProtocolLoopProofFailure::VariantDidNotDecrease => "variant-did-not-decrease",
+                            ProtocolLoopProofFailure::VariantBelowFloor => "variant-below-floor",
+                            ProtocolLoopProofFailure::EvaluationIncomplete => "evaluation-incomplete",
+                            ProtocolLoopProofFailure::FamilyIncomplete(_) => "family-semantic-incomplete",
+                            ProtocolLoopProofFailure::EvaluationRefused => "evaluation-refused",
+                        }),
+                    ),
+                ))?;
+            }
+            for ((at, thread), counter) in &instance.message_ordinals {
+                scope.work(1)?;
+                scope.push(&mut bounds,(
+                    tag!("message-ordinal", "node" => node(*at,"a send node"), "thread" => Part::Identity(Id::Thread(thread))),
+                    tag!("integer", "value" => ordinal(*counter)),
+                ))?;
+            }
+            for ((at, thread), counter) in &instance.effect_ordinals {
+                scope.work(1)?;
+                if quotient && !self.effect_reads.reads(*at) {
+                    continue;
+                }
+                scope.push(&mut bounds,(
+                    tag!("business-effect-ordinal", "node" => node(*at,"an effect node"), "thread" => Part::Identity(Id::Thread(thread))),
+                    tag!("integer", "value" => ordinal(*counter)),
+                ))?;
+            }
+            for (message, next) in &instance.next_deliveries {
+                scope.work(1)?;
+                scope.push(
+                    &mut bounds,
+                    (
+                        tag!("next-delivery", "message" => Part::Identity(Id::Message(message))),
+                        tag!("integer", "value" => ordinal(*next)),
+                    ),
+                )?;
+            }
+            for (capture, bound) in self.program.captures.iter().zip(&instance.captures) {
+                scope.work(1)?;
+                scope.push(&mut observations,(
+                    tag!("capture", "instance" => ordinal(*instance_ordinal), "name" => Part::Text(&capture.name)),
+                    Part::Tree(&bound.enc),
+                ))?;
+            }
+            if let (true, Some(trigger)) = (self.program.trigger_read, &instance.trigger) {
+                scope.push(
+                    &mut observations,
+                    (
+                        tag!("activation", "instance" => ordinal(*instance_ordinal)),
+                        Part::Tree(&trigger.enc),
+                    ),
+                )?;
+            }
+            for (key, registration) in &instance.lifecycle.registrations {
+                scope.work(1)?;
+                let Ok(template) = self.program.template(key.template) else {
+                    scope.push(
+                        &mut control,
+                        (Part::Unsupported("a registration"), Part::Null),
+                    )?;
+                    continue;
+                };
+                let mut captures = Vec::new();
+                for ((name, _), bound) in template
+                    .registration
+                    .iter()
+                    .chain(&template.activation)
+                    .zip(&registration.captures)
+                {
+                    scope.work(1)?;
+                    scope.push(
+                        &mut captures,
+                        (
+                            tag!("text", "value" => Part::Text(name)),
+                            Part::Tree(&bound.enc),
+                        ),
+                    )?;
+                }
+                let mut attempts = Vec::new();
+                for attempt in &registration.attempts {
+                    scope.work(1)?;
+                    let mut members = Vec::new();
+                    scope.push(&mut members, ("record", Part::Tree(&attempt.record)))?;
+                    scope.push(&mut members, ("outcome", Part::Text(attempt.outcome)))?;
+                    if let Some(retry_of) = attempt.retry_of {
+                        scope.push(&mut members, ("retry_of", ordinal(retry_of)))?;
+                    }
+                    scope.push(
+                        &mut attempts,
+                        Part::Object(Some("compensation-attempt"), members),
+                    )?;
+                }
+                let mut members = Vec::new();
+                scope.push(
+                    &mut members,
+                    ("status", Part::Text(registration.status.text())),
+                )?;
+                scope.push(&mut members, ("captures", Part::Map(captures)))?;
+                scope.push(&mut members, ("attempts", Part::Array(attempts)))?;
+                let recovery = match registration.status {
+                    Status::Activated => Some("pending"),
+                    Status::Recovered => Some("successful"),
+                    Status::Unrecovered => Some("failed"),
+                    Status::TimedOut => Some("timed-out"),
+                    Status::Registered | Status::Closed => None,
+                };
+                if let Some(recovery) = recovery {
+                    scope.push(&mut members, ("recovery", Part::Text(recovery)))?;
+                }
+                scope.push(
+                    &mut control,
+                    (
+                        Part::Identity(Id::RegistrationParts(
+                            &template.name,
+                            &key.thread,
+                            key.ordinal,
+                        )),
+                        Part::Object(Some("registration-state"), members),
+                    ),
+                )?;
+            }
+            for at in &instance.lifecycle.committed {
+                scope.work(1)?;
+                scope.push(&mut control,(
+                    tag!("commit", "instance" => ordinal(*instance_ordinal), "node" => node(*at,"a commit node")),
+                    tag!("commit-state", "occurred" => Part::Bool(true)),
+                ))?;
+            }
+            for (thread, compensating) in &instance.lifecycle.compensating {
+                scope.work(1)?;
+                if let Some(attempt) = &compensating.attempt {
+                    scope.push(
+                        &mut observations,
+                        (
+                            tag!("attempt-record", "thread" => Part::Identity(Id::Thread(thread))),
+                            Part::Tree(&attempt.enc),
+                        ),
+                    )?;
+                }
+                scope.push(
+                    &mut bounds,
+                    (
+                        tag!("attempt-count", "thread" => Part::Identity(Id::Thread(thread))),
+                        tag!("integer", "value" => ordinal(compensating.count)),
+                    ),
+                )?;
+            }
+            for (key, entries) in &instance.queues {
+                scope.work(1)?;
+                let Some(channel) = self.program.channels.get(key.channel) else {
+                    scope.push(
+                        &mut queues,
+                        (Part::Unsupported("a queue's channel"), Part::Null),
+                    )?;
+                    continue;
+                };
+                let (kind, fifo) = match &key.fifo {
+                    Some(fifo) => ("sequence", Part::Tree(&fifo.enc)),
+                    None if channel.send_ordered => ("sequence", Part::Null),
+                    None => ("bag", Part::Null),
+                };
+                let mut elements = Vec::new();
+                for entry in entries {
+                    scope.work(1)?;
+                    let element = match &entry.carried {
+                        Some(carried) => {
+                            let mut fields = Vec::new();
+                            scope.push(&mut fields, ("entry", Part::Tree(&entry.enc)))?;
+                            scope.push(
+                                &mut fields,
+                                (self.memory.carried_member(), Part::Carried(carried)),
+                            )?;
+                            Part::Object(None, fields)
+                        }
+                        None => Part::Tree(&entry.enc),
+                    };
+                    scope.push(&mut elements, element)?;
+                }
+                scope.push(&mut queues,(
+                    tag!("queue", "instance" => ordinal(*instance_ordinal), "channel" => Part::Text(&channel.name), "fifo_key" => fifo),
+                    tag!(kind, "elements" => Part::Array(elements)),
+                ))?;
+            }
+            for (index, replicated) in self.program.replicated.iter().enumerate() {
+                scope.work(1)?;
+                let mut instances = Vec::new();
+                scope.work((usize::BITS - instance.lifecycle.roles.len().leading_zeros()) as usize + 1)?;
+                if let Some(objects) = instance.lifecycle.roles.get(&index) {
+                    for (object, status) in objects {
+                        scope.work(1)?;
+                        scope.push(
+                            &mut instances,
+                            (
+                                Part::Identity(Id::Reference(object)),
+                                tag!("text", "value" => Part::Text(status.text())),
+                            ),
+                        )?;
+                    }
+                }
+                scope.push(&mut roles,(
+                    tag!("role", "instance" => ordinal(*instance_ordinal), "role" => Part::Text(&replicated.name)),
+                    Part::Map(instances),
+                ))?;
+            }
+            for (role, model) in &self.roles {
+                scope.work(1)?;
+                scope.push(&mut roles,(
+                    tag!("role", "instance" => ordinal(*instance_ordinal), "role" => Part::Text(role)),
+                    tag!("model-binding", "selection" => Part::Text(model)),
+                ))?;
+            }
+        }
+        if state.instances.is_empty() {
+            for (role, model) in &self.whole_model_roles {
+                scope.work(1)?;
+                scope.push(
+                    &mut roles,
+                    (
+                        tag!("role", "instance" => Part::Text("0"), "role" => Part::Text(role)),
+                        tag!("model-binding", "selection" => Part::Text(model)),
+                    ),
+                )?;
+            }
+        }
+        let mut members = Vec::new();
+        scope.push(&mut members, ("type", Part::Text("simulation-state")))?;
+        scope.push(&mut members, ("semantic", Part::Semantic(&state.model)))?;
+        scope.push(&mut members, ("control", Part::Map(control)))?;
+        scope.push(&mut members, ("queues", Part::Map(queues)))?;
+        scope.push(&mut members, ("roles", Part::Map(roles)))?;
+        scope.push(&mut members, ("observations", Part::Map(observations)))?;
+        scope.push(&mut members, ("bounds", Part::Map(bounds)))?;
+        Ok(members)
+    }
+}
+
 /// Only the subject's declared over binder has a known population origin.
 /// Generated payloads and references nested inside values have no such
 /// origin, even when the same object belongs to an observed population.
@@ -5216,5 +5606,278 @@ mod tests {
             u64::MAX,
         )
         .expect_err("the key has no encoding");
+    }
+}
+
+// Original protocol owner: all fields are borrowed before their row transfer.
+impl<M: MemoryModel + 'static> ProtocolSystem<'_, M> {
+    /// Admit the authentic state/optional transition's shallow logical ownership.
+    ///
+    /// This currently supports the actual selected Sc owner only. It does not
+    /// encode memory, substitute a memory model, or inspect shared descendants.
+    /// Physical engine, identity and retained-exploration policies are separate.
+    #[implements("FR-895-AC-54", "FR-895-AC-59")]
+    pub fn admit_prefix_ownership(
+        &self,
+        state: &ProtocolState<M>,
+        transition: Option<&ProtocolTransition>,
+        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        let scope = crate::simulation::model::OwnershipScope::new(budget, cancel);
+        scope.visit()?;
+        let Some(memory) = (self.memory() as &dyn std::any::Any).downcast_ref::<Sc>() else {
+            return Err(crate::simulation::model::ModelKeyError::Unsupported(
+                "native prefix memory ownership",
+            ));
+        };
+        state.admit_prefix_ownership(&scope)?;
+        memory.admit_prefix_ownership(&scope)?;
+        if let Some(transition) = transition {
+            transition.admit_prefix_ownership(&scope)?;
+        }
+        Ok(())
+    }
+}
+
+#[implements("FR-895-AC-54")]
+fn own_bound(
+    value: &Bound,
+    scope: &crate::simulation::model::OwnershipScope<'_>,
+) -> Result<(), crate::simulation::model::ModelKeyError> {
+    scope.visit()?;
+    if let Some(value) = &value.value {
+        crate::simulation::model::own_value(value, scope)?;
+    }
+    value.enc.admit_prefix_ownership(scope)
+}
+
+#[implements("FR-895-AC-54")]
+fn own_registered(
+    value: &Registered,
+    scope: &crate::simulation::model::OwnershipScope<'_>,
+) -> Result<(), crate::simulation::model::ModelKeyError> {
+    scope.visit()?;
+    value.thread.admit_prefix_ownership(scope)
+}
+
+impl Thread {
+    #[implements("FR-895-AC-54")]
+    fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        use crate::simulation::model::{own_transition, own_value};
+        scope.visit()?;
+        scope.visit()?; // rest and disposition are inline
+        if let Some((owner, branch)) = &self.owner {
+            scope.visit()?;
+            owner.parent.admit_prefix_ownership(scope)?;
+            scope.text(|| branch)?;
+        }
+        if let Some(pending) = &self.pending_access {
+            scope.visit()?;
+            own_transition(&pending.transition, scope)?;
+            pending.receiver.admit_prefix_ownership(scope)?;
+            scope.vector(&pending.arguments, |value| {
+                value.admit_prefix_ownership(scope)
+            })?;
+            scope.vector(&pending.locations, |value| {
+                identity::own_location(value, scope)
+            })?;
+            scope.map(&pending.reads, |location, read| {
+                identity::own_location(location, scope)?;
+                scope.visit()?;
+                if let Some(value) = &read.value {
+                    own_value(value, scope)?;
+                }
+                scope.optional_text(|| read.key.as_deref())?;
+                scope.visit() // ReadChoice is Copy, depth inline
+            })?;
+        }
+        Ok(())
+    }
+}
+
+impl Instance {
+    #[implements("FR-895-AC-54")]
+    fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        use crate::simulation::model::{own_reference, own_semantic_incomplete, own_value};
+        scope.visit()?;
+        own_value(&self.over, scope)?;
+        if let Some(trigger) = &self.trigger {
+            own_bound(trigger, scope)?;
+        }
+        scope.vector(&self.captures, |value| own_bound(value, scope))?;
+        scope.map(&self.lifecycle.roles, |_, roles| {
+            scope.map(roles, |object, _| own_reference(object, scope))
+        })?;
+        scope.map(&self.threads, |path, thread| {
+            path.admit_prefix_ownership(scope)?;
+            thread.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.parallels, |key, parallel| {
+            scope.visit()?;
+            key.parent.admit_prefix_ownership(scope)?;
+            scope.visit()?;
+            scope.map(&parallel.dispositions, |name, _| scope.text(|| name))
+        })?;
+        scope.map(&self.environments, |path, values| {
+            path.admit_prefix_ownership(scope)?;
+            scope.map(values, |_, bound| own_bound(bound, scope))
+        })?;
+        scope.map(&self.counters, |(_, path), _| {
+            path.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.loop_variants, |(_, path), value| {
+            path.admit_prefix_ownership(scope)?;
+            own_value(value, scope)
+        })?;
+        if let Some(violation) = &self.loop_proof_violation {
+            scope.visit()?;
+            scope.visit()?;
+            if let ProtocolLoopProofFailure::FamilyIncomplete(cause) = &violation.failure {
+                own_semantic_incomplete(cause, scope)?;
+            }
+        }
+        scope.map(&self.message_ordinals, |(_, path), _| {
+            path.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.effect_ordinals, |(_, path), _| {
+            path.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.next_deliveries, |message, _| {
+            message.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.queues, |key, entries| {
+            scope.visit()?;
+            if let Some(fifo) = &key.fifo {
+                scope.visit()?;
+                scope.bytes(&fifo.bytes)?;
+                fifo.enc.admit_prefix_ownership(scope)?;
+            }
+            scope.vector(entries, |entry| {
+                scope.visit()?;
+                entry.message.admit_prefix_ownership(scope)?;
+                own_value(&entry.payload, scope)?;
+                entry.enc.admit_prefix_ownership(scope)?;
+                scope.bytes(&entry.bytes)?;
+                if entry.carried.is_some() {
+                    return Err(crate::simulation::model::ModelKeyError::Unsupported(
+                        "native prefix carried memory ownership",
+                    ));
+                }
+                Ok(())
+            })
+        })?;
+        scope.map(&self.pending_sends, |(path, _), send| {
+            path.admit_prefix_ownership(scope)?;
+            scope.visit()?;
+            own_value(&send.payload, scope)?;
+            send.enc.admit_prefix_ownership(scope)?;
+            send.message.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.lifecycle.registrations, |registered, registration| {
+            own_registered(registered, scope)?;
+            scope.visit()?;
+            scope.vector(&registration.captures, |bound| own_bound(bound, scope))?;
+            scope.vector(&registration.attempts, |attempt| {
+                scope.visit()?;
+                attempt.record.admit_prefix_ownership(scope)
+            })
+        })?;
+        scope.map(&self.lifecycle.compensating, |path, compensating| {
+            path.admit_prefix_ownership(scope)?;
+            scope.visit()?;
+            own_registered(&compensating.registration, scope)?;
+            if let Some(attempt) = &compensating.attempt {
+                own_bound(attempt, scope)?;
+            }
+            Ok(())
+        })?;
+        scope.set(&self.lifecycle.committed, |_| Ok(()))
+    }
+}
+
+impl<M: MemoryModel> ProtocolState<M> {
+    #[implements("FR-895-AC-54")]
+    fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        scope.owned(1)?; // top-level state row; inline fields add no second row
+        self.model.admit_prefix_ownership(scope)?;
+        scope.map(&self.instances, |_, instance| {
+            instance.admit_prefix_ownership(scope)
+        })?;
+        // Memory is inspected by its actual selected owner in ProtocolSystem.
+        crate::simulation::model::own_value(&self.over, scope)?;
+        scope.vector(&self.initial_findings, |finding| {
+            own_finding(finding, scope)
+        })
+    }
+}
+
+#[implements("FR-895-AC-54")]
+fn own_finding(
+    value: &ModelFinding,
+    scope: &crate::simulation::model::OwnershipScope<'_>,
+) -> Result<(), crate::simulation::model::ModelKeyError> {
+    use crate::simulation::model::{own_clause_outcome, own_reference, own_transition};
+    scope.visit()?;
+    match value {
+        ModelFinding::WeakAccessShape(shape) => {
+            scope.boxed()?;
+            shape.admit_prefix_ownership(scope)
+        }
+        ModelFinding::WeakAccessDeferred { names, shape } => {
+            scope.vector(names, |name| identity::own_location(name, scope))?;
+            scope.boxed()?;
+            shape.admit_prefix_ownership(scope)
+        }
+        ModelFinding::WeakAccessShared { location } => identity::own_location(location, scope),
+        ModelFinding::InvariantViolated {
+            clause,
+            self_object,
+            anchor,
+        } => {
+            scope.text(|| clause)?;
+            own_reference(self_object, scope)?;
+            scope.visit()?;
+            scope.text(|| &anchor.name)
+        }
+        ModelFinding::InvariantUndetermined {
+            clause,
+            self_object,
+            anchor,
+            evaluation,
+        } => {
+            scope.text(|| clause)?;
+            own_reference(self_object, scope)?;
+            scope.visit()?;
+            scope.text(|| &anchor.name)?;
+            own_clause_outcome(evaluation, scope)
+        }
+        ModelFinding::ProtocolExpressionUndetermined { node, evaluation } => {
+            scope.text(|| node)?;
+            own_clause_outcome(evaluation, scope)
+        }
+        ModelFinding::ContractUndetermined {
+            transition,
+            candidate,
+            clause,
+            evaluation,
+        } => {
+            own_transition(transition, scope)?;
+            if candidate.is_some() {
+                scope.shared()?;
+            }
+            scope.text(|| clause)?;
+            own_clause_outcome(evaluation, scope)
+        }
     }
 }

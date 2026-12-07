@@ -746,7 +746,7 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone()),
+        &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
         &mut run,
         &cancel,
     )?;
@@ -837,7 +837,7 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
         &request(ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits,
-        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone()),
+        &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
         &mut run(),
         &cancel,
     )
@@ -848,7 +848,7 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
         &request(ExecutionBackendChoice::Jit),
         &SuppliedBackends::default(),
         &limits,
-        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone()),
+        &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
         &mut run(),
         &cancel,
     );
@@ -1263,7 +1263,7 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone()),
+        &mut meter,
         &mut run,
         &cancel,
     );

@@ -2007,6 +2007,9 @@ fn integer_text(text: &str) -> bool {
 
 /// Read native typed-value bytes using the caller's existing work and
 /// physical-reservation policy. Reference authentication remains the codec's.
+/// Its legacy parsed-number construction retains the historical unadmitted
+/// text parser. Strict bounded materialization uses original writer metadata
+/// or an already-owned original result's admitted number clone.
 ///
 /// # Errors
 /// The original caller/cancellation refusal or malformed typed JSON.
@@ -2216,7 +2219,7 @@ impl<'a> Admission<'a> {
         let bytes = self.encoded(filament_canonical::Limits::new(u64::MAX), |writer| {
             fsl_foundation::node_wire::encode_node_key(node, writer)
         })?;
-        self.json_value(&bytes)
+        self.written_json_value(&bytes)
     }
 
     fn finish<T>(self, result: Result<T, ModelKeyError>) -> Result<T, ModelKeyError> {
@@ -4320,5 +4323,370 @@ mod tests {
                 },
             );
         });
+    }
+}
+
+/// Materialize only bytes from the original sealed native/plain integer writer.
+/// The existing reader supplies parsed numeric metadata; no text-number parser
+/// runs on this strict route. Arbitrary input uses the legacy reader or original
+/// owned-value clone boundary, never this trusted-written mode.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
+pub(crate) fn written_native_json_with_budget(
+    bytes: &[u8],
+    budget: &mut dyn IntegerDecimalBudget,
+    cancel: &Cancel,
+) -> Result<Value, ModelKeyError> {
+    let admission = Admission::new(budget, cancel, None);
+    let result = admission.written_json_value(bytes);
+    admission.finish(result)
+}
+
+/// Clone an already-owned original result through the same admitted JSON walker.
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
+pub(crate) fn clone_recording_json_with_budget(
+    value: &Value,
+    budget: &mut dyn IntegerDecimalBudget,
+    cancel: &Cancel,
+) -> Result<Value, ModelKeyError> {
+    let admission = Admission::new(budget, cancel, None);
+    let result = admission.borrowed_json(value, usize::MAX);
+    admission.finish(result)
+}
+
+pub(crate) use json::RecordingJsonBuildError;
+
+/// Materialize one already-admitted canonical document with privately held
+/// original number ownership hints. Hints confer no result/native authority.
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
+pub(crate) fn materialize_recording_document_with_budget(
+    document: &filament_canonical::Document,
+    original: &Value,
+    budget: &mut dyn IntegerDecimalBudget,
+    cancel: &Cancel,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+) -> Result<Value, RecordingJsonBuildError> {
+    let admission = Admission::new(budget, cancel, None);
+    let result = admission.recording_json_document(document, original, identity);
+    if let Some(error) = admission.failure.into_inner() {
+        return Err(RecordingJsonBuildError::Key(error));
+    }
+    result
+}
+
+/// Use the original ordinary scalar owner only at privately selected ordinary
+/// item positions. Canonical admission and the common JSON walker remain shared;
+/// the selector grants neither native provenance nor new serde reservation hooks.
+#[implements("FR-621-AC-33", "FR-621-AC-35")]
+pub(crate) fn materialize_recording_document_with_ordinary_items(
+    document: &filament_canonical::Document,
+    original: &Value,
+    budget: &mut dyn IntegerDecimalBudget,
+    cancel: &Cancel,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ordinary_item: &dyn Fn(usize) -> bool,
+) -> Result<Value, RecordingJsonBuildError> {
+    let admission = Admission::new(budget, cancel, None);
+    let result = admission.recording_json_document_with_ordinary_items(
+        document,
+        original,
+        identity,
+        ordinary_item,
+    );
+    if let Some(error) = admission.failure.into_inner() {
+        return Err(RecordingJsonBuildError::Key(error));
+    }
+    result
+}
+
+#[cfg(test)]
+mod ordinary_item_number_tests {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_eval::simulation::model::ReferenceBudget;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+    use std::cell::Cell;
+    use std::sync::{Arc, Mutex};
+
+    const LOCUS: NativeJoinLocus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(0),
+        form: "mixed_recording_result_read",
+    };
+
+    fn original_budget(work: u64, storage: u64) -> ReferenceBudget {
+        (
+            Arc::new(Mutex::new(fsl_package::NativeJoinBudget::new(
+                work, storage,
+            ))),
+            filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: 1_000_000,
+            },
+        )
+    }
+
+    fn ordinary(original: &ReferenceBudget, bytes: &[u8], output: &Value) -> Value {
+        crate::materialize_recording_read_json_with_ordinary_items(
+            original,
+            &Cancel::new(),
+            bytes,
+            1_000_000,
+            output,
+            &|position| position == 0,
+            LOCUS,
+        )
+        .expect("ordinary scalar leaves retain their original policy")
+    }
+
+    #[test]
+    #[trace("FR-621-AC-33", "FR-621-AC-35")]
+    fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader() {
+        use crate::model_check::settle::{Execution, ResultLabel, Truth};
+        let record = crate::StateGraphRecord {
+            value: crate::TerminalValue::Refuted,
+            state_constraint: false,
+            label: ResultLabel::Refuted,
+            basis: crate::SettlementBasis::DecisiveCounterexample,
+            execution: Execution::Completed,
+            truth: Truth::Violated,
+            method: crate::EXPLICIT_STATE,
+            max_depth: None,
+            limits: [
+                (crate::ModelCheckLimit::MaxStates, 0),
+                (crate::ModelCheckLimit::MaxTransitions, 0),
+                (crate::ModelCheckLimit::MaxAutomatonStates, 0),
+            ],
+            limit_reached: None,
+            seed: 0,
+            witness_samples: 0,
+            walks_stopped: 0,
+            end: None,
+            undefined: None,
+        };
+        let mut terminal = crate::TerminalRecord::from_value(
+            fsl_foundation::RequestIndex::new(0),
+            crate::TerminalValue::Refuted,
+        );
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: u64::MAX,
+                output_bytes: u64::MAX,
+            },
+        );
+        let item = crate::OutcomeItem::from_state_graph_using(
+            &mut terminal,
+            &record,
+            &mut output_owner,
+        )
+        .expect("the test owner admits the ordinary state-graph item");
+        let document = crate::OutcomeDocument::settled(
+            crate::Operation::Analyze,
+            None,
+            vec![item],
+        )
+        .with_empty_analyze_members();
+        let original: Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
+        let mut candidate = original.clone();
+        candidate["items"][0]["ordinary_detail"] =
+            serde_json::from_str(r#"{"ratio":1.25,"small":1e-7}"#).unwrap();
+        let bytes = serde_json::to_vec(&candidate).unwrap();
+        let shared = crate::read_outcome_document(&bytes)
+            .expect("the original ordinary outcome reader admits these exact scalar values");
+        let actual = ordinary(&original_budget(1_000_000, 1_000_000), &bytes, &original);
+        assert_eq!(actual["items"][0], shared.items()[0]);
+        assert_eq!(
+            actual["items"][0]["ordinary_detail"],
+            candidate["items"][0]["ordinary_detail"]
+        );
+        assert!(
+            matches!(
+                crate::materialize_recording_read_json(
+                    &original_budget(1_000_000, 1_000_000),
+                    &Cancel::new(),
+                    &bytes,
+                    1_000_000,
+                    &original,
+                    LOCUS,
+                ),
+                Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
+                    if pointer == "/items/0/ordinary_detail/ratio"
+            ),
+            "the existing strict operation keeps its original contract"
+        );
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34", "FR-621-AC-35", "FR-895-AC-58")]
+    fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints() {
+        // This is numeric representation admission, not a constructed native fact.
+        let original: Value = serde_json::from_str(
+            r#"{"items":[{"request_index":0,"payload":1.25},{"request_index":1,"payload":2.50}]}"#,
+        )
+        .unwrap();
+        let mut candidate = original.clone();
+        candidate["items"][0]["ordinary_detail"] =
+            serde_json::from_str(r#"{"ratio":1.125,"small":1e-7}"#).unwrap();
+        let bytes = serde_json::to_vec(&candidate).unwrap();
+        assert_eq!(
+            ordinary(&original_budget(1_000_000, 1_000_000), &bytes, &original),
+            candidate
+        );
+        let mut changed = candidate.clone();
+        changed["items"][1]["payload"] = serde_json::from_str("2.75").unwrap();
+        let mut relabelled = changed.clone();
+        relabelled["items"][1]["request_index"] = json!(0);
+        relabelled["items"][1]["claimed_kind"] = json!("ordinary");
+        let mut reordered = candidate;
+        reordered["items"].as_array_mut().unwrap().swap(0, 1);
+        for (value, expected) in [
+            (changed, "/items/1/payload"),
+            (relabelled, "/items/1/payload"),
+            (reordered, "/items/1/ordinary_detail/ratio"),
+        ] {
+            let bytes = serde_json::to_vec(&value).unwrap();
+            assert!(
+                matches!(
+                    crate::materialize_recording_read_json_with_ordinary_items(
+                        &original_budget(1_000_000, 1_000_000),
+                        &Cancel::new(),
+                        &bytes,
+                        1_000_000,
+                        &original,
+                        &|position| position == 0,
+                        LOCUS,
+                    ),
+                    Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
+                        if pointer == expected
+                ),
+                "candidate labels and array contents never select the ordinary policy"
+            );
+        }
+        let outside = br#"{"extra":1.25,"items":[{"payload":1.25},{"payload":2.50}]}"#;
+        assert!(matches!(
+            crate::materialize_recording_read_json_with_ordinary_items(
+                &original_budget(1_000_000, 1_000_000),
+                &Cancel::new(),
+                outside,
+                1_000_000,
+                &original,
+                &|_| true,
+                LOCUS,
+            ),
+            Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
+                if pointer == "/extra"
+        ));
+        let extra = br#"{"items":[{"payload":1.25},{"payload":2.50},{"payload":9.75}]}"#;
+        assert!(matches!(
+            crate::materialize_recording_read_json_with_ordinary_items(
+                &original_budget(1_000_000, 1_000_000),
+                &Cancel::new(),
+                extra,
+                1_000_000,
+                &original,
+                &|position| position == 0 || position == 2,
+                LOCUS,
+            ),
+            Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
+                if pointer == "/items/2/payload"
+        ));
+    }
+
+    #[test]
+    #[trace("FR-621-AC-35", "FR-895-AC-57", "FR-895-AC-58")]
+    fn mixed_item_number_reads_keep_original_admission_and_first_denial() {
+        let original = json!({"items":[{},{"payload":2}]});
+        let bytes = br#"{"items":[{"ratio":1.25,"small":1e-7},{"payload":2}]}"#;
+        let measured = original_budget(1_000_000, 1_000_000);
+        ordinary(&measured, bytes, &original);
+        let spent = measured.0.lock().unwrap().consumed();
+        assert!(spent.work > 0 && spent.storage > 0);
+        let exact = original_budget(spent.work, spent.storage);
+        ordinary(&exact, bytes, &original);
+        assert_eq!(exact.0.lock().unwrap().consumed(), spent);
+        for (work, storage, kind) in [
+            (spent.work - 1, spent.storage, NativeJoinChargeKind::Work),
+            (spent.work, spent.storage - 1, NativeJoinChargeKind::Storage),
+        ] {
+            let short = original_budget(work, storage);
+            let error = crate::materialize_recording_read_json_with_ordinary_items(
+                &short,
+                &Cancel::new(),
+                bytes,
+                1_000_000,
+                &original,
+                &|position| position == 0,
+                LOCUS,
+            )
+            .unwrap_err();
+            assert!(matches!(
+                error,
+                crate::NativeProtocolPrefixRefusal::Budget { denied, .. }
+                    if denied.kind == kind
+            ));
+        }
+        let cancel = Cancel::new();
+        let calls = Cell::new(0);
+        let ordinary_item = |position| {
+            calls.set(calls.get() + 1);
+            position == 0
+        };
+        let denied = crate::materialize_recording_read_json_with_ordinary_items(
+            &exact,
+            &cancel,
+            bytes,
+            1_000_000,
+            &original,
+            &ordinary_item,
+            LOCUS,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            denied,
+            crate::NativeProtocolPrefixRefusal::Budget {
+                denied: filament_contract_model::NativeJoinDeniedCharge {
+                    kind: NativeJoinChargeKind::Work,
+                    ..
+                },
+                ..
+            }
+        ));
+        assert_eq!(
+            calls.get(),
+            0,
+            "no new leaf is inspected after the original allowance"
+        );
+        cancel.cancel(CancelCause::Deadline);
+        let later = crate::materialize_recording_read_json_with_ordinary_items(
+            &exact,
+            &cancel,
+            bytes,
+            1_000_000,
+            &original,
+            &ordinary_item,
+            LOCUS,
+        )
+        .unwrap_err();
+        assert_eq!(
+            later, denied,
+            "later cancellation cannot replace first denial"
+        );
+        assert_eq!(exact.0.lock().unwrap().consumed(), spent);
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let original_budget = original_budget(1_000_000, 1_000_000);
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            let error = crate::materialize_recording_read_json_with_ordinary_items(
+                &original_budget,
+                &cancel,
+                bytes,
+                1_000_000,
+                &original,
+                &ordinary_item,
+                LOCUS,
+            )
+            .unwrap_err();
+            assert_eq!(error, crate::NativeProtocolPrefixRefusal::Cancelled(cause));
+            assert_eq!(original_budget.0.lock().unwrap().consumed().work, 0);
+            assert_eq!(original_budget.0.lock().unwrap().consumed().storage, 0);
+        }
     }
 }

@@ -586,6 +586,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
 #[implements("FR-1044-AC-16")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+#[implements("FR-621-AC-42")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -1362,24 +1363,33 @@ fn with_package_settlement<R>(
                     .map(|diagnostic| (record.request_index, diagnostic))
             })
             .collect();
-        let protocol_conformance = records
+        let shared_recording_outputs = records
             .iter()
             .filter_map(|record| {
                 record
+                    .recording_owner
+                    .as_ref()
+                    .map(|owner| owner.publication.clone())
+                    .or_else(|| record.shared_recording_output.clone())
+                    .map(|output| (record.request_index, output))
+            })
+            .collect();
+        let protocol_conformance = records
+            .iter_mut()
+            .filter_map(|record| {
+                record
                     .protocol_conformance
-                    .clone()
+                    .take()
                     .map(|output| (record.request_index, output))
             })
             .collect();
         let diagnostic_items = if limits.diagnostics.is_some() {
-            records
-                .iter()
-                .map(super::super::AnalyzeRecord::diagnostic_context)
-                .collect()
+            records.iter().map(super::super::AnalyzeRecord::diagnostic_context).collect()
         } else {
             Vec::new()
         };
-        let (mut records, counterexamples) = super::super::split_records_over(records, None);
+        let (mut records, counterexamples, recording_settlements) =
+            super::super::split_records_over_retaining(records, None);
         super::gate_compositions(&mut records, &gates);
         let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
         let mut simulated = Vec::new();
@@ -1433,6 +1443,8 @@ fn with_package_settlement<R>(
         Ok(write_run(
             SettledParts {
                 output_admission,
+                recording_settlements,
+                shared_recording_outputs,
                 records,
                 diagnostic_items,
                 counterexamples,
@@ -1471,6 +1483,12 @@ fn with_package_settlement<R>(
             engines,
             operation,
             &limits,
+            model_input
+                .as_ref()
+                .and_then(|input| input.reference_budget())
+                .map(|(budget, limits)| (std::sync::Arc::clone(budget), limits))
+                .as_ref(),
+            Some(cancel),
         )?)
     });
     Ok(visit(super::AdmittedAnalyze::new(
@@ -1664,6 +1682,7 @@ fn unresolved_reason(refusal: &PendingPackageForm) -> Option<String> {
 #[implements("FR-940-AC-57")]
 #[implements("FR-1048-AC-4")]
 #[implements("FR-940-AC-64")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn resolve_names<'s>(
     view: &BarePackage<'_>,
     selections: &'s [ItemSelection],
@@ -1690,6 +1709,25 @@ fn resolve_names<'s>(
         let resolved = (|| {
             let index = RequestIndex::new(position);
             let pending = |family| pending(Some(index), family);
+            let on_each = if selection.recording.is_some()
+                || selection.execution_instance.is_some()
+                || selection.workflow_bindings.is_some()
+            {
+                match selection.claim.as_deref() {
+                    Some(name) => recording_activation(view, name)?,
+                    None => None,
+                }
+            } else {
+                None
+            };
+            if let Some((member, cause)) = selection.recording_selection_member(on_each) {
+                return Ok(Named::Settled(super::invalid_member_cause(
+                    index,
+                    selection.claim.as_deref().unwrap_or_default(),
+                    member,
+                    cause,
+                )));
+            }
             let item_kind = selection
                 .temporal
                 .as_ref()
@@ -2059,6 +2097,27 @@ fn resolve_names<'s>(
         }
     }
     Ok(named)
+}
+
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+fn recording_activation(
+    view: &BarePackage<'_>,
+    name: &str,
+) -> Result<Option<bool>, PackageRunError> {
+    let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
+    let Some(protocol) = view.protocol_execution_named(name).map_err(|_| fault())? else {
+        return Ok(None);
+    };
+    let clause = view
+        .package()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| &node.node_id == protocol.protocol.clause())
+        .ok_or_else(fault)?;
+    fsl_package::protocol_view::clause_activation(clause)
+        .map(|activation| Some(activation == fsl_package::protocol_view::ClauseActivation::Each))
+        .map_err(|_| fault())
 }
 
 /// Refine only the pending diagnostic of an already resolved declaration.
@@ -2921,6 +2980,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// Resolve conformance or supplied replay/recording over a package protocol.
     #[implements("FR-896-AC-8", "FR-896-AC-9", "FR-896-AC-10", "FR-990-AC-11")]
     #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+    #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
     fn supplied_protocol(
         &self,
         index: RequestIndex,
@@ -2938,6 +2998,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     "unknown-kind",
                 )));
             }
+        };
+        let assessed_root_draft = match super::recording_assessed_root(index, name, selection, kind)
+        {
+            Ok(root) => root,
+            Err(refused) => return Ok(Resolution::Settled(refused)),
         };
         let form = input
             .package()
@@ -3015,6 +3080,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             )));
         }
         let item_form = (kind == Capability::GlobalConformance).then(|| ItemForm::Temporal(form));
+        let mut item_options = options(selection, backend_options);
+        item_options.assessed_root = assessed_root_draft
+            .as_ref()
+            .and(selection.assessed_root.as_ref())
+            .cloned();
+        item_options.assessed_root_draft = assessed_root_draft;
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
                 item: ClaimItem {
@@ -3024,7 +3095,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     extent: ExtentClassification::Bounded,
                     backend: named,
                     candidates: candidate_list(&candidates),
-                    options: options(selection, backend_options),
+                    options: item_options,
                     form: item_form,
                 },
                 claim_name: name.to_owned(),
@@ -3983,6 +4054,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     .as_ref()
                     .map(super::DocumentSelection::reference),
                 recording: None,
+                assessed_root: None,
+                assessed_root_draft: None,
+                execution_instance: None,
+                workflow_bindings: None,
                 population: None,
                 assessment: None,
                 backend_options,
@@ -4201,6 +4276,7 @@ fn state_clause_tie(
 }
 
 /// FR-620's item options of `selection`.
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn options(selection: &ItemSelection, backend_options: BTreeMap<String, String>) -> ItemOptions {
     ItemOptions {
         required: selection.required.unwrap_or(true),
@@ -4237,6 +4313,10 @@ fn options(selection: &ItemSelection, backend_options: BTreeMap<String, String>)
             .recording
             .as_ref()
             .map(super::DocumentSelection::reference),
+        assessed_root: None,
+        assessed_root_draft: None,
+        execution_instance: selection.execution_instance.clone(),
+        workflow_bindings: selection.workflow_bindings.clone(),
         population: selection.population.clone(),
         assessment: selection.assessment,
         backend_options,
@@ -4304,7 +4384,7 @@ struct WorkInputs<'w, 'a> {
     invocation: Option<&'w filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
-impl<'a> WorkInputs<'_, 'a> {
+impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     /// The analysis item of the negotiated `negotiated` on the package
     /// route, as the source route's `work` builds it: a temporal clause
     /// over its package form, a derived deadlock-freedom item over the
@@ -4316,7 +4396,8 @@ impl<'a> WorkInputs<'_, 'a> {
     #[implements("FR-940-AC-64")]
     #[implements("FSpec-FR-520-AC-11")]
     #[implements("FR-940-AC-6", "FR-632-AC-1")]
-    fn item(&self, route: Option<Route<'a>>, negotiated: &NegotiatedItem) -> AnalyzeItem<'a> {
+    #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+    fn item(&self, route: Option<Route<'a>>, negotiated: &'w NegotiatedItem) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
         let temporal_kind = match &item.form {
@@ -4425,6 +4506,17 @@ impl<'a> WorkInputs<'_, 'a> {
             {
                 match item.options.recording.as_ref() {
                     Some(recording_identity) => {
+                        let subject = match item.form.as_ref() {
+                            Some(ItemForm::Temporal(form)) => match crate::protocol_analysis::conformance::recording_subject(
+                                &self.input.input(), &self.binding, &self.limits, form,
+                            ) {
+                                Ok(subject) => subject,
+                                Err(refusal) => return crate::protocol_analysis::conformance::recording_subject_refusal(
+                                    item.request_index, refusal,
+                                ),
+                            },
+                            _ => None,
+                        };
                         let recording = self
                             .binding
                             .snapshots
@@ -4433,8 +4525,18 @@ impl<'a> WorkInputs<'_, 'a> {
                         crate::protocol_analysis::conformance::package_global_recording_item(
                             item.request_index,
                             crate::protocol_analysis::conformance::PackageRecordingRequest {
+                                assessed_root: item.options.assessed_root_draft.as_ref(),
                                 input: self.input.input(),
+                                max_messages: item.form.as_ref().and_then(|form| match form {
+                                    ItemForm::Temporal(form) => form.max_messages, _ => None,
+                                }),
+                                max_live_instances: item.form.as_ref().and_then(|form| match form {
+                                    ItemForm::Temporal(form) => form.max_live_instances, _ => None,
+                                }),
                                 selected_protocol: protocol,
+                                subject,
+                                selected_execution_instance: item.options.execution_instance.clone(),
+                                selected_workflow_bindings: item.options.workflow_bindings.clone(),
                                 recording_identity: Some(recording_identity.clone()),
                                 recording,
                                 population: item.options.population.clone(),

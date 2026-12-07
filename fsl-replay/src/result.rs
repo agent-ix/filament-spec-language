@@ -703,6 +703,24 @@ impl TemporalDecisive {
 }
 
 impl SeparatingWitnessRecord {
+    /// Project this recording witness under its original native resource owner.
+    /// Representation alone grants no recording or closed-absence authority.
+    ///
+    /// # Errors
+    /// Original ownership, representation, work, storage and cancellation refusals.
+    #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
+    pub fn recording_wire_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+        &self,
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+        crate::model_check::replay::project_native_protocol_recording_witness(
+            system, original, cancel, self, locus,
+        )
+    }
+
     /// FR-268's state-clause record: FR-265's stop report, with no trace
     /// position.
     pub(crate) fn from_stop(report: &StopReport) -> Self {

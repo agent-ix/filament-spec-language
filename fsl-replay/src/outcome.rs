@@ -23,8 +23,17 @@
 //! violation; the label `undefined` appears only as the category of a
 //! non-proof evaluation outcome such as `execute`.
 
+pub use crate::proof_result::RecordingObservationStorage;
 pub mod accounting;
 use filament_semantic_value::catalog::CatalogCoded;
+mod attempt_outcome;
+pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
+mod recording;
+pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
+pub use recording::{
+    read_recording_result_entry, ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome,
+    RecordingResultCause,
+};
 mod counterexample;
 mod proof_basis_funding;
 mod refinement_replay;
@@ -34,20 +43,22 @@ pub(crate) use counterexample::{
 };
 pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
 pub mod hint;
+pub(crate) use counterexample::protocol_step_members_with;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
     graph_evidence_wire_for_parameters, graph_undefined_occurrence, hyper_counterexample_wire,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_model_counterexample_wire, read_protocol_counterexample,
-    read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
-    read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
-    sampled_witness_wire, state_key_wire, task_product_transition_wire,
-    task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
-    task_transition_wire, temporal_wire, temporal_wire_from_initial, test_trace_wire,
-    CounterexampleWireError, ModelCounterexampleWire, ProbabilisticValueSchema,
-    ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire, ReadCounterexample,
-    SampledSpelling, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
-    TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessDeclarations,
+    read_protocol_step, read_protocol_step_owned, read_task_temporal_counterexample,
+    read_task_temporal_document, read_temporal_counterexample, read_temporal_counterexample_in,
+    replay_model_trace_document, replay_task_product_trace, sampled_witness_wire, state_key_wire,
+    task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
+    task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire,
+    temporal_wire_from_initial, test_trace_wire, CounterexampleWireError, ModelCounterexampleWire,
+    ProbabilisticValueSchema, ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire,
+    ProtocolWireStep, ReadCounterexample, SampledSpelling, TaskProductCounterexampleDocument,
+    TaskProductTraceReplayRefusal, TemporalCounterexampleReadRefusal, TraceAlphabet,
+    WitnessDeclarations,
 };
 
 use crate::hybrid::{BoundDimension, SolverHorizon};
@@ -200,7 +211,9 @@ impl From<SpineStage> for OutcomeStage {
 /// from clause runs"), written only on an item whose category is that
 /// category, which only a clause run gives
 /// ([`OutcomeItem::from_clause_run`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize, filament_canonical::FixedShape,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemLabel {
     /// The claim was proved.
@@ -537,7 +550,70 @@ pub struct ItemDiagnostic {
     /// (`malformed_wire`), which writes no `cause` member.
     #[serde(skip_serializing_if = "str::is_empty")]
     cause: &'static str,
-    detail: serde_json::Map<String, serde_json::Value>,
+    detail: ItemDiagnosticDetail,
+}
+
+// Existing ItemDiagnostic's wire stays one detail map. This private arm retains
+// pre-funded recording metadata without creating a JSON Number after denial.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+enum ItemDiagnosticDetail {
+    Ordinary(serde_json::Map<String, serde_json::Value>),
+    Recording(RecordingHeaderDetail),
+    #[serde(serialize_with = "shared_recording_detail")]
+    Shared(RecordingDiagnostic),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct RecordingHeaderDetail {
+    values: [RecordingHeaderValue; 22],
+    used: u32,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct RecordingHeaderValue {
+    text: String,
+    scalar: RecordingHeaderScalar,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RecordingHeaderScalar {
+    Text,
+    Unsigned(u128),
+    Signed(i128),
+    Bool(bool),
+    Null,
+    Static(&'static str),
+}
+impl Serialize for RecordingHeaderScalar {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Unsigned(value) => serializer.serialize_u128(*value),
+            Self::Signed(value) => serializer.serialize_i128(*value),
+            Self::Bool(value) => serializer.serialize_bool(*value),
+            Self::Null => serializer.serialize_none(),
+            Self::Static(value) => serializer.serialize_str(value),
+            Self::Text => Err(serde::ser::Error::custom(
+                "recording text uses its funded buffer",
+            )),
+        }
+    }
+}
+impl Serialize for RecordingHeaderDetail {
+    #[implements("FR-621-AC-42")]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.used.count_ones() as usize))?;
+        for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
+            if self.used & (1 << at) == 0 {
+                continue;
+            }
+            let value = &self.values[at];
+            match value.scalar {
+                RecordingHeaderScalar::Text => map.serialize_entry(field, &value.text)?,
+                _ => map.serialize_entry(field, &value.scalar)?,
+            }
+        }
+        map.end()
+    }
 }
 
 impl ItemDiagnostic {
@@ -551,7 +627,14 @@ impl ItemDiagnostic {
     }
     /// The actual stored disposition detail members.
     pub fn detail(&self) -> &serde_json::Map<String, serde_json::Value> {
-        &self.detail
+        static EMPTY: std::sync::OnceLock<serde_json::Map<String, serde_json::Value>> =
+            std::sync::OnceLock::new();
+        match &self.detail {
+            ItemDiagnosticDetail::Ordinary(fields) => fields,
+            ItemDiagnosticDetail::Recording(_) | ItemDiagnosticDetail::Shared(_) => {
+                EMPTY.get_or_init(serde_json::Map::new)
+            }
+        }
     }
 }
 
@@ -1009,8 +1092,7 @@ fn cancel_source<S: Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     match source {
-        Some(CancelCause::Requested) => serializer.serialize_str("requested"),
-        Some(CancelCause::Deadline) => serializer.serialize_str("deadline"),
+        Some(source) => serializer.serialize_str(cancel_source_text(*source)),
         None => serializer.serialize_none(),
     }
 }
@@ -1514,6 +1596,222 @@ impl StateGraphInstance {
     }
 }
 
+/// One prepared native Document diagnostic, shared by the original terminal
+/// and every existing item/failure writer. This handle carries no evidence.
+#[derive(Clone, Debug)]
+pub struct RecordingDocumentDiagnostics(
+    std::sync::Arc<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>,
+);
+impl RecordingDocumentDiagnostics {
+    fn values(&self) -> &[OutcomeDiagnostic] {
+        self.0
+            .get()
+            .expect("only finalized document diagnostics are published")
+    }
+    pub(crate) fn catalog(&self) -> filament_semantic_value::catalog::CatalogCode {
+        let original = self.values().first().expect("one original diagnostic");
+        original
+            .recording
+            .as_ref()
+            .expect("original recording diagnostic")
+            .catalog()
+    }
+}
+impl PartialEq for RecordingDocumentDiagnostics {
+    fn eq(&self, other: &Self) -> bool {
+        self.values() == other.values()
+    }
+}
+impl Eq for RecordingDocumentDiagnostics {}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ItemDiagnostics {
+    ordinary: Vec<OutcomeDiagnostic>,
+    recording: Option<RecordingDocumentDiagnostics>,
+}
+impl ItemDiagnostics {
+    fn empty() -> Self {
+        Self {
+            ordinary: Vec::new(),
+            recording: None,
+        }
+    }
+    fn from_recording(recording: Option<RecordingDocumentDiagnostics>) -> Self {
+        Self {
+            ordinary: Vec::new(),
+            recording,
+        }
+    }
+    fn is_empty(&self) -> bool {
+        self.ordinary.is_empty()
+            && self
+                .recording
+                .as_ref()
+                .is_none_or(|value| value.values().is_empty())
+    }
+}
+impl Serialize for ItemDiagnostics {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let recorded = self
+            .recording
+            .as_ref()
+            .map_or(&[][..], |value| value.values());
+        let mut items = serializer.serialize_seq(Some(self.ordinary.len() + recorded.len()))?;
+        for diagnostic in self.ordinary.iter().chain(recorded) {
+            items.serialize_element(diagnostic)?;
+        }
+        items.end()
+    }
+}
+
+/// Bounded preparation of the existing Document locus and diagnostic array.
+/// Actual labels/paths are copied before the prefix; actual pointer text is
+/// filled into its already admitted buffer only once its refusal exists.
+#[derive(Debug)]
+pub struct RecordingDocumentDiagnosticStorage {
+    document: RawSourceRef,
+    recording_path: Option<String>,
+    invocation_path: Option<String>,
+    pointer: String,
+    message: String,
+    values: Vec<OutcomeDiagnostic>,
+    cell: std::sync::Arc<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>,
+}
+impl RecordingDocumentDiagnosticStorage {
+    #[implements("FR-895-AC-58", "FR-990-AC-20")]
+    pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        authority: &str,
+        identity: &str,
+        recording_path: Option<&str>,
+        invocation_path: Option<&str>,
+        pointer_capacity: usize,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+        use crate::NativeProtocolPrefixRefusal as P;
+        use filament_contract_model::NativeJoinChargeKind as Kind;
+        let mut own = |text: &str| -> Result<String, P> {
+            crate::admit_native_protocol_charge(
+                system,
+                original,
+                cancel,
+                Kind::Work,
+                text.len() as u128,
+                locus,
+            )?;
+            crate::admit_native_protocol_charge(
+                system,
+                original,
+                cancel,
+                Kind::Storage,
+                text.len() as u128,
+                locus,
+            )?;
+            let mut owned = String::new();
+            owned.try_reserve_exact(text.len()).map_err(|_| {
+                P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                        requested: text.len(),
+                    },
+                ))
+            })?;
+            owned.push_str(text);
+            Ok(owned)
+        };
+        let document = RawSourceRef::new(own(authority)?, own(identity)?)
+            .map_err(|_| P::Fault("original recording reference was not admitted"))?;
+        let recording_path = recording_path.map(&mut own).transpose()?;
+        let invocation_path = invocation_path.map(&mut own).transpose()?;
+        let message = own("recording lifecycle evidence")?;
+        crate::admit_native_protocol_charge(
+            system,
+            original,
+            cancel,
+            Kind::Storage,
+            pointer_capacity as u128,
+            locus,
+        )?;
+        let mut pointer = String::new();
+        pointer.try_reserve_exact(pointer_capacity).map_err(|_| {
+            P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested: pointer_capacity,
+                },
+            ))
+        })?;
+        crate::admit_native_protocol_charge(
+            system,
+            original,
+            cancel,
+            Kind::Storage,
+            std::mem::size_of::<OutcomeDiagnostic>() as u128,
+            locus,
+        )?;
+        let mut values = Vec::new();
+        values.try_reserve_exact(1).map_err(|_| {
+            P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested: std::mem::size_of::<OutcomeDiagnostic>(),
+                },
+            ))
+        })?;
+        crate::admit_native_protocol_charge(
+            system,
+            original,
+            cancel,
+            Kind::Storage,
+            (std::mem::size_of::<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>()
+                + 2 * std::mem::size_of::<usize>()) as u128,
+            locus,
+        )?;
+        Ok(Self {
+            document,
+            recording_path,
+            invocation_path,
+            pointer,
+            message,
+            values,
+            cell: std::sync::Arc::new(std::sync::OnceLock::new()),
+        })
+    }
+    #[implements("FR-990-AC-20")]
+    pub fn finish(
+        mut self,
+        diagnostic: RecordingDiagnostic,
+        selection: bool,
+    ) -> Option<RecordingDocumentDiagnostics> {
+        let pointer = diagnostic.text(if selection { "member" } else { "pointer" })?;
+        if pointer.len() > self.pointer.capacity() {
+            return None;
+        }
+        self.pointer.push_str(pointer);
+        let locus = OutcomeLocus::Document {
+            document: (!selection).then_some(self.document),
+            path: if selection {
+                self.invocation_path
+            } else {
+                self.recording_path
+            },
+            pointer: self.pointer,
+            object: None,
+            member: None,
+        };
+        self.values
+            .push(OutcomeDiagnostic::from_recording_diagnostic(
+                diagnostic,
+                locus,
+                self.message,
+            ));
+        self.cell
+            .set(self.values)
+            .expect("private document diagnostic preparation is consumed once");
+        Some(RecordingDocumentDiagnostics(self.cell))
+    }
+}
+
 /// One requested item of a `prove`, `analyze` or `monitor` outcome: its
 /// terminal record and its category.
 #[derive(Debug, Serialize)]
@@ -1538,8 +1836,8 @@ pub struct OutcomeItem<D = crate::RecordedDiagnosticStream> {
     #[serde(skip_serializing_if = "Option::is_none")]
     diagnostic: Option<ItemDiagnostic>,
     /// Item-owned FR-286 diagnostics with their canonical source locus.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    diagnostics: Vec<OutcomeDiagnostic>,
+    #[serde(skip_serializing_if = "ItemDiagnostics::is_empty")]
+    diagnostics: ItemDiagnostics,
     #[serde(skip_serializing_if = "Option::is_none")]
     basis: Option<ProofBasisOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1609,14 +1907,18 @@ pub struct OutcomeItem<D = crate::RecordedDiagnosticStream> {
     /// The FR-990 per-obligation, closure and global conformance result.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     protocol_conformance: Option<ProtocolConformanceOutput>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    shared_recording_output: Option<SharedRecordingOutput>,
     #[serde(serialize_with = "category_str")]
     category: Category,
 }
 
 /// The settlement member of a terminal outcome item's `record` envelope.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 struct OutcomeItemRecord {
     settled_by: accounting::AccountingSettlement,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backend: Option<String>,
 }
 
 impl OutcomeItemRecord {
@@ -1627,7 +1929,10 @@ impl OutcomeItemRecord {
         } else {
             accounting::AccountingSettlement::Result
         };
-        Self { settled_by }
+        Self {
+            settled_by,
+            backend: None,
+        }
     }
 }
 
@@ -1665,9 +1970,9 @@ impl<D> OutcomeItem<D> {
     pub fn diagnostic(&self) -> Option<&ItemDiagnostic> {
         self.diagnostic.as_ref()
     }
-    /// Item-owned diagnostics in their original order.
+    /// Ordinary item-owned diagnostics in their original order.
     pub fn diagnostics(&self) -> &[OutcomeDiagnostic] {
-        &self.diagnostics
+        &self.diagnostics.ordinary
     }
     /// The existing native proof basis, when this storage carries one.
     pub fn native_basis(&self) -> Option<&ProofBasis> {
@@ -1840,6 +2145,7 @@ impl<D> OutcomeItem<D> {
             clause,
             axes,
             protocol_conformance,
+            shared_recording_output,
             category,
         } = self;
         match convert(load_buffering_diagnostics) {
@@ -1872,6 +2178,7 @@ impl<D> OutcomeItem<D> {
                 clause,
                 axes,
                 protocol_conformance,
+                shared_recording_output,
                 category,
             }),
             Err((load_buffering_diagnostics, original)) => Err((
@@ -1904,6 +2211,7 @@ impl<D> OutcomeItem<D> {
                     clause,
                     axes,
                     protocol_conformance,
+                    shared_recording_output,
                     category,
                 },
                 original,
@@ -1919,30 +2227,27 @@ impl<D> OutcomeItem<D> {
 }
 
 /// The extra FSpec FR-059 result members of a `global-conformance` item.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug)]
 pub struct ProtocolConformanceOutput {
     /// One result per protocol obligation.
     pub obligations: Vec<ConformanceObligationOutput>,
     /// The complete-global-conformance closure record.
     pub closure: ConformanceClosureOutput,
     /// The result joined from the obligations and closure.
-    pub global: ConformanceGlobalOutput,
+    pub global: Option<ConformanceGlobalOutput>,
+    /// Final native lifecycle summaries, absent when authority is unavailable.
+    pub instance_recovery: Option<Vec<ConformanceInstanceRecoveryOutput>>,
     /// The protocol's per-channel `max_messages` bound and whether a send
     /// reached it, when the run has a channel (FR-225, FR-636).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_messages: Option<ConformanceMessageBoundOutput>,
     /// Per-role projection results, absent in recording mode.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub projections: Option<Vec<ConformanceProjectionOutput>>,
     /// The provisioned FR-737 recording identity, present in recording mode.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub recording: Option<ConformanceRecordingIdentity>,
     /// Whether the global counterexample replay reproduced its violation.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub replay: Option<ConformanceReplayOutput>,
     /// One assessment per observation prefix of an `incremental` recording
     /// assessment (FR-896).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub prefixes: Option<Vec<ConformancePrefixOutput>>,
 }
 
@@ -1955,11 +2260,11 @@ impl ProtocolConformanceOutput {
     pub fn withhold_proofs(&mut self) {
         let proved = |label: &str| label == ResultLabel::Proved.as_str();
         let inconclusive = || ResultLabel::Inconclusive.as_str().to_owned();
-        if proved(&self.global.label) {
-            self.global.label = inconclusive();
-            self.global.basis = SettlementBasis::Unsettled.as_str().to_owned();
-            self.global.complete = false;
-            self.global.cause = Some(PROOF_NOT_CERTIFIED_KIND.to_owned());
+        if let Some(global) = self.global.as_mut().filter(|global| proved(&global.label)) {
+            global.label = inconclusive();
+            global.basis = SettlementBasis::Unsettled.as_str().to_owned();
+            global.complete = false;
+            global.cause = Some(PROOF_NOT_CERTIFIED_KIND.to_owned());
         }
         for prefix in self.prefixes.iter_mut().flatten() {
             if proved(&prefix.label) {
@@ -1974,15 +2279,1854 @@ impl ProtocolConformanceOutput {
     }
 }
 
+/// Pre-funded row and header storage; it represents no terminal before a read fails.
+#[derive(Debug)]
+pub struct RecordingFailureStorage {
+    pending: Vec<(
+        RequestIndex,
+        Option<SharedRecordingOutput>,
+        RecordingHeaderStorage,
+    )>,
+    items: std::sync::Arc<Vec<OutcomeItem>>,
+    entry_detail: Option<(String, String, String)>,
+}
+
+#[derive(Debug)]
+pub struct RecordingHeaderStorage {
+    backend: String,
+    detail: RecordingHeaderDetail,
+    cause: Box<ItemCause>,
+    code: String,
+}
+
+impl RecordingHeaderStorage {
+    const FIELDS: &'static [&'static str] = &[
+        "pointer",
+        "locus",
+        "resource",
+        "bound",
+        "actual",
+        "value",
+        "setting",
+        "source",
+        "stage",
+        "invariant",
+        "kind",
+        "detail",
+        "member",
+        "path",
+        "prefix",
+        "line",
+        "column",
+        "offset",
+        "requested",
+        "item_index",
+        "consumed",
+        "native_form",
+    ];
+
+    /// Attribute an already-owned selection-relative pointer to its original
+    /// invocation entry without formatting into a new allocation.
+    #[implements("FR-990-AC-20", "FR-895-AC-58")]
+    pub fn set_selection_member(&mut self, index: RequestIndex, relative: &str) -> bool {
+        use std::fmt::Write;
+        let Some(at) = Self::FIELDS.iter().position(|field| *field == "member") else {
+            return false;
+        };
+        let number = index.get();
+        let mut rest = number;
+        let mut digits = 1;
+        while rest >= 10 {
+            rest /= 10;
+            digits += 1;
+        }
+        let Some(required) = "/request/items/"
+            .len()
+            .checked_add(digits)
+            .and_then(|n| n.checked_add(relative.len()))
+        else {
+            return false;
+        };
+        let buffer = &mut self.detail.values[at].text;
+        if required > buffer.capacity() || !relative.starts_with('/') {
+            return false;
+        }
+        buffer.clear();
+        if write!(buffer, "/request/items/{number}{relative}").is_err() {
+            return false;
+        }
+        self.detail.values[at].scalar = RecordingHeaderScalar::Text;
+        self.detail.used |= 1 << at;
+        true
+    }
+
+    #[implements("FR-621-AC-42")]
+    pub fn set_str(&mut self, field: &str, value: &str) -> bool {
+        let Some(position) = Self::FIELDS.iter().position(|name| *name == field) else {
+            return false;
+        };
+        let value_slot = &mut self.detail.values[position];
+        let buffer = &mut value_slot.text;
+        if value.len() > buffer.capacity() {
+            return false;
+        }
+        buffer.clear();
+        buffer.push_str(value);
+        value_slot.scalar = RecordingHeaderScalar::Text;
+        self.detail.used |= 1 << position;
+        true
+    }
+
+    /// Format an original typed value into its already funded field buffer.
+    /// Capacity denial never grows the buffer or publishes a partial member.
+    #[implements("FR-621-AC-42")]
+    pub fn set_display(&mut self, field: &str, value: impl std::fmt::Display) -> bool {
+        struct BoundedText<'a>(&'a mut String);
+        impl std::fmt::Write for BoundedText<'_> {
+            #[implements("FR-621-AC-42")]
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                if text.len() > self.0.capacity().saturating_sub(self.0.len()) {
+                    return Err(std::fmt::Error);
+                }
+                self.0.push_str(text);
+                Ok(())
+            }
+        }
+        let Some(position) = Self::FIELDS.iter().position(|name| *name == field) else {
+            return false;
+        };
+        let slot = &mut self.detail.values[position];
+        slot.text.clear();
+        if std::fmt::write(&mut BoundedText(&mut slot.text), format_args!("{value}")).is_err() {
+            return false;
+        }
+        slot.scalar = RecordingHeaderScalar::Text;
+        self.detail.used |= 1 << position;
+        true
+    }
+
+    /// Borrow an actual catalog/setting/invariant spelling with static lifetime.
+    /// It owns no dynamic bytes and requires no post-denial text allocation.
+    pub fn set_static(&mut self, field: &str, value: &'static str) -> bool {
+        self.set_primitive(field, RecordingHeaderScalar::Static(value))
+    }
+
+    #[implements("FR-621-AC-42")]
+    pub fn set_u128(&mut self, field: &str, value: u128) -> bool {
+        use std::fmt::Write;
+        let Some(position) = Self::FIELDS.iter().position(|name| *name == field) else {
+            return false;
+        };
+        let value_slot = &mut self.detail.values[position];
+        let buffer = &mut value_slot.text;
+        // Every numeric buffer was reserved for all 39 digits of u128.
+        if buffer.capacity() < 39 {
+            return false;
+        }
+        buffer.clear();
+        if write!(buffer, "{value}").is_err() {
+            return false;
+        }
+        value_slot.scalar = RecordingHeaderScalar::Text;
+        self.detail.used |= 1 << position;
+        true
+    }
+
+    /// Move the original closed native family's cause and diagnostic metadata
+    /// from its pre-funded header. This establishes no terminal or eligibility.
+    #[implements("FR-621-AC-42", "FR-990-AC-19", "FR-895-AC-58")]
+    fn into_terminal_metadata(
+        mut self,
+        record: &TerminalRecord,
+    ) -> Option<(String, ItemCauseMember, Option<ItemDiagnostic>)> {
+        let value = record.value();
+        let mut cause_present = true;
+        let (kind, code, source) = match value {
+            TerminalValue::Declined {
+                cause,
+                code: DeclineCode::Fsl(code),
+            } => (Some(cause.as_str()), Some(code.as_str()), None),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) => {
+                (Some("cancelled"), None, Some(*source))
+            }
+            TerminalValue::Incomplete(IncompleteCause::LimitReached { required: None, .. }) => {
+                (Some("limit-reached"), None, None)
+            }
+            TerminalValue::Incomplete(
+                cause @ (IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted),
+            ) => (Some(cause.as_str()), None, None),
+            TerminalValue::Inconclusive(
+                cause @ (InconclusiveCause::TemporalPending
+                | InconclusiveCause::TemporalIndeterminate
+                | InconclusiveCause::OpenHistory),
+            ) => (Some(cause.as_str()), None, None),
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Uncertified,
+            }
+            | TerminalValue::Refuted => {
+                cause_present = false;
+                (None, None, None)
+            }
+            TerminalValue::Failed => match record.diagnostic() {
+                Some(catalog) => (Some(catalog.cause()), Some(catalog.code()), None),
+                None => {
+                    cause_present = false;
+                    (None, None, None)
+                }
+            },
+            TerminalValue::Unsupported(UnavailabilityCause::Disposition) => {
+                cause_present = false;
+                (None, None, None)
+            }
+            _ => return None,
+        };
+        let invalid_request =
+            matches!(value, TerminalValue::Declined { .. }) && record.has_disposition_diagnostic();
+        if let Some(detail) = record
+            .disposition_detail()
+            .or_else(|| record.diagnostic_detail())
+        {
+            for (key, value) in detail {
+                if !self.set_scalar(key, value) {
+                    return None;
+                }
+            }
+        }
+        if let Some(code) = code {
+            if code.len() > self.code.capacity() {
+                return None;
+            }
+            self.code.clear();
+            self.code.push_str(code);
+            self.cause.code = Some(self.code);
+        }
+        self.cause.kind = kind;
+        self.cause.source = source;
+        if let TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit,
+            value,
+            required: None,
+        }) = value
+        {
+            self.cause.limit = Some(CauseLimit::Name(limit.as_str()));
+            self.cause.value = Some(*value);
+            self.cause.setting = Some(limit.setting());
+        }
+        let diagnostic = if let Some(shared) = record.recording_diagnostic() {
+            Some(shared.shared_item())
+        } else {
+            record.diagnostic().map(|catalog| ItemDiagnostic {
+                code: catalog.code(),
+                cause: catalog.cause(),
+                detail: ItemDiagnosticDetail::Recording(self.detail),
+            })
+        };
+        let cause = if invalid_request
+            || matches!(
+                value,
+                TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+            ) {
+            ItemCauseMember::Omitted {}
+        } else {
+            ItemCauseMember::Present {
+                cause: cause_present.then_some(self.cause),
+            }
+        };
+        Some((self.backend, cause, diagnostic))
+    }
+
+    /// Fill an original non-proof terminal from pre-reserved header storage.
+    #[implements("FR-621-AC-42")]
+    fn into_original_partial(
+        self,
+        record: &TerminalRecord,
+        original: accounting::RecordedRecordingAccounting,
+        row: SharedRecordingOutput,
+    ) -> Option<OutcomeItem> {
+        let value = record.value();
+        // Complete-family support belongs only to the new prefix view. Keep
+        // this original partial-item route's closed terminal family unchanged.
+        if matches!(
+            value,
+            TerminalValue::Proved { .. }
+                | TerminalValue::Refuted
+                | TerminalValue::Inconclusive(InconclusiveCause::OpenHistory)
+        ) {
+            return None;
+        }
+        if record
+            .backend()
+            .is_some_and(|actual| self.backend != actual.as_str())
+        {
+            return None;
+        }
+        let (backend_storage, cause, diagnostic) = self.into_terminal_metadata(record)?;
+        let backend = record.backend().map(|_| backend_storage);
+        let invalid_request =
+            matches!(value, TerminalValue::Declined { .. }) && record.has_disposition_diagnostic();
+        let mut item = OutcomeItem::recording_failure_item(
+            record.request_index(),
+            value.category(),
+            diagnostic,
+            row,
+        );
+        item.record = Some(OutcomeItemRecord {
+            settled_by: if record.settled_by_disposition() {
+                accounting::AccountingSettlement::Disposition
+            } else {
+                accounting::AccountingSettlement::Result
+            },
+            backend,
+        });
+        item.label = ItemLabel::of(value);
+        item.result = (!invalid_request).then_some(item.label);
+        item.cause = cause;
+        item.diagnostics =
+            ItemDiagnostics::from_recording(record.recording_document_diagnostics().cloned());
+        item.accounting = accounting::OutcomeAccounting::from_partial_recording_failure(original);
+        Some(item)
+    }
+
+    #[implements("FR-621-AC-42")]
+    pub fn set_numeric(&mut self, field: &str, value: u128) -> bool {
+        self.set_primitive(field, RecordingHeaderScalar::Unsigned(value))
+    }
+
+    fn set_primitive(&mut self, field: &str, scalar: RecordingHeaderScalar) -> bool {
+        let Some(position) = Self::FIELDS.iter().position(|name| *name == field) else {
+            return false;
+        };
+        self.detail.values[position].scalar = scalar;
+        self.detail.used |= 1 << position;
+        true
+    }
+
+    fn set_scalar(&mut self, field: &str, value: &serde_json::Value) -> bool {
+        let scalar = match value {
+            serde_json::Value::String(value) => return self.set_str(field, value),
+            serde_json::Value::Bool(value) => RecordingHeaderScalar::Bool(*value),
+            serde_json::Value::Null => RecordingHeaderScalar::Null,
+            serde_json::Value::Number(value) => {
+                if let Some(value) = value.as_u64() {
+                    RecordingHeaderScalar::Unsigned(u128::from(value))
+                } else if let Some(value) = value.as_i64() {
+                    RecordingHeaderScalar::Signed(i128::from(value))
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        };
+        self.set_primitive(field, scalar)
+    }
+
+    fn into_detail(self) -> ItemDiagnosticDetail {
+        ItemDiagnosticDetail::Recording(self.detail)
+    }
+}
+
+impl RecordingFailureStorage {
+    /// Reserve real storage on the existing original native admission owner.
+    /// Actual original indices reserve storage; no output or terminal is guessed.
+    #[implements("FR-621-AC-42")]
+    pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        indices: &[RequestIndex],
+        pointer_capacity: usize,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+        Self::prepare_using(
+            indices,
+            pointer_capacity,
+            locus,
+            |_| None,
+            |kind, amount, at| {
+                crate::admit_native_protocol_charge(system, original, cancel, kind, amount, at)
+            },
+        )
+    }
+
+    /// Fund acquisition storage through the original session's resource owner,
+    /// retaining actual result-backend text before any later read can deny.
+    #[implements("FR-621-AC-42")]
+    pub fn prepare_read<'a>(
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        indices: &[RequestIndex],
+        pointer_capacity: usize,
+        locus: filament_contract_model::NativeJoinLocus,
+        backend: impl Fn(RequestIndex) -> Option<&'a str>,
+    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+        let mut charge = |kind, amount, at| {
+            crate::admit_recording_read_charge(original, cancel, kind, amount, at)
+        };
+        // One read failure has at most one attributed entry. Other retained
+        // entries use root locus; their headers need no candidate-sized buffers.
+        let mut storage = Self::prepare_using(indices, 0, locus, backend, &mut charge)?;
+        storage.prepare_entry_detail(original, cancel, pointer_capacity, locus)?;
+        Ok(storage)
+    }
+
+    /// Prepare at most one attributed-entry buffer set using the actual
+    /// candidate extent before the read can deny. Baseline safe rows/headers
+    /// already exist even if this extension is itself refused.
+    #[implements("FR-621-AC-42", "FR-895-AC-58")]
+    pub fn prepare_entry_detail(
+        &mut self,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        pointer_capacity: usize,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+        use filament_contract_model::NativeJoinChargeKind;
+        let mut charge = |kind, amount, at| {
+            crate::admit_recording_read_charge(original, cancel, kind, amount, at)
+        };
+        charge(NativeJoinChargeKind::Work, 0, locus)?;
+        if self
+            .entry_detail
+            .as_ref()
+            .is_some_and(|(pointer, outer, value)| {
+                pointer.capacity() >= pointer_capacity
+                    && outer.capacity() >= pointer_capacity
+                    && value.capacity() >= pointer_capacity
+            })
+        {
+            return Ok(());
+        }
+        let mut pointer = String::new();
+        let mut outer = String::new();
+        let mut value = String::new();
+        for buffer in [&mut pointer, &mut outer, &mut value] {
+            charge(
+                NativeJoinChargeKind::Work,
+                1 + pointer_capacity as u128,
+                locus,
+            )?;
+            charge(
+                NativeJoinChargeKind::Storage,
+                pointer_capacity as u128,
+                locus,
+            )?;
+            buffer.try_reserve_exact(pointer_capacity).map_err(|_| {
+                crate::NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation {
+                            requested: pointer_capacity,
+                        },
+                    ),
+                )
+            })?;
+        }
+        self.entry_detail = Some((pointer, outer, value));
+        Ok(())
+    }
+
+    fn prepare_using<'a>(
+        indices: &[RequestIndex],
+        pointer_capacity: usize,
+        locus: filament_contract_model::NativeJoinLocus,
+        backend: impl Fn(RequestIndex) -> Option<&'a str>,
+        mut charge: impl FnMut(
+            filament_contract_model::NativeJoinChargeKind,
+            u128,
+            filament_contract_model::NativeJoinLocus,
+        ) -> Result<(), crate::NativeProtocolPrefixRefusal>,
+    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+        use crate::NativeProtocolPrefixRefusal as Refusal;
+        use filament_contract_model::NativeJoinChargeKind;
+        charge(NativeJoinChargeKind::Work, indices.len() as u128, locus)?;
+        let item_bytes = indices
+            .len()
+            .checked_mul(std::mem::size_of::<OutcomeItem>())
+            .ok_or(Refusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            ))?;
+        charge(NativeJoinChargeKind::Storage, item_bytes as u128, locus)?;
+        let mut items = Vec::new();
+        items.try_reserve_exact(indices.len()).map_err(|_| {
+            Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested: item_bytes,
+                },
+            ))
+        })?;
+        charge(
+            NativeJoinChargeKind::Storage,
+            std::mem::size_of::<std::sync::Arc<Vec<OutcomeItem>>>() as u128
+                + std::mem::size_of::<Vec<OutcomeItem>>() as u128
+                + 2 * std::mem::size_of::<usize>() as u128,
+            locus,
+        )?;
+        let items = std::sync::Arc::new(items);
+        let pending_bytes = indices
+            .len()
+            .checked_mul(std::mem::size_of::<(
+                RequestIndex,
+                Option<SharedRecordingOutput>,
+                RecordingHeaderStorage,
+            )>())
+            .ok_or(Refusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            ))?;
+        charge(NativeJoinChargeKind::Storage, pending_bytes as u128, locus)?;
+        let mut pending = Vec::new();
+        pending.try_reserve_exact(indices.len()).map_err(|_| {
+            Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested: pending_bytes,
+                },
+            ))
+        })?;
+        for &index in indices {
+            let mut detail = RecordingHeaderDetail {
+                values: std::array::from_fn(|_| RecordingHeaderValue {
+                    text: String::new(),
+                    scalar: RecordingHeaderScalar::Text,
+                }),
+                used: 0,
+            };
+            for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
+                let capacity =
+                    if matches!(*field, "pointer" | "locus" | "detail" | "member" | "path") {
+                        pointer_capacity
+                    } else if matches!(*field, "stage" | "invariant" | "resource" | "setting") {
+                        pointer_capacity.max(39)
+                    } else {
+                        39
+                    };
+                // One actual owned member, key bytes and reserved value bytes.
+                charge(NativeJoinChargeKind::Work, 1, locus)?;
+                charge(NativeJoinChargeKind::Storage, capacity as u128, locus)?;
+                let mut text = String::new();
+                text.try_reserve_exact(capacity).map_err(|_| {
+                    Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation {
+                            requested: capacity,
+                        },
+                    ))
+                })?;
+                detail.values[at].text = text;
+            }
+            let code_capacity = Code::all()
+                .iter()
+                .map(|code| code.as_str().len())
+                .max()
+                .unwrap_or(0);
+            charge(
+                NativeJoinChargeKind::Storage,
+                (std::mem::size_of::<ItemCause>() + code_capacity) as u128,
+                locus,
+            )?;
+            let cause = Box::new(ItemCause::kind(""));
+            let mut code = String::new();
+            code.try_reserve_exact(code_capacity).map_err(|_| {
+                Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                        requested: code_capacity,
+                    },
+                ))
+            })?;
+            let actual_backend = backend(index).unwrap_or("");
+            charge(
+                NativeJoinChargeKind::Work,
+                actual_backend.len() as u128,
+                locus,
+            )?;
+            charge(
+                NativeJoinChargeKind::Storage,
+                actual_backend.len() as u128,
+                locus,
+            )?;
+            let mut backend = String::new();
+            backend
+                .try_reserve_exact(actual_backend.len())
+                .map_err(|_| {
+                    Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation {
+                            requested: actual_backend.len(),
+                        },
+                    ))
+                })?;
+            backend.push_str(actual_backend);
+            pending.push((
+                index,
+                None,
+                RecordingHeaderStorage {
+                    backend,
+                    detail,
+                    cause,
+                    code,
+                },
+            ));
+        }
+        Ok(Self {
+            pending,
+            items,
+            entry_detail: None,
+        })
+    }
+
+    /// Move the pre-funded candidate-sized pointer/locus/value buffers onto the actual
+    /// original affected entry. No row/text copy or allocation occurs here.
+    #[implements("FR-621-AC-42")]
+    pub fn attribute_entry(&mut self, index: RequestIndex) -> bool {
+        let Some((_, _, header)) = self
+            .pending
+            .iter_mut()
+            .find(|(original, _, _)| *original == index)
+        else {
+            return false;
+        };
+        let Some((mut pointer, mut outer, mut value)) = self.entry_detail.take() else {
+            return false;
+        };
+        let pointer_at = RecordingHeaderStorage::FIELDS
+            .iter()
+            .position(|field| *field == "pointer")
+            .expect("declared pointer field");
+        let outer_at = RecordingHeaderStorage::FIELDS
+            .iter()
+            .position(|field| *field == "locus")
+            .expect("declared locus field");
+        std::mem::swap(&mut header.detail.values[pointer_at].text, &mut pointer);
+        std::mem::swap(&mut header.detail.values[outer_at].text, &mut outer);
+        let value_at = RecordingHeaderStorage::FIELDS
+            .iter()
+            .position(|field| *field == "value")
+            .expect("declared value field");
+        std::mem::swap(&mut header.detail.values[value_at].text, &mut value);
+        true
+    }
+
+    /// Keep only the actual independently admitted original recording owners.
+    /// Missing original rows are never manufactured for a raw-admission refusal.
+    #[implements("FR-621-AC-42")]
+    pub fn retain_admitted(&mut self, mut admitted: impl FnMut(RequestIndex) -> bool) {
+        self.pending.retain(|(index, _, _)| admitted(*index));
+    }
+
+    /// Attach the original domain's already-funded safe output; this performs no copy.
+    #[implements("FR-621-AC-42")]
+    pub fn attach_original_rows(
+        &mut self,
+        index: RequestIndex,
+        row: std::sync::Arc<ProtocolConformanceOutput>,
+    ) -> bool {
+        let Some(row) = SharedRecordingOutput::try_new(row) else {
+            return false;
+        };
+        let Some((_, slot, _)) = self
+            .pending
+            .iter_mut()
+            .find(|(original, _, _)| *original == index)
+        else {
+            return false;
+        };
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(row);
+        true
+    }
+
+    #[implements("FR-621-AC-42")]
+    pub fn headers_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (RequestIndex, &mut RecordingHeaderStorage)> {
+        self.pending
+            .iter_mut()
+            .map(|(index, _, header)| (*index, header))
+    }
+
+    /// Finalize only after the actual typed read failure exists. No allocation or row copy.
+    #[implements("FR-621-AC-42")]
+    pub fn finish_acquisition(
+        mut self,
+        diagnostic: filament_semantic_value::catalog::CatalogCode,
+        category: Category,
+    ) -> Option<std::sync::Arc<Vec<OutcomeItem>>> {
+        if self.pending.iter().any(|(_, row, _)| row.is_none()) {
+            return None;
+        }
+        let items = std::sync::Arc::get_mut(&mut self.items)?;
+        if items.capacity().saturating_sub(items.len()) < self.pending.len() {
+            return None;
+        }
+        for (index, row, header) in self.pending {
+            items.push(OutcomeItem::recording_acquisition_item(
+                index,
+                diagnostic,
+                category,
+                header.into_detail(),
+                row?,
+            ));
+        }
+        items.sort_unstable_by_key(|item| item.request_index);
+        Some(self.items)
+    }
+
+    #[implements("FR-621-AC-42")]
+    pub fn retain_original_partial_record(
+        &mut self,
+        record: &TerminalRecord,
+        original: accounting::RecordedRecordingAccounting,
+    ) -> bool {
+        let Some(at) = self
+            .pending
+            .iter()
+            .position(|(index, _, _)| *index == record.request_index())
+        else {
+            return false;
+        };
+        if self.pending[at].1.is_none() {
+            return false;
+        }
+        let Some(items) = std::sync::Arc::get_mut(&mut self.items) else {
+            return false;
+        };
+        if items.len() == items.capacity() {
+            return false;
+        }
+        let (_, row, header) = self.pending.remove(at);
+        let Some(row) = row else {
+            return false;
+        };
+        let Some(item) = header.into_original_partial(record, original, row) else {
+            return false;
+        };
+        items.push(item);
+        true
+    }
+
+    /// Preserve an original incomplete/evidence-refused item before acquisition.
+    /// This consumes the actual funded terminal/accounting projection, never a candidate.
+    #[implements("FR-621-AC-42")]
+    pub fn retain_original_partial(&mut self, index: RequestIndex, mut item: OutcomeItem) -> bool {
+        if item.request_index != index.get()
+            || matches!(
+                item.label,
+                ItemLabel::Proved | ItemLabel::Refuted | ItemLabel::Tested | ItemLabel::Measured
+            )
+        {
+            return false;
+        }
+        let Some(at) = self
+            .pending
+            .iter()
+            .position(|(original, _, _)| *original == index)
+        else {
+            return false;
+        };
+        let Some(items) = std::sync::Arc::get_mut(&mut self.items) else {
+            return false;
+        };
+        if items.len() == items.capacity() {
+            return false;
+        }
+        let (_, row, _) = self.pending.remove(at);
+        let Some(row) = row else {
+            return false;
+        };
+        item.protocol_conformance = None;
+        item.shared_recording_output = Some(row);
+        items.push(item);
+        true
+    }
+}
+
+/// A funded original diagnostic shared by the terminal and item writers.
+/// This is representation storage, not native evidence or a lifecycle marker.
+#[derive(Clone, Debug)]
+pub struct RecordingDiagnostic(std::sync::Arc<std::sync::OnceLock<ItemDiagnostic>>);
+impl PartialEq for RecordingDiagnostic {
+    fn eq(&self, other: &Self) -> bool {
+        self.item() == other.item()
+    }
+}
+impl Eq for RecordingDiagnostic {}
+impl RecordingDiagnostic {
+    fn item(&self) -> &ItemDiagnostic {
+        self.0
+            .get()
+            .expect("only finalized private diagnostic storage is published")
+    }
+    pub fn catalog(&self) -> filament_semantic_value::catalog::CatalogCode {
+        filament_semantic_value::catalog::CatalogCode::new(self.item().code, self.item().cause)
+    }
+    fn text(&self, field: &str) -> Option<&str> {
+        let ItemDiagnosticDetail::Recording(detail) = &self.item().detail else {
+            return None;
+        };
+        let at = RecordingHeaderStorage::FIELDS
+            .iter()
+            .position(|name| *name == field)?;
+        if detail.used & (1 << at) == 0 {
+            return None;
+        }
+        match detail.values[at].scalar {
+            RecordingHeaderScalar::Text => Some(detail.values[at].text.as_str()),
+            RecordingHeaderScalar::Static(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    fn shared_item(&self) -> ItemDiagnostic {
+        ItemDiagnostic {
+            code: self.item().code,
+            cause: self.item().cause,
+            detail: ItemDiagnosticDetail::Shared(self.clone()),
+        }
+    }
+}
+impl Serialize for RecordingDiagnostic {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.item().serialize(serializer)
+    }
+}
+
+/// Private-to-operation mutable preparation; callers can fill only the bounded
+/// existing header. No terminal, error or authority is guessed during preparation.
+#[derive(Debug)]
+pub struct RecordingDiagnosticStorage {
+    header: RecordingHeaderStorage,
+    cell: std::sync::Arc<std::sync::OnceLock<ItemDiagnostic>>,
+}
+impl RecordingDiagnosticStorage {
+    #[implements("FR-895-AC-58", "FR-990-AC-20")]
+    pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        index: RequestIndex,
+        backend: &str,
+        pointer_capacity: usize,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+        let mut charge = |kind, amount, at| {
+            crate::admit_native_protocol_charge(system, original, cancel, kind, amount, at)
+        };
+        let mut prepared = RecordingFailureStorage::prepare_using(
+            &[index],
+            pointer_capacity,
+            locus,
+            |_| Some(backend),
+            &mut charge,
+        )?;
+        let (_, _, header) = prepared
+            .pending
+            .pop()
+            .expect("the original single index was prepared");
+        charge(
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            (std::mem::size_of::<std::sync::OnceLock<ItemDiagnostic>>()
+                + 2 * std::mem::size_of::<usize>()) as u128,
+            locus,
+        )?;
+        Ok(Self {
+            header,
+            cell: std::sync::Arc::new(std::sync::OnceLock::new()),
+        })
+    }
+    pub fn header_mut(&mut self) -> &mut RecordingHeaderStorage {
+        &mut self.header
+    }
+    pub fn take_backend(&mut self) -> Option<fsl_foundation::BackendId> {
+        if self.header.backend.is_empty() {
+            return None;
+        }
+        Some(fsl_foundation::BackendId::new(std::mem::take(
+            &mut self.header.backend,
+        )))
+    }
+    #[implements("FR-990-AC-20")]
+    pub fn finish(
+        self,
+        catalog: filament_semantic_value::catalog::CatalogCode,
+    ) -> RecordingDiagnostic {
+        let diagnostic = ItemDiagnostic {
+            code: catalog.code(),
+            cause: catalog.cause(),
+            detail: self.header.into_detail(),
+        };
+        self.cell
+            .set(diagnostic)
+            .expect("private diagnostic preparation is consumed once");
+        RecordingDiagnostic(self.cell)
+    }
+}
+
+impl RecordingDiagnosticStorage {
+    /// Move prepared metadata into the existing prefix representation. The
+    /// actual producer retains all native applicability and funding decisions.
+    #[implements("FR-990-AC-19", "FR-895-AC-58")]
+    pub fn finish_prefix(
+        self,
+        observations: usize,
+        raw: std::sync::Arc<ProtocolConformanceOutput>,
+        terminal: &TerminalRecord,
+        summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
+    ) -> Option<SharedConformancePrefixOutput> {
+        let (_backend_storage, cause, diagnostic) = self.header.into_terminal_metadata(terminal)?;
+        let cause = match cause {
+            ItemCauseMember::Present { cause } => cause,
+            ItemCauseMember::Omitted {} => None,
+        };
+        SharedConformancePrefixOutput::from_terminal(
+            observations,
+            raw,
+            terminal,
+            cause,
+            diagnostic,
+            summaries,
+        )
+    }
+}
+
+// Serialize only the original detail when sharing an existing diagnostic.
+fn shared_recording_detail<S: serde::Serializer>(
+    value: &RecordingDiagnostic,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    value.item().detail.serialize(serializer)
+}
+
+/// A handle over the original funded recording rows and optional native-owned
+/// publication supplements. This representation grants no assessment authority.
+#[derive(Clone, Debug)]
+pub struct SharedRecordingOutput {
+    raw: std::sync::Arc<ProtocolConformanceOutput>,
+    global: Option<std::sync::Arc<ConformanceGlobalOutput>>,
+    summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
+    prefixes: Option<std::sync::Arc<Vec<SharedConformancePrefixOutput>>>,
+    withheld: bool,
+}
+impl SharedRecordingOutput {
+    #[implements("FR-621-AC-42")]
+    pub fn try_new(output: std::sync::Arc<ProtocolConformanceOutput>) -> Option<Self> {
+        if output.recording.is_none()
+            || output.global.is_some()
+            || output.instance_recovery.is_some()
+            || output.prefixes.is_some()
+            || output.projections.is_some()
+            || output.replay.is_some()
+        {
+            return None;
+        }
+        Some(Self {
+            raw: output,
+            global: None,
+            summaries: None,
+            prefixes: None,
+            withheld: false,
+        })
+    }
+    /// The unchanged raw rows, suitable for an acquisition-failure view.
+    #[implements("FR-621-AC-42")]
+    pub fn output(&self) -> &ProtocolConformanceOutput {
+        &self.raw
+    }
+    #[implements("FR-621-AC-42")]
+    pub fn raw_handle(&self) -> &std::sync::Arc<ProtocolConformanceOutput> {
+        &self.raw
+    }
+    /// Caller establishes opaque Complete authority separately. Both supplemental
+    /// owners were funded before transfer; this moves handles without copying rows.
+    #[implements("FR-990-AC-19")]
+    pub fn with_complete_metadata(
+        mut self,
+        global: std::sync::Arc<ConformanceGlobalOutput>,
+        summaries: std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>,
+    ) -> Self {
+        self.global = Some(global);
+        self.summaries = Some(summaries);
+        self
+    }
+    /// Move already-funded prefix views into the original publication handle.
+    #[implements("FR-990-AC-19")]
+    pub fn with_prefixes(
+        mut self,
+        prefixes: std::sync::Arc<Vec<SharedConformancePrefixOutput>>,
+    ) -> Self {
+        self.prefixes = Some(prefixes);
+        self
+    }
+    /// The original prefix views, without copying their rows or metadata.
+    #[implements("FR-990-AC-19")]
+    pub fn prefixes(&self) -> Option<&[SharedConformancePrefixOutput]> {
+        self.prefixes.as_deref().map(Vec::as_slice)
+    }
+    /// The actual immutable published prefix label under this publication's
+    /// existing proof-withholding policy. This is representation, not authority.
+    #[implements("FR-990-AC-19", "FR-1052-AC-9")]
+    pub fn published_prefix_label(&self, index: usize) -> Option<ItemLabel> {
+        self.prefixes()?.get(index)?.label.map(|label| {
+            if self.withheld && label == ItemLabel::Proved {
+                ItemLabel::Inconclusive
+            } else {
+                label
+            }
+        })
+    }
+    #[implements("FR-621-AC-42")]
+    pub fn raw_only(&self) -> Self {
+        Self {
+            raw: self.raw.clone(),
+            global: None,
+            summaries: None,
+            prefixes: None,
+            withheld: false,
+        }
+    }
+    #[implements("FR-1052-AC-9")]
+    pub fn withhold_proofs(&mut self) {
+        self.withheld = true;
+    }
+    #[implements("FR-990-AC-19")]
+    pub fn global(&self) -> Option<&ConformanceGlobalOutput> {
+        self.global.as_deref()
+    }
+    #[implements("FR-990-AC-19")]
+    pub fn summaries(&self) -> Option<&[ConformanceInstanceRecoveryOutput]> {
+        self.summaries.as_deref().map(Vec::as_slice)
+    }
+    #[implements("FR-1052-AC-9")]
+    pub fn proofs_withheld(&self) -> bool {
+        self.withheld
+    }
+    #[implements("FR-1052-AC-9")]
+    pub fn global_label(&self) -> Option<&str> {
+        self.global.as_deref().map(|global| {
+            if self.withheld && global.label == "proved" {
+                "inconclusive"
+            } else {
+                &global.label
+            }
+        })
+    }
+    #[implements("FR-1052-AC-9")]
+    pub fn global_basis(&self) -> Option<&str> {
+        self.global.as_deref().map(|global| {
+            if self.withheld && global.label == "proved" {
+                "unsettled"
+            } else {
+                &global.basis
+            }
+        })
+    }
+    #[implements("FR-1052-AC-9")]
+    pub fn global_complete(&self) -> Option<bool> {
+        self.global
+            .as_deref()
+            .map(|global| global.complete && !(self.withheld && global.label == "proved"))
+    }
+    #[implements("FR-1052-AC-9")]
+    pub fn global_cause(&self) -> Option<&str> {
+        self.global.as_deref().and_then(|global| {
+            if self.withheld && global.label == "proved" {
+                Some(PROOF_NOT_CERTIFIED_KIND)
+            } else {
+                global.cause.as_deref()
+            }
+        })
+    }
+}
+impl serde::Serialize for SharedRecordingOutput {
+    #[implements("FR-621-AC-42", "FR-990-AC-19", "FR-1052-AC-9")]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.raw.serialize_publication(
+            serializer,
+            self.global.as_deref(),
+            self.summaries.as_deref().map(Vec::as_slice),
+            self.prefixes.as_deref().map(Vec::as_slice),
+            self.withheld,
+        )
+    }
+}
+
+impl serde::Serialize for ProtocolConformanceOutput {
+    #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-19")]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.serialize_publication(
+            serializer,
+            self.global.as_ref(),
+            self.instance_recovery.as_deref(),
+            None,
+            false,
+        )
+    }
+}
+impl ProtocolConformanceOutput {
+    #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-19", "FR-1052-AC-9")]
+    fn serialize_publication<S: serde::Serializer>(
+        &self,
+        serializer: S,
+        global: Option<&ConformanceGlobalOutput>,
+        summaries: Option<&[ConformanceInstanceRecoveryOutput]>,
+        prefixes: Option<&[SharedConformancePrefixOutput]>,
+        withheld: bool,
+    ) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut output = serializer.serialize_map(None)?;
+        output.serialize_entry("obligations", &self.obligations)?;
+        output.serialize_entry("closure", &self.closure)?;
+        if let Some(global) = global {
+            output.serialize_entry("global", &ConformanceGlobalPublication(global, withheld))?;
+        }
+        if let Some(summaries) = summaries {
+            output.serialize_entry("instance_recovery", summaries)?;
+        }
+        if let Some(value) = &self.max_messages {
+            output.serialize_entry("max_messages", value)?;
+        }
+        if let Some(value) = &self.projections {
+            output.serialize_entry("projections", value)?;
+        }
+        if let Some(value) = &self.recording {
+            output.serialize_entry("recording", value)?;
+        }
+        if let Some(value) = &self.replay {
+            output.serialize_entry("replay", value)?;
+        }
+        if let Some(prefixes) = prefixes {
+            output.serialize_entry("prefixes", &SharedPrefixPublications(prefixes, withheld))?;
+        } else if let Some(value) = &self.prefixes {
+            output.serialize_entry("prefixes", value)?;
+        }
+        output.end()
+    }
+}
+// The original global type's field writer applies the existing certification
+// policy using static labels; no post-denial String replacement is required.
+struct ConformanceGlobalPublication<'a>(&'a ConformanceGlobalOutput, bool);
+impl serde::Serialize for ConformanceGlobalPublication<'_> {
+    #[implements("FR-1052-AC-9")]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let withheld = self.1 && self.0.label == "proved";
+        let mut output = serializer.serialize_map(None)?;
+        output.serialize_entry(
+            "label",
+            if withheld {
+                "inconclusive"
+            } else {
+                &self.0.label
+            },
+        )?;
+        output.serialize_entry("basis", if withheld { "unsettled" } else { &self.0.basis })?;
+        output.serialize_entry("complete", &(self.0.complete && !withheld))?;
+        if withheld {
+            output.serialize_entry("cause", PROOF_NOT_CERTIFIED_KIND)?;
+        } else if let Some(cause) = &self.0.cause {
+            output.serialize_entry("cause", cause)?;
+        }
+        output.end()
+    }
+}
+
+/// A prefix view over its original funded rows and moved publication metadata.
+/// This representation establishes no native coverage or summary eligibility.
+#[derive(Debug)]
+pub struct SharedConformancePrefixOutput {
+    observations: usize,
+    raw: std::sync::Arc<ProtocolConformanceOutput>,
+    label: Option<ItemLabel>,
+    cause: Option<Box<ItemCause>>,
+    diagnostic: Option<ItemDiagnostic>,
+    summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
+}
+
+impl SharedConformancePrefixOutput {
+    /// Move pre-funded owners into a prefix representation without copying rows.
+    /// The producer independently establishes applicability of native summaries.
+    /// Returns `None` for summaries contradicting an actual invalid-request
+    /// disposition or an incomplete-input terminal.
+    #[implements("FR-990-AC-19", "FR-621-AC-42")]
+    pub fn from_terminal(
+        observations: usize,
+        raw: std::sync::Arc<ProtocolConformanceOutput>,
+        terminal: &TerminalRecord,
+        cause: Option<Box<ItemCause>>,
+        diagnostic: Option<ItemDiagnostic>,
+        summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
+    ) -> Option<Self> {
+        let invalid_request = matches!(terminal.value(), TerminalValue::Declined { .. })
+            && (terminal.disposition_detail().is_some()
+                || (terminal.settled_by_disposition()
+                    && terminal.diagnostic().zip(diagnostic.as_ref()).is_some_and(
+                        |(original, supplied)| {
+                            original.code() == supplied.code && original.cause() == supplied.cause
+                        },
+                    )));
+        let incomplete_input = matches!(
+            terminal.value(),
+            TerminalValue::Declined {
+                cause: crate::proof_result::ProofRefusalCause::IncompleteInput,
+                ..
+            }
+        );
+        if (invalid_request || incomplete_input) && summaries.is_some() {
+            return None;
+        }
+        Some(Self {
+            observations,
+            raw,
+            label: (!invalid_request).then(|| ItemLabel::of(terminal.value())),
+            cause: if invalid_request { None } else { cause },
+            diagnostic,
+            summaries,
+        })
+    }
+
+    /// Borrow this prefix's original raw owner.
+    #[implements("FR-990-AC-19", "FR-621-AC-42")]
+    pub fn output(&self) -> &ProtocolConformanceOutput {
+        &self.raw
+    }
+
+    #[implements("FR-990-AC-19", "FR-1052-AC-9")]
+    fn serialize_publication<S: serde::Serializer>(
+        &self,
+        serializer: S,
+        withheld: bool,
+    ) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut output = serializer.serialize_map(None)?;
+        if let Some(cause) = &self.cause {
+            output.serialize_entry("cause", cause)?;
+        }
+        if let Some(diagnostic) = &self.diagnostic {
+            output.serialize_entry("diagnostic", diagnostic)?;
+        }
+        if let Some(summaries) = &self.summaries {
+            output.serialize_entry("instance_recovery", summaries.as_slice())?;
+        }
+        output.serialize_entry("observations", &self.observations)?;
+        if let Some(label) = self.label {
+            let label = if withheld && label == ItemLabel::Proved {
+                ItemLabel::Inconclusive
+            } else {
+                label
+            };
+            output.serialize_entry("label", &label)?;
+        }
+        output.serialize_entry("obligations", &self.raw.obligations)?;
+        output.end()
+    }
+}
+
+impl serde::Serialize for SharedConformancePrefixOutput {
+    #[implements("FR-990-AC-19")]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.serialize_publication(serializer, false)
+    }
+}
+
+struct SharedPrefixPublication<'a>(&'a SharedConformancePrefixOutput, bool);
+impl serde::Serialize for SharedPrefixPublication<'_> {
+    #[implements("FR-990-AC-19", "FR-1052-AC-9")]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize_publication(serializer, self.1)
+    }
+}
+
+struct SharedPrefixPublications<'a>(&'a [SharedConformancePrefixOutput], bool);
+impl serde::Serialize for SharedPrefixPublications<'_> {
+    #[implements("FR-990-AC-19", "FR-1052-AC-9")]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut output = serializer.serialize_seq(Some(self.0.len()))?;
+        for prefix in self.0 {
+            output.serialize_element(&SharedPrefixPublication(prefix, self.1))?;
+        }
+        output.end()
+    }
+}
+
+// Insert in the original outcome owner alongside SharedConformancePrefixOutput.
+impl SharedConformancePrefixOutput {
+    /// Move a pre-funded projection of this prefix's original raw obligations
+    /// into its existing publication field table. This grants no native authority.
+    ///
+    /// # Errors
+    /// Preserves original admission/resource/cancellation errors. Missing raw
+    /// rows or metadata outside the prepared native family are owner invariants.
+    #[implements("FR-990-AC-19", "FR-621-AC-42", "FR-895-AC-58")]
+    pub fn payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+        &self,
+        mut raw_payload: serde_json::Value,
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+        use filament_contract_model::NativeJoinChargeKind as K;
+        // Verify the actual original owner and observe its latched first denial
+        // before touching or copying any metadata.
+        crate::admit_native_protocol_charge(system, original, cancel, K::Work, 0, locus)?;
+        let raw = raw_payload
+            .as_object_mut()
+            .ok_or(crate::NativeProtocolPrefixRefusal::Fault(
+                "prepared recording prefix raw payload is an object",
+            ))?;
+        crate::admit_native_protocol_charge(
+            system,
+            original,
+            cancel,
+            K::Work,
+            (raw.len() as u128 + 1) * ("obligations".len() as u128 + 1),
+            locus,
+        )?;
+        let obligations =
+            raw.remove("obligations")
+                .ok_or(crate::NativeProtocolPrefixRefusal::Fault(
+                    "prepared recording prefix owns its original obligations",
+                ))?;
+        if !obligations.is_array() {
+            return Err(crate::NativeProtocolPrefixRefusal::Fault(
+                "prepared prefix obligations are an array",
+            ));
+        }
+        let mut output = serde_json::Map::new();
+        if let Some(cause) = self.cause.as_deref() {
+            let value = shared_prefix_cause_payload(cause, system, original, cancel, locus)?;
+            shared_prefix_payload_member(
+                &mut output,
+                "cause",
+                value,
+                system,
+                original,
+                cancel,
+                locus,
+            )?;
+        }
+        if let Some(diagnostic) = &self.diagnostic {
+            let value =
+                shared_prefix_diagnostic_payload(diagnostic, system, original, cancel, locus)?;
+            shared_prefix_payload_member(
+                &mut output,
+                "diagnostic",
+                value,
+                system,
+                original,
+                cancel,
+                locus,
+            )?;
+        }
+        if let Some(summaries) = &self.summaries {
+            let value = crate::project_native_protocol_output(
+                system,
+                original,
+                cancel,
+                summaries.as_slice(),
+                locus,
+            )?;
+            shared_prefix_payload_member(
+                &mut output,
+                "instance_recovery",
+                value,
+                system,
+                original,
+                cancel,
+                locus,
+            )?;
+        }
+        let count = shared_prefix_unsigned_payload(
+            self.observations as u128,
+            system,
+            original,
+            cancel,
+            locus,
+        )?;
+        shared_prefix_payload_member(
+            &mut output,
+            "observations",
+            count,
+            system,
+            original,
+            cancel,
+            locus,
+        )?;
+        if let Some(label) = self.label {
+            let label =
+                crate::project_native_protocol_output(system, original, cancel, &label, locus)?;
+            shared_prefix_payload_member(
+                &mut output,
+                "label",
+                label,
+                system,
+                original,
+                cancel,
+                locus,
+            )?;
+        }
+        shared_prefix_payload_member(
+            &mut output,
+            "obligations",
+            obligations,
+            system,
+            original,
+            cancel,
+            locus,
+        )?;
+        Ok(serde_json::Value::Object(output))
+    }
+}
+
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
+fn shared_prefix_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    name: &str,
+    value: serde_json::Value,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    crate::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        K::Work,
+        (name.len() as u128 + 1) * (object.len() as u128 + 1),
+        locus,
+    )?;
+    // The original Admission JSON builder's object-node metadata tariff.
+    crate::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        K::Storage,
+        (4 * std::mem::size_of::<(String, serde_json::Value)>()) as u128 + name.len() as u128,
+        locus,
+    )?;
+    let mut key = String::new();
+    key.try_reserve_exact(name.len()).map_err(|_| {
+        crate::NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested: name.len(),
+                },
+            ),
+        )
+    })?;
+    key.push_str(name);
+    object.insert(key, value);
+    Ok(())
+}
+
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
+fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
+    cause: &ItemCause,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+    crate::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        filament_contract_model::NativeJoinChargeKind::Work,
+        // The exhaustive pattern below inspects each of ItemCause's 70
+        // original fields once, including its six permitted borrowed fields.
+        70,
+        locus,
+    )?;
+    // Exhaustive typed admission of the original native header's closed cause.
+    // No unrelated protocol-identity serializer is run to inspect its shape.
+    let ItemCause {
+        kind,
+        code,
+        source,
+        limit,
+        value,
+        setting,
+        provider_type: None,
+        store: None,
+        spill_operation: None,
+        storage_category: None,
+        segment: None,
+        search_reason: None,
+        at: None,
+        locus: None,
+        cause: None,
+        message: None,
+        parity: None,
+        depth: None,
+        horizon: None,
+        jumps: None,
+        exhaustive: None,
+        hypothesis: None,
+        result: None,
+        premise: None,
+        proof_basis: None,
+        certification: None,
+        rule: None,
+        certificate_at: None,
+        defect: None,
+        required: None,
+        count: None,
+        min_count: None,
+        fingerprint_bits: None,
+        fingerprint_seed: None,
+        fingerprint_key_inputs: None,
+        counter: None,
+        lower: None,
+        upper: None,
+        boundary_states: None,
+        max_depth: None,
+        reduction: None,
+        form: None,
+        population: None,
+        initial: None,
+        generator: None,
+        sources: None,
+        refusal: None,
+        models: None,
+        total: None,
+        bound: None,
+        field: None,
+        states: None,
+        failures: None,
+        predicate: None,
+        operation: None,
+        requested: None,
+        recompiled: None,
+        tool: None,
+        primary: None,
+        cross_check: None,
+        state: None,
+        idle_tail: None,
+        identity: None,
+        transition: None,
+        post_state_count: None,
+        post_states: None,
+        reason: None,
+        fields: None,
+        value_path: None,
+        occurrence_index: None,
+    } = cause
+    else {
+        return Err(crate::NativeProtocolPrefixRefusal::Fault(
+            "prepared prefix cause is in the original closed native family",
+        ));
+    };
+    let mut output = serde_json::Map::new();
+    macro_rules! member {
+        ($name:literal,$value:expr) => {{
+            let value =
+                crate::project_native_protocol_output(system, original, cancel, $value, locus)?;
+            shared_prefix_payload_member(
+                &mut output,
+                $name,
+                value,
+                system,
+                original,
+                cancel,
+                locus,
+            )?;
+        }};
+    }
+    if let Some(kind) = kind {
+        member!("kind", kind);
+    }
+    if let Some(code) = code {
+        member!("code", code.as_str());
+    }
+    if let Some(source) = source {
+        member!("source", cancel_source_text(*source));
+    }
+    if let Some(limit) = limit {
+        let CauseLimit::Name(name) = limit else {
+            return Err(crate::NativeProtocolPrefixRefusal::Fault(
+                "prepared native prefix limit is its original name",
+            ));
+        };
+        member!("limit", name);
+    }
+    if let Some(value) = value {
+        let projected =
+            shared_prefix_unsigned_payload(u128::from(*value), system, original, cancel, locus)?;
+        shared_prefix_payload_member(
+            &mut output,
+            "value",
+            projected,
+            system,
+            original,
+            cancel,
+            locus,
+        )?;
+    }
+    if let Some(setting) = setting {
+        member!("setting", setting);
+    }
+    Ok(serde_json::Value::Object(output))
+}
+
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
+fn shared_prefix_diagnostic_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
+    diagnostic: &ItemDiagnostic,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+    let mut output = serde_json::Map::new();
+    let code =
+        crate::project_native_protocol_output(system, original, cancel, diagnostic.code, locus)?;
+    shared_prefix_payload_member(&mut output, "code", code, system, original, cancel, locus)?;
+    if !diagnostic.cause.is_empty() {
+        let cause = crate::project_native_protocol_output(
+            system,
+            original,
+            cancel,
+            diagnostic.cause,
+            locus,
+        )?;
+        shared_prefix_payload_member(&mut output, "cause", cause, system, original, cancel, locus)?;
+    }
+    let detail = shared_prefix_detail_payload(&diagnostic.detail, system, original, cancel, locus)?;
+    shared_prefix_payload_member(
+        &mut output,
+        "detail",
+        detail,
+        system,
+        original,
+        cancel,
+        locus,
+    )?;
+    Ok(serde_json::Value::Object(output))
+}
+
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
+fn shared_prefix_detail_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
+    mut detail: &ItemDiagnosticDetail,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    loop {
+        crate::admit_native_protocol_charge(system, original, cancel, K::Work, 1, locus)?;
+        match detail {
+            ItemDiagnosticDetail::Shared(shared) => detail = &shared.item().detail,
+            ItemDiagnosticDetail::Ordinary(fields) => {
+                let mut output = serde_json::Map::new();
+                let mut fields = fields.iter();
+                loop {
+                    crate::admit_native_protocol_charge(
+                        system,
+                        original,
+                        cancel,
+                        K::Work,
+                        1,
+                        locus,
+                    )?;
+                    let Some((name, value)) = fields.next() else {
+                        break;
+                    };
+                    let cloned = crate::clone_recording_read_json(original, cancel, value, locus)?;
+                    shared_prefix_payload_member(
+                        &mut output,
+                        name,
+                        cloned,
+                        system,
+                        original,
+                        cancel,
+                        locus,
+                    )?;
+                }
+                return Ok(serde_json::Value::Object(output));
+            }
+            ItemDiagnosticDetail::Recording(fields) => {
+                let mut output = serde_json::Map::new();
+                let mut names = RecordingHeaderStorage::FIELDS.iter().enumerate();
+                loop {
+                    crate::admit_native_protocol_charge(
+                        system,
+                        original,
+                        cancel,
+                        K::Work,
+                        1,
+                        locus,
+                    )?;
+                    let Some((at, name)) = names.next() else {
+                        break;
+                    };
+                    if fields.used & (1 << at) == 0 {
+                        continue;
+                    }
+                    let value = &fields.values[at];
+                    let projected = match value.scalar {
+                        RecordingHeaderScalar::Text => crate::project_native_protocol_output(
+                            system,
+                            original,
+                            cancel,
+                            value.text.as_str(),
+                            locus,
+                        )?,
+                        RecordingHeaderScalar::Static(value) => {
+                            crate::project_native_protocol_output(
+                                system, original, cancel, value, locus,
+                            )?
+                        }
+                        RecordingHeaderScalar::Unsigned(value) => {
+                            shared_prefix_unsigned_payload(value, system, original, cancel, locus)?
+                        }
+                        RecordingHeaderScalar::Signed(value) => {
+                            shared_prefix_signed_payload(value, system, original, cancel, locus)?
+                        }
+                        RecordingHeaderScalar::Bool(value) => {
+                            crate::project_native_protocol_output(
+                                system, original, cancel, &value, locus,
+                            )?
+                        }
+                        RecordingHeaderScalar::Null => serde_json::Value::Null,
+                    };
+                    shared_prefix_payload_member(
+                        &mut output,
+                        name,
+                        projected,
+                        system,
+                        original,
+                        cancel,
+                        locus,
+                    )?;
+                }
+                return Ok(serde_json::Value::Object(output));
+            }
+        }
+    }
+}
+
+// Factor the EXISTING cancel_source match through this name helper, so both
+// the legacy serializer and this field projection share its original vocabulary.
+fn cancel_source_text(source: CancelCause) -> &'static str {
+    match source {
+        CancelCause::Requested => "requested",
+        CancelCause::Deadline => "deadline",
+    }
+}
+
+/// Admit the public primitive Number constructor's actual decimal buffer before
+/// its bounded formatter and owned text copy. No numeric text is parsed here.
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
+fn shared_prefix_integer_buffer(
+    mut magnitude: u128,
+    negative: bool,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<
+        '_,
+        impl fsl_eval::simulation::protocol::MemoryModel,
+    >,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    let mut digits = 1u128;
+    loop {
+        crate::admit_native_protocol_charge(system, original, cancel, K::Work, 1, locus)?;
+        if magnitude < 10 {
+            break;
+        }
+        magnitude /= 10;
+        digits += 1;
+    }
+    let bytes = digits + u128::from(negative);
+    crate::admit_native_protocol_charge(system, original, cancel, K::Work, bytes * 2 + 1, locus)?;
+    crate::admit_native_protocol_charge(system, original, cancel, K::Storage, bytes, locus)
+}
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
+fn shared_prefix_unsigned_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
+    value: u128,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+    shared_prefix_integer_buffer(value, false, system, original, cancel, locus)?;
+    // serde_json's public From<u128> uses its bounded itoa buffer then copies
+    // the admitted digits. Its infallible copy has the existing owned-number
+    // clone's allocator limitation; no parser or hidden TOKEN is involved.
+    Ok(serde_json::Value::Number(serde_json::Number::from(value)))
+}
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
+fn shared_prefix_signed_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
+    value: i128,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+    crate::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        filament_contract_model::NativeJoinChargeKind::Work,
+        1,
+        locus,
+    )?;
+    shared_prefix_integer_buffer(
+        value.unsigned_abs(),
+        value < 0,
+        system,
+        original,
+        cancel,
+        locus,
+    )?;
+    Ok(serde_json::Value::Number(serde_json::Number::from(value)))
+}
+
 /// The assessment of the first `observations` observations of a recording.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct ConformancePrefixOutput {
+    /// Original native disposition cause when this prefix lacks authority.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Box<ItemCause>>,
+    /// Original native disposition diagnostic; it establishes no provenance alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<ItemDiagnostic>,
+    /// Final summaries for this prefix, only when native authority is available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance_recovery: Option<Vec<ConformanceInstanceRecoveryOutput>>,
     /// How many observations the prefix holds.
     pub observations: usize,
     /// The prefix's global label.
     pub label: String,
     /// One result per protocol obligation of the prefix.
     pub obligations: Vec<ConformanceObligationOutput>,
+}
+
+impl ConformancePrefixOutput {
+    /// Project an actual incomplete-input terminal without changing raw rows.
+    /// Other terminal families return `None` rather than manufacturing a disposition.
+    #[implements("FR-990-AC-19")]
+    pub fn with_incomplete_input(mut self, terminal: &mut TerminalRecord) -> Option<Self> {
+        if !matches!(
+            terminal.value(),
+            TerminalValue::Declined {
+                cause: crate::proof_result::ProofRefusalCause::IncompleteInput,
+                ..
+            }
+        ) {
+            return None;
+        }
+        let projected = OutcomeItem::from_terminal(terminal);
+        let ItemCauseMember::Present { cause: Some(cause) } = projected.cause else {
+            return None;
+        };
+        self.label = "declined".to_owned();
+        self.cause = Some(cause);
+        self.diagnostic = Some(projected.diagnostic?);
+        self.instance_recovery = None;
+        Some(self)
+    }
 }
 
 /// The per-channel `max_messages` method bound a protocol run used.
@@ -2013,6 +4157,9 @@ pub struct ConformanceReplayOutput {
 /// One FR-990 verdict and its evidence.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ConformanceObligationOutput {
+    /// Distinct original attempts; required, including empty, on compensation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_outcomes: Option<Vec<ConformanceAttemptOutcomeOutput>>,
     /// The obligation's typed protocol identity.
     pub obligation: serde_json::Value,
     /// `satisfied`, `violated` or `pending`.
@@ -2421,23 +4568,27 @@ impl OutcomeItem {
             | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => None,
         };
-        let diagnostic = match (
-            record
-                .disposition_detail()
-                .or_else(|| record.diagnostic_detail()),
-            record.diagnostic(),
-        ) {
-            (Some(detail), Some(code)) => Some(ItemDiagnostic {
-                code: code.code(),
-                cause: code.cause(),
-                detail: detail.clone(),
-            }),
-            _ => None,
+        let diagnostic = if let Some(shared) = record.recording_diagnostic() {
+            Some(shared.shared_item())
+        } else {
+            match (
+                record
+                    .disposition_detail()
+                    .or_else(|| record.diagnostic_detail()),
+                record.diagnostic(),
+            ) {
+                (Some(detail), Some(code)) => Some(ItemDiagnostic {
+                    code: code.code(),
+                    cause: code.cause(),
+                    detail: ItemDiagnosticDetail::Ordinary(detail.clone()),
+                }),
+                _ => None,
+            }
         };
         // FR-286, FR-621: a record settled by an `invalid-request`
         // disposition carries its diagnostic, and no `result` and no `cause`.
-        let invalid_request = matches!(value, TerminalValue::Declined { .. })
-            && record.disposition_detail().is_some();
+        let invalid_request =
+            matches!(value, TerminalValue::Declined { .. }) && record.has_disposition_diagnostic();
         // A verdict with a member no spelling exists for is an internal
         // failure of the item, never a document with the member missing.
         let (verdict, result, cause, category) = match value {
@@ -2490,7 +4641,9 @@ impl OutcomeItem {
                 }
             },
             diagnostic,
-            diagnostics: Vec::new(),
+            diagnostics: ItemDiagnostics::from_recording(
+                record.recording_document_diagnostics().cloned(),
+            ),
             basis,
             certification,
             cross_check: value.proof_view().is_some()
@@ -2514,6 +4667,7 @@ impl OutcomeItem {
             clause: None,
             axes: None,
             protocol_conformance: None,
+            shared_recording_output: None,
             category,
         }
     }
@@ -2740,9 +4894,107 @@ impl OutcomeItem {
         Ok(item)
     }
 
+    #[implements("FR-621-AC-42")]
+    fn recording_acquisition_item(
+        index: RequestIndex,
+        diagnostic: filament_semantic_value::catalog::CatalogCode,
+        category: Category,
+        detail: ItemDiagnosticDetail,
+        row: SharedRecordingOutput,
+    ) -> Self {
+        Self::recording_failure_item(
+            index,
+            category,
+            Some(ItemDiagnostic {
+                code: diagnostic.code(),
+                cause: diagnostic.cause(),
+                detail,
+            }),
+            row,
+        )
+    }
+
+    fn recording_failure_item(
+        index: RequestIndex,
+        category: Category,
+        diagnostic: Option<ItemDiagnostic>,
+        row: SharedRecordingOutput,
+    ) -> Self {
+        Self {
+            request_index: index.get(),
+            record: Some(OutcomeItemRecord {
+                settled_by: accounting::AccountingSettlement::Disposition,
+                backend: None,
+            }),
+            result: None,
+            label: ItemLabel::Declined,
+            cause: ItemCauseMember::Omitted {},
+            diagnostic,
+            diagnostics: ItemDiagnostics::empty(),
+            basis: None,
+            certification: None,
+            cross_check: None,
+            accounting: accounting::OutcomeAccounting::from_identity(
+                index,
+                accounting::AccountingSettlement::Disposition,
+            ),
+            load_buffering_diagnostics: None,
+            measured: None,
+            verdict: None,
+            notes: Vec::new(),
+            limit_reached: None,
+            position: None,
+            counterexample: None,
+            decisive: None,
+            witness: None,
+            evidence: None,
+            certificate_document: None,
+            instance: None,
+            count: None,
+            min_count: None,
+            clause: None,
+            axes: None,
+            protocol_conformance: None,
+            shared_recording_output: Some(row),
+            category,
+        }
+    }
+
+    /// Share the protected original accounting without a second copy or allocation.
+    #[must_use]
+    #[implements("FR-621-AC-42")]
+    pub fn with_recording_accounting_owner(
+        mut self,
+        original: accounting::RecordedRecordingAccounting,
+    ) -> Self {
+        self.accounting = accounting::OutcomeAccounting::from_recording_owner(original);
+        self
+    }
+
+    /// Preserve original recording accounting, including its actual refusal.
+    #[must_use]
+    #[implements("FR-621-AC-42")]
+    pub fn with_recording_accounting(
+        mut self,
+        original: Result<accounting::ItemAccounting, accounting::AccountingError>,
+    ) -> Self {
+        self.accounting = accounting::OutcomeAccounting::from_original_recording(original);
+        self
+    }
+
+    /// Attach the same already funded raw recording output without copying rows.
+    #[must_use]
+    #[implements("FR-621-AC-42")]
+    pub fn with_shared_recording_output(mut self, output: SharedRecordingOutput) -> Self {
+        self.protocol_conformance = None;
+        self.shared_recording_output = Some(output);
+        self
+    }
+
     /// Attach the typed FR-990 result members to a global-conformance item.
     #[must_use]
     pub fn with_protocol_conformance(mut self, output: ProtocolConformanceOutput) -> Self {
+        self.shared_recording_output = None;
         self.protocol_conformance = Some(output);
         self
     }
@@ -2811,7 +5063,7 @@ impl OutcomeItem {
     #[implements("FSpec-FR-520-AC-15", "FSpec-FR-331-AC-74")]
     #[must_use]
     pub fn with_outcome_diagnostics(mut self, diagnostics: Vec<OutcomeDiagnostic>) -> Self {
-        self.diagnostics = diagnostics;
+        self.diagnostics.ordinary = diagnostics;
         self
     }
 
@@ -2826,6 +5078,7 @@ impl OutcomeItem {
             request_index: request_index.get(),
             record: Some(OutcomeItemRecord {
                 settled_by: accounting::AccountingSettlement::Result,
+                backend: None,
             }),
             result: Some(ItemLabel::Refuted),
             label: ItemLabel::Refuted,
@@ -2833,7 +5086,7 @@ impl OutcomeItem {
                 cause: Some(Box::new(ItemCause::undefined_evaluation(at, cause))),
             },
             diagnostic: None,
-            diagnostics: Vec::new(),
+            diagnostics: ItemDiagnostics::empty(),
             basis: None,
             certification: None,
             cross_check: None,
@@ -2858,6 +5111,7 @@ impl OutcomeItem {
             clause: None,
             axes: None,
             protocol_conformance: None,
+            shared_recording_output: None,
             category: Category::Violation,
         }
     }
@@ -2904,7 +5158,7 @@ impl OutcomeItem {
             result: Some(result),
             label: result,
             diagnostic: clause_run_diagnostic(report),
-            diagnostics: Vec::new(),
+            diagnostics: ItemDiagnostics::empty(),
             cause: ItemCauseMember::Present {
                 cause: clause_run_cause(report, clause).map(Box::new),
             },
@@ -2929,6 +5183,7 @@ impl OutcomeItem {
             clause: Some(clause.to_owned()),
             axes: Some(report.axes()),
             protocol_conformance: None,
+            shared_recording_output: None,
             category,
         })
     }
@@ -3284,7 +5539,7 @@ fn clause_run_diagnostic(report: &ClauseRunReport) -> Option<ItemDiagnostic> {
     Some(ItemDiagnostic {
         code,
         cause,
-        detail,
+        detail: ItemDiagnosticDetail::Ordinary(detail),
     })
 }
 
@@ -3718,42 +5973,69 @@ impl From<&Locus> for OutcomeLocus {
 
 /// One diagnostic: its typed cause, catalog code, locus and message.
 /// A source blank-label refusal also retains the owner's typed label.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OutcomeDiagnostic {
+    recording: Option<RecordingDiagnostic>,
+    use_shared_recording_details: bool,
     cause: Option<Box<str>>,
     code: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     construct: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     declaration: Option<String>,
     /// FR-286 "Diagnostic details": `null`, or the closed object that locates
     /// the refusal inside the request and the call.
     details: Option<serde_json::Map<String, serde_json::Value>>,
     /// FR-286's catalog hint for the diagnostic's code and cause.
-    #[serde(skip_serializing_if = "Option::is_none")]
     hint: Option<&'static str>,
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "serialize_source_label"
-    )]
     label: Option<SourceLabel>,
     locus: Option<OutcomeLocus>,
     message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<String>,
     /// FR-286 "Missing selections": the kind of thing a
     /// `missing_import`/`missing-selection` diagnostic says is missing.
-    #[serde(skip_serializing_if = "Option::is_none")]
     selection: Option<hint::MissingSelection>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
 }
 
-fn serialize_source_label<S>(label: &Option<SourceLabel>, serializer: S) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    label.map(SourceLabel::as_str).serialize(serializer)
+impl Serialize for OutcomeDiagnostic {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut output = serializer.serialize_map(None)?;
+        output.serialize_entry("cause", &self.cause())?;
+        output.serialize_entry("code", self.code())?;
+        if let Some(value) = &self.construct {
+            output.serialize_entry("construct", value)?;
+        }
+        if let Some(value) = &self.declaration {
+            output.serialize_entry("declaration", value)?;
+        }
+        if self.use_shared_recording_details {
+            let actual = self
+                .recording
+                .as_ref()
+                .expect("shared details have their original diagnostic");
+            output.serialize_entry("details", &actual.item().detail)?;
+        } else {
+            output.serialize_entry("details", &self.details)?;
+        }
+        if let Some(value) = &self.hint {
+            output.serialize_entry("hint", value)?;
+        }
+        if let Some(value) = self.label {
+            output.serialize_entry("label", value.as_str())?;
+        }
+        output.serialize_entry("locus", &self.locus)?;
+        output.serialize_entry("message", &self.message)?;
+        if let Some(value) = &self.profile {
+            output.serialize_entry("profile", value)?;
+        }
+        if let Some(value) = &self.selection {
+            output.serialize_entry("selection", value)?;
+        }
+        if let Some(value) = &self.text {
+            output.serialize_entry("text", value)?;
+        }
+        output.end()
+    }
 }
 
 impl OutcomeDiagnostic {
@@ -3845,6 +6127,8 @@ impl OutcomeDiagnostic {
         let code = code.into();
         let hint = Code::from_code(&code).and_then(|code| hint::hint_for(code, cause, None));
         Self {
+            recording: None,
+            use_shared_recording_details: false,
             cause: cause.map(Into::into),
             code,
             construct: None,
@@ -3875,6 +6159,24 @@ impl OutcomeDiagnostic {
             snapshot_admission_locus(record, document, path),
             message,
         )
+    }
+
+    /// Existing typed Document diagnostic with pre-funded shared native detail.
+    /// `locus` and message are moved from the original producer's preparation;
+    /// this constructor neither infers provenance nor allocates a detail map.
+    #[implements("FR-990-AC-20")]
+    pub fn from_recording_diagnostic(
+        recording: RecordingDiagnostic,
+        locus: OutcomeLocus,
+        message: String,
+    ) -> Self {
+        let catalog = recording.catalog();
+        let mut diagnostic = Self::new(None, String::new(), Some(locus), message);
+        diagnostic.hint = Code::from_code(catalog.code())
+            .and_then(|code| hint::hint_for(code, Some(catalog.cause()), None));
+        diagnostic.recording = Some(recording);
+        diagnostic.use_shared_recording_details = true;
+        diagnostic
     }
 
     /// This diagnostic located at a caller-input position.
@@ -3918,6 +6220,7 @@ impl OutcomeDiagnostic {
         mut self,
         details: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> Self {
+        self.use_shared_recording_details = false;
         self.details = details.filter(|members| !members.is_empty());
         self
     }
@@ -4074,12 +6377,16 @@ impl OutcomeDiagnostic {
 
     /// The catalog code.
     pub fn code(&self) -> &str {
-        &self.code
+        self.recording
+            .as_ref()
+            .map_or(self.code.as_str(), |actual| actual.item().code)
     }
 
     /// The typed cause tag.
     pub fn cause(&self) -> Option<&str> {
-        self.cause.as_deref()
+        self.recording
+            .as_ref()
+            .map_or(self.cause.as_deref(), |actual| Some(actual.item().cause))
     }
 
     /// The diagnostic's typed position, when present.
@@ -4296,6 +6603,7 @@ pub struct OutcomeDocument {
     last_stage: Option<OutcomeStage>,
     category: Category,
     items: Vec<OutcomeItem>,
+    retained_recording_items: Option<std::sync::Arc<Vec<OutcomeItem>>>,
     diagnostics: Vec<OutcomeDiagnostic>,
     result: Option<OutcomeResult>,
     requirements: Option<Box<RequirementItems>>,
@@ -4626,7 +6934,7 @@ impl OutcomeDocumentRead {
                         return Err(OutcomeReadError::Schema {
                             pointer: format!("/items/{position}/package"),
                             message: "an item package names a dependency".to_owned(),
-                        })
+                        });
                     }
                     None => own,
                 };
@@ -4721,6 +7029,16 @@ pub enum OutcomeReadError {
     /// A new diagnostic stream lacks or contradicts actual caller context.
     #[error(transparent)]
     Diagnostics(#[from] crate::DiagnosticReadError),
+    /// A closed recording subtree violates its result contract.
+    #[error("invalid_result/{cause} at {pointer}")]
+    Recording {
+        /// Enclosing document/item location, separate from the entry pointer.
+        locus: String,
+        /// Stable catalog cause, separate from the enclosing item locus.
+        cause: RecordingResultCause,
+        /// Entry-relative RFC 6901 pointer.
+        pointer: String,
+    },
     /// The canonical JSON reader refused the input.
     #[error("invalid outcome JSON: {0}")]
     Canonical(#[from] filament_canonical::ReadError),
@@ -4763,6 +7081,13 @@ pub enum OutcomeReadError {
 #[implements("FSpec-FR-331-AC-81")]
 #[implements("FR-621-AC-38")]
 #[implements("FR-630-AC-14")]
+#[implements(
+    "FR-990-AC-16",
+    "FR-990-AC-17",
+    "FR-990-AC-18",
+    "FR-990-AC-19",
+    "FR-990-AC-20"
+)]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     read_outcome_document_in_context(bytes, None, None)
 }
@@ -4806,7 +7131,41 @@ fn read_outcome_document_in_context(
             path: String::new(),
             source,
         })?;
+    read_outcome_document_owned_in_context(wire, context)
+}
 
+/// Validate an already materialized outcome value through the shared semantic,
+/// schema and accounting readers. This admits shape, without native authority.
+/// Callers that accept bytes must first perform canonical byte admission.
+///
+/// # Errors
+/// Returns the same typed shape and member errors as [`read_outcome_document`].
+#[implements("FR-621-AC-38", "FR-621-AC-42", "FR-990-AC-20")]
+pub fn read_outcome_document_owned(
+    wire: serde_json::Value,
+) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    read_outcome_document_owned_in_context(wire, None)
+}
+
+fn read_outcome_document_owned_in_context(
+    wire: serde_json::Value,
+    context: Option<&crate::DiagnosticReadContext<'_>>,
+) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    let mut accounting_omissions = Vec::new();
+    if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
+        for (index, item) in items.iter().enumerate() {
+            recording::read_in_document(item, item, &wire, &format!("/items/{index}"))?;
+            if let Some(record) = item.get("record") {
+                recording::read_in_document(
+                    record,
+                    item,
+                    &wire,
+                    &format!("/items/{index}/record"),
+                )?;
+            }
+            accounting_omissions.push(recording::accounting_may_be_absent(item, &wire)?);
+        }
+    }
     let schema = outcome_schema().map_err(OutcomeReadError::SchemaDefinition)?;
     if let Err(errors) = schema.validate(&wire) {
         let error = errors
@@ -4921,10 +7280,13 @@ fn read_outcome_document_in_context(
                 pointer: pointer.clone(),
                 message,
             };
-            let value = item
-                .get("accounting")
-                .cloned()
-                .ok_or_else(|| failure("analysis item has no accounting".to_owned()))?;
+            let value = item.get("accounting").cloned();
+            let Some(value) = value else {
+                if accounting_omissions.get(position) == Some(&true) {
+                    return Ok(None);
+                }
+                return Err(failure("analysis item has no accounting".to_owned()));
+            };
             let accounting = accounting::ItemAccounting::read_native(value)
                 .map_err(|error| failure(error.to_string()))?;
             let index = item
@@ -5002,10 +7364,10 @@ impl Serialize for OutcomeDocument {
             } else if let Some(report) = &self.native_fences {
                 document.serialize_field("items", &report.fences)?;
             } else {
-                document.serialize_field("items", &self.items)?;
+                document.serialize_field("items", self.items())?;
             }
             #[cfg(not(feature = "filament-extraction"))]
-            document.serialize_field("items", &self.items)?;
+            document.serialize_field("items", self.items())?;
         }
         document.serialize_field("diagnostics", &self.diagnostics)?;
         document.serialize_field("artifacts", &[(); 0])?;
@@ -5239,6 +7601,7 @@ impl OutcomeDocument {
             last_stage,
             category,
             items: Vec::new(),
+            retained_recording_items: None,
             diagnostics: Vec::new(),
             result: None,
             requirements: None,
@@ -5366,7 +7729,34 @@ impl OutcomeDocument {
             self.native_fences = None;
             self.filament_fences = None;
         }
+        self.retained_recording_items = None;
         self.items = items;
+        self
+    }
+
+    /// Share already funded recording failure items without copying their rows.
+    #[must_use]
+    #[implements("FR-621-AC-42")]
+    pub fn with_retained_recording_items(
+        mut self,
+        items: std::sync::Arc<Vec<OutcomeItem>>,
+    ) -> Self {
+        if items.iter().any(OutcomeItem::has_unlisted_rejection_pair) {
+            return Self::faulted(
+                self.operation,
+                &filament_semantic_value::catalog::InternalFault::new(
+                    "outcome",
+                    "certificate-rejection-pair",
+                ),
+            );
+        }
+        #[cfg(feature = "filament-extraction")]
+        {
+            self.native_fences = None;
+            self.filament_fences = None;
+        }
+        self.items.clear();
+        self.retained_recording_items = Some(items);
         self
     }
 
@@ -5453,7 +7843,9 @@ impl OutcomeDocument {
     /// The document's terminal-record items, in request order.
     /// Native fence check items are available through `native_fences`.
     pub fn items(&self) -> &[OutcomeItem] {
-        &self.items
+        self.retained_recording_items
+            .as_deref()
+            .map_or(self.items.as_slice(), Vec::as_slice)
     }
 
     /// Native fence check items, when this is a Markdown check document.
@@ -8023,6 +10415,7 @@ mod tests {
         let item =
             record(0, TerminalValue::Tested).with_protocol_conformance(ProtocolConformanceOutput {
                 obligations: vec![ConformanceObligationOutput {
+                    attempt_outcomes: None,
                     obligation: json!({"kind": "closure"}),
                     verdict: "satisfied".to_owned(),
                     cause: None,
@@ -8036,12 +10429,13 @@ mod tests {
                     premises: vec![json!({"kind": "execution", "identity": "w-1"})],
                     producer: "engine".to_owned(),
                 },
-                global: ConformanceGlobalOutput {
+                instance_recovery: None,
+                global: Some(ConformanceGlobalOutput {
                     label: "proved".to_owned(),
                     basis: "closed-scope".to_owned(),
                     complete: true,
                     cause: None,
-                },
+                }),
                 max_messages: None,
                 projections: Some(vec![ConformanceProjectionOutput {
                     role: "Buyer".to_owned(),
@@ -8067,6 +10461,7 @@ mod tests {
     #[test]
     fn conformance_compensation_members_preserve_order_and_omit_empty_sets() {
         let mut obligation = ConformanceObligationOutput {
+            attempt_outcomes: None,
             obligation: json!({"kind": "compensation"}),
             verdict: "violated".to_owned(),
             cause: None,
@@ -10265,4 +12660,231 @@ pub fn native_allocation_details(
         );
     }
     details
+}
+
+#[cfg(test)]
+mod shared_recording_publication_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    // These are existing wire-owner values for representation checks. They
+    // establish no native coverage, provenance or summary eligibility.
+    fn raw() -> Arc<ProtocolConformanceOutput> {
+        Arc::new(ProtocolConformanceOutput {
+            obligations: vec![ConformanceObligationOutput {
+                obligation: json!({"kind":"compensation","node":"Pay::Refund"}),
+                verdict: "satisfied".into(),
+                cause: None,
+                basis: "observed".into(),
+                witness: Some(json!([1, 4, 5])),
+                attempt_outcomes: Some(vec![ConformanceAttemptOutcomeOutput {
+                    observation: 4,
+                    outcome: "successful".into(),
+                }]),
+                violations: vec![],
+                awaiting: vec![],
+            }],
+            closure: ConformanceClosureOutput {
+                state: "open".into(),
+                premises: vec![],
+                producer: "recording".into(),
+            },
+            global: None,
+            instance_recovery: None,
+            max_messages: None,
+            projections: None,
+            recording: Some(ConformanceRecordingIdentity {
+                authority: "test".into(),
+                identity: "recording".into(),
+            }),
+            replay: None,
+            prefixes: None,
+        })
+    }
+
+    fn summaries() -> Arc<Vec<ConformanceInstanceRecoveryOutput>> {
+        Arc::new(vec![ConformanceInstanceRecoveryOutput {
+            instance: fsl_foundation::WorkflowInstanceKey::try_new(
+                "test/runtime".into(),
+                vec![0, 255, 128],
+            )
+            .unwrap(),
+            outcome: ConformanceRecoveryOutcome::Recovered,
+        }])
+    }
+
+    #[test]
+    #[trace("FR-990-AC-19", "FR-1052-AC-9")]
+    fn shared_prefix_publication_borrows_original_rows_and_matches_ordinary_proof_policy() {
+        let raw_output = raw();
+        let summaries = summaries();
+        let terminal = TerminalRecord::proved(
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("test"),
+            1,
+        );
+        let prefix = SharedConformancePrefixOutput::from_terminal(
+            6,
+            Arc::clone(&raw_output),
+            &terminal,
+            None,
+            None,
+            Some(Arc::clone(&summaries)),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&prefix.raw, &raw_output));
+        assert!(Arc::ptr_eq(prefix.summaries.as_ref().unwrap(), &summaries));
+        let ordinary_prefix = ConformancePrefixOutput {
+            observations: 6,
+            label: "proved".into(),
+            obligations: raw_output.obligations.clone(),
+            cause: None,
+            diagnostic: None,
+            instance_recovery: Some(summaries.as_ref().clone()),
+        };
+        assert_eq!(
+            serde_json::to_value(&prefix).unwrap(),
+            serde_json::to_value(&ordinary_prefix).unwrap()
+        );
+        let global = ConformanceGlobalOutput {
+            label: "proved".into(),
+            basis: "closed-scope".into(),
+            complete: true,
+            cause: None,
+        };
+        let mut shared = SharedRecordingOutput::try_new(Arc::clone(&raw_output))
+            .unwrap()
+            .with_complete_metadata(Arc::new(global.clone()), Arc::clone(&summaries))
+            .with_prefixes(Arc::new(vec![prefix]));
+        assert!(std::ptr::eq(
+            shared.prefixes().unwrap()[0].output(),
+            raw_output.as_ref()
+        ));
+        let mut ordinary = Arc::try_unwrap(raw()).expect("the ordinary fixture owns its rows");
+        ordinary.global = Some(global);
+        ordinary.instance_recovery = Some(summaries.as_ref().clone());
+        ordinary.prefixes = Some(vec![ordinary_prefix]);
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::to_value(&ordinary).unwrap()
+        );
+        shared.withhold_proofs();
+        ordinary.withhold_proofs();
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::to_value(&ordinary).unwrap()
+        );
+        assert_eq!(shared.global_label(), Some("inconclusive"));
+        assert_eq!(shared.global_basis(), Some("unsettled"));
+        assert_eq!(shared.global_complete(), Some(false));
+        assert_eq!(shared.global_cause(), Some(PROOF_NOT_CERTIFIED_KIND));
+        assert_eq!(
+            serde_json::to_value(shared.raw_only()).unwrap(),
+            serde_json::to_value(raw_output.as_ref()).unwrap()
+        );
+    }
+
+    #[test]
+    #[trace("FR-990-AC-19")]
+    fn shared_prefix_uses_original_disposition_and_rejects_contradictory_summary_metadata() {
+        let raw = raw();
+        let catalog = filament_semantic_value::catalog::CatalogCode::new(
+            "invalid_runtime_input",
+            "invalid-value",
+        );
+        let detail = json!({"member":"recording.lifecycle"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let terminal = TerminalRecord::disposition_invalid_request(
+            RequestIndex::new(0),
+            catalog,
+            detail.clone(),
+        );
+        let diagnostic = ItemDiagnostic {
+            code: catalog.code(),
+            cause: catalog.cause(),
+            detail: ItemDiagnosticDetail::Ordinary(detail),
+        };
+        let prefix = SharedConformancePrefixOutput::from_terminal(
+            3,
+            Arc::clone(&raw),
+            &terminal,
+            Some(Box::new(ItemCause::kind(
+                crate::proof_result::ProofRefusalCause::InvalidInput.as_str(),
+            ))),
+            Some(diagnostic.clone()),
+            None,
+        )
+        .unwrap();
+        let wire = serde_json::to_value(&prefix).unwrap();
+        assert!(wire.get("label").is_none());
+        assert!(wire.get("cause").is_none());
+        assert!(wire.get("instance_recovery").is_none());
+        assert_eq!(
+            wire["diagnostic"],
+            serde_json::to_value(&diagnostic).unwrap()
+        );
+        assert_eq!(
+            wire["obligations"],
+            serde_json::to_value(&raw.obligations).unwrap()
+        );
+        assert!(SharedConformancePrefixOutput::from_terminal(
+            3,
+            raw,
+            &terminal,
+            None,
+            Some(diagnostic),
+            Some(summaries())
+        )
+        .is_none());
+
+        let catalog = filament_semantic_value::catalog::CatalogCode::new(
+            "invalid_runtime_input",
+            "missing-member",
+        );
+        let terminal = TerminalRecord::declined_with(
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("test"),
+            crate::proof_result::ProofRefusalCause::IncompleteInput,
+            crate::proof_result::DeclineCode::Fsl(Code::InvalidRuntimeInput),
+            catalog,
+        );
+        let cause = Box::new(ItemCause {
+            code: Some(Code::InvalidRuntimeInput.as_str().to_owned()),
+            ..ItemCause::kind(crate::proof_result::ProofRefusalCause::IncompleteInput.as_str())
+        });
+        let diagnostic = ItemDiagnostic {
+            code: catalog.code(),
+            cause: catalog.cause(),
+            detail: ItemDiagnosticDetail::Ordinary(serde_json::Map::new()),
+        };
+        let expected_cause = serde_json::to_value(&cause).unwrap();
+        let expected_diagnostic = serde_json::to_value(&diagnostic).unwrap();
+        let prefix = SharedConformancePrefixOutput::from_terminal(
+            2,
+            self::raw(),
+            &terminal,
+            Some(cause),
+            Some(diagnostic),
+            None,
+        )
+        .unwrap();
+        let wire = serde_json::to_value(prefix).unwrap();
+        assert_eq!(wire["label"], "declined");
+        assert_eq!(wire["cause"], expected_cause);
+        assert_eq!(wire["diagnostic"], expected_diagnostic);
+        assert!(wire.get("instance_recovery").is_none());
+        assert!(SharedConformancePrefixOutput::from_terminal(
+            2,
+            self::raw(),
+            &terminal,
+            None,
+            None,
+            Some(summaries()),
+        )
+        .is_none());
+    }
 }

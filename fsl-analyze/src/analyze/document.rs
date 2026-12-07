@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64};
 
+use crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
@@ -22,7 +23,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::{BackendId, RequestIndex};
+use fsl_foundation::{BackendId, RequestIndex, WorkflowInstanceKey};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     CrossCheckRefusal, CrossCheckRun, InconclusiveCause, OutcomeAxes, SmtCrossCheckTool,
@@ -51,6 +52,14 @@ pub use admitted::{AdmittedAnalyze, AnalyzeSelection, CompositionSettlementRefus
 
 /// The request document format FR-620 reads.
 pub const REQUEST_FORMAT: &str = fsl_foundation::wire_format::WireFormat::AnalyzeRequest.as_str();
+
+fn present_selection<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(decoder).map(Some)
+}
 
 fn present_json_value<'de, D: serde::Deserializer<'de>>(
     decoder: D,
@@ -324,14 +333,18 @@ impl ProtocolSelection {
         for role in self.roles.values() {
             let Some(input) = &role.quire_assignment else {
                 if role.expected_role_spec.is_some() || role.selected_scope.is_some() {
-                    return Err("subject.protocol.roles expected_role_spec and selected_scope require quire_assignment");
+                    return Err(
+                        "subject.protocol.roles expected_role_spec and selected_scope require quire_assignment",
+                    );
                 }
                 continue;
             };
             let (Some(expected_role_spec), Some(selected_scope)) =
                 (&role.expected_role_spec, &role.selected_scope)
             else {
-                return Err("subject.protocol.roles.quire_assignment requires independent expected_role_spec and selected_scope identities");
+                return Err(
+                    "subject.protocol.roles.quire_assignment requires independent expected_role_spec and selected_scope identities",
+                );
             };
             let identities = [
                 expected_role_spec,
@@ -350,39 +363,55 @@ impl ProtocolSelection {
                 return Err("subject.protocol.roles.quire_assignment contains an empty identity");
             }
             if input.assigned_principal != input.principal {
-                return Err("subject.protocol.roles.quire_assignment assigned_principal does not resolve to its Principal");
+                return Err(
+                    "subject.protocol.roles.quire_assignment assigned_principal does not resolve to its Principal",
+                );
             }
             if input.assigned_role != input.role_spec {
-                return Err("subject.protocol.roles.quire_assignment assigned_role does not resolve to its RoleSpec");
+                return Err(
+                    "subject.protocol.roles.quire_assignment assigned_role does not resolve to its RoleSpec",
+                );
             }
             if input.role_spec != *expected_role_spec {
-                return Err("subject.protocol.roles.quire_assignment RoleSpec does not match expected_role_spec");
+                return Err(
+                    "subject.protocol.roles.quire_assignment RoleSpec does not match expected_role_spec",
+                );
             }
             if input.applies_to_scope.is_empty()
                 || input.applies_to_scope.iter().any(|reference| {
                     reference.authority.is_empty() || reference.identity.is_empty()
                 })
             {
-                return Err("subject.protocol.roles.quire_assignment.applies_to_scope must contain resolved identities");
+                return Err(
+                    "subject.protocol.roles.quire_assignment.applies_to_scope must contain resolved identities",
+                );
             }
             let scopes: BTreeSet<_> = input.applies_to_scope.iter().collect();
             if scopes.len() != input.applies_to_scope.len() {
-                return Err("subject.protocol.roles.quire_assignment.applies_to_scope contains an ambiguous duplicate reference");
+                return Err(
+                    "subject.protocol.roles.quire_assignment.applies_to_scope contains an ambiguous duplicate reference",
+                );
             }
             if !input.applies_to_scope.contains(selected_scope) {
-                return Err("subject.protocol.roles.quire_assignment.applies_to_scope does not include selected_scope");
+                return Err(
+                    "subject.protocol.roles.quire_assignment.applies_to_scope does not include selected_scope",
+                );
             }
             if !declarations.insert((
                 input.declaration.authority.as_str(),
                 input.declaration.identity.as_str(),
             )) {
-                return Err("subject.protocol.roles contains an ambiguous duplicate RoleAssignment declaration");
+                return Err(
+                    "subject.protocol.roles contains an ambiguous duplicate RoleAssignment declaration",
+                );
             }
             if !assignments.insert((
                 input.assignment.authority.as_str(),
                 input.assignment.identity.as_str(),
             )) {
-                return Err("subject.protocol.roles contains an ambiguous duplicate RoleAssignment reference");
+                return Err(
+                    "subject.protocol.roles contains an ambiguous duplicate RoleAssignment reference",
+                );
             }
         }
         Ok(())
@@ -1258,7 +1287,7 @@ pub struct ItemSelection {
     #[serde(default)]
     pub premises: Option<Value>,
     /// FSpec FR-331 `assessed_root`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present_json_value")]
     pub assessed_root: Option<Value>,
     /// A `finite-replay` item's supplied trace.
     #[serde(default)]
@@ -1269,6 +1298,10 @@ pub struct ItemSelection {
     /// A `global-conformance` item's supplied FR-737 recording.
     #[serde(default)]
     pub recording: Option<DocumentSelection>,
+    /// The runtime-selected origin workflow key (FSpec FR-520-AC-22).
+    pub execution_instance: Option<WorkflowInstanceKey>,
+    /// Selected on-each workflow relationships (FSpec FR-520-AC-23).
+    pub workflow_bindings: Option<RecordingWorkflowBindings>,
     /// FR-1046 receipt selectors, validated before document intake.
     #[serde(default, deserialize_with = "present_json_value")]
     pub effect_decisions: Option<Value>,
@@ -1309,7 +1342,7 @@ struct ItemSelectionWire {
     correspondence: Option<Value>,
     #[serde(default)]
     premises: Option<Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present_json_value")]
     assessed_root: Option<Value>,
     #[serde(default)]
     trace: Option<DocumentSelection>,
@@ -1319,6 +1352,10 @@ struct ItemSelectionWire {
     recording: Option<DocumentSelection>,
     #[serde(default, deserialize_with = "present_json_value")]
     effect_decisions: Option<Value>,
+    #[serde(default, deserialize_with = "present_selection")]
+    execution_instance: Option<WorkflowInstanceKey>,
+    #[serde(default, deserialize_with = "present_selection")]
+    workflow_bindings: Option<RecordingWorkflowBindings>,
     #[serde(default, deserialize_with = "present_json_value")]
     population: Option<Value>,
     #[serde(default)]
@@ -1336,6 +1373,7 @@ struct ItemSelectionReadError {
 impl TryFrom<ItemSelectionWire> for ItemSelection {
     type Error = ItemSelectionReadError;
 
+    #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     fn try_from(wire: ItemSelectionWire) -> Result<Self, Self::Error> {
         let protocol_analysis = matches!(
             wire.kind.as_deref(),
@@ -1378,6 +1416,8 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
             traces: wire.traces,
             recording: wire.recording,
             effect_decisions: wire.effect_decisions,
+            execution_instance: wire.execution_instance,
+            workflow_bindings: wire.workflow_bindings,
             population: wire.population,
             assessment: wire.assessment,
             simulation: wire.simulation,
@@ -1386,6 +1426,45 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
 }
 
 impl ItemSelection {
+    #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+    fn recording_selection_member(
+        &self,
+        on_each: Option<bool>,
+    ) -> Option<(&'static str, &'static str)> {
+        let selected = if self.workflow_bindings.is_some() {
+            Some("workflow_bindings")
+        } else if self.execution_instance.is_some() {
+            Some("execution_instance")
+        } else {
+            None
+        };
+        let recording_mode = self.recording.is_some()
+            && self
+                .kind
+                .as_deref()
+                .is_none_or(|kind| kind == "global-conformance")
+            && self
+                .temporal
+                .as_ref()
+                .and_then(|temporal| temporal.item_kind)
+                .is_none_or(|kind| kind.kind() == ItemKind::Formula);
+        if !recording_mode || on_each.is_none() {
+            return selected.map(|member| (member, "invalid-value"));
+        }
+        match on_each {
+            Some(true) if self.execution_instance.is_some() => {
+                Some(("execution_instance", "invalid-value"))
+            }
+            Some(false) if self.workflow_bindings.is_some() => {
+                Some(("workflow_bindings", "invalid-value"))
+            }
+            Some(false) if self.execution_instance.is_none() => {
+                Some(("execution_instance", "missing-member"))
+            }
+            _ => None,
+        }
+    }
+
     /// Whether the item carries a member whose in-process route `analyze`
     /// does not build yet, so the item settles `unsupported` on its own.
     #[implements("FR-1048-AC-5")]
@@ -1428,7 +1507,7 @@ impl ItemSelection {
             })
     }
 
-    #[implements("FR-636-AC-12")]
+    #[implements("FR-636-AC-12", "FR-896-AC-12", "FSpec-FR-331-AC-52")]
     fn unrouted_members(&self, options_negotiated: bool) -> bool {
         let temporal = self.temporal.as_ref();
         let protocol_analysis = matches!(
@@ -1438,7 +1517,10 @@ impl ItemSelection {
         self.hybrid.is_some()
             || self.correspondence.is_some()
             || (self.premises.is_some() && !protocol_analysis)
-            || (self.assessed_root.is_some() && !protocol_analysis)
+            || (self.assessed_root.is_some()
+                && !protocol_analysis
+                && !(self.kind.as_deref() == Some(Capability::GlobalConformance.to_wire())
+                    && self.recording.is_some()))
             || (self.trace.is_some()
                 && self.kind.as_deref() != Some(Capability::FiniteReplay.to_wire()))
             || (self.recording.is_some()
@@ -2204,7 +2286,7 @@ pub(crate) fn boolean_value_clause_extent(
 /// the request's source units in request order (the program, then each
 /// library as listed). Each result is either an item to negotiate and run
 /// or an item already settled.
-#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-54", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 pub fn resolve_items(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -2226,6 +2308,23 @@ pub fn resolve_items(
             let mut resolved = Vec::with_capacity(selections.len());
             let mut premises = Vec::new();
             for selection in selections {
+                let on_each = selection.claim.as_deref().and_then(|name| {
+                    package.graph().protocol(name).map(|protocol| {
+                        matches!(
+                            protocol.obligations.activation,
+                            fsl_semantics::check::CheckedActivation::OnEach { .. }
+                        )
+                    })
+                });
+                if let Some((member, cause)) = selection.recording_selection_member(on_each) {
+                    resolved.push(invalid_member_cause(
+                        RequestIndex::new(resolved.len()),
+                        selection.claim.as_deref().unwrap_or_default(),
+                        member,
+                        cause,
+                    ));
+                    continue;
+                }
                 if let Some(occurrences) =
                     refinement_operation_contract_occurrences(package, selection)
                 {
@@ -2502,6 +2601,10 @@ fn resolve_call_item(
             trace: None,
             traces: None,
             recording: None,
+            assessed_root: None,
+            assessed_root_draft: None,
+            execution_instance: None,
+            workflow_bindings: None,
             population: None,
             assessment: None,
             backend_options: call_item.options.clone(),
@@ -2550,6 +2653,8 @@ fn resolve_one(
 #[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 #[implements("FR-636-AC-8", "FR-636-AC-9", "FR-636-AC-10")]
 #[implements("FR-507-AC-1")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+#[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 fn resolve_one_at_occurrence(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -2727,6 +2832,10 @@ fn resolve_one_at_occurrence(
         Capability::LocalProjection | Capability::Realizability
     );
     let protocol_global_kind = kind == Capability::GlobalConformance;
+    let assessed_root_draft = match recording_assessed_root(index, name, selection, kind) {
+        Ok(root) => root,
+        Err(refused) => return refused,
+    };
     let record = own.iter().find(|record| record.kind() == kind);
     if selection.probabilistic.is_some() && kind != Capability::ProbabilisticSatisfaction {
         return invalid_value(index, name, "probabilistic");
@@ -3139,6 +3248,13 @@ fn resolve_one_at_occurrence(
                 .recording
                 .as_ref()
                 .map(DocumentSelection::reference),
+            assessed_root: assessed_root_draft
+                .as_ref()
+                .and(selection.assessed_root.as_ref())
+                .cloned(),
+            assessed_root_draft,
+            execution_instance: selection.execution_instance.clone(),
+            workflow_bindings: selection.workflow_bindings.clone(),
             population: selection.population.clone(),
             assessment: selection.assessment,
             backend_options,
@@ -3322,6 +3438,10 @@ fn resolve_derived(
         trace: None,
         traces: None,
         recording: None,
+        assessed_root: None,
+        assessed_root_draft: None,
+        execution_instance: None,
+        workflow_bindings: None,
         population: None,
         assessment: None,
         backend_options,
@@ -3438,6 +3558,10 @@ fn resolve_schedule_claim(
                 trace: None,
                 traces: None,
                 recording: None,
+                assessed_root: None,
+                assessed_root_draft: None,
+                execution_instance: None,
+                workflow_bindings: None,
                 population: selection.population.clone(),
                 assessment: selection.assessment,
                 backend_options,
@@ -3591,6 +3715,61 @@ fn protocol_analysis_selection(
 
 fn invalid_member(index: RequestIndex, name: &str, member: &str) -> ResolvedItem {
     invalid_member_cause(index, name, member, "missing-member")
+}
+
+/// Admit the caller's recording root once, before the item can execute.
+#[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
+fn recording_assessed_root(
+    index: RequestIndex,
+    name: &str,
+    selection: &ItemSelection,
+    kind: Capability,
+) -> Result<Option<fsl_replay::protocol_analysis::AssessedRootDraft>, ResolvedItem> {
+    if kind != Capability::GlobalConformance {
+        return Ok(None);
+    }
+    if selection.recording.is_none() {
+        return if selection.assessed_root.is_some() {
+            Err(invalid_member_cause(
+                index,
+                name,
+                "assessed_root",
+                "invalid-value",
+            ))
+        } else {
+            Ok(None)
+        };
+    }
+    let root = selection
+        .assessed_root
+        .as_ref()
+        .ok_or_else(|| invalid_member(index, name, "assessed_root"))?;
+    // Presence determines the request refusal; the shared reader below owns
+    // all shape, object-tag and structural-identity validation.
+    for (parent, value, fields) in [
+        ("assessed_root", Some(root), &["observation", "subject"][..]),
+        (
+            "assessed_root.observation",
+            root.get("observation"),
+            &["authority", "identity"][..],
+        ),
+        (
+            "assessed_root.subject",
+            root.get("subject"),
+            &["tag", "universe", "type", "object_identity"][..],
+        ),
+    ] {
+        if let Some(object) = value.and_then(Value::as_object) {
+            for field in fields {
+                if !object.contains_key(*field) {
+                    return Err(invalid_member(index, name, &format!("{parent}.{field}")));
+                }
+            }
+        }
+    }
+    fsl_replay::protocol_analysis::AssessedRootDraft::read_wire(root)
+        .map(Some)
+        .map_err(|member| invalid_member_cause(index, name, member, "invalid-value"))
 }
 
 #[implements("FR-636-AC-9", "FR-636-AC-10")]
@@ -3747,6 +3926,10 @@ fn resolve_protocol_freedom(
                 trace: None,
                 traces: selection.traces.as_ref().map(DocumentSelection::reference),
                 recording: None,
+                assessed_root: None,
+                assessed_root_draft: None,
+                execution_instance: None,
+                workflow_bindings: None,
                 population: selection.population.clone(),
                 assessment: selection.assessment,
                 backend_options,
@@ -4403,6 +4586,10 @@ fn derived_claim(
                 trace: None,
                 traces: None,
                 recording: None,
+                assessed_root: None,
+                assessed_root_draft: None,
+                execution_instance: None,
+                workflow_bindings: None,
                 population: None,
                 assessment: None,
                 backend_options: BTreeMap::new(),
@@ -4538,7 +4725,13 @@ impl ClaimItem {
     ///
     /// When the claim's node key or a fairness constraint has no wire
     /// spelling.
-    #[implements("FR-621-AC-39")]
+    #[implements(
+        "FR-621-AC-39",
+        "FSpec-FR-520-AC-22",
+        "FSpec-FR-520-AC-23",
+        "FR-896-AC-12",
+        "FSpec-FR-351-AC-8"
+    )]
     pub fn request_item_wire(
         &self,
         subject: &SubjectSelection,
@@ -4602,6 +4795,21 @@ impl ClaimItem {
             item.insert(
                 "recording".to_owned(),
                 json!({"authority": recording.authority, "identity": recording.identity}),
+            );
+        }
+        if let Some(root) = &self.options.assessed_root {
+            item.insert("assessed_root".to_owned(), root.clone());
+        }
+        if let Some(instance) = &self.options.execution_instance {
+            item.insert(
+                "execution_instance".to_owned(),
+                serde_json::to_value(instance)?,
+            );
+        }
+        if let Some(bindings) = &self.options.workflow_bindings {
+            item.insert(
+                "workflow_bindings".to_owned(),
+                serde_json::to_value(bindings)?,
             );
         }
         if let Some(population) = &self.options.population {
@@ -4870,9 +5078,102 @@ pub struct AnalyzeRun<'a> {
     pub selections: &'a [ItemSelection],
 }
 
+/// A recording-only result acquisition refusal owning actual computation.
+#[derive(Debug)]
+pub struct RecordingPreparationFailure {
+    request_index: RequestIndex,
+    source: RecordingPreparationSource,
+    records: Vec<TerminalRecord>,
+    recording_settlements: Vec<super::RecordingSettlement>,
+}
+#[derive(Debug)]
+enum RecordingPreparationSource {
+    Accounting,
+    RecordingOwner,
+    NativePrefix(fsl_replay::NativeProtocolPrefixRefusal),
+    Recording(crate::protocol_analysis::recording::RecordingRefusal),
+}
+impl std::fmt::Display for RecordingPreparationFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.source {
+            RecordingPreparationSource::Accounting => {
+                formatter.write_str("original recording accounting projection was refused")
+            }
+            RecordingPreparationSource::RecordingOwner => std::fmt::Display::fmt(
+                self.original_preparation_source()
+                    .expect("original owner source was retained before writer transfer"),
+                formatter,
+            ),
+            RecordingPreparationSource::NativePrefix(source) => {
+                std::fmt::Display::fmt(source, formatter)
+            }
+            RecordingPreparationSource::Recording(source) => {
+                std::fmt::Display::fmt(source, formatter)
+            }
+        }
+    }
+}
+impl std::error::Error for RecordingPreparationFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.source {
+            RecordingPreparationSource::NativePrefix(source) => return Some(source),
+            RecordingPreparationSource::Recording(source) => return Some(source),
+            RecordingPreparationSource::RecordingOwner => {
+                return self
+                    .original_preparation_source()
+                    .map(|source| source as &(dyn std::error::Error + 'static));
+            }
+            RecordingPreparationSource::Accounting => {}
+        }
+        self.recording_settlements
+            .iter()
+            .find(|slot| slot.request_index() == self.request_index)
+            .and_then(|slot| slot.accounting().as_ref().err())
+            .map(|error| error as &(dyn std::error::Error + 'static))
+    }
+}
+impl RecordingPreparationFailure {
+    fn original_preparation_source(
+        &self,
+    ) -> Option<&crate::protocol_analysis::recording::RecordingRefusal> {
+        self.recording_settlements
+            .iter()
+            .find(|slot| slot.request_index() == self.request_index)
+            .and_then(super::RecordingSettlement::preparation_source)
+    }
+
+    #[implements("FR-621-AC-42")]
+    pub fn request_index(&self) -> RequestIndex {
+        self.request_index
+    }
+    #[implements("FR-621-AC-42")]
+    pub fn records(&self) -> &[TerminalRecord] {
+        &self.records
+    }
+    #[implements("FR-621-AC-42")]
+    pub fn recording_settlements(&self) -> &[super::RecordingSettlement] {
+        &self.recording_settlements
+    }
+    /// Original owned read-preparation denial; accounting errors keep their
+    /// independently retained original Err in the corresponding actual slot.
+    pub fn native_prefix(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
+        match &self.source {
+            RecordingPreparationSource::NativePrefix(source) => Some(source),
+            RecordingPreparationSource::Recording(source) => source.native_prefix(),
+            RecordingPreparationSource::RecordingOwner => {
+                self.original_preparation_source()?.native_prefix()
+            }
+            RecordingPreparationSource::Accounting => None,
+        }
+    }
+}
+
 /// Why no FR-621 document could be written.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeDocumentError {
+    /// Original recording accounting and rows survive the writer refusal.
+    #[error("{0}")]
+    RecordingPreparation(#[from] RecordingPreparationFailure),
     /// Original native physical failure, retaining its available expression point.
     #[error("native construction failed: {0:?}")]
     NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
@@ -5098,6 +5399,7 @@ impl RegistryEntry {
 /// counterexamples, each item's FR-621 entry, the registry, the FR-621
 /// document over them and its FR-285 exit code.
 pub struct SettledRun {
+    pub recording_settlements: Vec<super::RecordingSettlement>,
     /// One terminal record per item, in request-index order.
     pub records: Vec<TerminalRecord>,
     /// Exactly one reproduced counterexample per `refuted` record.
@@ -5837,6 +6139,8 @@ fn with_settlement<'a, R>(
                 write_run(
                     SettledParts {
                         output_admission,
+                        recording_settlements: outcome.recording_settlements,
+                        shared_recording_outputs: outcome.shared_recording_outputs,
                         records: outcome.records,
                         diagnostic_items: outcome.diagnostic_items,
                         counterexamples: outcome.counterexamples,
@@ -5854,6 +6158,11 @@ fn with_settlement<'a, R>(
                     engines,
                     operation,
                     &limits,
+                    source_input
+                        .reference_budget()
+                        .map(|(budget, limits)| (std::sync::Arc::clone(budget), limits))
+                        .as_ref(),
+                    Some(cancel),
                 )
             });
             visit(
@@ -6387,13 +6696,15 @@ fn negotiated_routes(
 /// What the engines settled for a run's negotiated items.
 struct SettledParts {
     output_admission: fsl_foundation::budget::OutputAdmission,
+    recording_settlements: Vec<super::RecordingSettlement>,
+    shared_recording_outputs: BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     records: Vec<TerminalRecord>,
     diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     counterexamples: Vec<super::ItemCounterexample>,
     details: Vec<super::ItemDetail>,
     diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
     item_diagnostics: BTreeMap<RequestIndex, Vec<fsl_replay::OutcomeDiagnostic>>,
-    protocol_conformance: BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
+    protocol_conformance: BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
     graphs: super::DocumentGraphs,
 }
 
@@ -6410,8 +6721,9 @@ struct SettledParts {
 )]
 #[implements("FR-621-AC-36")]
 #[implements("FR-621-AC-18")]
+#[implements("FR-621-AC-42")]
 fn write_run(
-    outcome: SettledParts,
+    mut outcome: SettledParts,
     settled: BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
     echoes: &BTreeMap<RequestIndex, Echo>,
     targets: &BTreeMap<RequestIndex, BackendId>,
@@ -6420,6 +6732,8 @@ fn write_run(
     engines: &Engines,
     operation: fsl_replay::Operation,
     limits: &AnalyzeLimits,
+    original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
+    cancel: Option<&Cancel>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     let mut output_admission = outcome.output_admission;
     let mut records: Vec<TerminalRecord> = outcome.records;
@@ -6452,6 +6766,89 @@ fn write_run(
     {
         return Err(AnalyzeDocumentError::Fault);
     }
+    if let Some((request_index, source)) =
+        outcome.recording_settlements.iter_mut().find_map(|slot| {
+            slot.take_preparation_refusal()
+                .map(|source| (slot.request_index(), source))
+        })
+    {
+        return Err(AnalyzeDocumentError::RecordingPreparation(
+            RecordingPreparationFailure {
+                request_index,
+                source: RecordingPreparationSource::Recording(source),
+                records,
+                recording_settlements: outcome.recording_settlements,
+            },
+        ));
+    }
+    if let Some(request_index) = outcome
+        .recording_settlements
+        .iter()
+        .find(|slot| slot.preparation_source().is_some())
+        .map(super::RecordingSettlement::request_index)
+    {
+        return Err(AnalyzeDocumentError::RecordingPreparation(
+            RecordingPreparationFailure {
+                request_index,
+                source: RecordingPreparationSource::RecordingOwner,
+                records,
+                recording_settlements: outcome.recording_settlements,
+            },
+        ));
+    }
+    // Inspect the original moved value before any JSON/accounting projection.
+    if let Some(request_index) = outcome
+        .recording_settlements
+        .iter()
+        .find(|slot| slot.accounting().is_err())
+        .map(super::RecordingSettlement::request_index)
+    {
+        return Err(AnalyzeDocumentError::RecordingPreparation(
+            RecordingPreparationFailure {
+                request_index,
+                source: RecordingPreparationSource::Accounting,
+                records,
+                recording_settlements: outcome.recording_settlements,
+            },
+        ));
+    }
+    // Admit the original read-preparation phase BEFORE a stopped native
+    // owner could trigger any output/row materialization. This is the SAME
+    // original resource capability, not another engine pass or fresh ledger.
+    if let Some(request_index) = outcome
+        .recording_settlements
+        .first()
+        .map(super::RecordingSettlement::request_index)
+    {
+        let at = filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::PreparationOutput(
+                request_index.get(),
+            ),
+            form: "recording_result_preparation",
+        };
+        let admitted = match (original, cancel) {
+            (Some(original), Some(cancel)) => fsl_replay::admit_recording_read_charge(
+                original,
+                cancel,
+                filament_contract_model::NativeJoinChargeKind::Work,
+                0,
+                at,
+            ),
+            _ => Err(fsl_replay::NativeProtocolPrefixRefusal::Fault(
+                "original recording result preparation controls are unavailable",
+            )),
+        };
+        if let Err(source) = admitted {
+            return Err(AnalyzeDocumentError::RecordingPreparation(
+                RecordingPreparationFailure {
+                    request_index,
+                    source: RecordingPreparationSource::NativePrefix(source),
+                    records,
+                    recording_settlements: outcome.recording_settlements,
+                },
+            ));
+        }
+    }
     let entered_stage = records
         .iter()
         .map(|record| {
@@ -6467,7 +6864,8 @@ fn write_run(
         &mut records,
         &outcome.counterexamples,
         routes,
-        &BTreeMap::new(),
+        BTreeMap::new(),
+        &outcome.shared_recording_outputs,
         &outcome.item_diagnostics,
         &mut output_admission,
     )
@@ -6502,11 +6900,25 @@ fn write_run(
                 written["counterpart"] = counterpart_member(document);
             }
         }
-        if let Some(output) = outcome.protocol_conformance.get(&index) {
-            if let (Some(record), Ok(Value::Object(members))) =
-                (written.as_object_mut(), serde_json::to_value(output))
+        let recording_payload = match outcome
+            .recording_settlements
+            .iter_mut()
+            .find(|slot| slot.request_index() == index)
+        {
+            Some(slot) => Some(slot.take_payload().ok_or(AnalyzeDocumentError::Fault)?),
+            None => None,
+        };
+        // Ordinary exploration keeps its existing owner. Native recording rows
+        // have already been materialized under the pre-prefix original scope.
+        if recording_payload.is_none() {
+            if let Some(Ok(Value::Object(members))) = outcome
+                .protocol_conformance
+                .get(&index)
+                .map(serde_json::to_value)
             {
-                record.extend(members);
+                if let Some(record) = written.as_object_mut() {
+                    record.extend(members);
+                }
             }
         }
         let detail = details.remove(&index);
@@ -6531,8 +6943,10 @@ fn write_run(
         }
         .map_err(accounting_document_error)?;
         let replay_was_published = outcome
-            .protocol_conformance
+            .shared_recording_outputs
             .get(&index)
+            .map(fsl_replay::outcome::SharedRecordingOutput::output)
+            .or_else(|| outcome.protocol_conformance.get(&index))
             .is_none_or(|conformance| conformance.replay.is_some());
         let target = replay_was_published
             .then(|| {
@@ -6561,6 +6975,7 @@ fn write_run(
         let mut item = item_document(
             written,
             ItemMembers {
+                recording_payload,
                 accounting,
                 claim_name,
                 request: echo.map(|echo| echo.request.clone()),
@@ -6696,6 +7111,7 @@ fn write_run(
         }
     }
     let mut run = SettledRun {
+        recording_settlements: outcome.recording_settlements,
         records,
         counterexamples,
         items,
@@ -6802,6 +7218,7 @@ fn unavailable_graph_item(
     item_document(
         document["items"][0].clone(),
         ItemMembers {
+            recording_payload: None,
             accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
                 record,
                 output_owner,
@@ -6947,6 +7364,7 @@ struct Echo {
 
 /// The FR-621 members [`item_document`] adds to an FR-286 item.
 struct ItemMembers {
+    recording_payload: Option<Value>,
     accounting: fsl_replay::outcome::accounting::ItemAccounting,
     claim_name: Option<String>,
     request: Option<Value>,
@@ -7233,6 +7651,7 @@ fn item_document(
     output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Value, AnalyzeDocumentError> {
     let ItemMembers {
+        recording_payload,
         accounting,
         claim_name,
         request,
@@ -7356,12 +7775,21 @@ fn item_document(
         "global",
         "projections",
         "prefixes",
+        "instance_recovery",
         "recording",
         "verdict",
     ] {
         if let Some(value) = record.get(member) {
             item.insert(member.to_owned(), value.clone());
         }
+    }
+    if let Some(payload) = recording_payload {
+        let Value::Object(members) = payload else {
+            return Err(AnalyzeDocumentError::Fault);
+        };
+        // MOVE one funded row payload into the item. It is intentionally not
+        // copied into the terminal record as a second recording payload.
+        item.extend(members);
     }
     if !disposed {
         if let Some(identity) = detail
@@ -7546,6 +7974,7 @@ pub fn test_support_prove_item(
     let entry = item_document(
         serde_json::to_value(item).map_err(|_| AnalyzeDocumentError::Fault)?,
         ItemMembers {
+            recording_payload: None,
             accounting,
             claim_name: None,
             request: None,
@@ -7622,6 +8051,8 @@ mod unlisted_rejection_route_tests {
         write_run(
             SettledParts {
                 output_admission,
+                recording_settlements: Vec::new(),
+                shared_recording_outputs: BTreeMap::new(),
                 records: vec![record],
                 diagnostic_items: Vec::new(),
                 counterexamples: Vec::new(),
@@ -7639,6 +8070,8 @@ mod unlisted_rejection_route_tests {
             &Engines::default(),
             operation,
             &limits,
+            None,
+            None,
         )
     }
 
@@ -7746,6 +8179,7 @@ mod item_notes_tests {
         let item = super::item_document(
             written,
             super::ItemMembers {
+                recording_payload: None,
                 accounting: fsl_replay::outcome::accounting::ItemAccounting::new(
                     fsl_foundation::RequestIndex::new(0),
                     fsl_replay::outcome::accounting::AccountingSettlement::Result,

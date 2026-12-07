@@ -1433,10 +1433,7 @@ mod tests {
             let message = cause.to_string();
             assert!(message.contains("invalid-value"), "{message}");
             assert!(message.contains("/claim_names/2"), "{message}");
-            let error = RunError {
-                cause,
-                sources: crate::Sources::default(),
-            };
+            let error = RunError::new(cause, crate::Sources::default());
             assert_eq!(error.category().exit_code(), exit, "{code:?}");
             assert_ne!(error.category().exit_code(), 30);
         }

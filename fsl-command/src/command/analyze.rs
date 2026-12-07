@@ -137,6 +137,7 @@ mod receipt_failure_tests {
             location: None,
         });
         let error = RunError {
+            recording_retained: None,
             cause: native_construction_shared_cause(Arc::clone(&source)),
             sources: crate::Sources::default(),
         };
@@ -156,6 +157,7 @@ mod receipt_failure_tests {
 
         let source = Arc::new(ClauseOutcome::NotBoolean);
         let error = RunError {
+            recording_retained: None,
             cause: native_construction_shared_cause(Arc::clone(&source)),
             sources: crate::Sources::default(),
         };
@@ -173,10 +175,10 @@ mod receipt_failure_tests {
         use fsl_analyze::analyze::document::effect_decision::ReceiptError;
         // Typed failure-boundary projection; host allocator exhaustion is
         // deliberately not induced. This is the actual intake error adapter.
-        let error = RunError {
-            cause: receipt_failure(ReceiptError::Allocation { requested: 8193 }),
-            sources: crate::Sources::default(),
-        };
+        let error = RunError::new(
+            receipt_failure(ReceiptError::Allocation { requested: 8193 }),
+            crate::Sources::default(),
+        );
         assert_eq!(error.category().exit_code(), 22);
         let document =
             serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze)).unwrap();
@@ -187,10 +189,10 @@ mod receipt_failure_tests {
             serde_json::json!({"requested": "8193"})
         );
         assert_eq!(document["last_stage"], serde_json::Value::Null);
-        let error = RunError {
-            cause: receipt_failure(ReceiptError::Fault),
-            sources: crate::Sources::default(),
-        };
+        let error = RunError::new(
+            receipt_failure(ReceiptError::Fault),
+            crate::Sources::default(),
+        );
         assert_eq!(error.category().exit_code(), 30);
         let document =
             serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze)).unwrap();
@@ -1705,10 +1707,10 @@ pub fn with_analyze_execution<R>(
     caller
         .require(super::limits::LimitedOperation::Analyze)
         .map_err(|mismatch| {
-            Box::new(RunError {
-                cause: invalid("limits", mismatch.to_string()),
-                sources: crate::Sources::default(),
-            })
+            Box::new(RunError::new(
+                invalid("limits", mismatch.to_string()),
+                crate::Sources::default(),
+            ))
         })?;
     super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
         match read(
@@ -1751,7 +1753,7 @@ pub struct AnalyzeExecution<'a> {
 }
 
 mod execution;
-mod persisted;
+pub(super) mod persisted;
 pub use execution::AnalyzeMeaningError;
 pub use persisted::{
     AnalyzeCompute, AnalyzeFacts, AnalyzeFinishError, AnalyzeReadContext, AnalyzeReadError,
@@ -1771,7 +1773,12 @@ impl<'a> AnalyzeExecution<'a> {
     /// Preserves the original execution cause and admitted sources.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> std::result::Result<RunResult, Box<RunError>> {
-        self.into_parts().1.execute()
+        let (reader, compute) = self.into_parts();
+        let result = compute.execute()?;
+        reader
+            .validate_original_recording_result(&result)
+            .map_err(|error| reader.recording_result_error(error))?;
+        Ok(result)
     }
 
     #[implements("FSpec-FR-833-AC-2", "FSpec-FR-331-AC-81")]
@@ -1791,17 +1798,25 @@ impl<'a> AnalyzeExecution<'a> {
     #[implements("FR-620-AC-19", "FR-621-AC-36")]
     pub fn into_parts(self) -> (AnalyzeReadContext<'a>, AnalyzeCompute<'a>) {
         let (selection, execute) = self.admitted.into_parts();
-        let session = std::rc::Rc::new(());
+        let session = std::rc::Rc::new(persisted::AnalyzeSession::new());
         let registry = selection.registry();
+        let selection = std::rc::Rc::new(selection);
         (
             AnalyzeReadContext::new(
-                selection,
+                selection.clone(),
                 self.sources.clone(),
                 self.cancel,
                 self.inputs,
                 session.clone(),
             ),
-            AnalyzeCompute::new(execute, self.sources, self.cancel, session, registry),
+            AnalyzeCompute::new(
+                execute,
+                self.sources,
+                self.cancel,
+                session,
+                registry,
+                selection,
+            ),
         )
     }
 
@@ -1856,6 +1871,7 @@ pub(super) fn run_prove(
         .require(super::limits::LimitedOperation::Prove)
         .map_err(|mismatch| {
             Box::new(RunError {
+                recording_retained: None,
                 cause: invalid("limits", mismatch.to_string()),
                 sources: crate::Sources::default(),
             })
@@ -2788,6 +2804,9 @@ fn with_settled_items<'u, R>(
 #[implements("FR-620-AC-21")]
 fn document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
+        AnalyzeDocumentError::RecordingPreparation(failure) => {
+            RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
+        }
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
         other => analyze_document_cause(other),
     }
@@ -3663,6 +3682,9 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
             RunCause::AnalyzeFault
         }
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+        AnalyzeDocumentError::RecordingPreparation(failure) => {
+            RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
+        }
     }
 }
 
@@ -3742,7 +3764,7 @@ fn package_loop_proofs_unreadable(
                     cause: Some("established-invariant-broken".to_owned()),
                     pointer: None,
                     message: refusal.to_string(),
-                })
+                });
             }
         };
         for control in form

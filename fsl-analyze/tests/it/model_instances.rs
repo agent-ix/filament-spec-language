@@ -53,6 +53,8 @@ use serde_json::{json, Value as Json};
 use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
 use crate::counter::{declarations_in, declarations_with_model_profile, unit_text_in, UNLIMITED};
 
+mod recording_root;
+
 pub(crate) const PACKAGE: &str = "test/things";
 
 pub(crate) fn ident(suffix: &str) -> String {

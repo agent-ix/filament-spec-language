@@ -73,6 +73,8 @@ mod reference_budget;
 pub use reference_budget::NormalizationReferenceBudget;
 mod reference_codec;
 pub use outcome::statistical_verdict_wire;
+pub use outcome::ConformanceAttemptOutcomeOutput;
+pub use outcome::{read_protocol_step, read_protocol_step_owned, ProtocolWireStep};
 pub use reference_codec::admit_native_value_bytes;
 pub use reference_codec::{
     with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
@@ -482,6 +484,12 @@ pub use model_check::refinement_settle::{
 pub use model_check::replay::replay_timed_counterexample;
 pub(crate) use model_check::replay::{handoff_identities_refusal, handoff_join_refusal};
 pub use model_check::replay::{
+    admit_native_protocol_charge, admit_recording_read_charge,
+    admit_native_protocol_json_ownership, project_native_protocol_output,
+    clone_recording_read_json, read_native_protocol_node_key, read_native_protocol_step_owned,
+    materialize_recording_read_json, project_native_protocol_node_text, with_native_protocol_prefix,
+    materialize_recording_read_json_with_ordinary_items, native_protocol_recording_root_matches,
+    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_model_wire, replay_protocol_trace,
@@ -580,7 +588,7 @@ pub use outcome::{
     graph_undefined_occurrence, hyper_counterexample_wire, omitted_witnesses,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_model_counterexample_wire, read_outcome_diagnostics,
-    read_outcome_document, read_outcome_document_with_diagnostics, read_protocol_counterexample,
+    read_outcome_document, read_outcome_document_with_diagnostics, read_protocol_counterexample, read_recording_result_entry,
     read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
     read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
     sampled_witness_wire, state_key_wire, task_product_transition_wire,
@@ -593,9 +601,7 @@ pub use outcome::{
     OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument,
     OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus, OutcomeReadError,
     OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
-    ProtocolConformanceOutput, ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire,
-    ReadCounterexample, ResultLimit, ResultValue, SampledSpelling,
-    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome, RecordingResultCause,
     TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
     OUTCOME_FORMAT,
 };
