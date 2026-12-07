@@ -5591,6 +5591,7 @@ pub fn with_admitted_analyze<'a, R>(
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
 #[implements("FR-620-AC-17")]
 #[implements("FR-620-AC-22")]
+#[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-290-AC-16")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
@@ -5665,9 +5666,12 @@ fn with_settlement<'a, R>(
             AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
         })?;
     let requires_function_invocation = items.iter().any(|item| match item {
-        ResolvedItem::Claim(claim) => {
-            super::claim_requires_function_invocation(&analysis.model, &binding, &claim.item)
-        }
+        ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(
+            &analysis.model,
+            &binding,
+            &claim.item,
+            super::claim_item_family(package, &claim.item),
+        ),
         ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
         | ResolvedItem::Settled { .. } => false,

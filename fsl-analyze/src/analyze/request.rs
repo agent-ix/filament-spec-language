@@ -683,6 +683,7 @@ pub(crate) fn analyze_bound<'a>(
 #[implements("FR-620-AC-22")]
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
 #[implements("FR-621-AC-17", "FR-621-AC-42")]
+#[implements("FR-507-AC-1", "FR-627-AC-4")]
 pub(crate) fn with_analyze_bound<'a, R>(
     mut analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
@@ -710,7 +711,8 @@ pub(crate) fn with_analyze_bound<'a, R>(
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
     let needs_invocation = requested.iter().any(|requested| {
-        super::claim_requires_function_invocation(&analysis.model, binding, &requested.item)
+        let family = super::claim_item_family(analysis.package, &requested.item);
+        super::claim_requires_function_invocation(&analysis.model, binding, &requested.item, family)
     });
     match (needs_invocation, analysis.invocation.as_ref()) {
         (true, None) => {

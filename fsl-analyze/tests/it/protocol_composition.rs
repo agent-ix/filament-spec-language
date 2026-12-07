@@ -535,10 +535,9 @@ fn a_stale_first_step_is_declined_at_position_zero() {
     );
 }
 
-/// FSpec FR-785 over a supplied trace: an analyze request's subject carries
-/// no capacity binding, so a protocol with a symbolic capacity is an
-/// unbounded root of the replay. The item takes `analyze`'s requires-bound
-/// row (`unbounded-extent`), never the broken-invariant fault it settled
+/// FSpec FR-785 over a supplied trace: without a symbolic capacity binding,
+/// analyze returns the requires-bound disposition naming that capacity and
+/// each channel that uses it, never the broken-invariant fault it settled
 /// before.
 #[trace("FSpec-TC-1911")]
 #[test]
@@ -565,8 +564,13 @@ fn a_supplied_trace_over_a_symbolic_capacity_requires_a_bound() {
     let diagnostic = &item["record"]["diagnostic"];
     assert_eq!(
         (diagnostic["code"].as_str(), diagnostic["cause"].as_str()),
-        (Some("unsupported_projection"), Some("unbounded-extent")),
+        (Some("requires_bound"), Some("requires-bound")),
         "{item}"
+    );
+    assert_eq!(
+        diagnostic["detail"]["capacities"],
+        json!([{"name": "Bound", "channels": ["Flow::Order"]}]),
+        "the diagnostic names the unbound capacity and channel: {item}"
     );
 }
 
