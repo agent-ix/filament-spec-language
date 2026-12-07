@@ -479,6 +479,7 @@ fn replay_protocol(
                 byte_provision: inputs.provision.wire_entries(),
                 backend: inputs.backend,
                 invocation: inputs.invocation,
+                source_observation: inputs.source_observation,
             },
             &model_occurrence,
             payload,

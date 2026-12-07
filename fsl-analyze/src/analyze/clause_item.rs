@@ -2072,7 +2072,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
         }
     }
 
-    #[implements("FR-1048-AC-4", "FR-730-AC-2")]
+    #[implements("FR-1048-AC-4", "FR-620-AC-22", "FR-730-AC-2")]
     fn replay(
         &self,
         trace: &ProtocolTraceSubject,
@@ -2152,6 +2152,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
                     byte_provision: Vec::new(),
                     backend: en1::BACKEND_ID,
                     invocation: self.invocation.as_ref(),
+                    source_observation: self.source_observation.as_ref(),
                 },
                 &model_occurrence,
                 payload,
