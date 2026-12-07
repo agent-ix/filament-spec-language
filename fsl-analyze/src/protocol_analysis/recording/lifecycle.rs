@@ -1696,6 +1696,7 @@ fn original_definition<'a, M: MemoryModel>(
     "FR-895-AC-54",
     "FR-895-AC-56",
     "FR-895-AC-5",
+    "FR-895-AC-26",
     "FR-990-AC-7",
     "FR-990-AC-8"
 )]
@@ -3099,7 +3100,12 @@ fn same_message<M: MemoryModel>(
 }
 /// Bind opaque supplied message/delivery labels to actual occurrences without
 /// requiring distinct copies of one message to reuse the original delivery.
-#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11", "FR-895-AC-5")]
+#[implements(
+    "FSpec-FR-737-AC-10",
+    "FSpec-FR-737-AC-11",
+    "FR-895-AC-5",
+    "FR-895-AC-26"
+)]
 fn inspect_communications<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
@@ -3763,7 +3769,7 @@ fn remap_assessment_to_original(
 
 /// Prepare the settled safe owner before any native/evidence phase can refuse.
 /// Admission fields remain absent until their actual retained storage is paid.
-#[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-5")]
+#[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-5", "FR-895-AC-26")]
 pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
     input: &super::CheckedPackage<'a, '_>,
     protocol: &super::CheckedProtocol<'a>,
@@ -3842,12 +3848,13 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
             return false;
         }
         assessment.obligations.iter().any(|row| {
-            row.obligation.kind == "enabledness"
-                && row.obligation.node.as_deref() == Some(observation.node.as_str())
-                && row.obligation.instance == observation.instance
-                && row.verdict == super::RecordingVerdict::Violated
+            row.verdict == super::RecordingVerdict::Violated
                 && row.cause == Some(super::RecordingCause::Unexpected)
                 && row.witness.as_slice() == [*original]
+                && ((row.obligation.kind == "enabledness"
+                    && row.obligation.node.as_deref() == Some(observation.node.as_str())
+                    && row.obligation.instance == observation.instance)
+                    || row.obligation.kind == "channel-premise")
         })
     });
     let deciding_key = deciding_key(&assessment, protocol, &mut charge)?;

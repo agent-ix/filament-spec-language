@@ -80,6 +80,28 @@ pub(crate) fn complete_litmus_origin_document(
     execution_instance: Value,
     evidence: &[(usize, Value)],
 ) -> Option<Value> {
+    complete_litmus_origin_document_with_capacities(
+        recording,
+        source,
+        protocol,
+        over_population,
+        over_key,
+        execution_instance,
+        evidence,
+        &[],
+    )
+}
+
+pub(crate) fn complete_litmus_origin_document_with_capacities(
+    recording: Value,
+    source: &str,
+    protocol: &str,
+    over_population: &str,
+    over_key: &str,
+    execution_instance: Value,
+    evidence: &[(usize, Value)],
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
+) -> Option<Value> {
     if recording.get("lifecycle").is_some() {
         return Some(recording);
     }
@@ -113,7 +135,7 @@ pub(crate) fn complete_litmus_origin_document(
             return None;
         }
     }
-    let checked = crate::litmus::package_called("recording-fixture", source);
+    let checked = crate::litmus::package_called("analyze-unit", source);
     let documents = crate::litmus::Documents::new();
     let mut subject = documents.subject(&checked, protocol, &[]);
     subject.over = ModelInstance {
@@ -129,6 +151,7 @@ pub(crate) fn complete_litmus_origin_document(
             model: crate::litmus::PACKAGE.to_owned(),
         })
         .collect();
+    subject.capacities = capacities.to_vec();
     let model = ModelSystem::new(subject.model.simulation.clone()).ok()?;
     let system = ProtocolSystem::new(model, &subject, Sc).ok()?;
     let initial = system.try_initial().ok()?.into_iter().next()?;

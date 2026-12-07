@@ -640,7 +640,8 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
         "compensate Refund for Main::Paid",
         &format!("{second_definition}\ncompensate Refund for Main::Paid"),
     );
-    let checked = crate::fill::package(&body);
+    let checked =
+        crate::fill::package_with_name("analyze-unit", crate::fill::PROTOCOL_PROFILE, &body);
     let protocol = checked
         .graph()
         .protocol("Pay")
@@ -849,6 +850,21 @@ fn a_bound_symbolic_capacity_refutes_an_over_capacity_recording() {
         "local_order":{"Buyer":[0,1]}, "correlations":[],
         "closure":{"state":"open","premises":[]}
     });
+    let native_recording =
+        crate::recording_fixture::complete_litmus_origin_document_with_capacities(
+            run.clone(),
+            &protocol,
+            "Flow",
+            "cores",
+            "core",
+            serde_json::to_value(workflow_key()).expect("typed workflow key"),
+            &[],
+            &[fsl_eval::model_subject::CapacityBinding {
+                name: "Bound".to_owned(),
+                value: 1,
+            }],
+        );
+    let run = native_recording.unwrap_or(run);
     let ws = Workspace::new("recording-bound-capacity");
     ws.write("recording.json", run.to_string().as_bytes());
     let binding = json!({"type":"model-binding", "selection":"test/litmus"});
