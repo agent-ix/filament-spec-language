@@ -501,6 +501,7 @@ fn read_operation(value: &Value, pointer: &str) -> Result<OperationRef, Fault> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-1044-AC-15")]
 #[implements("FSpec-FR-492-AC-18")]
 fn read_temporal(value: &Value, pointer: &str) -> Result<TemporalKey, Fault> {
     let members = object(value, pointer)?;
