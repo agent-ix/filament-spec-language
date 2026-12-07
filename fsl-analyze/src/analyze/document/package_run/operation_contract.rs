@@ -299,8 +299,8 @@ fn relation_operation_contract_extent(
             .type_identity(&operation_key.declaring)
             .ok_or("relation operation declaring type")?;
         let OperationLookup::Declared {
-            declaring,
             operation,
+            ..
         } = model_input.operations.resolve(
             model_input.types,
             selected_type,
@@ -309,7 +309,6 @@ fn relation_operation_contract_extent(
         else {
             return Err("relation operation signature");
         };
-        roots.push(filament_exact::ValueType::Reference(declaring));
         roots.extend(
             operation
                 .parameters()
