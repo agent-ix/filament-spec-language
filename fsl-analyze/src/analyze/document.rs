@@ -6440,30 +6440,16 @@ fn source_request_extent(
     };
     let extent = record.requirements().extent();
     if item.kind == Capability::OperationContract {
-        Ok(Some(operation_contract_extent_summary(extent)))
+        native_operation_contract_extent(extent).map(Some)
     } else {
         native_requirement_extent(extent).map(Some)
-    }
-}
-
-/// Encode an operation-contract extent without its native domain identities.
-#[implements("FR-940-AC-54")]
-fn operation_contract_extent_summary(extent: &fsl_semantics::family::ClaimExtent) -> Value {
-    match ExtentClassification::of(extent) {
-        ExtentClassification::Bounded => json!({"classification": "bounded", "bounds": []}),
-        ExtentClassification::Unbounded {
-            finite_bound_available,
-        } => json!({
-            "classification": "unbounded",
-            "finite_bound_available": finite_bound_available
-        }),
     }
 }
 
 /// The operation-contract request carries the bound-availability decision,
 /// while its source-owned domain roots remain in the admitted requirement
 /// record rather than being duplicated in the request extent.
-#[implements("FR-335-AC-2", "FR-940-AC-28")]
+#[implements("FR-335-AC-2", "FR-940-AC-28", "FR-940-AC-54")]
 fn native_operation_contract_extent(
     extent: &fsl_semantics::family::ClaimExtent,
 ) -> Result<Value, serde_json::Error> {
