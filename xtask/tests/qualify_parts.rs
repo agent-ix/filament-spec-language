@@ -1014,6 +1014,69 @@ fn a_location_named_by_function_survives_a_line_shift() {
 }
 
 #[cfg(feature = "test-support")]
+#[trace("FR-563-AC-17")]
+#[test]
+fn native_runtime_parity_admits_reference_and_population_arguments() {
+    use std::collections::BTreeSet;
+    use std::fs;
+
+    use filament_eval::ExecutionBackendChoice;
+    use filament_exact::Cancel;
+    use fsl_conformance::{run_parity, ParityInputs, ParityLimits};
+
+    let fspec = fspec_dir();
+    let fixtures = fspec
+        .path()
+        .join("proposals/conformance-corpus-v1/fixtures");
+    let corpus_path = fixtures.join("complete-v1.json");
+    let mut corpus: Value =
+        serde_json::from_slice(&fs::read(&corpus_path).expect("pinned corpus is readable"))
+            .expect("pinned corpus is JSON");
+    let selected = BTreeSet::from([
+        "V1-RUN-008-positive",
+        "V1-RUN-008-refusal",
+        "V1-RUN-009-positive",
+        "V1-RUN-009-refusal",
+    ]);
+    let vectors = corpus["vectors"]
+        .as_array_mut()
+        .expect("corpus vectors are an array");
+    vectors.retain(|vector| {
+        vector
+            .get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| selected.contains(id))
+    });
+    assert_eq!(vectors.len(), selected.len());
+    fs::write(
+        &corpus_path,
+        serde_json::to_vec(&corpus).expect("filtered corpus encodes"),
+    )
+    .expect("filtered corpus is writable in the temporary FSpec view");
+
+    let mut inputs = ParityInputs::new(&fixtures);
+    inputs.count = 0;
+    let report = run_parity(
+        &[(
+            ExecutionBackendChoice::Jit,
+            &fsl_jit::Jit,
+            Some(fsl_jit::coverage()),
+        )],
+        &inputs,
+        &ParityLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("the selected native vectors are readable");
+    assert_eq!(report.units, 4);
+    assert!(report.unbuildable.is_empty(), "{:#?}", report.unbuildable);
+    assert_eq!(
+        report.backends[0].total_findings, 0,
+        "{:#?}",
+        report.backends[0]
+    );
+}
+
+#[cfg(feature = "test-support")]
 #[trace("FR-563-AC-11", "FR-563-AC-15", "FR-563-AC-17")]
 #[test]
 fn native_request_parity_orders_arguments_excludes_clauses_and_reports_bad_inputs() {

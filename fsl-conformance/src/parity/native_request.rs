@@ -265,21 +265,7 @@ pub(super) fn build(
         let value = by_name
             .get(name.as_str())
             .ok_or(UnbuildableCause::UndecodableArgument(index))?;
-        let object = value
-            .as_object()
-            .ok_or(UnbuildableCause::UndecodableArgument(index))?;
-        if object.len() != 2 {
-            return Err(UnbuildableCause::UndecodableArgument(index));
-        }
-        let mapped_value = match value.get("type").and_then(Value::as_str) {
-            Some("integer") => {
-                json!({"kind":"integer", "decimal":value["value"].as_str().ok_or(UnbuildableCause::UndecodableArgument(index))?})
-            }
-            Some("boolean") => {
-                json!({"kind":"boolean", "value":value["value"].as_bool().ok_or(UnbuildableCause::UndecodableArgument(index))?})
-            }
-            _ => return Err(UnbuildableCause::UndecodableArgument(index)),
-        };
+        let mapped_value = native_argument_value(value, &compiled, index)?;
         if !schemas.admits_argument(&mapped_value) {
             return Err(UnbuildableCause::UndecodableArgument(index));
         }
@@ -288,6 +274,79 @@ pub(super) fn build(
     let values = mapped.iter().collect::<Vec<_>>();
     super::finish_call(compiled, function, &values, &observations)
         .map(|case| NativeCase::Function(Box::new(case)))
+}
+
+/// Map a native run argument into the shared corpus-value decoder's input.
+/// Forms without an exact corpus equivalent remain unbuildable.
+fn native_argument_value(
+    value: &Value,
+    compiled: &super::CompiledSources,
+    index: usize,
+) -> Result<Value, UnbuildableCause> {
+    let undecodable = || UnbuildableCause::UndecodableArgument(index);
+    let object = value.as_object().ok_or_else(undecodable)?;
+    match value.get("type").and_then(Value::as_str) {
+        Some("integer") if object.len() == 2 => Ok(json!({
+            "kind": "integer",
+            "decimal": value.get("value").and_then(Value::as_str).ok_or_else(undecodable)?
+        })),
+        Some("boolean") if object.len() == 2 => Ok(json!({
+            "kind": "boolean",
+            "value": value.get("value").and_then(Value::as_bool).ok_or_else(undecodable)?
+        })),
+        Some("reference") if object.len() == 4 => {
+            let identity = value
+                .get("identity")
+                .and_then(Value::as_str)
+                .ok_or_else(undecodable)?;
+            let universe = value.get("universe").ok_or_else(undecodable)?;
+            let object_type = value
+                .get("object_type")
+                .and_then(Value::as_object)
+                .filter(|object_type| object_type.len() == 2)
+                .ok_or_else(undecodable)?;
+            if !object_type
+                .get("owner_effective_type")
+                .is_some_and(Value::is_null)
+            {
+                return Err(undecodable());
+            }
+            let original = object_type
+                .get("original")
+                .and_then(Value::as_object)
+                .filter(|original| original.len() == 2)
+                .ok_or_else(undecodable)?;
+            let package = original
+                .get("package")
+                .and_then(Value::as_str)
+                .ok_or_else(undecodable)?;
+            let node = original
+                .get("node")
+                .and_then(Value::as_str)
+                .ok_or_else(undecodable)?;
+            let key =
+                fsl_semantics::model::key::model_node_key(package, "model", "object_type", node)
+                    .map_err(|_| undecodable())?;
+            let object_type = compiled
+                .wire_graph
+                .wire_value(&key)
+                .map_err(|_| undecodable())?;
+            Ok(json!({
+                "kind": "reference",
+                "universe": universe,
+                "type": object_type,
+                "object_identity": identity
+            }))
+        }
+        None if object.len() == 1 => {
+            let name = value
+                .get("population")
+                .and_then(Value::as_str)
+                .ok_or_else(undecodable)?;
+            Ok(json!({"kind": "population", "name": name}))
+        }
+        _ => Err(undecodable()),
+    }
 }
 
 /// Named non-function input uses the same routing predicate as Runtime. Only
