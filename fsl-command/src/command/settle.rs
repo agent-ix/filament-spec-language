@@ -344,6 +344,7 @@ fn settle_admitted_call(
             budget,
             certification,
             invocation: None,
+            source_observation: None,
         },
         members.function(),
         &items,

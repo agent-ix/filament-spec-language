@@ -1909,6 +1909,7 @@ fn settle_value_call(
             budget,
             certification,
             invocation: None,
+            source_observation: None,
         },
         function,
         &items,
