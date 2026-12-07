@@ -1122,7 +1122,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     } else if let Some(refusal) = facts.owner_refusal() {
         recording_owner_refusal_terminal(index, refusal, diagnostic_storage)
     } else {
-        recording_incomplete_input(index, diagnostic_storage)
+        recording_incomplete_input_with_diagnostic(index, diagnostic_storage)
     };
     let (counterexample, counterexample_wire, counterexample_owner) =
         if facts.instance_recovery_handle().is_some() && assessment.global.label == "refuted" {
@@ -1204,7 +1204,7 @@ fn recording_terminal_for_retained(
     } else if let Some(refusal) = facts.owner_refusal() {
         recording_owner_refusal_terminal(index, refusal, diagnostic)
     } else {
-        recording_incomplete_input(index, diagnostic)
+        recording_incomplete_input_with_diagnostic(index, diagnostic)
     }
 }
 
@@ -1832,7 +1832,7 @@ fn recording_complete_terminal(
 }
 
 #[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12", "FR-990-AC-20")]
-fn recording_incomplete_input(
+fn recording_incomplete_input_with_diagnostic(
     index: fsl_foundation::RequestIndex,
     mut prepared: fsl_replay::outcome::RecordingDiagnosticStorage,
 ) -> TerminalRecord {
@@ -2387,7 +2387,7 @@ pub(crate) fn global_behavior_item<'a>(
                     } else {
                         match subject_builder.subject(over) {
                             Ok(subject) => subject,
-                            Err(super::finite_replay::ReplayFault::UnboundCapacity) => {
+                            Err(super::finite_replay::ReplayFault::UnboundCapacity(_)) => {
                                 return Ok(crate::analyze::EngineReport::Refused(
                                     crate::analyze::Refusal::RequiresBound,
                                 ));
