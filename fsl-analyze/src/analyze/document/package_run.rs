@@ -431,7 +431,10 @@ enum Route<'a> {
         subject: Box<PackageClauseSubject<'a>>,
         protocol: Option<ProtocolBinding>,
     },
-    ProtocolFreedom(ProtocolBinding),
+    ProtocolFreedom {
+        protocol: ProtocolBinding,
+        protocol_key: filament_exact::NodeKey,
+    },
     ProtocolAnalysis,
     SuppliedProtocol(String),
     Deadlock,
@@ -1019,8 +1022,14 @@ fn with_package_settlement<R>(
                 selection,
             } => match reads.protocol_freedom(index, name, &protocol, selection)? {
                 Resolution::Settled(settled) => resolved.push(settled),
-                Resolution::Claim(claim, protocol) => {
-                    routes.insert(index, Route::ProtocolFreedom(protocol));
+                Resolution::Claim(claim, (protocol, protocol_key)) => {
+                    routes.insert(
+                        index,
+                        Route::ProtocolFreedom {
+                            protocol,
+                            protocol_key,
+                        },
+                    );
                     resolved.push(ResolvedItem::Claim(claim));
                 }
             },
@@ -3264,7 +3273,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         name: &str,
         protocol_name: &str,
         selection: &ItemSelection,
-    ) -> Result<Resolution<ProtocolBinding>, PackageRunError> {
+    ) -> Result<Resolution<(ProtocolBinding, filament_exact::NodeKey)>, PackageRunError> {
         let input = self
             .input
             .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
@@ -3319,6 +3328,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         else {
             return Ok(Resolution::Settled(unknown_claim(index, name)));
         };
+        let protocol_key = input
+            .package()
+            .node_key(form.protocol.clause())
+            .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
         let loop_kind = selection
             .temporal
             .as_ref()
@@ -3368,11 +3381,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
             )
         } else {
-            let key = input
-                .package()
-                .node_key(form.protocol.clause())
-                .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
-            OccurrenceKey::declaration(key)
+            OccurrenceKey::declaration(protocol_key.clone())
         };
         let temporal = selection.temporal.clone().unwrap_or_default();
         let form = temporal_settings(&temporal);
@@ -3420,7 +3429,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 unrouted: selection.unrouted_routing_options(false, false)
                     || !own_subject.same_model(self.subject),
             }),
-            protocol,
+            (protocol, protocol_key),
         ))
     }
 
@@ -4637,7 +4646,13 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             {
                 subject.configured(form.clone()).item(item.request_index)
             }
-            (Some(ItemForm::Temporal(form)), Some(Route::ProtocolFreedom(protocol)))
+            (
+                Some(ItemForm::Temporal(form)),
+                Some(Route::ProtocolFreedom {
+                    protocol,
+                    protocol_key,
+                }),
+            )
                 if item.kind == Capability::TemporalSatisfaction =>
             {
                 super::super::clause_item::package_protocol_freedom_item(
@@ -4648,6 +4663,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     self.limits,
                     super::super::clause_item::PackageProtocolSelection {
                         claim: &item.claim,
+                        protocol_key,
                         form,
                         protocol,
                         index: item.request_index,
