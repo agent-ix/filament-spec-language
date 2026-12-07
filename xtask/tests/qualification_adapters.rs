@@ -170,6 +170,22 @@ fn replace_snapshot_artifact(wire: &mut fsl_replay::ReplayRequestWire, bytes: Ve
     wire.documents[1] = bytes;
 }
 
+fn remove_invocation_artifact(wire: &mut fsl_replay::ReplayRequestWire) {
+    let selected = wire.source_invocation.as_ref().unwrap();
+    wire.byte_provision.retain(|(authority, identity, _)| {
+        authority != &selected.authority || identity != &selected.identity
+    });
+    wire.documents.remove(0);
+}
+
+fn remove_snapshot_artifact(wire: &mut fsl_replay::ReplayRequestWire) {
+    let selected = wire.observation.as_ref().unwrap();
+    wire.byte_provision.retain(|(authority, identity, _)| {
+        authority != &selected.authority || identity != &selected.identity
+    });
+    wire.documents.remove(1);
+}
+
 /// Encoding failure retains its original error and the observed categories.
 #[test]
 #[trace("FR-350-AC-30")]
@@ -2067,6 +2083,12 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
     invocation["pre"]["identity"]["identity"] = json!("inputs/changed.snapshot");
     replace_invocation_artifact(&mut changed_pre, serde_json::to_vec(&invocation).unwrap());
 
+    let mut missing_invocation = original.clone();
+    remove_invocation_artifact(&mut missing_invocation);
+
+    let mut missing_snapshot = original.clone();
+    remove_snapshot_artifact(&mut missing_snapshot);
+
     for (case, wire) in [
         ("malformed invocation", malformed),
         ("wrong invocation kind", wrong_kind),
@@ -2074,6 +2096,8 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
         ("invocation header mismatch", wrong_header),
         ("request observation mismatch", wrong_request_observation),
         ("changed invocation pre reference", changed_pre),
+        ("missing invocation document", missing_invocation),
+        ("missing referenced pre snapshot", missing_snapshot),
     ] {
         let refusal = replay_source_strict_refusal_parity(
             case,
@@ -2091,6 +2115,7 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
     }
 
     let selected = original.source_invocation.as_ref().unwrap().clone();
+    let selected_observation = original.observation.as_ref().unwrap().clone();
     let invocation_bytes = original
         .byte_provision
         .iter()
@@ -2115,6 +2140,46 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
         .push(invocation_bytes.clone());
     replay_source_strict_success_parity(wrong_kind_collision, &packages, supply);
 
+    let snapshot_bytes = original.documents[1].clone();
+    let mut identical_snapshot_repeat = original.clone();
+    identical_snapshot_repeat
+        .documents
+        .push(snapshot_bytes.clone());
+    identical_snapshot_repeat.byte_provision.push((
+        selected_observation.authority.clone(),
+        selected_observation.identity.clone(),
+        snapshot_bytes.clone(),
+    ));
+    replay_source_strict_success_parity(identical_snapshot_repeat, &packages, supply);
+
+    let mut conflicting_snapshot: Value = serde_json::from_slice(&snapshot_bytes).unwrap();
+    conflicting_snapshot["repeat_marker"] = json!("conflict");
+    let conflicting_snapshot_bytes = serde_json::to_vec(&conflicting_snapshot).unwrap();
+
+    let mut conflicting_snapshot_documents = original.clone();
+    conflicting_snapshot_documents
+        .documents
+        .push(conflicting_snapshot_bytes.clone());
+
+    let mut conflicting_snapshot_provisions = original.clone();
+    conflicting_snapshot_provisions.byte_provision.push((
+        selected_observation.authority.clone(),
+        selected_observation.identity.clone(),
+        conflicting_snapshot_bytes.clone(),
+    ));
+
+    let mut conflicting_cross_provision = original.clone();
+    conflicting_cross_provision
+        .documents
+        .push(conflicting_snapshot_bytes.clone());
+
+    let mut conflicting_cross_document = original.clone();
+    replace_snapshot_artifact(
+        &mut conflicting_cross_document,
+        conflicting_snapshot_bytes.clone(),
+    );
+    conflicting_cross_document.documents[1] = snapshot_bytes.clone();
+
     let mut conflicting_repeat = original;
     let mut conflict: Value = serde_json::from_slice(&invocation_bytes).unwrap();
     conflict["context"] = json!("different-context");
@@ -2123,16 +2188,59 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
         selected.identity.clone(),
         serde_json::to_vec(&conflict).unwrap(),
     ));
-    let refusal = replay_source_strict_refusal_parity(
+    let invocation_refusal = replay_source_strict_refusal_parity(
         "conflicting repeated invocation",
         conflicting_repeat,
         &packages,
         supply,
         &filament_exact::Cancel::new(),
     );
+    let snapshot_refusals = [
+        (
+            "conflicting repeated snapshot documents",
+            conflicting_snapshot_documents,
+        ),
+        (
+            "conflicting repeated snapshot provisions",
+            conflicting_snapshot_provisions,
+        ),
+        (
+            "conflicting snapshot document after provision",
+            conflicting_cross_provision,
+        ),
+        (
+            "conflicting snapshot provision before document",
+            conflicting_cross_document,
+        ),
+    ];
+    for (case, wire) in snapshot_refusals {
+        let refusal = replay_source_strict_refusal_parity(
+            case,
+            wire,
+            &packages,
+            supply,
+            &filament_exact::Cancel::new(),
+        );
+        assert_eq!(
+            refusal.code(),
+            fsl_foundation::Code::IdentityContentConflict,
+            "{case}"
+        );
+        assert_eq!(refusal.cause(), Some("invalid-value"), "{case}");
+        assert_eq!(
+            refusal.pointer().as_deref(),
+            Some("/replay/observation"),
+            "{case}"
+        );
+    }
     assert_eq!(
-        refusal.code(),
+        invocation_refusal.code(),
         fsl_foundation::Code::IdentityContentConflict
+    );
+    assert_eq!(invocation_refusal.cause(), Some("invalid-value"));
+    assert_eq!(
+        invocation_refusal.pointer().as_deref(),
+        Some("/replay/observation")
     );
 }
 
