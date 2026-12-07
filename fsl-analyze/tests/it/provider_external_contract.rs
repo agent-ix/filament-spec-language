@@ -332,7 +332,7 @@ impl ExternalProvider for RecordingProvider {
 struct ScalarQueryProvider(Arc<Mutex<Option<(Vec<u8>, u64, OccurrenceKey)>>>);
 
 #[derive(Debug)]
-struct ScalarQueryRefusalProvider(Arc<Mutex<Option<provider::ScalarSmtEncodingRefusal>>>);
+struct ScalarQueryRefusalProvider(Arc<Mutex<Option<provider::ScalarQueryEncodingRefusal>>>);
 
 impl ExternalProvider for ScalarQueryRefusalProvider {
     fn settle(
@@ -465,7 +465,7 @@ fn scalar_refuses_nonlinear_multiplication_in_dead_branch() {
     let refusal = refusal.lock().expect("the refusal record lock");
     assert!(matches!(
         refusal.as_ref(),
-        Some(provider::ScalarSmtEncodingRefusal::Unsupported(_))
+        Some(provider::ScalarQueryEncodingRefusal::Unsupported(_))
     ));
 }
 
