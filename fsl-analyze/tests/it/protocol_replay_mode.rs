@@ -24,24 +24,22 @@ fn assert_json_parity(
         right: &serde_json::Value,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> bool {
-        let text_work = match (left, right) {
-            (Value::String(left), Value::String(right)) => left.len().saturating_add(right.len()),
-            (Value::Object(left), Value::Object(right)) => left
-                .keys()
-                .map(String::len)
-                .sum::<usize>()
-                .saturating_add(right.keys().map(String::len).sum::<usize>()),
-            _ => 0,
-        };
-        let work = u64::try_from(text_work.saturating_add(1)).expect("bounded fixture work");
         owner
-            .admit_work(work)
+            .admit_work(1)
             .expect("fixture comparison work is admitted before traversal");
         match (left, right) {
             (Value::Null, Value::Null) => true,
             (Value::Bool(left), Value::Bool(right)) => left == right,
             (Value::Number(left), Value::Number(right)) => left == right,
-            (Value::String(left), Value::String(right)) => left == right,
+            (Value::String(left), Value::String(right)) => {
+                owner
+                    .admit_work(
+                        u64::try_from(left.len().saturating_add(right.len()))
+                            .expect("bounded fixture text"),
+                    )
+                    .expect("fixture text work is admitted before comparison");
+                left == right
+            }
             (Value::Array(left), Value::Array(right)) => {
                 left.len() == right.len()
                     && left
@@ -52,6 +50,9 @@ fn assert_json_parity(
             (Value::Object(left), Value::Object(right)) => {
                 left.len() == right.len()
                     && left.iter().all(|(key, left)| {
+                        owner
+                            .admit_work(u64::try_from(key.len()).expect("bounded fixture key"))
+                            .expect("fixture key work is admitted before lookup");
                         right
                             .get(key)
                             .is_some_and(|right| equal(left, right, owner))
