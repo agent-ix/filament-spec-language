@@ -472,7 +472,11 @@ fn replay_protocol(
             &replay_occurrence,
             payload,
             output_owner,
-        )?;
+        )
+        .map_err(|error| {
+            eprintln!("qsl3899 model-subject envelope refusal: {error:?}");
+            error
+        })?;
         (wire, envelope)
     } else {
         let shape = match node {
@@ -503,7 +507,7 @@ fn replay_protocol(
         };
         replay_wire(inputs, shape, payload, output_owner)?
     };
-    replay_protocol_trace_with_temporal_selections(
+    let result = replay_protocol_trace_with_temporal_selections(
         wire,
         inputs.binding.packages,
         trace,
@@ -511,5 +515,9 @@ fn replay_protocol(
         inputs.reference_budget.clone(),
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
         inputs.limits.replay,
-    )
+    );
+    if let Err(error) = &result {
+        eprintln!("qsl3899 model-subject protocol replay refusal: {error:?}");
+    }
+    result
 }
