@@ -812,7 +812,13 @@ impl<'a> Run<'_, 'a, '_> {
                 ))
             }
             Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
-                return Ok(Explored::Halted(self.cancelled_end()?))
+                let end = self
+                    .cancelled_end()?
+                    .try_into_shared(&mut self.output_owner.borrow_mut())
+                    .map_err(|(original, failure)| {
+                        ModelCheckRefusal::GraphStopRetention { original, failure }
+                    })?;
+                return Ok(Explored::Halted(end));
             }
             Err(other) => return Err(HyperRefusal::Automaton(other).into()),
         };

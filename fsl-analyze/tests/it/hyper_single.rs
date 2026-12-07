@@ -1085,13 +1085,14 @@ fn a_stopped_exploration_with_sampled_witnesses_is_witnessed_unchecked() {
     };
     assert!(matches!(
         end,
-        RunEnd::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
+        RunEnd::StoppedShared {
+            cause,
             limit: Some(ReachedLimit {
                 limit: ModelCheckLimit::MaxStates,
                 value: 2
             })
         }
+        if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted)
     ));
     assert_eq!(*open, [OpenCause::NotExpanded].into());
     assert_eq!(lassos.len(), 2);
@@ -1106,7 +1107,7 @@ fn a_stopped_exploration_with_sampled_witnesses_is_witnessed_unchecked() {
     limits.limits.max_states = 2;
     let result = single(&world, limits);
     assert!(
-        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxStates, value: 2 }) }, open } if open == [OpenCause::NotExpanded].into())
+        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::StoppedShared { cause, limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxStates, value: 2 }) }, open } if open == [OpenCause::NotExpanded].into() && matches!(cause.as_ref(), IncompleteCause::ResourceExhausted))
     );
 }
 
@@ -1131,7 +1132,7 @@ fn an_unfinished_part_is_not_a_trap() {
             matches!(
                 result.outcome,
                 ExistentialOutcome::NoDecision {
-                    end: RunEnd::Stopped { .. },
+                    end: RunEnd::StoppedShared { .. },
                     ..
                 }
             ),
@@ -1161,7 +1162,7 @@ fn a_cycle_through_a_partly_expanded_state_is_not_a_witness() {
     limits.limits.max_transitions = 1;
     let result = single(&world, limits);
     assert!(
-        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxTransitions, value: 1 }) }, open } if open == [OpenCause::NotExpanded].into())
+        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::StoppedShared { cause, limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxTransitions, value: 1 }) }, open } if open == [OpenCause::NotExpanded].into() && matches!(cause.as_ref(), IncompleteCause::ResourceExhausted))
     );
     let result = single(&world, unsampled());
     let lassos = witnessed(&result.outcome);
@@ -1221,7 +1222,7 @@ fn instances_share_the_runs_limits() {
         matches!(
             tight.instances[1].outcome,
             ExistentialOutcome::NoDecision {
-                end: RunEnd::Stopped { .. },
+                end: RunEnd::StoppedShared { .. },
                 ..
             }
         ),
@@ -1358,7 +1359,7 @@ fn the_limits_and_cancellation_stop_the_run() {
     };
     let result = single(&world, limits);
     assert!(
-        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(ReachedLimit { limit: ModelCheckLimit::WitnessSamples, value: u64::MAX }) }, open } if open.is_empty())
+        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::StoppedShared { cause, limit: Some(ReachedLimit { limit: ModelCheckLimit::WitnessSamples, value: u64::MAX }) }, open } if open.is_empty() && matches!(cause.as_ref(), IncompleteCause::ResourceExhausted))
     );
 
     let mut limits = unsampled();
@@ -1369,13 +1370,14 @@ fn the_limits_and_cancellation_stop_the_run() {
     };
     assert!(matches!(
         end,
-        RunEnd::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
+        RunEnd::StoppedShared {
+            cause,
             limit: Some(ReachedLimit {
                 limit: ModelCheckLimit::MaxAutomatonStates,
                 value: 1
             })
         }
+        if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted)
     ));
 
     let cancel = Cancel::new();
@@ -1384,7 +1386,7 @@ fn the_limits_and_cancellation_stop_the_run() {
         .run_single(unsampled(), None, &cancel)
         .expect("not refused");
     assert!(
-        matches!(&run.instances[0].outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::Cancelled { source: CancelCause::Requested }, limit: None }, open } if open.is_empty())
+        matches!(&run.instances[0].outcome, ExistentialOutcome::NoDecision { end: RunEnd::StoppedShared { cause, limit: None }, open } if open.is_empty() && matches!(cause.as_ref(), IncompleteCause::Cancelled { source: CancelCause::Requested }))
     );
 }
 
@@ -1595,13 +1597,14 @@ fn a_run_with_no_graph_keeps_its_sampled_witnesses() {
     };
     assert!(matches!(
         end,
-        RunEnd::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
+        RunEnd::StoppedShared {
+            cause,
             limit: Some(ReachedLimit {
                 limit: ModelCheckLimit::MaxAutomatonStates,
                 value: 0
             })
         }
+        if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted)
     ));
     assert!(open.is_empty(), "{:?}", result.outcome);
     assert_eq!(lassos.len(), 2);

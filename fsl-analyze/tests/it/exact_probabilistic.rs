@@ -7024,11 +7024,11 @@ fn a_consumed_key_budget_refuses_at_the_same_reservation() {
     let built = built.expect("an unlimited budget builds");
     let plain = digest_of(&world, "NoFault", ModelCheckLimits::default());
     assert_eq!(digest(&built), plain, "a budget leaves the product alone");
-    // The 5,005 predicate-cache rows now reserve their 64 retained bytes
-    // through the same budget as product keys (build.rs::reading).
+    // The 5,005 predicate-cache rows reserve their ordered-map entries and
+    // truth-vector payloads through the same budget as product keys.
     assert_eq!(
         (all.attempts, all.reserved),
-        (1_479_482 + 5_005, 151_737_079 + 5_005 * 64)
+        (1_479_482 + 5_005, 152_185_575)
     );
     let (exact, at_total) = budgeted(&world, all.reserved);
     assert!(exact.is_ok(), "a budget of exactly the total admits");

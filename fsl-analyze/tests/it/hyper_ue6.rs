@@ -222,6 +222,17 @@ fn hyper(
     declaration: &str,
     starts: &[(i64, i64)],
 ) -> Result<(HyperOutcome, String), ModelCheckRefusal> {
+    let (settled, label) = hyper_settled(declaration, starts)?;
+    let outcome = settled
+        .into_source()
+        .expect("a holding result retains its original source");
+    Ok((outcome, label))
+}
+
+fn hyper_settled(
+    declaration: &str,
+    starts: &[(i64, i64)],
+) -> Result<(fsl_replay::SettledHyperCheck, String), ModelCheckRefusal> {
     let world = World::new_with_kernel_function(GUARDED, false, starts, declaration, QUOTIENT);
     let outcome = world.run(ModelCheckLimits::default(), &Cancel::new())?;
     let subjects = (0..world.clause.aliases().len())
@@ -261,8 +272,7 @@ fn hyper(
     )
     .expect("settled");
     let label = format!("{:?}", settled.record().label);
-    let outcome = settled.into_source().expect("source is retained");
-    Ok((outcome, label))
+    Ok((settled, label))
 }
 
 fn universal(profile: &str, matched: &str, body: &str) -> String {
@@ -289,14 +299,16 @@ const A_ZERO: &str =
 /// The outcome is an `undefined` counterexample at `position` naming the
 /// `Guard` conjunction of exactly `named`, and its record is `Refuted`.
 fn assert_refuted(
-    run: Result<(HyperOutcome, String), ModelCheckRefusal>,
+    run: Result<(fsl_replay::SettledHyperCheck, String), ModelCheckRefusal>,
     position: u64,
     named: &[&str],
 ) {
-    let (outcome, label) = run.expect("not refused");
-    let HyperOutcome::Violated { counterexample, .. } = outcome else {
-        panic!("expected a counterexample, got {outcome:?}");
-    };
+    let (settled, label) = run.expect("not refused");
+    let counterexample = settled
+        .record()
+        .counterexample
+        .as_ref()
+        .expect("the refuted record retains its counterexample");
     let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
         panic!("expected the undefined kind, got {:?}", counterexample.kind);
     };
@@ -315,11 +327,15 @@ fn assert_refuted(
 
 /// The closed forms refute at the state whose guard has no value, with the
 /// contract clause as the locus (ADR-023 HV-8).
-fn assert_closed_undefined_refuted(run: Result<(HyperOutcome, String), ModelCheckRefusal>) {
-    let (outcome, label) = run.expect("not refused");
-    let HyperOutcome::Violated { counterexample, .. } = outcome else {
-        panic!("expected a violation, got {outcome:?}");
-    };
+fn assert_closed_undefined_refuted(
+    run: Result<(fsl_replay::SettledHyperCheck, String), ModelCheckRefusal>,
+) {
+    let (settled, label) = run.expect("not refused");
+    let counterexample = settled
+        .record()
+        .counterexample
+        .as_ref()
+        .expect("the refuted record retains its counterexample");
     let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
         panic!("expected undefined, got {:?}", counterexample.kind);
     };
@@ -335,7 +351,7 @@ fn assert_closed_undefined_refuted(run: Result<(HyperOutcome, String), ModelChec
 #[test]
 fn a_universal_infinite_body_decided_at_position_zero_is_refuted_at_the_guard() {
     assert_refuted(
-        hyper(
+        hyper_settled(
             &universal(
                 "inf",
                 "",
@@ -384,7 +400,7 @@ fn a_state_no_matched_partner_reaches_is_outside_the_clause() {
 #[test]
 fn an_existential_member_at_the_guard_refutes_the_universal_side() {
     assert_refuted(
-        hyper(
+        hyper_settled(
             &forall_exists("inf", A_ZERO, "always holds(v.h @ a = v.h @ a)"),
             &[(0, 0)],
         ),
@@ -401,11 +417,11 @@ fn an_existential_member_at_the_guard_refutes_the_universal_side() {
 #[test]
 fn closed_universal_and_forall_exists_refute_at_the_guard() {
     for start in [(0, 0), (0, 1)] {
-        assert_closed_undefined_refuted(hyper(
+        assert_closed_undefined_refuted(hyper_settled(
             &universal("ep", "", "eventually [0, 3] holds(v.h @ a = v.h @ a)"),
             &[start],
         ));
-        assert_closed_undefined_refuted(hyper(
+        assert_closed_undefined_refuted(hyper_settled(
             &forall_exists("ep", "", "eventually [0, 3] holds(v.h @ a = v.h @ b)"),
             &[start],
         ));
@@ -476,10 +492,12 @@ fn an_undefined_match_refutes_the_closed_forms() {
             &declaration,
             QUOTIENT,
         );
-        let (outcome, label) = settled(&world);
-        let HyperOutcome::Violated { counterexample, .. } = outcome else {
-            panic!("{quantifier}: expected a counterexample, got {outcome:?}");
-        };
+        let (settled, label) = settled(&world);
+        let counterexample = settled
+            .record()
+            .counterexample
+            .as_ref()
+            .expect("the refuted record retains its counterexample");
         let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
             panic!(
                 "{quantifier}: expected undefined, got {:?}",
@@ -499,7 +517,7 @@ fn an_undefined_match_refutes_the_closed_forms() {
 }
 
 /// The outcome of `world`'s clause and the label it settles with.
-fn settled(world: &World) -> (HyperOutcome, String) {
+fn settled(world: &World) -> (fsl_replay::SettledHyperCheck, String) {
     let outcome = world
         .run(ModelCheckLimits::default(), &Cancel::new())
         .expect("not refused");
@@ -540,8 +558,7 @@ fn settled(world: &World) -> (HyperOutcome, String) {
     )
     .expect("settled");
     let label = format!("{:?}", settled.record().label);
-    let outcome = settled.into_source().expect("source is retained");
-    (outcome, label)
+    (settled, label)
 }
 
 /// The refutation `declaration` settles with over `vault` from `starts`: its
@@ -552,15 +569,17 @@ fn refuted_undefined(
     declaration: &str,
 ) -> fsl_replay::HyperUndefined {
     let world = World::new_with_kernel_function(vault, false, starts, declaration, QUOTIENT);
-    let (outcome, label) = settled(&world);
-    let HyperOutcome::Violated { counterexample, .. } = outcome else {
-        panic!("expected a counterexample, got {outcome:?}");
-    };
-    let HyperCounterexampleKind::Undefined(undefined) = counterexample.kind else {
+    let (settled, label) = settled(&world);
+    let counterexample = settled
+        .record()
+        .counterexample
+        .as_ref()
+        .expect("the refuted record retains its counterexample");
+    let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
         panic!("expected undefined, got {:?}", counterexample.kind);
     };
     assert_eq!(label, "Refuted");
-    undefined
+    undefined.clone()
 }
 
 /// An atom of the body with no value at a position the executions reach
@@ -653,10 +672,12 @@ fn two_subjects(quantifiers: &str) -> World {
 /// the refutation replays and settles `Refuted`.
 fn assert_n_guard_refutes(quantifiers: &str, lengths: [usize; 2]) {
     let world = two_subjects(quantifiers);
-    let (outcome, label) = settled_two(&world);
-    let HyperOutcome::Violated { counterexample, .. } = outcome else {
-        panic!("expected a counterexample, got {outcome:?}");
-    };
+    let (settled, label) = settled_two(&world);
+    let counterexample = settled
+        .record()
+        .counterexample
+        .as_ref()
+        .expect("the refuted record retains its counterexample");
     let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
         panic!("expected undefined, got {:?}", counterexample.kind);
     };
@@ -726,7 +747,7 @@ fn a_closed_atom_at_a_position_is_read_before_that_positions_contract() {
 
 /// [`settled`] without a product-closure certificate, for a world of two
 /// subject models.
-fn settled_two(world: &World) -> (HyperOutcome, String) {
+fn settled_two(world: &World) -> (fsl_replay::SettledHyperCheck, String) {
     let outcome = world
         .run_selecting(fsl_route::reductions::Reductions::default())
         .expect("not refused");
@@ -747,8 +768,7 @@ fn settled_two(world: &World) -> (HyperOutcome, String) {
     )
     .expect("settled");
     let label = format!("{:?}", settled.record().label);
-    let outcome = settled.into_source().expect("source is retained");
-    (outcome, label)
+    (settled, label)
 }
 
 /// The closed execution of `system` that takes `step(i)` for each of
