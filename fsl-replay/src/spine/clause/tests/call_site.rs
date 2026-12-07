@@ -593,8 +593,20 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
         ),
     );
     wire.invocation = Some(crate::test_invocation_ref());
+    let observation = crate::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "frame-replay-function-observation".to_owned(),
+    };
+    wire.observation = Some(observation.clone());
     wire.source_invocation = Some(crate::test_invocation_ref());
     wire.documents.clear();
+    wire.documents
+        .extend(crate::test_support::function_source_documents(
+            wire.source_invocation
+                .as_ref()
+                .expect("the invocation is set"),
+            &observation,
+        ));
     let replayed = crate::replay_with_fixture_packages(wire, crate::ReplayLimits::default())
         .expect_err("no domain package is provided");
     assert!(

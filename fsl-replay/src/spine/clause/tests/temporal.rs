@@ -1490,6 +1490,10 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     wrong_target.replay_target.members.function =
         Some(crate::QualifiedName::new(vec![Identifier::new("Reaches").unwrap()]).unwrap());
     wrong_target.invocation = Some(crate::test_invocation_ref());
+    wrong_target.observation = Some(crate::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "observed-temporal-wrong-target".to_owned(),
+    });
     let crate::ReplaySource::ObservedTemporal(envelope) = &wrong_target.source else {
         unreachable!("the helper constructs an observed source");
     };

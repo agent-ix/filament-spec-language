@@ -541,6 +541,17 @@ fn request(
 ) -> ReplayRequestWire {
     let source_invocation = matches!(&source, ReplaySource::Witness(_) | ReplaySource::Input(_))
         .then(crate::test_invocation_ref);
+    let invocation = crate::test_invocation_ref();
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "execute-test-observation".to_owned(),
+    };
+    let documents = source_invocation
+        .as_ref()
+        .map(|source_invocation| {
+            crate::test_support::function_source_documents(source_invocation, &observation)
+        })
+        .unwrap_or_default();
     ReplayRequestWire {
         certificate: None,
         profile_selections: vec![],
@@ -552,11 +563,8 @@ fn request(
             declaration_key(compiled, &function),
         ),
         source,
-        invocation: Some(crate::test_invocation_ref()),
-        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "execute-test-observation".to_owned(),
-        }),
+        invocation: Some(invocation),
+        observation: Some(observation),
         source_invocation,
         obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
         backend: "kani-backend-1".to_owned(),
@@ -567,7 +575,7 @@ fn request(
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision: vec![(AUTHORITY.to_owned(), IDENTITY.to_owned(), bytes.to_vec())],
-        documents: vec![],
+        documents,
     }
 }
 
