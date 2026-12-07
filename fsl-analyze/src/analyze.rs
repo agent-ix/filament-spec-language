@@ -6009,6 +6009,7 @@ fn settle(
             None,
         )
     };
+    let overlay_backend = backend.clone();
     let mut settled = match report {
         EngineReport::Accounted { .. }
         | EngineReport::RecordingIdentity { .. }
@@ -6743,7 +6744,8 @@ fn settle(
             }
             Overlay::ConsumingUse(failure, claim) => {
                 let error = Box::new(fsl_replay::ReferenceOutputError::UseSource(failure));
-                let refusal = settle_reference_output_error(index, backend.clone(), error);
+                let refusal =
+                    settle_reference_output_error(index, overlay_backend.clone(), error);
                 settled.settlement = refusal.settlement;
                 settled.reference_output_error = refusal.reference_output_error;
                 settled.backend_counterexample = None;
