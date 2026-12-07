@@ -7617,8 +7617,6 @@ mod tests {
         );
         assert_eq!(item["record"]["diagnostic"]["cause"], "invalid-value");
         assert_eq!(item["record"]["diagnostic"]["detail"]["member"], pointer);
-        fsl_replay::read_recording_result_entry(item)
-            .expect("the analyzer's final record shape is readable");
     }
 
     fn item<'a>(

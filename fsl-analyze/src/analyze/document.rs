@@ -7708,7 +7708,7 @@ fn generic_finite_replay_disposition(
 #[ix_trace_rs::string_edge]
 #[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
 #[implements("FR-621-AC-37", "FR-628-AC-3", "FR-286-AC-32")]
-#[implements("FR-941-AC-8")]
+#[implements("FR-941-AC-8", "FR-621-AC-42", "FR-990-AC-20")]
 fn item_document(
     written: Value,
     members: ItemMembers,
