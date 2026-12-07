@@ -582,8 +582,8 @@ pub fn assert_same_item(
     );
     assert_eq!(left.window_counts(), right.window_counts(), "{label}");
     assert_eq!(
-        left.protocol_conformance(),
-        right.protocol_conformance(),
+        serde_json::to_value(left.protocol_conformance()).expect("left conformance serializes"),
+        serde_json::to_value(right.protocol_conformance()).expect("right conformance serializes"),
         "{label}"
     );
     assert_no_diagnostic_stream(left.load_buffering_diagnostics(), label);

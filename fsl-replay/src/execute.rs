@@ -1504,6 +1504,8 @@ pub enum DependencySelectionsCause {
 /// #     projection_bytes: u64::MAX,
 /// # };
 /// # let key = site.site.declaration.clone();
+/// # let invocation_document = br#"{"format":"filament.state.invocation/v1","identity":{"authority":"test","identity":"ix://test/invocation","revision_namespace":"test-revisions","revision":"test-revision-1"},"context":"test/context","operation":"small","self":null,"pre":{"identity":{"authority":"test","identity":"ix://test/pre"}},"parameters":{},"post":{"identity":{"authority":"test","identity":"ix://test/post"}},"result":null,"created":[],"deleted":[]}"#.to_vec();
+/// # let pre_snapshot = br#"{"format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"ix://test/pre"},"observation":"pre","invocation":{"authority":"test","identity":"ix://test/invocation"},"populations":[]}"#.to_vec();
 /// let wire = ReplayRequestWire {
 ///     certificate: None,
 ///     replay_target: RequestTargetWire::function("small", key),
@@ -1512,6 +1514,10 @@ pub enum DependencySelectionsCause {
 ///         identity: "ix://test/invocation".to_owned(),
 ///         revision_namespace: "test-revisions".to_owned(),
 ///         revision: "test-revision-1".to_owned(),
+///     }),
+///     observation: Some(ObservationIdentity {
+///         authority: "test".to_owned(),
+///         identity: "ix://test/pre".to_owned(),
 ///     }),
 ///     source_invocation: Some(InvocationDocumentRef {
 ///         authority: "test".to_owned(),
@@ -1534,11 +1540,22 @@ pub enum DependencySelectionsCause {
 /// #   supplied_limits: None,
 /// #   object_environment: None,
 /// #   declared_domains: Vec::new(),
-/// #   byte_provision: vec![("a".to_owned(), "u".to_owned(), unit.as_bytes().to_vec())],
+/// #   byte_provision: vec![
+/// #       ("a".to_owned(), "u".to_owned(), unit.as_bytes().to_vec()),
+/// #       ("test".to_owned(), "ix://test/invocation".to_owned(), invocation_document),
+/// #       ("test".to_owned(), "ix://test/pre".to_owned(), pre_snapshot),
+/// #   ],
 /// #   documents: vec![],
 ///     // ...every other member names the proved package and its input.
 /// };
-/// assert!(replay(wire, &fsl_semantics::model::intake::ModelPackageInput::new(), ReplayLimits::default()).is_ok());
+/// # let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+/// #     fsl_foundation::budget::OutputAdmissionLimits {
+/// #         work_units: u64::MAX,
+/// #         output_bytes: u64::MAX,
+/// #     },
+/// # );
+/// let replayed = replay(wire, &fsl_semantics::model::intake::ModelPackageInput::new(), ReplayLimits::default(), &mut output_admission);
+/// assert!(replayed.is_ok(), "{replayed:?}");
 /// ```
 ///
 /// The same request selecting `small` by its `QualifiedName` compiles and
@@ -1575,6 +1592,8 @@ pub enum DependencySelectionsCause {
 /// #     projection_bytes: u64::MAX,
 /// # };
 /// # let key = site.site.declaration.clone();
+/// # let invocation_document = br#"{"format":"filament.state.invocation/v1","identity":{"authority":"test","identity":"ix://test/invocation","revision_namespace":"test-revisions","revision":"test-revision-1"},"context":"test/context","operation":"small","self":null,"pre":{"identity":{"authority":"test","identity":"ix://test/pre"}},"parameters":{},"post":{"identity":{"authority":"test","identity":"ix://test/post"}},"result":null,"created":[],"deleted":[]}"#.to_vec();
+/// # let pre_snapshot = br#"{"format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"ix://test/pre"},"observation":"pre","invocation":{"authority":"test","identity":"ix://test/invocation"},"populations":[]}"#.to_vec();
 /// let wire = ReplayRequestWire {
 ///     certificate: None,
 ///     replay_target: RequestTargetWire::function(small, key),
@@ -1583,6 +1602,10 @@ pub enum DependencySelectionsCause {
 ///         identity: "ix://test/invocation".to_owned(),
 ///         revision_namespace: "test-revisions".to_owned(),
 ///         revision: "test-revision-1".to_owned(),
+///     }),
+///     observation: Some(ObservationIdentity {
+///         authority: "test".to_owned(),
+///         identity: "ix://test/pre".to_owned(),
 ///     }),
 ///     source_invocation: Some(InvocationDocumentRef {
 ///         authority: "test".to_owned(),
@@ -1605,11 +1628,22 @@ pub enum DependencySelectionsCause {
 /// #   supplied_limits: None,
 /// #   object_environment: None,
 /// #   declared_domains: Vec::new(),
-/// #   byte_provision: vec![("a".to_owned(), "u".to_owned(), unit.as_bytes().to_vec())],
+/// #   byte_provision: vec![
+/// #       ("a".to_owned(), "u".to_owned(), unit.as_bytes().to_vec()),
+/// #       ("test".to_owned(), "ix://test/invocation".to_owned(), invocation_document),
+/// #       ("test".to_owned(), "ix://test/pre".to_owned(), pre_snapshot),
+/// #   ],
 /// #   documents: vec![],
 ///     // ...every other member names the proved package and its input.
 /// };
-/// assert!(replay(wire, &fsl_semantics::model::intake::ModelPackageInput::new(), ReplayLimits::default()).is_ok());
+/// # let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+/// #     fsl_foundation::budget::OutputAdmissionLimits {
+/// #         work_units: u64::MAX,
+/// #         output_bytes: u64::MAX,
+/// #     },
+/// # );
+/// let replayed = replay(wire, &fsl_semantics::model::intake::ModelPackageInput::new(), ReplayLimits::default(), &mut output_admission);
+/// assert!(replayed.is_ok(), "{replayed:?}");
 /// ```
 fn replay_observed_temporal(
     request: ReplayRequest,

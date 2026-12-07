@@ -3097,7 +3097,7 @@ fn an_item_notes_each_witness_its_verdict_omits() {
     );
 
     let matching = ModelSystem::new(world.subject().simulation).expect("the sampled model");
-    let matching_spelling = fsl_replay::SampledSpelling::new(&matching);
+    let matching_spelling = fsl_replay::outcome::SampledSpelling::new(&matching);
     let other = World::new(&prob_world::health(
         "self.healthy = not fault",
         "true: 1, false: 1",
@@ -3105,7 +3105,7 @@ fn an_item_notes_each_witness_its_verdict_omits() {
         "",
     ));
     let missing = ModelSystem::new(other.subject().simulation).expect("the other model");
-    let missing_spelling = fsl_replay::SampledSpelling::new(&missing);
+    let missing_spelling = fsl_replay::outcome::SampledSpelling::new(&missing);
     let StatisticalOutcome::Completed(mut verdict) = outcome else {
         panic!("the original native run completed: {outcome:?}");
     };
