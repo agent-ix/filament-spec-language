@@ -72,6 +72,8 @@ pub(crate) const EXTERNAL: &str = "fsl.canonical-test-provider";
 const UNBOUNDED: &str = "function q using v(a: Integer, b: Integer): Integer pure { a div b }";
 const DIV14_HOLDING: &str =
     "function q using v(a: Integer, b: Integer): Integer pure { if b != 0 then a div b else 0 }";
+const DEAD_NONLINEAR_DIV: &str =
+    "function q using v(a: Integer, b: Integer): Integer pure { if false then a * b else a div b }";
 const FINITE_VIOLATED: &str =
     "function q using v(a: Int[0,3], b: Int[0,1]): Integer pure { a div b }";
 const FINITE_HOLDING: &str =
@@ -329,6 +331,36 @@ impl ExternalProvider for RecordingProvider {
 #[derive(Debug)]
 struct ScalarQueryProvider(Arc<Mutex<Option<(Vec<u8>, u64, OccurrenceKey)>>>);
 
+#[derive(Debug)]
+struct ScalarQueryRefusalProvider(Arc<Mutex<Option<provider::ScalarSmtEncodingRefusal>>>);
+
+impl ExternalProvider for ScalarQueryRefusalProvider {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        let item = request.items().first().expect("one routed scalar item");
+        let selection = request
+            .scalar_query_selection(item.index())
+            .expect("the request pairs this exact value target");
+        if let Err(refusal) = provider::encode_scalar_smt_query(
+            &selection,
+            &fsl_replay::SmtEncodingLimits::default(),
+            output_admission,
+            cancel,
+        ) {
+            *self.0.lock().expect("the refusal record lock") = Some(refusal);
+        }
+        Ok(vec![ProviderAnswer::new(
+            item.index(),
+            ProviderVerdict::Unknown,
+        )
+        .expect("a test request index is an FR-331-safe count")])
+    }
+}
+
 impl ExternalProvider for ScalarQueryProvider {
     fn settle(
         &self,
@@ -401,6 +433,40 @@ fn scalar_query_selection_is_request_bound_and_canonical() {
         bytes,
         b"(set-logic QF_LIA)\n(declare-const p0 Int)\n(declare-const p1 Int)\n(assert (= p1 0))\n(check-sat)\n"
     );
+}
+
+/// Scalar fragment admission examines dead syntax, not only terms emitted by
+/// the selected division's reachability path.
+#[trace("FR-1065-AC-2", "FR-1065-AC-4")]
+#[test]
+fn scalar_refuses_nonlinear_multiplication_in_dead_branch() {
+    let fixture = Fixture::new(DEAD_NONLINEAR_DIV);
+    let refusal = Arc::new(Mutex::new(None));
+    let engine = engines_for(
+        Box::new(ScalarQueryRefusalProvider(refusal.clone())),
+        false,
+        ProviderOrigin::Process,
+    );
+    let (_, served) = both_entries_with_items(
+        &fixture,
+        &engine,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        false,
+        vec![fixture.item(
+            &engine,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+        )],
+    );
+    assert_eq!(served.records.len(), 1);
+    let refusal = refusal.lock().expect("the refusal record lock");
+    assert!(matches!(
+        refusal.as_ref(),
+        Some(provider::ScalarSmtEncodingRefusal::Unsupported(_))
+    ));
 }
 
 /// DIV-14's holding source keeps its nonzero reachability guard in the actual

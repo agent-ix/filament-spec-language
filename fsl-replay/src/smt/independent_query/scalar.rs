@@ -446,12 +446,21 @@ fn validate_fragment(
             | NodeKind::Local(_)
             | NodeKind::Let { .. }
             | NodeKind::If { .. }
-            | NodeKind::Arithmetic(..)
+            | NodeKind::Arithmetic(Arithmetic::Add | Arithmetic::Subtract, ..)
             | NodeKind::Negate(_)
             | NodeKind::Order(..)
             | NodeKind::Equality(..)
             | NodeKind::Connective(..)
             | NodeKind::Not(_) => true,
+            NodeKind::Arithmetic(Arithmetic::Multiply, left, right) => {
+                matches!(
+                    node.at(*left).kind(),
+                    NodeKind::Literal(CheckedLiteral(Value::Integer(_)))
+                ) || matches!(
+                    node.at(*right).kind(),
+                    NodeKind::Literal(CheckedLiteral(Value::Integer(_)))
+                )
+            }
             NodeKind::IntegerDivision { .. } => node.id() == selected.id(),
             _ => false,
         };
