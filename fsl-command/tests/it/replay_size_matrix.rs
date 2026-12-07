@@ -422,7 +422,10 @@ fn assert_command_replay(wire: ReplayRequestWire) {
             .expect("in-process result serializes"),
     )
     .expect("in-process result is JSON");
-    assert_eq!(expected["settlement"], "reproduced-without-witness");
+    assert_eq!(
+        expected["settlement"], "reproduced-without-witness",
+        "in-process replay result: {expected}"
+    );
 
     let actual = command_replay_with_exact_input_bound(&wire);
     assert_eq!(actual, expected);
@@ -485,11 +488,13 @@ fn timed_command_replay_with_exact_input_bound(
     let directory = tempfile::tempdir().expect("replay workspace");
     let request_path = directory.path().join("request.json");
     std::fs::write(&request_path, &bytes).expect("request file writes");
-    std::fs::write(
-        directory.path().join("unit.native"),
-        &wire.byte_provision[0].2,
-    )
-    .expect("source provision writes");
+    for (index, provision) in wire.byte_provision.iter().enumerate() {
+        std::fs::write(
+            directory.path().join(format!("provision-{index}.bin")),
+            &provision.2,
+        )
+        .expect("byte provision writes");
+    }
     let setup_ms = setup_started.elapsed().as_millis();
 
     let decode_started = Instant::now();
