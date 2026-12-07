@@ -4787,10 +4787,11 @@ fn assert_window_support(window: &fsl_replay::spine::FiniteWindowReportView, lab
             }
         }
         FiniteWindowReportView::Shared(report) => {
-            assert_eq!(report.evaluation.support.len(), labels.len());
-            for (row, label) in report.evaluation.support.iter().zip(labels) {
-                assert_eq!(row.position.index(), 1);
-                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(row.atom.index());
+            let support = report.evaluation.support_positions();
+            assert_eq!(support.len(), labels.len());
+            for ((position, atom_index), label) in support.zip(labels) {
+                assert_eq!(position, 1);
+                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom_index);
                 assert_eq!(
                     report.atom_names.get(&atom).map(String::as_str),
                     Some(*label)

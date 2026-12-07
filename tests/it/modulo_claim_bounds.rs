@@ -390,6 +390,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
                 authority: "agent-ix".to_owned(),
                 identity: "test:modulo-claim-bounds/observation".to_owned(),
             },
+            Vec::new(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),

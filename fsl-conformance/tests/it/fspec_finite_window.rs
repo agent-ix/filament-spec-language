@@ -559,7 +559,9 @@ fn compare(case: &Window, report: &spine::ClauseRunReport) -> Result<(), String>
     if let Some(expected) = &expected.support {
         let actual_len = match window {
             spine::FiniteWindowReportView::Owned(window) => window.support.len(),
-            spine::FiniteWindowReportView::Shared(window) => window.evaluation.support.len(),
+            spine::FiniteWindowReportView::Shared(window) => {
+                window.evaluation.support_positions().len()
+            }
         };
         if actual_len != expected.len() {
             return mismatch("support length", &expected.len(), &actual_len);
@@ -577,13 +579,16 @@ fn compare(case: &Window, report: &spine::ClauseRunReport) -> Result<(), String>
                     (item.position, item.atom.as_str())
                 }
                 spine::FiniteWindowReportView::Shared(window) => {
-                    let item = &window.evaluation.support[index];
-                    let atom =
-                        fsl_semantics::check::FormulaNodeId::from_arena_index(item.atom.index());
+                    let (position, atom_index) = window
+                        .evaluation
+                        .support_positions()
+                        .nth(index)
+                        .expect("support length was checked");
+                    let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom_index);
                     let name = window.atom_names.get(&atom).ok_or_else(|| {
                         format!("{}: support {index} has no resolved atom name", case.id)
                     })?;
-                    (item.position.index(), name.as_str())
+                    (position, name.as_str())
                 }
             };
             if actual_position != *expected_position {

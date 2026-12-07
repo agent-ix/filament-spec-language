@@ -1642,6 +1642,7 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
             authority: "test".to_owned(),
             identity: "ix://test/observation".to_owned(),
         },
+        Vec::new(),
     )
     .request(
         &declaration,

@@ -68,6 +68,7 @@ fn run(source: &str) -> fsl_replay::RunWithReplayContext {
             authority: "test".to_owned(),
             identity: "selected-observation".to_owned(),
         },
+        Vec::new(),
         &call(),
         &ObjectEnvironment::default(),
         &Cancel::new(),
