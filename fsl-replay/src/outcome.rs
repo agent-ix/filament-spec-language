@@ -12718,7 +12718,7 @@ mod shared_recording_publication_tests {
     #[test]
     #[trace("FR-990-AC-19", "FR-1052-AC-9")]
     fn shared_prefix_publication_borrows_original_rows_and_matches_ordinary_proof_policy() {
-        let raw = raw();
+        let raw_output = raw();
         let summaries = summaries();
         let terminal = TerminalRecord::proved(
             RequestIndex::new(0),
@@ -12727,19 +12727,19 @@ mod shared_recording_publication_tests {
         );
         let prefix = SharedConformancePrefixOutput::from_terminal(
             6,
-            Arc::clone(&raw),
+            Arc::clone(&raw_output),
             &terminal,
             None,
             None,
             Some(Arc::clone(&summaries)),
         )
         .unwrap();
-        assert!(Arc::ptr_eq(&prefix.raw, &raw));
+        assert!(Arc::ptr_eq(&prefix.raw, &raw_output));
         assert!(Arc::ptr_eq(prefix.summaries.as_ref().unwrap(), &summaries));
         let ordinary_prefix = ConformancePrefixOutput {
             observations: 6,
             label: "proved".into(),
-            obligations: raw.obligations.clone(),
+            obligations: raw_output.obligations.clone(),
             cause: None,
             diagnostic: None,
             instance_recovery: Some(summaries.as_ref().clone()),
@@ -12754,13 +12754,13 @@ mod shared_recording_publication_tests {
             complete: true,
             cause: None,
         };
-        let mut shared = SharedRecordingOutput::try_new(Arc::clone(&raw))
+        let mut shared = SharedRecordingOutput::try_new(Arc::clone(&raw_output))
             .unwrap()
             .with_complete_metadata(Arc::new(global.clone()), Arc::clone(&summaries))
             .with_prefixes(Arc::new(vec![prefix]));
         assert!(std::ptr::eq(
             shared.prefixes().unwrap()[0].output(),
-            raw.as_ref()
+            raw_output.as_ref()
         ));
         let mut ordinary = Arc::try_unwrap(raw()).expect("the ordinary fixture owns its rows");
         ordinary.global = Some(global);
@@ -12782,7 +12782,7 @@ mod shared_recording_publication_tests {
         assert_eq!(shared.global_cause(), Some(PROOF_NOT_CERTIFIED_KIND));
         assert_eq!(
             serde_json::to_value(shared.raw_only()).unwrap(),
-            serde_json::to_value(raw.as_ref()).unwrap()
+            serde_json::to_value(raw_output.as_ref()).unwrap()
         );
     }
 
