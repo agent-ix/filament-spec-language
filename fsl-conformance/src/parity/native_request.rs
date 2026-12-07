@@ -570,7 +570,15 @@ mod i11_tests {
         ];
         let mut inputs = CaseInputs::default();
         assert!(matches!(
-            build(root.path(), &files, None, &mut inputs, &Cancel::new()),
+            build(
+                root.path(),
+                &files,
+                "fixture",
+                &Value::Null,
+                None,
+                &mut inputs,
+                &Cancel::new()
+            ),
             Ok(NativeCase::NotSelected)
         ));
         assert!(!inputs.native_request);
@@ -643,7 +651,15 @@ mod i11_tests {
         ];
         for (files, expected) in cases.drain(..) {
             let mut inputs = CaseInputs::default();
-            let cause = match build(root.path(), &files, None, &mut inputs, &Cancel::new()) {
+            let cause = match build(
+                root.path(),
+                &files,
+                "fixture",
+                &Value::Null,
+                None,
+                &mut inputs,
+                &Cancel::new(),
+            ) {
                 Err(cause) => cause,
                 Ok(_) => panic!("invalid native caller provisions cannot become NotSelected"),
             };
@@ -683,7 +699,15 @@ mod i11_tests {
             ),
         ] {
             let mut inputs = CaseInputs::default();
-            let cause = match build(root.path(), &files, None, &mut inputs, &Cancel::new()) {
+            let cause = match build(
+                root.path(),
+                &files,
+                "fixture",
+                &Value::Null,
+                None,
+                &mut inputs,
+                &Cancel::new(),
+            ) {
                 Err(cause) => cause,
                 Ok(_) => panic!("selected function input cannot become NotSelected"),
             };
@@ -698,7 +722,7 @@ mod i11_tests {
         .unwrap();
         let mut inputs = CaseInputs::default();
         assert!(
-            matches!(build(root.path(), &[function], None, &mut inputs, &Cancel::new()), Err(UnbuildableCause::InvalidCall(path)) if path == "function")
+            matches!(build(root.path(), &[function], "fixture", &Value::Null, None, &mut inputs, &Cancel::new()), Err(UnbuildableCause::InvalidCall(path)) if path == "function")
         );
     }
 }
