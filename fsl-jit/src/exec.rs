@@ -426,12 +426,12 @@ impl Entry {
         let function: extern "C" fn(*const c_void) -> u32 =
             unsafe { std::mem::transmute(self.address) };
         let status = function(std::ptr::from_mut(frame).cast_const().cast());
-        frame.exit_frame_depth = frame.state.frame_depth;
         if let Err(invariant) = frame.state.unwind_calls() {
             frame.halt = Some(Halt::Fault(invariant));
             frame.failed = 1;
             return Err(EntryRefusal::Status);
         }
+        frame.exit_frame_depth = frame.state.frame_depth;
         match status {
             0 => Ok(Status::Completed),
             1 => Ok(Status::Stopped),
