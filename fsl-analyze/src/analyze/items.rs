@@ -1032,6 +1032,7 @@ fn run_zone_item<'a, S: Clone + Eq + 'a>(
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-621-AC-40")]
+#[implements("FR-632-AC-1")]
 #[implements("FSpec-FR-331-AC-87")]
 pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
     index: RequestIndex,
@@ -1096,7 +1097,46 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                     .and_then(|(instance, clause)| bound_over(subject.system(), clause, instance));
                 let output = match record.counterexample.as_ref() {
                     Some(found) if subject.system().input().reference_budget().is_some() => {
-                        let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
+                        // An initial terminal state has no preceding model
+                        // step from which the counterexample writer can
+                        // recover the stutter's post-state. Supply the exact
+                        // initial model key retained by this subject so the
+                        // terminal loop is serialized as a complete witness.
+                        let initial_terminal = found.prefix.is_empty()
+                            && found
+                                .lasso
+                                .as_ref()
+                                .is_some_and(|lasso| lasso.terminal_stutter);
+                        let initial_key = if initial_terminal {
+                            let states = match subject.system().initial_states() {
+                                Ok(states) => states,
+                                Err(_) => {
+                                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
+                                }
+                            };
+                            let Some(initial) = states.get(found.initial_state) else {
+                                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                            };
+                            let (_, key) = match subject.system().state_key_of(initial.state()) {
+                                Ok(key) => key,
+                                Err(_) => {
+                                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
+                                }
+                            };
+                            Some(key)
+                        } else {
+                            None
+                        };
+                        let serialized = match initial_key.as_ref() {
+                            Some(initial) => fsl_replay::temporal_wire_from_initial(
+                                found,
+                                over.as_ref(),
+                                claim,
+                                initial,
+                            ),
+                            None => fsl_replay::temporal_wire(found, over.as_ref(), claim),
+                        };
+                        let wire = match serialized {
                             Ok(wire) => wire,
                             Err(error) => {
                                 return Ok(EngineReport::Refused(counterexample_wire_refusal(

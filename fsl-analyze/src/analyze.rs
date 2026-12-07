@@ -5668,6 +5668,22 @@ enum NativeModelRetention<T: fsl_eval::simulation::SubjectTransition> {
     Terminal(fsl_replay::ModelCheckTerminalRetentionError<T>),
 }
 
+/// Settle a model-check record without re-entering the large report dispatcher.
+#[implements("FR-531-AC-30")]
+fn settle_model_record(
+    model: Box<ModelCheckRecord<ModelTransition>>,
+    index: RequestIndex,
+    backend: BackendId,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<AnalyzeRecord, AnalyzeRefusal> {
+    let (terminal_record, model) =
+        retain_model_record(model, index, backend, owner).map_err(model_retention_refusal)?;
+    Ok(AnalyzeRecord {
+        model_check: Some(model),
+        ..AnalyzeRecord::of(index, terminal(terminal_record))
+    })
+}
+
 #[implements("FR-226-AC-6", "FR-226-AC-16")]
 fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
     model: Box<ModelCheckRecord<T>>,
@@ -5926,9 +5942,7 @@ fn settle(
             }
         }
         EngineReport::Model(model) => {
-            let (settled, model) = retain_model_record(model, index, backend, output_admission)
-                .map_err(model_retention_refusal)?;
-            record(terminal(settled), Some(model))
+            settle_model_record(model, index, backend, output_admission)?
         }
         EngineReport::Value(report) => {
             let (settled_record, counterexample) = value_check::settle(*report, index, backend);
