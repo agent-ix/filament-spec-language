@@ -874,7 +874,7 @@ impl ProtocolWitnessWire {
     ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
         use crate::NativeProtocolPrefixRefusal as P;
         use filament_contract_model::NativeJoinChargeKind as K;
-        crate::protocol_analysis::admit_native_protocol_charge(
+        crate::model_check::replay::admit_native_protocol_charge(
             system,
             original,
             cancel,
@@ -901,7 +901,7 @@ impl ProtocolWitnessWire {
         };
         crate::read_native_protocol_node_key(system, original, cancel, node, locus)?;
         if let Some(position) = &record.trace_position {
-            crate::protocol_analysis::admit_native_protocol_charge(
+            crate::model_check::replay::admit_native_protocol_charge(
                 system,
                 original,
                 cancel,
@@ -916,7 +916,7 @@ impl ProtocolWitnessWire {
             }
         }
         let mut copy = |value: &str| {
-            crate::protocol_analysis::admit_native_protocol_charge(
+            crate::model_check::replay::admit_native_protocol_charge(
                 system,
                 original,
                 cancel,
@@ -924,7 +924,7 @@ impl ProtocolWitnessWire {
                 value.len() as u128,
                 locus,
             )?;
-            crate::protocol_analysis::admit_native_protocol_charge(
+            crate::model_check::replay::admit_native_protocol_charge(
                 system,
                 original,
                 cancel,
@@ -961,7 +961,7 @@ impl ProtocolWitnessWire {
                         .ok_or(P::Fault("recording witness path storage bound overflowed"))?,
                 ),
             };
-            crate::protocol_analysis::admit_native_protocol_charge(
+            crate::model_check::replay::admit_native_protocol_charge(
                 system, original, cancel, kind, amount, locus,
             )
         };
