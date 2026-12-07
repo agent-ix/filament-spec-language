@@ -992,16 +992,22 @@ fn a_whole_model_role_finite_replay_settles_as_the_source_route() {
     "FR-850-AC-2",
     "FR-990-AC-12",
     "FR-990-AC-14",
+    "FR-990-AC-19",
     "FSpec-FR-059-AC-7"
 )]
 #[test]
 fn a_conformance_recording_settles_as_the_source_route() {
-    let recording = recording_document("Flow");
-    let (source, package) = both_routes(
+    let protocol = order_protocol(true);
+    let checked = crate::litmus::package_called("package-conformance-recording", &protocol);
+    let mut recording = recording_document("Flow");
+    recording["lifecycle"] = order_recording_lifecycle(&checked, "Flow");
+    let (source, package) = both_routes_with_protocol(
         "package-conformance-recording",
+        &protocol,
         json!([{"claim": "Flow", "kind": "global-conformance",
             "recording": {"authority": "test", "identity": "recording"},
-            "execution_instance": workflow_key()}]),
+            "execution_instance": workflow_key(),
+            "temporal": {"subject": bound_protocol_subject("core")}}]),
         &[("recording.json", recording)],
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
@@ -1157,8 +1163,12 @@ fn empty_protocol_over_settles_no_instance_in_both_routes() {
 }
 
 fn bound_protocol_subject(key: &str) -> Value {
+    bound_protocol_subject_for("Flow", key)
+}
+
+fn bound_protocol_subject_for(protocol: &str, key: &str) -> Value {
     let model = json!({"type": "model-binding", "selection": "test/litmus"});
-    json!({"protocol": {"protocol": "Flow",
+    json!({"protocol": {"protocol": protocol,
         "over": {"reference": {"population": "ix://test/litmus/cores", "key": key}},
         "roles": {"Buyer": model, "Seller": model}}})
 }
@@ -1494,9 +1504,30 @@ fn recording_document(protocol: &str) -> Value {
     document
 }
 
+fn order_recording_lifecycle(package: &fsl_package::CheckedPackage, protocol: &str) -> Value {
+    use crate::protocol_composition::order_steps_for_protocol_with_roles;
+
+    let prefix = order_steps_for_protocol_with_roles(
+        package,
+        protocol,
+        &["Buyer", "Seller"],
+        &[StepKind::Send, StepKind::Receive, StepKind::Finish],
+    );
+    json!({
+        "initial_state": 0,
+        "prefix": prefix,
+        "bindings": [
+            {"observation": 0, "transition": 0},
+            {"observation": 1, "transition": 1},
+            {"observation": 3, "transition": 2}
+        ],
+        "horizon": {"observations": 4, "checkpoint": 3}
+    })
+}
+
 /// Admission: an admitted recording of another declared protocol
 /// cannot settle the selected claim, even when its own closed execution holds.
-#[trace("FR-850-AC-2", "FR-940-AC-6")]
+#[trace("FR-850-AC-2", "FR-940-AC-6", "FR-990-AC-19")]
 #[test]
 fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
     let flow = order_protocol(true);
@@ -1508,16 +1539,17 @@ fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
         &body,
         json!({"items": [{"claim": "Other", "kind": "global-conformance",
             "recording": {"authority": "test", "identity": "recording"},
-            "execution_instance": workflow_key()}]}),
+            "execution_instance": workflow_key(),
+            "temporal": {"subject": bound_protocol_subject_for("Other", "core")}}]}),
     );
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
     request["request"]["items"][0]["assessed_root"] =
         selected_recording_root(&crate::litmus::unit_text(&body), "Other");
-    ws.write(
-        "recording.json",
-        recording_document("Other").to_string().as_bytes(),
-    );
+    let checked = crate::litmus::package_called("package-other-declared-recording", &body);
+    let mut recording = recording_document("Other");
+    recording["lifecycle"] = order_recording_lifecycle(&checked, "Other");
+    ws.write("recording.json", recording.to_string().as_bytes());
     request["request"]["documents"]
         .as_array_mut()
         .expect("documents")
@@ -1658,12 +1690,15 @@ fn a_predicate_join_over_a_package_settles_unsupported() {
         "execution_instance": workflow_key(),
         "observations": [], "local_order": {}, "correlations": [],
         "identity": {"authority": "test", "identity": "recording"},
-        "closure": {"state": "open", "premises": []}
+        "closure": {"state": "open", "premises": []},
+        "lifecycle": {"initial_state": 0, "prefix": [], "bindings": [],
+            "horizon": {"observations": 0, "checkpoint": 0}}
     });
     let ws = Workspace::new("package-predicate-join");
     let items = json!([{"claim": "Flow", "kind": "global-conformance",
         "recording": {"authority": "test", "identity": "recording"},
-        "execution_instance": workflow_key()}]);
+        "execution_instance": workflow_key(),
+        "temporal": {"subject": bound_protocol_subject("core")}}]);
     let path = litmus_request(&ws, &protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("json");
@@ -1716,12 +1751,15 @@ fn a_repeat_over_a_package_recording_has_no_partial_obligation_verdicts() {
         "execution_instance": workflow_key(),
         "identity": {"authority": "test", "identity": "recording"},
         "observations": [], "local_order": {}, "correlations": [],
-        "closure": {"state": "open", "premises": []}
+        "closure": {"state": "open", "premises": []},
+        "lifecycle": {"initial_state": 0, "prefix": [], "bindings": [],
+            "horizon": {"observations": 0, "checkpoint": 0}}
     });
     let ws = Workspace::new("package-repeat-recording-assessment");
     let items = json!([{"claim": "Flow", "kind": "global-conformance",
         "recording": {"authority": "test", "identity": "recording"},
-        "execution_instance": workflow_key()}]);
+        "execution_instance": workflow_key(),
+        "temporal": {"subject": bound_protocol_subject("core")}}]);
     let path = litmus_request(&ws, &protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");

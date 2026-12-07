@@ -35,8 +35,18 @@ pub(crate) fn order_steps_with_roles(
     roles: &[&str],
     kinds: &[StepKind],
 ) -> Vec<Value> {
+    order_steps_for_protocol_with_roles(package, "Flow", roles, kinds)
+}
+
+/// [`order_steps_with_roles`] for a selected protocol in an exact checked unit.
+pub(crate) fn order_steps_for_protocol_with_roles(
+    package: &fsl_package::CheckedPackage,
+    protocol: &str,
+    roles: &[&str],
+    kinds: &[StepKind],
+) -> Vec<Value> {
     let documents = crate::litmus::Documents::new();
-    let mut subject = documents.subject(package, "Flow", &[]);
+    let mut subject = documents.subject(package, protocol, &[]);
     subject.roles = roles
         .iter()
         .map(|role| RoleBinding {
