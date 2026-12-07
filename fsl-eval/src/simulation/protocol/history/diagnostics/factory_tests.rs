@@ -32,6 +32,7 @@ protocol Flow using p over (input: Boolean) on origin {
 // Preliminary complete-run grants must exceed measured retained/work cost;
 // exact-bound assertions below derive their limits from that run.
 const CALIBRATION_CEILING: u64 = 10_000_000_000;
+const CALIBRATION_CANDIDATE_LIMIT: u64 = 20_000;
 
 pub(super) fn with_systems(run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>)) {
     super::super::over_domain_tests::fixture_source(NONEMPTY, run);
@@ -42,6 +43,16 @@ fn produce(
     bytes: u64,
     work: u64,
     cancelled: bool,
+) -> (Production<()>, DiagnosticUsage) {
+    produce_with_candidate_limit(system, bytes, work, cancelled, 10_000)
+}
+
+fn produce_with_candidate_limit(
+    system: ProtocolSystem<'_, Sc>,
+    bytes: u64,
+    work: u64,
+    cancelled: bool,
+    max_candidates: u64,
 ) -> (Production<()>, DiagnosticUsage) {
     assert!(super::super::entry::has_endpoints(&system.program));
     assert!(system.over_values.len() > 0);
@@ -54,7 +65,7 @@ fn produce(
     let grant = DiagnosticGrant {
         retained_bytes: bytes,
         scalar_limits: limits,
-        max_candidates: 10_000,
+        max_candidates,
     };
     let owner = grant.budget(&request);
     if cancelled {
@@ -258,17 +269,19 @@ fn actual_factory_empty_initial_image_is_unavailable_context_not_empty_completio
 fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
     let mut measured = None;
     with_systems(|source, bare| {
-        let (source_result, source_usage) = produce(
+        let (source_result, source_usage) = produce_with_candidate_limit(
             source,
             CALIBRATION_CEILING,
             CALIBRATION_CEILING,
             false,
+            CALIBRATION_CANDIDATE_LIMIT,
         );
-        let (bare_result, bare_usage) = produce(
+        let (bare_result, bare_usage) = produce_with_candidate_limit(
             bare,
             CALIBRATION_CEILING,
             CALIBRATION_CEILING,
             false,
+            CALIBRATION_CANDIDATE_LIMIT,
         );
         complete(source_result);
         complete(bare_result);
@@ -279,7 +292,13 @@ fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
         with_systems(|source, bare| {
             for (system, exact) in [source, bare].into_iter().zip(measured) {
                 let bytes = exact.retained_bytes.checked_add_signed(offset).unwrap();
-                let (result, usage) = produce(system, bytes, exact.work_units + 1, false);
+                let (result, usage) = produce_with_candidate_limit(
+                    system,
+                    bytes,
+                    exact.work_units + 1,
+                    false,
+                    CALIBRATION_CANDIDATE_LIMIT,
+                );
                 if offset < 0 {
                     assert!(matches!(
                         original_budget(&result),
@@ -294,7 +313,13 @@ fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
         with_systems(|source, bare| {
             for (system, exact) in [source, bare].into_iter().zip(measured) {
                 let work = exact.work_units.checked_add_signed(offset).unwrap();
-                let (result, usage) = produce(system, exact.retained_bytes, work, false);
+                let (result, usage) = produce_with_candidate_limit(
+                    system,
+                    exact.retained_bytes,
+                    work,
+                    false,
+                    CALIBRATION_CANDIDATE_LIMIT,
+                );
                 if offset < 0 {
                     assert!(matches!(
                         original_budget(&result),
@@ -396,7 +421,7 @@ fn actual_two_route_frontier_prepares_one_original_output_loan_before_h() {
                 let grant = DiagnosticGrant {
                     retained_bytes: CALIBRATION_CEILING,
                     scalar_limits: super::super::source_tests::LIMITS,
-                    max_candidates: 10_000,
+                    max_candidates: CALIBRATION_CANDIDATE_LIMIT,
                 };
                 let owner = grant.budget(&request);
                 let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -616,11 +641,12 @@ fn actual_boolean_order_factory_predicate_matches_ordinary_source_and_bare_enabl
         });
         with_boolean_order_systems(&predicate, |source, bare| {
             for system in [source, bare] {
-                let (result, usage) = produce(
+                let (result, usage) = produce_with_candidate_limit(
                     system,
                     CALIBRATION_CEILING,
                     CALIBRATION_CEILING,
                     false,
+                    CALIBRATION_CANDIDATE_LIMIT,
                 );
                 complete(result);
                 assert!(usage.work_units > 0 && usage.retained_bytes > 0);
@@ -634,17 +660,19 @@ fn actual_boolean_order_factory_predicate_matches_ordinary_source_and_bare_enabl
 fn actual_boolean_order_factory_preserves_exact_whole_owner_bounds_and_cancel() {
     let mut measured = None;
     with_boolean_order_systems(BOOLEAN_ORDER_PREDICATE, |source, bare| {
-        let (source, source_usage) = produce(
+        let (source, source_usage) = produce_with_candidate_limit(
             source,
             CALIBRATION_CEILING,
             CALIBRATION_CEILING,
             false,
+            CALIBRATION_CANDIDATE_LIMIT,
         );
-        let (bare, bare_usage) = produce(
+        let (bare, bare_usage) = produce_with_candidate_limit(
             bare,
             CALIBRATION_CEILING,
             CALIBRATION_CEILING,
             false,
+            CALIBRATION_CANDIDATE_LIMIT,
         );
         complete(source);
         complete(bare);
@@ -655,7 +683,13 @@ fn actual_boolean_order_factory_preserves_exact_whole_owner_bounds_and_cancel() 
         with_boolean_order_systems(BOOLEAN_ORDER_PREDICATE, |source, bare| {
             for (system, exact) in [source, bare].into_iter().zip(measured) {
                 let bytes = exact.retained_bytes.checked_add_signed(delta).unwrap();
-                let (result, usage) = produce(system, bytes, exact.work_units + 1, false);
+                let (result, usage) = produce_with_candidate_limit(
+                    system,
+                    bytes,
+                    exact.work_units + 1,
+                    false,
+                    CALIBRATION_CANDIDATE_LIMIT,
+                );
                 if delta < 0 {
                     assert!(matches!(
                         original_budget(&result),
@@ -670,7 +704,13 @@ fn actual_boolean_order_factory_preserves_exact_whole_owner_bounds_and_cancel() 
         with_boolean_order_systems(BOOLEAN_ORDER_PREDICATE, |source, bare| {
             for (system, exact) in [source, bare].into_iter().zip(measured) {
                 let work = exact.work_units.checked_add_signed(delta).unwrap();
-                let (result, usage) = produce(system, exact.retained_bytes, work, false);
+                let (result, usage) = produce_with_candidate_limit(
+                    system,
+                    exact.retained_bytes,
+                    work,
+                    false,
+                    CALIBRATION_CANDIDATE_LIMIT,
+                );
                 if delta < 0 {
                     assert!(matches!(
                         original_budget(&result),
