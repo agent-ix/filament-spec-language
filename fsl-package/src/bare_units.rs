@@ -63,7 +63,7 @@ impl UnitDefinitions {
 
     /// Read a source-owned base Time dimension and a non-affine unit with its
     /// source-owned conversion chain.
-    #[implements("FR-940-AC-29")]
+    #[implements("FR-940-AC-29", "FR-940-AC-39")]
     pub(crate) fn direct_time_nodes(
         &self,
         package: &CheckedPackageV2,
