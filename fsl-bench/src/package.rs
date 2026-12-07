@@ -733,6 +733,12 @@ mod tests {
             request,
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
+            &mut fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: u64::MAX,
+                    output_bytes: u64::MAX,
+                },
+            ),
         );
         assert!(matches!(
             result,

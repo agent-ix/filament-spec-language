@@ -3089,6 +3089,65 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             });
         };
         let mut members = Vec::new();
+        for constraint in authored_targets {
+            if constraint.protocol() != package.name {
+                return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                    name: constraint.protocol().to_owned(),
+                });
+            }
+            let unknown_target = || ProtocolFairnessError::UnknownProtocolTarget {
+                name: constraint.protocol().to_owned(),
+            };
+            let target = match constraint.target() {
+                filament_checked::model::protocol::CheckedProtocolTarget::Root => {
+                    ProtocolTarget::Root
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
+                    let id = fsl_semantics::source::ProtocolNodeId(node.index());
+                    let control = package
+                        .controls
+                        .get(&id)
+                        .filter(|control| {
+                            control.operation
+                                == fsl_package::protocol_view::ControlOperation::Attempt
+                        })
+                        .ok_or_else(unknown_target)?;
+                    ProtocolTarget::AttemptNode {
+                        node: control.path.join("/"),
+                    }
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::Branch {
+                    parallel,
+                    branch,
+                } => {
+                    let id = fsl_semantics::source::ProtocolNodeId(parallel.index());
+                    let control = package
+                        .controls
+                        .get(&id)
+                        .filter(|control| {
+                            control.operation
+                                == fsl_package::protocol_view::ControlOperation::Parallel
+                                && control.branches.iter().any(|(name, _)| name == branch)
+                        })
+                        .ok_or_else(unknown_target)?;
+                    ProtocolTarget::branch(control.path.join("/"), branch.clone())
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::CompensationTemplate {
+                    index,
+                } => {
+                    let template = package.templates.get(*index).ok_or_else(unknown_target)?;
+                    ProtocolTarget::CompensationTemplate {
+                        template: template.name.clone(),
+                    }
+                }
+            };
+            members.push(ProtocolFairness::new(
+                constraint.kind(),
+                target,
+                constraint.granularity(),
+                FairnessOrigin::Authored,
+            ));
+        }
         for constraint in authored {
             let operation = constraint.operation();
             let name = self

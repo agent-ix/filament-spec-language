@@ -376,6 +376,16 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
         };
+        let source_invocation = invocation_ref("source");
+        let invocation = invocation_ref("source");
+        let observation = filament_semantic_value::value_path::ObservationIdentity {
+            authority: "agent-ix".to_owned(),
+            identity: "test:modulo-claim-bounds/observation".to_owned(),
+        };
+        let source_documents = crate::support::replay_source_documents::function_source_documents(
+            &source_invocation,
+            &observation,
+        );
         let run = run_with_replay_context(
             SourceIdentity::new("agent-ix", "test:modulo-claim-bounds"),
             "fixture".to_owned(),
@@ -384,12 +394,10 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             CallerLimits::default(),
-            invocation_ref("source"),
-            invocation_ref("source"),
-            filament_semantic_value::value_path::ObservationIdentity {
-                authority: "agent-ix".to_owned(),
-                identity: "test:modulo-claim-bounds/observation".to_owned(),
-            },
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),

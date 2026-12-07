@@ -19,6 +19,16 @@ function r using v(x: Int[0, 9]): Integer pure { 10 mod (x + 1) }\n";
 #[trace("TC-1173", "FR-404-AC-4")]
 #[test]
 fn public_root_consumer_runs_builds_and_settles() {
+    let source_invocation = invocation_ref("source");
+    let invocation = invocation_ref("product");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "fixture".to_owned(),
+        identity: "selected-observation".to_owned(),
+    };
+    let source_documents = crate::replay_source_documents::function_source_documents(
+        &source_invocation,
+        &observation,
+    );
     let call = Call {
         clocks: Default::default(),
         wire_arguments: Vec::new(),
@@ -54,12 +64,10 @@ fn public_root_consumer_runs_builds_and_settles() {
         &ModelPackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
-        invocation_ref("source"),
-        invocation_ref("product"),
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "fixture".to_owned(),
-            identity: "selected-observation".to_owned(),
-        },
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),

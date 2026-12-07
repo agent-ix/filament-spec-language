@@ -33,6 +33,14 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[test]
 fn a_members_item_bounds_build_a_request_that_replays() {
     let invocation = invocation_ref("q-call");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "call-replay-context-items".to_owned(),
+    };
+    let source_documents = crate::support::replay_source_documents::function_source_documents(
+        &invocation,
+        &observation,
+    );
     let call = Call {
         clocks: Default::default(),
         wire_arguments: Vec::new(),
@@ -58,10 +66,8 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         CallerLimits::default(),
         invocation.clone(),
         invocation.clone(),
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "call-replay-context-items".to_owned(),
-        },
+        observation,
+        source_documents,
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
