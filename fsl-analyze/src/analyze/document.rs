@@ -5664,7 +5664,9 @@ fn with_settlement<'a, R>(
             AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
         })?;
     let requires_function_invocation = items.iter().any(|item| match item {
-        ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(&claim.item),
+        ResolvedItem::Claim(claim) => {
+            super::claim_requires_function_invocation(&analysis.model, &binding, &claim.item)
+        }
         ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
         | ResolvedItem::Settled { .. } => false,
@@ -5679,6 +5681,19 @@ fn with_settlement<'a, R>(
             Some(reference) if !reference.is_named() => {
                 return Err(AnalyzeDocumentError::Refused(
                     super::AnalyzeRefusal::InvocationInvalid,
+                ));
+            }
+            _ => {}
+        }
+        match source_observation.as_ref() {
+            None => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::SourceObservationRequired,
+                ));
+            }
+            Some(reference) if reference.authority.is_empty() || reference.identity.is_empty() => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::SourceObservationInvalid,
                 ));
             }
             _ => {}

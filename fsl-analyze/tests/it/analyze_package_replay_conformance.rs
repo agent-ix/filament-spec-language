@@ -896,6 +896,8 @@ fn finite_protocol_replay_requires_the_callers_invocation_before_execution() {
         .as_array_mut()
         .unwrap()
         .push(json!({"file": "trace.json"}));
+    request["request"]["source_observation"] =
+        json!({"authority": "caller", "identity": "pre-call"});
     let (mut selected, _) = package_selection(&ws, &request["request"]);
     request["request"]
         .as_object_mut()
@@ -918,6 +920,61 @@ fn finite_protocol_replay_requires_the_callers_invocation_before_execution() {
         assert_eq!(
             run.document()["diagnostics"][0]["code"],
             "invalid-request",
+            "{}",
+            run.document()
+        );
+        assert!(
+            run.document()["diagnostics"][0]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("invocation")),
+            "{}",
+            run.document()
+        );
+        assert_eq!(run.document()["items"], json!([]), "{}", run.document());
+    }
+}
+
+#[trace("FR-620-AC-22", "FR-850-AC-2")]
+#[test]
+fn finite_protocol_replay_requires_the_callers_source_observation_before_execution() {
+    let ws = Workspace::new("finite-replay-source-observation");
+    let path = litmus_request(
+        &ws,
+        &order_protocol(true),
+        json!({"items": [{"claim": "Flow", "kind": "finite-replay", "trace": {"authority": "test", "identity": "empty"}}]}),
+    );
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    ws.write(
+        "trace.json",
+        trace_document("empty", &[]).to_string().as_bytes(),
+    );
+    request["request"]["documents"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"file": "trace.json"}));
+    let (mut selected, _) = package_selection(&ws, &request["request"]);
+    request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("source_observation");
+    selected.as_object_mut().unwrap().remove("source_observation");
+    for (name, request) in [
+        ("missing-source-observation-source.json", request["request"].clone()),
+        ("missing-source-observation-package.json", selected),
+    ] {
+        let run = analyze(
+            &ws.write(
+                name,
+                json!({"format": "native-analyze/1", "request": request})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        assert_eq!(run.exit, 20, "{}", run.document());
+        assert!(
+            run.document()["diagnostics"][0]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("source observation")),
             "{}",
             run.document()
         );

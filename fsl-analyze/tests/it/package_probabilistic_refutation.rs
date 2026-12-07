@@ -400,6 +400,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             limits,
             certification: Default::default(),
             invocation: None,
+            source_observation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &Cancel::new(),

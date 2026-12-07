@@ -29,7 +29,10 @@ use serde_json::json;
 use crate::model_world::{self, Clause, World, INFINITE};
 use crate::prob_world;
 
-fn assert_same_record_headers(left: &[fsl_replay::TerminalRecord], right: &[fsl_replay::TerminalRecord]) {
+fn assert_same_record_headers(
+    left: &[fsl_replay::TerminalRecord],
+    right: &[fsl_replay::TerminalRecord],
+) {
     assert_eq!(left.len(), right.len());
     for (left, right) in left.iter().zip(right) {
         assert_eq!(left.request_index(), right.request_index());
@@ -702,8 +705,14 @@ fn omitted_optional_statistical_settings_equal_the_explicit_defaults() {
     ));
     let omitted = serve(omitted);
     assert_same_record_headers(&omitted.records, &expected.records);
-    assert!(matches!(omitted.records[0].value(), TerminalValue::Measured(_)));
-    assert!(matches!(expected.records[0].value(), TerminalValue::Measured(_)));
+    assert!(matches!(
+        omitted.records[0].value(),
+        TerminalValue::Measured(_)
+    ));
+    assert!(matches!(
+        expected.records[0].value(),
+        TerminalValue::Measured(_)
+    ));
 }
 
 fn registered_candidate(
