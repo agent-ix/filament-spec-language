@@ -6538,6 +6538,7 @@ struct Negotiation {
 
 /// Negotiate `items` with `negotiate`, reading the package through `reads`:
 /// the one negotiation both routes share.
+#[implements("FR-633-AC-1", "FR-633-AC-2", "FR-633-AC-3")]
 fn negotiate_items(
     items: Vec<ResolvedItem>,
     negotiate: &dyn Negotiate,
@@ -6585,8 +6586,12 @@ fn negotiate_items(
         let mut echo = item
             .request_item_wire(&subject)
             .map_err(|_| AnalyzeDocumentError::Fault)?;
-        if !(item.kind == Capability::Composition
-            && matches!(item.form, Some(ItemForm::Composition(_))))
+        // Schedulability extent was derived from the resolved candidates:
+        // EN-7 is unbounded even when the original claim's generic extent is
+        // bounded. Keep that route decision in both request echoes.
+        if item.kind != Capability::Schedulability
+            && !(item.kind == Capability::Composition
+                && matches!(item.form, Some(ItemForm::Composition(_))))
         {
             if let Some(extent) = (reads.extent)(&item).map_err(|_| AnalyzeDocumentError::Fault)? {
                 echo["extent"] = extent;

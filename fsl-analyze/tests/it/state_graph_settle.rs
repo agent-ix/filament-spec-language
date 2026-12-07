@@ -176,7 +176,7 @@ impl std::ops::DerefMut for CertificateOverride<'_, '_> {
 struct OutcomeOverride<'a, 's> {
     source: &'a mut OwnedInstance<'s>,
     original: Option<StateGraphOutcome>,
-    boundary_states: u64,
+    original_boundary_states: u64,
 }
 
 fn with_outcome<'a, 's>(
@@ -188,7 +188,7 @@ fn with_outcome<'a, 's>(
     OutcomeOverride {
         source,
         original: Some(original),
-        boundary_states,
+        original_boundary_states: boundary_states,
     }
 }
 
@@ -217,7 +217,7 @@ impl Drop for OutcomeOverride<'_, '_> {
             .original
             .take()
             .expect("the authentic outcome is retained");
-        self.source.boundary_states = self.boundary_states;
+        self.source.boundary_states = self.original_boundary_states;
     }
 }
 
