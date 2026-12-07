@@ -115,8 +115,7 @@ pub(crate) fn caller_root(
     root.as_object_mut()
         .expect("the root writer emits an object")
         .remove("root")
-        .expect("the object root includes its selected object");
-    root
+        .expect("the object root includes its selected object")
 }
 
 /// Resolve a caller root for the usual litmus protocol subject. `key` is the
