@@ -167,7 +167,6 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
                 limits,
                 certification: Default::default(),
                 invocation: None,
-                source_observation: None,
             },
             &registry,
             &negotiation,

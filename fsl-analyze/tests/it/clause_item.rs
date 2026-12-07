@@ -1093,7 +1093,6 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
                 limits,
                 certification: Default::default(),
                 invocation: None,
-                source_observation: None,
             },
             &crate::analyze_cli_support::Fr290,
             &Cancel::new(),

@@ -667,7 +667,6 @@ pub(crate) fn native_with_search_controls(
             limits,
             certification: Default::default(),
             invocation: input.invocation,
-            source_observation: None,
             selections: &selections,
         },
         &Fr290,

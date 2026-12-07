@@ -929,7 +929,6 @@ fn a_call_item_fault_is_settled_by_disposition() {
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
             certification: Default::default(),
             invocation: None,
-            source_observation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &Cancel::new(),
