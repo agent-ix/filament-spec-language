@@ -77,6 +77,7 @@ fn replay_with_packages(
 }
 
 fn replay_source_strict_refusal_parity(
+    case: &str,
     wire: fsl_replay::ReplayRequestWire,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     supply: fsl_replay::HandoffSupply<'_>,
@@ -99,8 +100,13 @@ fn replay_source_strict_refusal_parity(
         cancel,
         &mut strict_owner,
     );
-    let (Err(source), Err(strict)) = (source, strict) else {
-        panic!("source and strict routes must both refuse");
+    let (source, strict) = match (source, strict) {
+        (Err(source), Err(strict)) => (source, strict),
+        (source, strict) => panic!(
+            "{case}: expected both routes to refuse; source_ok={}, strict_ok={}",
+            source.is_ok(),
+            strict.is_ok()
+        ),
     };
     assert_eq!(source.code(), strict.code());
     assert_eq!(source.cause(), strict.cause());
@@ -2061,15 +2067,16 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
     invocation["pre"]["identity"]["identity"] = json!("inputs/changed.snapshot");
     replace_invocation_artifact(&mut changed_pre, serde_json::to_vec(&invocation).unwrap());
 
-    for wire in [
-        malformed,
-        wrong_kind,
-        wrong_role,
-        wrong_header,
-        wrong_request_observation,
-        changed_pre,
+    for (case, wire) in [
+        ("malformed invocation", malformed),
+        ("wrong invocation kind", wrong_kind),
+        ("wrong snapshot role", wrong_role),
+        ("invocation header mismatch", wrong_header),
+        ("request observation mismatch", wrong_request_observation),
+        ("changed invocation pre reference", changed_pre),
     ] {
         let refusal = replay_source_strict_refusal_parity(
+            case,
             wire,
             &packages,
             supply,
@@ -2117,6 +2124,7 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
         serde_json::to_vec(&conflict).unwrap(),
     ));
     let refusal = replay_source_strict_refusal_parity(
+        "conflicting repeated invocation",
         conflicting_repeat,
         &packages,
         supply,
