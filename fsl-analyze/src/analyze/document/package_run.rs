@@ -3319,10 +3319,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         else {
             return Ok(Resolution::Settled(unknown_claim(index, name)));
         };
-        let key = input
-            .package()
-            .node_key(form.protocol.clause())
-            .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
         let loop_kind = selection
             .temporal
             .as_ref()
@@ -3363,13 +3359,16 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     "temporal.max_depth",
                 )));
             }
-            let ordinal = u64::try_from(repeat.id.0)
-                .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
-            OccurrenceKey::new(
-                key,
-                filament_exact::Origin::new(filament_exact::Role::new("repeat"), ordinal),
-            )
+            let key = input
+                .package()
+                .node_key(&repeat.node.node_id)
+                .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+            OccurrenceKey::declaration(key)
         } else {
+            let key = input
+                .package()
+                .node_key(form.protocol.clause())
+                .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
             OccurrenceKey::declaration(key)
         };
         let temporal = selection.temporal.clone().unwrap_or_default();
