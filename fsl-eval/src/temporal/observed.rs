@@ -463,6 +463,7 @@ fn evaluate_package_timed_with_context(
         key,
         positions,
         timestamped_trace: None,
+        absent: &[],
         trace: shape,
         empty: ObjectEnvironment::default(),
         stopped: None,
@@ -2098,6 +2099,8 @@ struct PackageLetters<'a> {
     /// Timestamped sample trace used to build duration aggregate windows.
     /// Position windows continue to use their position count directly.
     timestamped_trace: Option<&'a TimestampedTrace>,
+    /// Aggregate atom valuations missing at a represented position.
+    absent: &'a [(u64, u64)],
     activated: bool,
     trace: TemporalTrace,
     /// The environment a sample position reads: it holds no object.
@@ -2318,13 +2321,20 @@ struct PackageAggregateSource<'a, 'p> {
 }
 
 impl PackageAggregateSource<'_, '_> {
-    #[implements("FR-531-AC-76", "FR-531-AC-77")]
+    #[implements("FR-194-AC-17", "FR-531-AC-76", "FR-531-AC-77")]
     fn boolean(
         &mut self,
         slot: fsl_package::CheckedUseLocationSlot,
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<Option<WindowRead<bool>>, LetterStop> {
+        if self
+            .letters
+            .absent
+            .contains(&(position.index(), self.formula_ordinal))
+        {
+            return Ok(Some(WindowRead::Missing));
+        }
         match self.letters.aggregate_component(slot, position, meter)? {
             Some(observed_aggregate::Reading::Defined(Value::Boolean(value))) => {
                 Ok(Some(WindowRead::Defined(value)))
@@ -2358,12 +2368,19 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
             )?
             .unwrap_or(WindowRead::Defined(true)))
     }
-    #[implements("FR-531-AC-77")]
+    #[implements("FR-194-AC-17", "FR-531-AC-77")]
     fn value(
         &mut self,
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<WindowRead<Rational>, LetterStop> {
+        if self
+            .letters
+            .absent
+            .contains(&(position.index(), self.formula_ordinal))
+        {
+            return Ok(WindowRead::Missing);
+        }
         match self.letters.aggregate_component(
             fsl_package::CheckedUseLocationSlot::AggregateValue {
                 formula_ordinal: self.formula_ordinal,
@@ -2775,6 +2792,7 @@ fn evaluate_package_finite_window_with_context(
             key,
             positions,
             timestamped_trace: Some(trace),
+            absent: valuations.absent,
             trace: TemporalTrace::Finite {
                 len: u64::try_from(trace.len()).unwrap_or(u64::MAX),
             },
@@ -2845,6 +2863,25 @@ impl TemporalLetters for PackageWindowLetters<'_> {
             return Ok(reading);
         }
         self.valuation(atom, position, meter)
+    }
+
+    #[implements("FR-194-AC-16")]
+    fn aggregate_lag(&self, atom: FormulaNodeId) -> Option<i128> {
+        let (aggregates, _) = self.inner.aggregates?;
+        let checked = aggregates.get(&atom.index())?;
+        let AggregateWindow::Duration(window) = &checked.window else {
+            return None;
+        };
+        let lower = &window.lower;
+        // A bound that does not convert reads as 0, the latest window end:
+        // the most conservative reading, never a window taken as complete.
+        let ceiling = || {
+            let denominator = filament_exact::NonZeroInteger::try_from(lower.denominator()).ok()?;
+            let (whole, rest) = lower.numerator().div_rem_truncating(denominator);
+            let whole = i128::from(whole.to_u64()?);
+            Some(if rest.is_zero() { whole } else { whole + 1 })
+        };
+        Some(ceiling().unwrap_or(0))
     }
 
     fn atom(
@@ -2970,6 +3007,7 @@ fn package_observed_valuation_with_context(
         key,
         positions: PackagePositions::Samples(samples),
         timestamped_trace: None,
+        absent: &[],
         trace,
         empty: ObjectEnvironment::default(),
         stopped: None,
@@ -3161,6 +3199,7 @@ fn package_positions_run(
         key,
         positions,
         timestamped_trace: None,
+        absent: &[],
         trace,
         empty: ObjectEnvironment::default(),
         stopped: None,
