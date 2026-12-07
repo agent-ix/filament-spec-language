@@ -732,19 +732,9 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             }, &Cancel::new());
             let expected = run(&source.simulation, node.clause(), &source_letters);
             let actual = run(&bytes.simulation, &clause, &bytes_letters);
-            // The package route types a capture by its initializer's
-            // range, so the unbounded `Integer` capture of `c.value` is the
-            // keyable `Int[0, 3]` there: a safety run keys it (QSL-4259)
-            // where the source route, which keeps the declared `Integer`,
-            // is refused. The reduced run refuses every capture read. The
-            // route disparity is tracked in QSL-4251.
-            let package_types_the_range = formula.contains("n)") && !reduced;
-            if package_types_the_range {
-                assert!(matches!(expected, Err(ModelCheckRefusal::CaptureRead { .. })));
-                assert!(matches!(actual, Ok(ModelCheckOutcome::Holds { .. } |
-                    ModelCheckOutcome::HoldsReduced { .. })), "{actual:?}");
-                continue;
-            }
+            // FR-337-AC-12: keyability follows the declared capture type on
+            // both routes. An Integer capture stays unkeyable even when its
+            // initializer reads a bounded field.
             assert_eq!(format!("{actual:?}"), format!("{expected:?}"),
                 "{activation} {captures} reduced={reduced}");
             if formula.contains("n)") {
