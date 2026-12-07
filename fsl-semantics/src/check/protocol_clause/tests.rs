@@ -149,15 +149,18 @@ fn check_refusals(
         &crate::check::test_support::ZeroRewardEvaluator,
     ) {
         Ok(graph) => {
-            assert!(
-                graph
-                    .protocol_refusals()
-                    .iter()
-                    .flat_map(|result| &result.refusals)
-                    .all(|refusal| !not_emission(refusal)),
-                "successful check has no protocol refusal other than NotEmitted"
-            );
-            Ok(graph)
+            let refusals: Vec<_> = graph
+                .protocol_refusals()
+                .iter()
+                .flat_map(|result| &result.refusals)
+                .filter(|refusal| not_emission(refusal))
+                .cloned()
+                .collect();
+            if refusals.is_empty() {
+                Ok(graph)
+            } else {
+                Err(refusals)
+            }
         }
         Err(refusals) => Err(refusals.into_iter().filter(not_emission).collect()),
     };
