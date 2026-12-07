@@ -46,6 +46,7 @@ use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, Q
 use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackage};
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use std::sync::Arc;
 
 use crate::limits::AccountingLimits;
 use crate::spine::kernel_undefined_reason;
@@ -290,9 +291,34 @@ pub struct ValueTarget<'p> {
     extent: Option<fsl_semantics::family::ClaimExtent>,
     parameters: Vec<TargetParameter>,
     limits: AccountingLimits,
+    scalar_smt_identity: Arc<()>,
 }
 
 impl<'p> ValueTarget<'p> {
+    /// The source-checked evaluator and graph for an authentic scalar SMT
+    /// selection. Admitted package readers are handled by the package route
+    /// rather than manufacturing source identities.
+    pub(crate) fn scalar_smt_source(
+        &self,
+    ) -> Option<(
+        &'p fsl_semantics::check::FslCheckedGraph,
+        fsl_semantics::source::CheckedNode<'p>,
+    )> {
+        let Evaluator::Source(package) = self.evaluator else {
+            return None;
+        };
+        let graph = package.graph();
+        let function = graph.callable(&self.name.to_string())?;
+        let state = graph.function_by_identity(function.identity)?;
+        Some((graph, state.body))
+    }
+
+    /// Opaque identity for an FR-1065 query bound to this exact target and
+    /// its retained package, profile, and definition context.
+    pub(crate) fn scalar_smt_identity(&self) -> Arc<()> {
+        Arc::clone(&self.scalar_smt_identity)
+    }
+
     /// The target of the claim at `claim` of the function named `function`.
     ///
     /// A `Boolean` function's body expression node at occurrence role
@@ -303,6 +329,7 @@ impl<'p> ValueTarget<'p> {
     /// # Errors
     ///
     /// [`Selection`] names why the claim selects no evaluable target.
+    #[implements("FR-1065-AC-6")]
     pub fn select(
         package: &'p CheckedPackage,
         function: &str,
@@ -381,6 +408,7 @@ impl<'p> ValueTarget<'p> {
             extent: None,
             parameters,
             limits: AccountingLimits::default(),
+            scalar_smt_identity: Arc::new(()),
         })
     }
 
@@ -510,6 +538,7 @@ impl<'p> ValueTarget<'p> {
             extent,
             parameters,
             limits: AccountingLimits::default(),
+            scalar_smt_identity: Arc::new(()),
         })
     }
 
@@ -526,8 +555,9 @@ impl<'p> ValueTarget<'p> {
     /// parameter's domain. A bound on a parameter that is not an integer one
     /// changes nothing.
     #[must_use]
-    #[implements("FSpec-FR-483-AC-2", "FSpec-FR-484-AC-8")]
+    #[implements("FSpec-FR-483-AC-2", "FSpec-FR-484-AC-8", "FR-1065-AC-6")]
     pub fn bounded(mut self, node: NodeKey, interval: &IntegerInterval) -> Self {
+        let mut changed = false;
         for parameter in &mut self.parameters {
             if parameter.node != node {
                 continue;
@@ -537,15 +567,20 @@ impl<'p> ValueTarget<'p> {
                     *declared = declared
                         .take()
                         .and_then(|declared| intersect(&declared, interval));
+                    changed = true;
                 }
                 ParameterDomain::Unbounded => {
                     parameter.domain = ParameterDomain::Integers(Some(interval.clone()));
+                    changed = true;
                 }
                 ParameterDomain::Boolean
                 | ParameterDomain::Values(_)
                 | ParameterDomain::Union(_)
                 | ParameterDomain::Unsupported(_) => {}
             }
+        }
+        if changed {
+            self.scalar_smt_identity = Arc::new(());
         }
         self
     }
@@ -562,9 +597,19 @@ impl<'p> ValueTarget<'p> {
         self.form
     }
 
+    /// The result domain recorded for a scalar-operation claim, if it has one.
+    pub fn result_bound(&self) -> Option<&ValueType> {
+        self.result_bound.as_ref()
+    }
+
     /// The claim's `{node, occurrence}`, the locus of every `where`.
     pub fn claim(&self) -> &OccurrenceKey {
         &self.claim
+    }
+
+    /// The checked function whose body contains this target.
+    pub fn function_name(&self) -> &QualifiedName {
+        &self.name
     }
 
     /// The function's parameters, in declared order.

@@ -148,11 +148,17 @@ impl fsl_analyze::provider::ExternalProvider for Proving {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        crate::provider_test_support::answers(
-            request,
-            vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
-        )
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            crate::provider_test_support::answers(
+                request,
+                vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
+            )
+        })
     }
 }
 

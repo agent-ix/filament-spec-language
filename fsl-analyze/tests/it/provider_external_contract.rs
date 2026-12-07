@@ -6,8 +6,9 @@
 //! not claim an SMT solver cross-check or genuine CG negotiation coverage.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use filament_checked::node::{IntegerDivisionOperator, NodeKind};
 use filament_exact::{Cancel, CancelCause, Integer, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -69,6 +70,10 @@ fn assert_same_terminal_records(
 
 pub(crate) const EXTERNAL: &str = "fsl.canonical-test-provider";
 const UNBOUNDED: &str = "function q using v(a: Integer, b: Integer): Integer pure { a div b }";
+const DIV14_HOLDING: &str =
+    "function q using v(a: Integer, b: Integer): Integer pure { if b != 0 then a div b else 0 }";
+const DEAD_NONLINEAR_DIV: &str =
+    "function q using v(a: Integer, b: Integer): Integer pure { if false then a * b else a div b }";
 const FINITE_VIOLATED: &str =
     "function q using v(a: Int[0,3], b: Int[0,1]): Integer pure { a div b }";
 const FINITE_HOLDING: &str =
@@ -83,13 +88,37 @@ struct Fixture {
 impl Fixture {
     fn new(declaration: &str) -> Self {
         let (package, source) = crate::value_validity_support::package_with_source(declaration);
-        let claims = package
-            .graph()
+        let graph = package.graph();
+        let callable = graph
+            .callable("q")
+            .expect("the checked function is callable");
+        let body = graph
+            .function_by_identity(callable.identity)
+            .expect("the checked callable has an admitted body")
+            .body;
+        let mut pending = vec![body];
+        let mut division_nodes = Vec::new();
+        while let Some(node) = pending.pop() {
+            if matches!(
+                node.kind(),
+                NodeKind::IntegerDivision {
+                    operator: IntegerDivisionOperator::Div,
+                    ..
+                }
+            ) {
+                if let Some(key) = graph.node_key(node) {
+                    division_nodes.push(key.clone());
+                }
+            }
+            pending.extend(node.children_iter());
+        }
+        let claims = graph
             .requirements()
             .iter()
-            .filter(|(_, record)| {
+            .filter(|(key, record)| {
                 record.requirements().kind() == Capability::ValueValidity
                     && record.owner() == Some("q")
+                    && division_nodes.iter().any(|node| node == key.node())
             })
             .map(|(key, _)| key.clone())
             .collect::<Vec<_>>();
@@ -211,20 +240,27 @@ struct SequenceProvider {
 }
 
 impl ExternalProvider for SequenceProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
-        assert_eq!(request.items().len(), self.answers.len());
-        self.answers
-            .iter()
-            .zip(request.items())
-            .map(|((verdict, plugin), item)| {
-                let answer = ProviderAnswer::new(item.index(), verdict.clone())
-                    .expect("a test request index is an FR-331-safe count");
-                match plugin {
-                    Some(plugin) => answer.with_plugin_input(plugin.build()),
-                    None => answer,
-                }
-            })
-            .collect()
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        Ok({
+            assert_eq!(request.items().len(), self.answers.len());
+            self.answers
+                .iter()
+                .zip(request.items())
+                .map(|((verdict, plugin), item)| {
+                    let answer = ProviderAnswer::new(item.index(), verdict.clone())
+                        .expect("a test request index is an FR-331-safe count");
+                    match plugin {
+                        Some(plugin) => answer.with_plugin_input(plugin.build()),
+                        None => answer,
+                    }
+                })
+                .collect()
+        })
     }
 }
 
@@ -239,43 +275,240 @@ struct RecordingProvider {
 struct AccountingProvider;
 
 impl ExternalProvider for AccountingProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
-        request
-            .items()
-            .iter()
-            .map(|item| {
-                let mut accounting =
-                    AccountingRecord::new(item.index(), AccountingSettlement::Result)
-                        .expect("a test request index is an FR-331-safe count");
-                accounting
-                    .set_limit("max_states", 37)
-                    .expect("a native model-checking accounting limit");
-                ProviderAnswer::new(item.index(), ProviderVerdict::Proved)
-                    .expect("a test request index is an FR-331-safe count")
-                    .with_accounting(accounting)
-            })
-            .collect()
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        Ok({
+            request
+                .items()
+                .iter()
+                .map(|item| {
+                    let mut accounting =
+                        AccountingRecord::new(item.index(), AccountingSettlement::Result)
+                            .expect("a test request index is an FR-331-safe count");
+                    accounting
+                        .set_limit("max_states", 37)
+                        .expect("a native model-checking accounting limit");
+                    ProviderAnswer::new(item.index(), ProviderVerdict::Proved)
+                        .expect("a test request index is an FR-331-safe count")
+                        .with_accounting(accounting)
+                })
+                .collect()
+        })
     }
 }
 
 impl ExternalProvider for RecordingProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderAnswer> {
-        let verdict = {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            if self.cancel_during_check {
-                cancel.cancel(CancelCause::Deadline);
-            }
-            self.verdict.clone()
-        };
-        request
-            .items()
-            .iter()
-            .map(|item| {
-                ProviderAnswer::new(item.index(), verdict.clone())
-                    .expect("a test request index is an FR-331-safe count")
-            })
-            .collect()
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        Ok({
+            let verdict = {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                if self.cancel_during_check {
+                    cancel.cancel(CancelCause::Deadline);
+                }
+                self.verdict.clone()
+            };
+            request
+                .items()
+                .iter()
+                .map(|item| {
+                    ProviderAnswer::new(item.index(), verdict.clone())
+                        .expect("a test request index is an FR-331-safe count")
+                })
+                .collect()
+        })
     }
+}
+
+#[derive(Debug)]
+struct ScalarQueryProvider(Arc<Mutex<Option<(Vec<u8>, u64, OccurrenceKey)>>>);
+
+#[derive(Debug)]
+struct ScalarQueryRefusalProvider(Arc<Mutex<Option<provider::ScalarQueryEncodingRefusal>>>);
+
+impl ExternalProvider for ScalarQueryRefusalProvider {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        let item = request.items().first().expect("one routed scalar item");
+        let selection = request
+            .scalar_query_selection(item.index())
+            .expect("the request pairs this exact value target");
+        if let Err(refusal) = provider::encode_scalar_smt_query(
+            &selection,
+            &fsl_replay::SmtEncodingLimits::default(),
+            output_admission,
+            cancel,
+        ) {
+            *self.0.lock().expect("the refusal record lock") = Some(refusal);
+        }
+        Ok(vec![ProviderAnswer::new(
+            item.index(),
+            ProviderVerdict::Unknown,
+        )
+        .expect("a test request index is an FR-331-safe count")])
+    }
+}
+
+impl ExternalProvider for ScalarQueryProvider {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        if let Some(path) = std::env::var_os("FSL_SCALAR_CHECKED_PACKAGE_OUT") {
+            std::fs::write(path, request.package().bytes())
+                .expect("emit the admitted checked-package bytes for IR's static reader fixture");
+        }
+        let item = request.items().first().expect("one routed scalar item");
+        let selection = request
+            .scalar_query_selection(item.index())
+            .expect("the request pairs this exact value target");
+        let query = provider::encode_scalar_smt_query(
+            &selection,
+            &fsl_replay::SmtEncodingLimits::default(),
+            output_admission,
+            cancel,
+        )
+        .expect("the source-checked div target encodes");
+        *self.0.lock().expect("the query record lock") = Some((
+            query.bytes().to_vec(),
+            output_admission.output_bytes(),
+            selection.item().occurrence().clone(),
+        ));
+        Ok(vec![ProviderAnswer::new(
+            item.index(),
+            ProviderVerdict::Unknown,
+        )
+        .expect("a test request index is an FR-331-safe count")])
+    }
+}
+
+/// FR-1065 derives canonical zero-divisor bytes from the exact provider item
+/// and charges those retained bytes to the original analyze output owner.
+#[trace("FR-1065-AC-1", "FR-1065-AC-4", "FR-1065-AC-9")]
+#[test]
+fn scalar_query_selection_is_request_bound_and_canonical() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let observed = Arc::new(Mutex::new(None));
+    let engine = engines_for(
+        Box::new(ScalarQueryProvider(observed.clone())),
+        false,
+        ProviderOrigin::Process,
+    );
+    let (_, served) = both_entries_with_items(
+        &fixture,
+        &engine,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        false,
+        vec![fixture.item(
+            &engine,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+        )],
+    );
+    assert_eq!(served.records.len(), 1);
+    let recorded = observed.lock().expect("the query record lock").clone();
+    let Some((bytes, charged_bytes, claim)) = recorded else {
+        panic!("the provider encoded its paired scalar query")
+    };
+    assert_eq!(claim, fixture.claim);
+    assert!(charged_bytes >= u64::try_from(bytes.len()).expect("query bytes fit u64"));
+    assert_eq!(
+        bytes,
+        b"(set-logic QF_LIA)\n(declare-const p0 Int)\n(declare-const p1 Int)\n(assert (= p1 0))\n(check-sat)\n"
+    );
+}
+
+/// Scalar fragment admission examines dead syntax, not only terms emitted by
+/// the selected division's reachability path.
+#[trace("FR-1065-AC-2", "FR-1065-AC-4")]
+#[test]
+fn scalar_refuses_nonlinear_multiplication_in_dead_branch() {
+    let fixture = Fixture::new(DEAD_NONLINEAR_DIV);
+    let refusal = Arc::new(Mutex::new(None));
+    let engine = engines_for(
+        Box::new(ScalarQueryRefusalProvider(refusal.clone())),
+        false,
+        ProviderOrigin::Process,
+    );
+    let (_, served) = both_entries_with_items(
+        &fixture,
+        &engine,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        false,
+        vec![fixture.item(
+            &engine,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+        )],
+    );
+    assert_eq!(served.records.len(), 1);
+    let refusal = refusal.lock().expect("the refusal record lock");
+    assert!(matches!(
+        refusal.as_ref(),
+        Some(provider::ScalarQueryEncodingRefusal::Encoding(
+            fsl_replay::ScalarSmtEncodingRefusal::Unsupported(_)
+        ))
+    ));
+}
+
+/// DIV-14's holding source keeps its nonzero reachability guard in the actual
+/// query; the optional environment output is the exact reader-admitted v2
+/// package for IR's static fixture.
+#[trace("FR-1065-AC-1", "FR-1065-AC-3", "FR-1065-AC-4", "FR-1065-AC-9")]
+#[test]
+fn div14_holding_query_retains_guard_and_emits_checked_package() {
+    let fixture = Fixture::new(DIV14_HOLDING);
+    let observed = Arc::new(Mutex::new(None));
+    let engine = engines_for(
+        Box::new(ScalarQueryProvider(observed.clone())),
+        false,
+        ProviderOrigin::Process,
+    );
+    let (_, served) = both_entries_with_items(
+        &fixture,
+        &engine,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        false,
+        vec![fixture.item(
+            &engine,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+        )],
+    );
+    assert_eq!(served.records.len(), 1);
+    let recorded = observed.lock().expect("the query record lock").clone();
+    let Some((bytes, _, claim)) = recorded else {
+        panic!("the provider encoded its paired DIV-14 target")
+    };
+    assert_eq!(claim, fixture.claim);
+    let text = std::str::from_utf8(&bytes).expect("canonical SMT-LIB is ASCII");
+    assert!(
+        text.contains("(assert (and (not (= p1 0)) (= p1 0)))"),
+        "{text}"
+    );
 }
 
 pub(crate) fn engines(

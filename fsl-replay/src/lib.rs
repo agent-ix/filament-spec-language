@@ -438,6 +438,9 @@ pub mod replay {
         encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest, SubjectIdentity,
     };
 }
+pub use certificate::smt::{
+    encode_scalar_smt_query, ScalarSmtEncodingRefusal, ScalarSmtOperation, ScalarSmtQuery,
+};
 pub use model_check::identity::{
     node_occurrence, ClauseIdentity, ClauseRootRefusal, HyperIdentity, StateGraphIdentity,
 };

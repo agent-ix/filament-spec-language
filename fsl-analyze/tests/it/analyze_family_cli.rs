@@ -1055,12 +1055,21 @@ impl fsl_analyze::provider::ExternalProvider for AnsweringProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        assert_eq!(request.backend().as_str(), PROCESS_PROVIDER);
-        for (item, target) in request.items().iter().zip(request.targets()) {
-            assert_eq!(item.occurrence(), target.claim());
-        }
-        crate::provider_test_support::answers(request, vec![self.0.clone(); request.items().len()])
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            assert_eq!(request.backend().as_str(), PROCESS_PROVIDER);
+            for (item, target) in request.items().iter().zip(request.targets()) {
+                assert_eq!(item.occurrence(), target.claim());
+            }
+            crate::provider_test_support::answers(
+                request,
+                vec![self.0.clone(); request.items().len()],
+            )
+        })
     }
 }
 
@@ -1167,32 +1176,38 @@ impl fsl_analyze::provider::ExternalProvider for RecordingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        // The package member is the v2 document's own bytes.
-        let document: Value =
-            serde_json::from_slice(request.package().bytes()).expect("the package is JSON");
-        assert!(document.is_object());
-        // The manifest is the registry snapshot, and the negotiated entry is
-        // one of its descriptors.
-        let snapshot: Vec<&str> = request
-            .manifest()
-            .iter()
-            .map(|descriptor| descriptor.id().as_str())
-            .collect();
-        assert!(
-            snapshot.contains(&request.backend().as_str()),
-            "{snapshot:?}"
-        );
-        assert!(snapshot.contains(&"en-1"), "{snapshot:?}");
-        let wire = serde_json::to_value(request).expect("the request serializes");
-        self.0
-            .lock()
-            .expect("the record")
-            .push((wire, request.descriptor().id().to_string()));
-        crate::provider_test_support::answers(
-            request,
-            vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
-        )
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            // The package member is the v2 document's own bytes.
+            let document: Value =
+                serde_json::from_slice(request.package().bytes()).expect("the package is JSON");
+            assert!(document.is_object());
+            // The manifest is the registry snapshot, and the negotiated entry is
+            // one of its descriptors.
+            let snapshot: Vec<&str> = request
+                .manifest()
+                .iter()
+                .map(|descriptor| descriptor.id().as_str())
+                .collect();
+            assert!(
+                snapshot.contains(&request.backend().as_str()),
+                "{snapshot:?}"
+            );
+            assert!(snapshot.contains(&"en-1"), "{snapshot:?}");
+            let wire = serde_json::to_value(request).expect("the request serializes");
+            self.0
+                .lock()
+                .expect("the record")
+                .push((wire, request.descriptor().id().to_string()));
+            crate::provider_test_support::answers(
+                request,
+                vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
+            )
+        })
     }
 }
 

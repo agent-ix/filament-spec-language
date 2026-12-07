@@ -730,6 +730,12 @@ impl Script {
                 > self.max_bytes
     }
 
+    /// The exact number of bytes `render` will retain, including its final
+    /// check command and line feed.
+    pub(super) fn rendered_len(&self) -> usize {
+        self.text.len().saturating_add("(check-sat)\n".len())
+    }
+
     /// The canonical printing: `(set-logic QF_LIA)`, the declarations in the
     /// order given, one `assert` per assertion, then `(check-sat)`.
     pub(super) fn render(mut self) -> Vec<u8> {

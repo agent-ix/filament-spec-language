@@ -9,6 +9,7 @@ mod normal;
 mod query;
 mod refinement;
 mod relation;
+pub(crate) mod scalar;
 mod script;
 
 pub(crate) use query::encode_smt_query;

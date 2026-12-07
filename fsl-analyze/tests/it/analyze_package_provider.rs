@@ -44,23 +44,29 @@ impl ExternalProvider for Spy {
         &self,
         request: &ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        self.seen
-            .lock()
-            .expect("the spy's log")
-            .push(serde_json::to_value(request).expect("the request serializes"));
-        let answers = answers(request, vec![self.verdict.clone(); request.items().len()]);
-        match self.diagnostic.as_ref() {
-            Some(diagnostic) => answers
-                .into_iter()
-                .map(|answer| {
-                    answer.with_plugin_input(ProviderPluginInput::Diagnostic(Box::new(
-                        diagnostic.clone(),
-                    )))
-                })
-                .collect(),
-            None => answers,
-        }
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            self.seen
+                .lock()
+                .expect("the spy's log")
+                .push(serde_json::to_value(request).expect("the request serializes"));
+            let answers = answers(request, vec![self.verdict.clone(); request.items().len()]);
+            match self.diagnostic.as_ref() {
+                Some(diagnostic) => answers
+                    .into_iter()
+                    .map(|answer| {
+                        answer.with_plugin_input(ProviderPluginInput::Diagnostic(Box::new(
+                            diagnostic.clone(),
+                        )))
+                    })
+                    .collect(),
+                None => answers,
+            }
+        })
     }
 }
 
@@ -818,32 +824,38 @@ mod admitted_real_cg {
             &self,
             request: &ProviderRequest<'_>,
             cancel: &filament_exact::Cancel,
-        ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-            use fsl_analyze::value_check::{check_value_target, ValueOutcome};
-            self.0.fetch_add(1, Ordering::SeqCst);
-            crate::provider_test_support::answers(
-                request,
-                request.targets().iter().map(|target| {
-                    let ProviderTarget::Value(target) = target else {
-                        panic!("native value target")
-                    };
-                    match check_value_target(
-                        target,
-                        std::num::NonZeroU64::new(1000).unwrap(),
-                        cancel,
-                    )
-                    .expect("the fixture has finite native parameter domains")
-                    {
-                        ValueOutcome::Proved { .. } => ProviderVerdict::Proved,
-                        ValueOutcome::Refuted(found) => ProviderVerdict::Refuted {
-                            counterexample: found.assignment().to_vec(),
-                        },
-                        other => panic!(
+            _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        ) -> Result<
+            Vec<fsl_analyze::provider::ProviderAnswer>,
+            fsl_foundation::budget::OutputAdmissionFailure,
+        > {
+            Ok({
+                use fsl_analyze::value_check::{check_value_target, ValueOutcome};
+                self.0.fetch_add(1, Ordering::SeqCst);
+                crate::provider_test_support::answers(
+                    request,
+                    request.targets().iter().map(|target| {
+                        let ProviderTarget::Value(target) = target else {
+                            panic!("native value target")
+                        };
+                        match check_value_target(
+                            target,
+                            std::num::NonZeroU64::new(1000).unwrap(),
+                            cancel,
+                        )
+                        .expect("the fixture has finite native parameter domains")
+                        {
+                            ValueOutcome::Proved { .. } => ProviderVerdict::Proved,
+                            ValueOutcome::Refuted(found) => ProviderVerdict::Refuted {
+                                counterexample: found.assignment().to_vec(),
+                            },
+                            other => panic!(
                             "the real native checker must decide the bounded fixture: {other:?}"
                         ),
-                    }
-                }),
-            )
+                        }
+                    }),
+                )
+            })
         }
     }
 
