@@ -31,7 +31,7 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
 use crate::certificate::simulation::{
@@ -43,7 +43,7 @@ use crate::model_check::limits::ModelCheckLimits;
 use crate::model_check::outcome::{ModelCheckOutcome, UndecidedCause};
 use crate::model_check::refinement_replay::{
     ProtocolAssumptionReplaySettlement, RefinementTraceSettlement,
-    RetainedRefinementTraceSettlement,
+    RetainedRefinementReplayParity,
 };
 use crate::model_check::settle::{ModelCheckRecord, Row, EXPLICIT_STATE};
 use crate::proof_result::{
@@ -52,6 +52,79 @@ use crate::proof_result::{
 use crate::refinement::{
     LivenessHalf, ProtocolAssumptionWitness, RefinementOutcome, SafetyOutcome, SafetyUndecided,
 };
+
+#[derive(Debug)]
+enum RetainedRefinementTraceStorage {
+    Inline(RefinementTraceSettlement),
+    Shared(std::sync::Arc<RefinementTraceSettlement>),
+}
+
+/// The last native refinement replay result retained during settlement.
+///
+/// Reproduced and stopped results stay inline. An inconclusive result shares
+/// one admitted allocation with its terminal `ReplayParity` cause.
+#[derive(Debug)]
+pub struct RetainedRefinementTraceSettlement {
+    storage: RetainedRefinementTraceStorage,
+}
+
+impl RetainedRefinementTraceSettlement {
+    /// Retain the original result, charging shared storage to the request's
+    /// existing output owner before allocating it.
+    #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Admission denial must return the original native replay result"
+    )]
+    pub fn try_retain(
+        original: RefinementTraceSettlement,
+        owner: &mut OutputAdmission,
+    ) -> Result<Self, (RefinementTraceSettlement, OutputAdmissionFailure)> {
+        if matches!(&original, RefinementTraceSettlement::Inconclusive(_)) {
+            if let Err(failure) = owner.admit_output_materialization(Self::retained_bytes()) {
+                return Err((original, failure));
+            }
+            Ok(Self {
+                storage: RetainedRefinementTraceStorage::Shared(std::sync::Arc::new(original)),
+            })
+        } else {
+            Ok(Self {
+                storage: RetainedRefinementTraceStorage::Inline(original),
+            })
+        }
+    }
+
+    /// Borrow the original native settlement without projecting or rebuilding it.
+    #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    pub fn borrowed_settlement(&self) -> &RefinementTraceSettlement {
+        match &self.storage {
+            RetainedRefinementTraceStorage::Inline(settlement) => settlement,
+            RetainedRefinementTraceStorage::Shared(settlement) => settlement.as_ref(),
+        }
+    }
+
+    /// Share the already-admitted original source with its terminal cause.
+    #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    pub fn replay_parity_handle(&self) -> Option<RetainedRefinementReplayParity> {
+        let RetainedRefinementTraceStorage::Shared(source) = &self.storage else {
+            return None;
+        };
+        RetainedRefinementReplayParity::new(std::sync::Arc::clone(source)).ok()
+    }
+
+    pub(crate) fn retained_bytes() -> usize {
+        let header = std::alloc::Layout::new::<(
+            std::sync::atomic::AtomicUsize,
+            std::sync::atomic::AtomicUsize,
+        )>();
+        header
+            .extend(std::alloc::Layout::new::<RefinementTraceSettlement>())
+            .expect("Arc header and refinement replay settlement fit address space")
+            .0
+            .pad_to_align()
+            .size()
+    }
+}
 
 /// FR-144's terminal record of one refinement item: the item's own record
 /// and the value each half settled.
@@ -144,7 +217,7 @@ pub fn settle_refinement(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     mut replay: impl FnMut(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<RefinementRecord, super::settle::ModelCheckSettlementError> {
+) -> Result<RefinementRecord, crate::certificate::settlement::ModelCheckSettlementError> {
     let (safety, safety_replay) = settle_refinement_safety_retaining(
         outcome.safety,
         limits,
@@ -192,7 +265,7 @@ pub fn settle_refinement_with_assumption_replay(
     replay_assumption: impl FnOnce(
         &ProtocolAssumptionWitness,
     ) -> Result<ProtocolAssumptionReplaySettlement, ReplayRefusal>,
-) -> Result<RefinementRecord, super::settle::ModelCheckSettlementError> {
+) -> Result<RefinementRecord, crate::certificate::settlement::ModelCheckSettlementError> {
     let (safety, safety_replay) = settle_refinement_safety_with_assumption_replay_retaining(
         outcome.safety,
         limits,
@@ -263,7 +336,7 @@ fn settle_liveness(
     replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
 ) -> Result<
     (ModelCheckRecord, Option<RetainedRefinementTraceSettlement>),
-    super::settle::ModelCheckSettlementError,
+    crate::certificate::settlement::ModelCheckSettlementError,
 > {
     let outcome = match outcome {
         ModelCheckOutcome::Stopped { cause, limit, .. } => {
@@ -299,7 +372,7 @@ fn settle_liveness(
                     output_owner,
                 )
                 .map_err(|(original, failure)| {
-                    super::settle::ModelCheckSettlementError::ReplayRetention { original, failure }
+                    crate::certificate::settlement::ModelCheckSettlementError::ReplayRetention { original, failure }
                 })?;
                 let row = match retained.borrowed_settlement() {
                     RefinementTraceSettlement::Reproduced { .. } => {
@@ -422,7 +495,7 @@ pub fn settle_refinement_safety(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<ModelCheckRecord, super::settle::ModelCheckSettlementError> {
+) -> Result<ModelCheckRecord, crate::certificate::settlement::ModelCheckSettlementError> {
     let (record, _) = settle_refinement_safety_retaining(
         outcome,
         limits,
@@ -444,7 +517,7 @@ fn settle_refinement_safety_retaining(
     replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
 ) -> Result<
     (ModelCheckRecord, Option<RetainedRefinementTraceSettlement>),
-    super::settle::ModelCheckSettlementError,
+    crate::certificate::settlement::ModelCheckSettlementError,
 > {
     let outcome = match outcome {
         SafetyOutcome::Stopped { cause, limit, .. } => {
@@ -512,7 +585,7 @@ fn settle_refinement_safety_retaining(
                     output_owner,
                 )
                 .map_err(|(original, failure)| {
-                    super::settle::ModelCheckSettlementError::ReplayRetention { original, failure }
+                    crate::certificate::settlement::ModelCheckSettlementError::ReplayRetention { original, failure }
                 })?;
                 let row = match retained.borrowed_settlement() {
                     RefinementTraceSettlement::Reproduced { .. } => {
@@ -575,7 +648,7 @@ pub fn settle_refinement_safety_with_assumption_replay(
     replay_assumption: impl FnOnce(
         &ProtocolAssumptionWitness,
     ) -> Result<ProtocolAssumptionReplaySettlement, ReplayRefusal>,
-) -> Result<ModelCheckRecord, super::settle::ModelCheckSettlementError> {
+) -> Result<ModelCheckRecord, crate::certificate::settlement::ModelCheckSettlementError> {
     let (record, _) = settle_refinement_safety_with_assumption_replay_retaining(
         outcome,
         limits,
@@ -600,7 +673,7 @@ fn settle_refinement_safety_with_assumption_replay_retaining(
     ) -> Result<ProtocolAssumptionReplaySettlement, ReplayRefusal>,
 ) -> Result<
     (ModelCheckRecord, Option<RetainedRefinementTraceSettlement>),
-    super::settle::ModelCheckSettlementError,
+    crate::certificate::settlement::ModelCheckSettlementError,
 > {
     let witness = match outcome {
         SafetyOutcome::Undecided {

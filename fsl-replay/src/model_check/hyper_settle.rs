@@ -30,8 +30,9 @@ use crate::model_check::hyper_smt_query::{HyperProductIdentity, HyperQueryReques
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
 use crate::model_check::replay::ModelTraceSettlement;
 use crate::model_check::settle::{
-    Execution, ModelCheckSettlementError, ResultLabel, Row, Truth, EXPLICIT_STATE, K_INDUCTION,
+    Execution, ResultLabel, Row, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
+use crate::certificate::settlement::ModelCheckSettlementError;
 use crate::witness::FamilyPayload;
 use filament_exact::Cancel;
 use fsl_eval::simulation::TransitionSystem;

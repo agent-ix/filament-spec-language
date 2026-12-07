@@ -266,8 +266,9 @@ pub(crate) fn parity_part_with_reference(
     Ok(parity_report_part(report))
 }
 
+#[implements("FR-563-AC-19")]
 fn parity_report_part(report: fsl_conformance::ParityReport) -> PartReport {
-    let failures = report
+    let mut failures = report
         .backends
         .iter()
         .flat_map(|backend| {
@@ -285,6 +286,18 @@ fn parity_report_part(report: fsl_conformance::ParityReport) -> PartReport {
             })
         })
         .collect::<Vec<_>>();
+    failures.extend(
+        report
+            .native_outcomes
+            .iter()
+            .filter(|outcome| !outcome.matched)
+            .map(|outcome| {
+                format!(
+                    "parity/native-outcome: vector={} expected={:?} actual={:?}",
+                    outcome.id, outcome.expected, outcome.actual
+                )
+            }),
+    );
     PartReport {
         part: "parity",
         result: if report.exit_code() == 0 {

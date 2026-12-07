@@ -392,12 +392,12 @@ fn plan_refusal(
             member,
         },
         PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Undefined(cause)) => {
-            ProductRefusal::PredicateRefused(
+            ProductRefusal::predicate_refused(
                 fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(*cause),
             )
         }
         PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Accounting(error)) => {
-            ProductRefusal::PredicateRefused(
+            ProductRefusal::predicate_refused(
                 fsl_eval::simulation::model::ClauseOutcome::Incomplete(*error),
             )
         }

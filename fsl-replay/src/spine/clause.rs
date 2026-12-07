@@ -82,9 +82,10 @@ pub use temporal::{
     FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
     FiniteWindowSupport, LateEntry, LateInputs, OverObject, PackageAtomAttributionFailure,
     PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest,
-    ProgressRefusal, RenderedClauseAtom, SharedFiniteWindowReport, TemporalAuthentication,
-    TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
-    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput, DEFAULT_MODEL_MAX_CANDIDATES,
+    ProgressRefusal, RenderedClauseAtom, SharedFiniteWindowReport, SharedWindowEvaluation,
+    TemporalAuthentication, TimedObservation, TimestampedCover, TimestampedMissingValuation,
+    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
+    DEFAULT_MODEL_MAX_CANDIDATES,
 };
 pub(crate) use temporal::{trace_refusal, verdict};
 pub use trace_refusal::profile_reads;
@@ -1257,10 +1258,12 @@ pub enum TemporalVerdict {
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The original semantic cause retained by a carried stream.
     SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
-    /// The original semantic incomplete cause retained by a carried window.
-    SharedWindowFamilyIncomplete(std::sync::Arc<fsl_eval::temporal::WindowEvaluation>),
-    /// The original undefined cause retained by a carried window.
-    SharedWindowUndefined(std::sync::Arc<fsl_eval::temporal::WindowEvaluation>),
+    /// The replay-owned view of the semantic incomplete cause retained by a
+    /// carried window.
+    SharedWindowFamilyIncomplete(std::sync::Arc<SharedWindowEvaluation>),
+    /// The replay-owned view of the undefined cause retained by a carried
+    /// window.
+    SharedWindowUndefined(std::sync::Arc<SharedWindowEvaluation>),
     /// FR-853: the caller cancelled a stepping monitor while the clause was
     /// still open, with the handle's FR-276 cause; no truth value.
     Cancelled(filament_exact::CancelCause),
@@ -2716,12 +2719,79 @@ pub enum ValueInvariantsBatchFailure {
     Join(fsl_package::DependencyJoinRefusal),
     /// The admitted package holds a model form the package route does not
     /// read yet.
-    ModelInput(Box<fsl_eval::simulation::model::PendingPackageForm>),
+    ModelInput(Box<ReplayPendingPackageForm>),
     /// The strict reader refused the program's own complete emission: the
     /// reader's typed refusal.
     Read(Box<fsl_package::ImportViewRefusal>),
     /// The program's package name is no library name.
     PackageName,
+}
+
+/// The package route's typed reason that no model-check input could be built.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReplayPendingPackageFormKind {
+    /// The package has a value form the route does not read.
+    Form,
+    /// The dense timed reader found more than one matching precondition.
+    MultipleTimedPreconditions,
+    /// The dense timed reader found more than one matching postcondition.
+    MultipleTimedPostconditions,
+    /// The package's declarations could not be read.
+    World,
+    /// The selected model packages failed admission.
+    Model,
+    /// The selected model packages' operations could not be typed.
+    Operations,
+    /// Source-object rows could not be read.
+    SourceModel,
+    /// The package's probabilistic nodes could not be read.
+    ProbabilisticNodes,
+    /// A reward node could not be projected.
+    Reward,
+    /// The package's probabilistic model could not be rebuilt.
+    Probabilistic,
+}
+
+/// A replay-owned package-form refusal, retaining its typed kind and message.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReplayPendingPackageForm {
+    /// The specific package form that stopped construction.
+    pub kind: ReplayPendingPackageFormKind,
+    /// The original typed refusal's display message.
+    pub message: String,
+}
+
+impl ReplayPendingPackageForm {
+    #[implements("FR-100-AC-8")]
+    fn from_evaluator(refusal: fsl_eval::simulation::model::PendingPackageForm) -> Self {
+        use fsl_eval::simulation::model::PendingPackageForm as Pending;
+        let kind = match &refusal {
+            Pending::Form { .. } => ReplayPendingPackageFormKind::Form,
+            Pending::MultipleTimedPreconditions { .. } => {
+                ReplayPendingPackageFormKind::MultipleTimedPreconditions
+            }
+            Pending::MultipleTimedPostconditions { .. } => {
+                ReplayPendingPackageFormKind::MultipleTimedPostconditions
+            }
+            Pending::World(_) => ReplayPendingPackageFormKind::World,
+            Pending::Model(_) => ReplayPendingPackageFormKind::Model,
+            Pending::Operations(_) => ReplayPendingPackageFormKind::Operations,
+            Pending::SourceModel(_) => ReplayPendingPackageFormKind::SourceModel,
+            Pending::ProbabilisticNodes(_) => ReplayPendingPackageFormKind::ProbabilisticNodes,
+            Pending::Reward(_) => ReplayPendingPackageFormKind::Reward,
+            Pending::Probabilistic(_) => ReplayPendingPackageFormKind::Probabilistic,
+        };
+        Self {
+            kind,
+            message: refusal.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for ReplayPendingPackageForm {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
 }
 
 /// Why the mixed item batch could not use one common program compilation.
@@ -3031,7 +3101,11 @@ pub fn run_bare_value_invariants(
         cancel,
         Some(&mut *budget),
     )
-    .map_err(|refusal| ValueInvariantsBatchFailure::ModelInput(Box::new(refusal)))?;
+    .map_err(|refusal| {
+        ValueInvariantsBatchFailure::ModelInput(Box::new(
+            ReplayPendingPackageForm::from_evaluator(refusal),
+        ))
+    })?;
     let input = model.input();
     run_value_invariants(
         input.model_inputs(),

@@ -5220,10 +5220,16 @@ pub enum AnalyzeDocumentError {
 
 /// Retain the native error from the request-funded item projection boundary.
 #[implements("FR-286-AC-21")]
+#[implements("FR-621-AC-17")]
 fn outcome_item_document_error(error: fsl_replay::OutcomeItemError) -> AnalyzeDocumentError {
     match error {
         fsl_replay::OutcomeItemError::CauseProjection(original) => {
-            AnalyzeDocumentError::CauseCodec(original)
+            match original {
+                fsl_replay::CauseCodecError::OutputAdmission(failure) => {
+                    AnalyzeDocumentError::OutputAdmission(failure)
+                }
+                original => AnalyzeDocumentError::CauseCodec(original),
+            }
         }
         fsl_replay::OutcomeItemError::PathComparison(original) => {
             AnalyzeDocumentError::Refused(super::AnalyzeRefusal::ProtocolComparison(
@@ -6412,6 +6418,9 @@ mod composition_gate_tests {
 
 /// The original checked requirement's extent, without deriving a new request.
 #[implements("FSpec-FR-491-AC-11")]
+#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-28")]
+#[implements("FR-335-AC-2")]
 fn source_request_extent(
     package: &CheckedPackage,
     item: &ClaimItem,
@@ -6423,15 +6432,39 @@ fn source_request_extent(
             .ok()
             .and_then(|name| package.dependencies().get(&name).map(AsRef::as_ref))
     };
-    owner
-        .and_then(|owner| {
-            owner
-                .graph()
-                .requirements()
-                .get_kind(&item.claim, item.kind)
-        })
-        .map(|record| native_requirement_extent(record.requirements().extent()))
-        .transpose()
+    let Some(owner) = owner else {
+        return Ok(None);
+    };
+    let Some(record) = owner
+        .graph()
+        .requirements()
+        .get_kind(&item.claim, item.kind)
+    else {
+        return Ok(None);
+    };
+    let extent = record.requirements().extent();
+    if item.kind == Capability::OperationContract {
+        native_operation_contract_extent(extent).map(Some)
+    } else {
+        native_requirement_extent(extent).map(Some)
+    }
+}
+
+/// The operation-contract request carries the bound-availability decision,
+/// while its source-owned domain roots remain in the admitted requirement
+/// record rather than being duplicated in the request extent.
+#[implements("FR-335-AC-2", "FR-940-AC-28")]
+fn native_operation_contract_extent(
+    extent: &fsl_semantics::family::ClaimExtent,
+) -> Result<Value, serde_json::Error> {
+    use fsl_semantics::family::ClaimExtent;
+    match extent {
+        ClaimExtent::Bounded => Ok(json!({"classification": "bounded", "bounds": []})),
+        ClaimExtent::Unbounded(domains) => Ok(json!({
+            "classification": "unbounded",
+            "finite_bound_available": domains.all_boundable(),
+        })),
+    }
 }
 
 /// Encode the domains of an admitted requirement using the native identity form.
@@ -7633,7 +7666,9 @@ fn generic_finite_replay_disposition(
                 .undefined_cause
                 .as_ref()
                 .ok_or(AnalyzeDocumentError::Fault)?;
-            return fsl_replay::spine::undefined_item_disposition_value(cause)
+            return fsl_replay::spine::undefined_item_disposition_value(
+                fsl_replay::undefined_reason(cause),
+            )
                 .map(Some)
                 .map_err(|_| AnalyzeDocumentError::Fault);
         }

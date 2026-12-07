@@ -197,7 +197,7 @@ pub(crate) fn not_markov(
     match with_system(system, cancel, |scope| {
         scope.retain_transition(&cause.drawn_transition)
     }) {
-        Ok(Some(output)) => ProductRefusal::NotMarkovOutput(cause, output),
+        Ok(Some(output)) => ProductRefusal::NotMarkovOutput(cause, Box::new(output)),
         Ok(None) => ProductRefusal::NotMarkov(cause),
         Err(cause) => ProductRefusal::ReferenceOutput(Box::new(cause)),
     }

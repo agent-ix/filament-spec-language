@@ -2314,12 +2314,65 @@ pub fn replay_protocol_trace_with_temporal_selections<
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    replay_protocol_trace_with_target(
+        wire,
+        packages,
+        None,
+        subject,
+        envelope,
+        reference_budget,
+        temporal_selections,
+        replay_limits,
+    )
+}
+
+/// Replay an internally constructed protocol counterexample through its
+/// typed model-subject selector on the source route.
+#[implements("FR-071-AC-34", "FR-941-AC-8")]
+pub fn replay_protocol_trace_from_model_subject<
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    target: ModelSubjectTarget,
+    subject: &ProtocolTraceSubject,
+    envelope: &WitnessEnvelope<P>,
+    reference_budget: Option<ReferenceBudget>,
+    replay_limits: ReplayLimits,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    validate_model_subject_target(&target, envelope)?;
+    replay_protocol_trace_with_target(
+        wire,
+        packages,
+        Some(target),
+        subject,
+        envelope,
+        reference_budget,
+        &[],
+        replay_limits,
+    )
+}
+
+#[implements("FR-941-AC-8", "FR-850-AC-2")]
+fn replay_protocol_trace_with_target<
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    model_subject_target: Option<ModelSubjectTarget>,
+    subject: &ProtocolTraceSubject,
+    envelope: &WitnessEnvelope<P>,
+    reference_budget: Option<ReferenceBudget>,
+    temporal_selections: &[fsl_package::TemporalClockSelection],
+    replay_limits: ReplayLimits,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let typed_target = model_subject_target.is_some();
     replay_on(
         wire,
         packages,
         reference_budget,
-        None,
-        None,
+        model_subject_target,
+        typed_target.then_some(&subject.model),
         temporal_selections,
         replay_limits,
         |package, simulation, meter| {
@@ -2327,14 +2380,18 @@ pub fn replay_protocol_trace_with_temporal_selections<
             // compared in `ProtocolReplay::settle`.
             let payload: &TemporalCounterexample<ProtocolTransition> =
                 envelope.family_payload().borrow();
-            let clause = resolve_item(
-                envelope.clause_node(),
-                envelope.occurrence_key(),
-                payload,
-                package.0,
-                DerivedAnchors::Protocol(&subject.protocol),
-                |_| Ok(()),
-            )?;
+            let clause = if typed_target {
+                None
+            } else {
+                resolve_item(
+                    envelope.clause_node(),
+                    envelope.occurrence_key(),
+                    payload,
+                    package.0,
+                    DerivedAnchors::Protocol(&subject.protocol),
+                    |_| Ok(()),
+                )?
+            };
             let simulation = simulation(&subject.model);
             let model = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
             admit_protocol_capacities(&model, &simulation, subject)?;
@@ -2442,8 +2499,64 @@ pub fn replay_protocol_trace_from_package<
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    replay_protocol_trace_from_package_with_target(
+        wire,
+        packages,
+        None,
+        supply,
+        subject,
+        envelope,
+        reference_budget,
+        replay_limits,
+    )
+}
+
+/// Replay an internally constructed protocol counterexample through its
+/// typed model-subject selector, without an external function target.
+#[implements("FR-071-AC-34", "FR-941-AC-8")]
+pub fn replay_protocol_trace_from_model_subject_package<
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    target: ModelSubjectTarget,
+    supply: HandoffSupply<'_>,
+    subject: &ProtocolTraceSubject,
+    envelope: &WitnessEnvelope<P>,
+    reference_budget: Option<ReferenceBudget>,
+    replay_limits: ReplayLimits,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    validate_model_subject_target(&target, envelope)?;
+    replay_protocol_trace_from_package_with_target(
+        wire,
+        packages,
+        Some(target),
+        supply,
+        subject,
+        envelope,
+        reference_budget,
+        replay_limits,
+    )
+}
+
+#[implements("FR-941-AC-8", "FR-850-AC-2")]
+fn replay_protocol_trace_from_package_with_target<
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    model_subject_target: Option<ModelSubjectTarget>,
+    supply: HandoffSupply<'_>,
+    subject: &ProtocolTraceSubject,
+    envelope: &WitnessEnvelope<P>,
+    reference_budget: Option<ReferenceBudget>,
+    replay_limits: ReplayLimits,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
-    let request = ReplayRequest::decode_package_route(wire, replay_limits)?;
+    let request = match model_subject_target {
+        Some(target) => ReplayRequest::decode_model_subject(wire, target, replay_limits, true)?,
+        None => ReplayRequest::decode_package_route(wire, replay_limits)?,
+    };
     let limits = request_limits(
         request.stage_limits(),
         request.accounting_limits(),
@@ -2488,6 +2601,23 @@ pub fn replay_protocol_trace_from_package<
                 .map_err(fsl_package::DependencyJoinRefusal::from)
         })
         .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
+    if let Some(target) = request.model_subject_target() {
+        let selections = fsl_package::AnalysisView::model_selections(&bare);
+        let selected = selections
+            .iter()
+            .filter_map(|selection| fsl_semantics::check::model_root_key(selection).ok())
+            .any(|root| root == *target.model_root());
+        if !selected {
+            return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
+                clause_node: target.model_root().clone(),
+            }));
+        }
+        let read = fsl_eval::simulation::model::selected_model_identities(
+            &selections,
+            &subject.model.universes,
+        );
+        validate_model_subject_selection(target, &read)?;
+    }
     let mut input =
         fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, limits.spine.model)
             .map_err(|_| fault("package-route-input"))?;
@@ -2558,7 +2688,7 @@ pub fn replay_protocol_trace_from_package<
         _ => None,
     };
     let clause = if for_deadlock || for_race || for_lock || loop_proof_target.is_some() {
-        if *envelope.clause_node() != protocol_node {
+        if request.model_subject_target().is_none() && *envelope.clause_node() != protocol_node {
             return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
                 clause_node: envelope.clause_node().clone(),
             }));
@@ -2580,14 +2710,16 @@ pub fn replay_protocol_trace_from_package<
         } else {
             filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0)
         };
-        let expected = OccurrenceKey::new(protocol_node.clone(), origin);
-        if expected != *envelope.occurrence_key() {
-            return Err(refused(ModelTraceRefusal::ItemIdentity {
-                clause_node: protocol_node.clone(),
-                occurrence_key: Box::new(envelope.occurrence_key().clone()),
-                expected_node: protocol_node,
-                expected_key: Box::new(expected),
-            }));
+        if request.model_subject_target().is_none() {
+            let expected = OccurrenceKey::new(protocol_node.clone(), origin);
+            if expected != *envelope.occurrence_key() {
+                return Err(refused(ModelTraceRefusal::ItemIdentity {
+                    clause_node: protocol_node.clone(),
+                    occurrence_key: Box::new(envelope.occurrence_key().clone()),
+                    expected_node: protocol_node,
+                    expected_key: Box::new(expected),
+                }));
+            }
         }
         None
     } else {

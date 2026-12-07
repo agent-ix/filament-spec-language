@@ -354,8 +354,10 @@ mod tests {
     fn item() -> Value {
         json!({"request": {"kind": "composition", "premises": [{
             "role": "component-guarantee",
-            "key": {"claim": {"node": id("test/part-b", "test/part-b", "wrap")},
-                "temporal": {"subject": {"identity": "test/part-b using test/m"}}}}]}})
+            "key": {"component_package": "test/part-b",
+                "claim": {"node": id("test/part-b", "test/part-b", "wrap")},
+                "temporal": {"subject": {"identity": "test/part-b using test/m",
+                    "assumptions": []}}}}]}})
     }
 
     /// FR-621-AC-17: a component-guarantee key is held in the component's

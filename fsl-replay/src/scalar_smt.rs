@@ -3,6 +3,9 @@
 
 use std::sync::Arc;
 
+#[path = "scalar_smt/script.rs"]
+mod script;
+
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
 };
@@ -13,7 +16,7 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_semantics::source::CheckedNode;
 use ix_trace_rs::implements;
 
-use super::script::{Comparison, Script, Sort, Term};
+use self::script::{Comparison, Script, Sort, Term};
 use crate::value_check::{ClaimForm, ParameterDomain, ValueTarget};
 use fsl_eval::smt::{ExpressionLocus, Measure, Refusal, SmtEncodingLimits, SmtEncodingRefusal};
 
@@ -196,7 +199,7 @@ pub fn encode_scalar_smt_query(
     let parameter_count = u64::try_from(parameters.len()).unwrap_or(u64::MAX);
     if parameter_count > limits.max_constants {
         return Err(ScalarSmtEncodingRefusal::Unsupported(
-            SmtEncodingRefusal::from(Refusal::TooLarge {
+            SmtEncodingRefusal::Refused(Refusal::TooLarge {
                 measure: Measure::Constants,
                 value: parameter_count,
                 limit: limits.max_constants,

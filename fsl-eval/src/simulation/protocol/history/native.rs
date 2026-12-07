@@ -1124,6 +1124,7 @@ impl Native<'_, '_, '_> {
         self.boolean_at(source, package, frame, producers)
     }
 
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(super) fn ordering(&self, node: ProtocolNodeId) -> Result<Option<AccessOrdering>, Stop> {
         match &self.expressions {
             Expressions::Package(package) => {
@@ -1155,7 +1156,11 @@ impl Native<'_, '_, '_> {
                             .map(fsl_semantics::evaluator::access_ordering));
                     }
                 }
-                Err(ProtocolRefusal::fault("an-attempt-has-its-checked-ordering-record").into())
+                // CheckedMemory contains ordering rows for attempts inside a
+                // `parallel`. A checked attempt outside every parallel is
+                // local and has no memory-ordering record, which means no
+                // atomic ordering in its native effect.
+                Ok(None)
             }
         }
     }

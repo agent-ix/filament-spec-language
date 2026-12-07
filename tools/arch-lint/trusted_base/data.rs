@@ -171,6 +171,8 @@ const CLASSES: Classes = Classes {
         "result/wire.rs",
         "result/wire/value.rs",
         "scalar.rs",
+        "scalar_smt.rs",
+        "scalar_smt/script.rs",
         "scalar/operator.rs",
         "shared_wire.rs",
         "shared_wire/bound.rs",

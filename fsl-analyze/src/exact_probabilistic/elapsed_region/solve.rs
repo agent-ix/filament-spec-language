@@ -388,7 +388,7 @@ impl Budget<'_> {
         }
         self.meter
             .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
-            .map_err(|error| ProductRefusal::PredicateRefused(ClauseOutcome::Incomplete(error)))
+            .map_err(|error| ProductRefusal::predicate_refused(ClauseOutcome::Incomplete(error)))
     }
 
     #[implements("FR-877-AC-10")]
@@ -399,7 +399,7 @@ impl Budget<'_> {
                 Charge::new(ChargePoint::GraphEdge)
                     .work(Integer::from(u64::try_from(bytes).unwrap_or(u64::MAX))),
             )
-            .map_err(|error| ProductRefusal::PredicateRefused(ClauseOutcome::Incomplete(error)))
+            .map_err(|error| ProductRefusal::predicate_refused(ClauseOutcome::Incomplete(error)))
     }
 
     #[implements("FR-877-AC-10")]
@@ -1229,9 +1229,8 @@ mod tests {
         let work = WorkScope::new(meter_limits);
         assert!(matches!(
             solution.finite_paths(&product, &limits, &Cancel::new(), &work),
-            Err(ProductRefusal::PredicateRefused(ClauseOutcome::Incomplete(
-                _
-            )))
+            Err(ProductRefusal::PredicateRefused(outcome))
+                if matches!(outcome.as_ref(), ClauseOutcome::Incomplete(_))
         ));
     }
 }

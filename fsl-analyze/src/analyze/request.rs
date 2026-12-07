@@ -681,7 +681,7 @@ pub(crate) fn analyze_bound<'a>(
 #[implements("FR-620-AC-21")]
 #[implements("FR-620-AC-19")]
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
-#[implements("FR-621-AC-42")]
+#[implements("FR-621-AC-17", "FR-621-AC-42")]
 pub(crate) fn with_analyze_bound<'a, R>(
     mut analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
@@ -890,7 +890,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
             },
         );
         let mut settled = super::analyze_items_with_diagnostics(

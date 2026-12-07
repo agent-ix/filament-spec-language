@@ -278,11 +278,10 @@ fn check_with(
     classes_of: ClassesOf,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
-    fsl_replay::refinement::with_refinement_abstract_world(
+    crate::model_check::refinement_kernel::with_source_abstract_world(
         request.refinement,
         &request.concrete.simulation,
         request.abstract_package,
-        cancel,
         |world| check_with_world(&request, world, cancel, classes_of, accounting),
     )
     .map_err(open_refusal)?

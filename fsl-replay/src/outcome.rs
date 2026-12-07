@@ -5572,7 +5572,8 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 cause.reason(),
             )),
             TemporalVerdict::SharedWindowUndefined(evaluation) => {
-                let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+                let fsl_eval::temporal::WindowVerdict::Undefined(undefined) =
+                    &evaluation.as_inner().verdict
                 else {
                     // The item-record reader rejects this source shape before cause projection.
                     return None;

@@ -548,7 +548,7 @@ mod tests {
 protocol Scoped using p over (c: M::Cell) on origin {
   role R on M::Cell;
   run sequence Main {
-    event Recorded as (record: Boolean) { record };
+    event Recorded by R as (recorded: Boolean) { recorded };
   }
   finish End as (finished: Boolean) { true };
 }

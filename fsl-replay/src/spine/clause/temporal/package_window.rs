@@ -674,7 +674,7 @@ impl<'a, 'p> Context<'a, 'p> {
                     visits: evaluation.visits,
                     report: Some(super::FiniteWindowReportView::Shared(
                         super::SharedFiniteWindowReport {
-                            evaluation,
+                            evaluation: super::SharedWindowEvaluation::from_arc(evaluation),
                             atom_names: labels,
                             atom_regions: regions,
                             named_atom_region,

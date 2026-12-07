@@ -72,16 +72,22 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes() {
             ) => {}
             (
                 1,
-                Halt::Refusal(ProductRefusal::PredicateRefused(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                )),
-            ) => assert_eq!(error.limit_kind, LimitKind::IntegerBits),
+                Halt::Refusal(ProductRefusal::PredicateRefused(outcome)),
+            ) => {
+                let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                    panic!("the integer-bit limit outcome is retained")
+                };
+                assert_eq!(error.limit_kind, LimitKind::IntegerBits)
+            }
             (
                 2,
-                Halt::Refusal(ProductRefusal::PredicateRefused(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                )),
-            ) => assert_eq!(error.limit_kind, LimitKind::WorkUnits),
+                Halt::Refusal(ProductRefusal::PredicateRefused(outcome)),
+            ) => {
+                let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                    panic!("the work limit outcome is retained")
+                };
+                assert_eq!(error.limit_kind, LimitKind::WorkUnits)
+            }
             (
                 3,
                 Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
@@ -224,9 +230,9 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling()
     // request is four, so it must stop rather than return the false guard.
     let result = builder.constraints_hold(&constraints, &clocks);
     assert!(
-        matches!(result, Err(Halt::Refusal(ProductRefusal::PredicateRefused(
-        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-    ))) if error.limit_kind == LimitKind::IntegerBits)
+        matches!(result, Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome)))
+            if matches!(outcome.as_ref(), fsl_eval::simulation::model::ClauseOutcome::Incomplete(error)
+                if error.limit_kind == LimitKind::IntegerBits))
     );
 }
 
@@ -278,10 +284,13 @@ fn source_capacity_growth_uses_original_prefix_before_changing_the_buffer() {
             ) => (),
             (
                 1,
-                Halt::Refusal(ProductRefusal::PredicateRefused(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(record),
-                )),
-            ) => assert_eq!(record.limit_kind, LimitKind::WorkUnits),
+                Halt::Refusal(ProductRefusal::PredicateRefused(outcome)),
+            ) => {
+                let fsl_eval::simulation::model::ClauseOutcome::Incomplete(record) = *outcome else {
+                    panic!("the original work limit outcome is retained")
+                };
+                assert_eq!(record.limit_kind, LimitKind::WorkUnits)
+            }
             (
                 2,
                 Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(

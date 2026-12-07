@@ -52,9 +52,9 @@ pub use differential::{
 };
 pub use fault_backend::FaultInjectingBackend;
 pub use parity::{
-    run_parity, BackendEntry, BackendReport, Finding, FindingKind, ParityInputs, ParityLimits,
-    ParityMember, ParityRefusal, ParityReport, SourceFile, UnbuildableCase, UnbuildableCause,
-    UnsupportedRecord, DEFAULT_PARITY_SEED,
+    run_parity, BackendEntry, BackendReport, Finding, FindingKind, NativeOutcomeReport,
+    ParityInputs, ParityLimits, ParityMember, ParityRefusal, ParityReport, SourceFile,
+    UnbuildableCase, UnbuildableCause, UnsupportedRecord, DEFAULT_PARITY_SEED,
 };
 #[cfg(feature = "test-support")]
 pub use parity::{run_parity_with_reference, ParityClauseCase};

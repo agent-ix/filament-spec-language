@@ -396,24 +396,15 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
                     &mut meter,
                 )
                 .expect("row returns a typed outcome");
-                let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) =
+                assert!(
+                    matches!(
+                        &evaluation.outcome,
+                        FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+                            Value::Integer(value)
+                        )) if *value == Integer::from(1_i64)
+                    ),
+                    "the admitted stored clock reference selects c1.x: {:#?}",
                     evaluation.outcome
-                else {
-                    panic!("the unseeded row has a typed clock-origin refusal")
-                };
-                assert_eq!(
-                    cause.catalog_code(),
-                    filament_semantic_value::catalog::CatalogCode::new(
-                        "unknown_required_feature",
-                        "unsupported-feature"
-                    )
-                );
-                assert_eq!(
-                    cause.catalog_fields(),
-                    Some(BTreeMap::from([(
-                        "reason",
-                        "clock-owner-population-authority".to_owned()
-                    )]))
                 );
             }
             Err(AdmissionFailure::Refused(record)) => {

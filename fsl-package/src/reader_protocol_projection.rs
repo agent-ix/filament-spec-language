@@ -3953,7 +3953,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     NodeKind::StepRead {
                         field,
                         protocol,
-                        node: filament_checked::construct::protocol_node_id(control.0),
+                        node: fsl_semantics::check::checked_protocol_node_id(control),
                     },
                     Vec::new(),
                     None,
