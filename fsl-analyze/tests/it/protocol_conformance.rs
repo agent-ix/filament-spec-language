@@ -66,11 +66,27 @@ fn conformance(name: &str, unit: &str, members: Value, documents: &[(&str, Value
                 && *file == "recording.json"
                 && document.get("observations").is_some()
             {
-                crate::recording_fixture::complete_origin_document(
+                let (population, key) = if unit.contains("over (k: M::Cell)") {
+                    ("cells", "x")
+                } else {
+                    ("cores", "core")
+                };
+                crate::recording_fixture::complete_litmus_origin_document(
                     document.clone(),
+                    unit,
+                    "Flow",
+                    population,
+                    key,
                     crate::recording_fixture::workflow_instance(),
                     &[],
                 )
+                .unwrap_or_else(|| {
+                    crate::recording_fixture::complete_origin_document(
+                        document.clone(),
+                        crate::recording_fixture::workflow_instance(),
+                        &[],
+                    )
+                })
             } else {
                 document.clone()
             };
