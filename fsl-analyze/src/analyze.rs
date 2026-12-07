@@ -5944,22 +5944,6 @@ fn settle(
         EngineReport::Model(model) => {
             settle_model_record(model, index, backend, output_admission)?
         }
-        EngineReport::Clause(model, over, non_zeno, wire) => {
-            let mut settled =
-                settle_model_record(model, index, backend, output_admission)?;
-            settled.over_reference = over;
-            settled.non_zeno = non_zeno;
-            settled.backend_counterexample = wire;
-            settled
-        }
-        EngineReport::Refinement(model, steps, wire, replay) => {
-            let mut settled =
-                settle_model_record(model, index, backend, output_admission)?;
-            settled.refinement_steps = steps;
-            settled.refinement_replay = replay;
-            settled.backend_counterexample = wire;
-            settled
-        }
         EngineReport::Value(report) => {
             let (settled_record, counterexample) = value_check::settle(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
