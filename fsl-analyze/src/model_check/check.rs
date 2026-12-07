@@ -334,12 +334,22 @@ fn unavailable_protocol_step_read(
                     return Some(format!("{reads:?}"))
                 }
             };
-            reads
-                .message
+            let selected_protocol = input
+                .source_package()?
+                .graph()
+                .protocols()
                 .iter()
-                .chain(&reads.delivery)
-                .chain(&reads.effect)
-                .any(|node| !controls.contains(node))
+                .position(|candidate| candidate.name == protocol)?;
+            reads
+                .protocols
+                .iter()
+                .any(|read| *read != selected_protocol)
+                || reads
+                    .message
+                    .iter()
+                    .chain(&reads.delivery)
+                    .chain(&reads.effect)
+                    .any(|node| !controls.contains(node))
         }
         StepReads::Package {
             message,

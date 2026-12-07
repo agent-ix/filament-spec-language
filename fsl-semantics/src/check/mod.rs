@@ -1795,6 +1795,10 @@ pub struct ClauseSite {
 /// field (FSpec FR-828).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ClauseStepReads {
+    /// Protocol declaration indices named by the reads. Node indices are
+    /// protocol-local, so this set is needed to distinguish equal control
+    /// ordinals in different protocols (FSpec FR-828-AC-6).
+    pub protocols: BTreeSet<usize>,
     /// The `send` and `receive` nodes whose message identity is read.
     pub message: BTreeSet<ProtocolNodeId>,
     /// The `receive` nodes whose delivery identity is read.
@@ -1849,7 +1853,7 @@ impl TemporalClauseNode {
     /// node and identity field (FSpec FR-828). A step read is legal only in a
     /// temporal clause's own expressions, so the clause's conditions,
     /// aggregate expressions, guard and capture initializers hold every one.
-    #[implements("FR-205-AC-17")]
+    #[implements("FR-205-AC-17", "FSpec-FR-828-AC-6")]
     pub fn step_reads(&self) -> ClauseStepReads {
         // Every field is named so that a new expression root fails to
         // compile here until it is walked or set aside.
@@ -1891,6 +1895,7 @@ impl TemporalClauseNode {
             .chain(captures.iter().map(|(body, _)| body))
         {
             for read in body.evaluator_view().step_reads() {
+                reads.protocols.insert(read.protocol);
                 let set = match read.field {
                     filament_checked::node::StepIdentityField::Message => &mut reads.message,
                     filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,

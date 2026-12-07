@@ -3102,6 +3102,13 @@ fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
         assert_eq!(
             reads,
             fsl_semantics::source::ClauseStepReads {
+                protocols: std::collections::BTreeSet::from([case
+                    .checked
+                    .graph()
+                    .protocols()
+                    .iter()
+                    .position(|protocol| protocol.name == "Charge")
+                    .expect("the Charge protocol has a declaration index")]),
                 effect: std::collections::BTreeSet::from([paid]),
                 ..Default::default()
             },
