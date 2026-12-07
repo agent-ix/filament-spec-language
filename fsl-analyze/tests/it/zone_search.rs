@@ -1966,6 +1966,14 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
                     TemporalOutcome::Violated { at: actual },
                     TemporalOutcome::Violated { at: expected },
                 ) => assert_eq!(actual, expected),
+                (
+                    TemporalOutcome::InsufficientData(actual),
+                    TemporalOutcome::InsufficientData(expected),
+                ) => assert_eq!(actual, expected),
+                (
+                    TemporalOutcome::Undefined(actual),
+                    TemporalOutcome::Undefined(expected),
+                ) => assert_eq!(actual, expected),
                 (actual, expected) => panic!(
                     "{formula} on {:?}, p {:?}, q {:?}, odd {:?}: {actual:?} != {expected:?}",
                     unrolled.stamps, unrolled.p, unrolled.q, unrolled.odd
