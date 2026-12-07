@@ -169,7 +169,7 @@ fn complete(result: Production<()>) {
                 format!("native projection budget: {budget:?}")
             }
             driver::Stop::Native(_) => "other native stop".to_owned(),
-            driver::Stop::Projection(_) => "driver projection stop".to_owned(),
+            driver::Stop::Projection(cause) => format!("driver projection stop: {cause:?}"),
             driver::Stop::Control(_) => "driver control stop".to_owned(),
             driver::Stop::Witness(_) => "driver witness stop".to_owned(),
             driver::Stop::Queue(_) => "driver queue stop".to_owned(),
