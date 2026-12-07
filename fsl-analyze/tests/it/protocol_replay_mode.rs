@@ -675,6 +675,16 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
         "observations":observations, "local_order":{"w":[0,1,2,3]},
         "correlations":[], "closure":{"state":"open","premises":[]}
     });
+    let compensation = checked
+        .graph()
+        .protocol_node_keys("Pay")
+        .and_then(|keys| keys.compensations.get(&0))
+        .expect("the first declared compensation has a checked node key");
+    let definition = fsl_foundation::node_wire::node_key_to_json(compensation)
+        .expect("the checked compensation definition has its typed wire form");
+    let mut recording = recording;
+    recording["observations"][2]["evidence"] = json!({"definition":definition});
+    recording["observations"][3]["evidence"] = json!({"definition":definition});
     let entry = json!({"file":"recording.json","identity":recording_identity()});
     let scopes = [
         ("max_compensation_definitions", definitions),
