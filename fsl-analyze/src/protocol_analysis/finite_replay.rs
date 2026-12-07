@@ -326,7 +326,7 @@ pub(crate) enum ReplayFault {
     Broken,
     /// The protocol has a symbolic capacity, and a supplied trace's subject
     /// binds no capacity: requires-bound (FSpec FR-785).
-    UnboundCapacity,
+    UnboundCapacity(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
     /// An admitting population of the protocol's `over` input has no
     /// universe: requires-bound, before any instance is listed (FR-125-AC-13).
     RequiresBound,
@@ -353,12 +353,15 @@ impl ReplayFault {
     /// The fault of an `over` instancing that was not simulated: the refusals
     /// FR-125-AC-13 names keep their own codes, as `instance_stop` maps them
     /// for every other route; a stopped classification is a broken invariant.
-    #[implements("FR-125-AC-13")]
+    #[implements("FR-125-AC-13", "FSpec-FR-785-AC-2")]
     fn instancing(error: fsl_eval::simulation::NotSimulated) -> Self {
         use fsl_eval::simulation::NotSimulated;
         match error {
+            NotSimulated::RequiresBound(bound) if !bound.capacities.is_empty() => {
+                Self::UnboundCapacity(bound.capacities)
+            }
             NotSimulated::RequiresBound(_) => Self::RequiresBound,
-            NotSimulated::UnboundCapacity(_) => Self::UnboundCapacity,
+            NotSimulated::UnboundCapacity(capacities) => Self::UnboundCapacity(capacities),
             NotSimulated::ConflictingIdentity(conflict) => Self::ConflictingIdentity(conflict),
             _ => Self::Broken,
         }
@@ -750,7 +753,7 @@ impl<'a> ReplaySubject<'a, '_> {
         // subject built here.
         let capacities = Capacities::admit(self.protocol, &[]).map_err(|_| ReplayFault::Broken)?;
         if !capacities.unbound().is_empty() {
-            return Err(ReplayFault::UnboundCapacity);
+            return Err(ReplayFault::UnboundCapacity(capacities.unbound().to_vec()));
         }
         let memory =
             ResolvedMemory::resolve(self.protocol, &[]).map_err(|_| ReplayFault::Broken)?;
@@ -1174,6 +1177,7 @@ impl Run<'_, '_> {
 }
 
 /// The engine report of a fault of the replay.
+#[implements("FSpec-FR-785-AC-2")]
 fn report_fault(error: ReplayFault) -> EngineReport {
     match error {
         ReplayFault::PackageUse(failure) => EngineReport::Refused(Refusal::ReferenceOutput(
@@ -1194,9 +1198,10 @@ fn report_fault(error: ReplayFault) -> EngineReport {
         ReplayFault::Stopped(stop) => {
             EngineReport::Refused(crate::analyze::items::native_construction(stop))
         }
-        ReplayFault::UnboundCapacity | ReplayFault::RequiresBound => {
-            EngineReport::Refused(Refusal::RequiresBound)
+        ReplayFault::UnboundCapacity(capacities) => {
+            EngineReport::Refused(Refusal::UnboundProtocolCapacities(capacities))
         }
+        ReplayFault::RequiresBound => EngineReport::Refused(Refusal::RequiresBound),
         ReplayFault::ConflictingIdentity(conflict) => {
             EngineReport::Refused(crate::analyze::items::conflicting_identity(&conflict))
         }
@@ -1676,7 +1681,9 @@ pub(crate) fn package_finite_replay_item<'a>(
                 Err(_) => return Ok(report_fault(ReplayFault::Protocol)),
             };
             if !capacities.unbound().is_empty() {
-                return Ok(report_fault(ReplayFault::UnboundCapacity));
+                return Ok(report_fault(ReplayFault::UnboundCapacity(
+                    capacities.unbound().to_vec(),
+                )));
             }
             let memory = match ResolvedMemory::resolve_package(&form, &[]) {
                 Ok(memory) => memory,

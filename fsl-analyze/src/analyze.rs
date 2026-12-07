@@ -3069,6 +3069,8 @@ pub enum Payload {
         /// The modes its manifest advertises for the kind.
         modes: Vec<Mode>,
     },
+    /// The symbolic protocol capacities that need caller bindings.
+    UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
     /// A finite trace population exceeds the bound declared by its hyper clause.
     FiniteHyperBound {
         /// The declared trace bound.
@@ -3109,9 +3111,10 @@ pub enum Payload {
 
 impl Payload {
     /// The payload as the FR-331 diagnostic `detail`, keyed by FR-272 payload
-    /// names (`kind`, `candidate`, `modes`, `request_index`, `capability`,
-    /// `family`).
+    /// names (`kind`, `candidate`, `modes`, `capacities`, `request_index`,
+    /// `capability`, `family`).
     #[must_use]
+    #[implements("FSpec-FR-785-AC-2")]
     pub fn detail(&self) -> serde_json::Map<String, serde_json::Value> {
         use serde_json::{json, Value};
         let entries: Vec<(&str, Value)> = match self {
@@ -3133,6 +3136,20 @@ impl Payload {
                     Value::Array(modes.iter().map(|mode| json!(mode.to_wire())).collect()),
                 ),
             ],
+            Self::UnboundProtocolCapacities(capacities) => vec![(
+                "capacities",
+                Value::Array(
+                    capacities
+                        .iter()
+                        .map(|capacity| {
+                            json!({
+                                "name": capacity.name,
+                                "channels": capacity.channels,
+                            })
+                        })
+                        .collect(),
+                ),
+            )],
             Self::OptionValue {
                 request_index,
                 backend,
@@ -3447,6 +3464,8 @@ pub(crate) enum Refusal {
     ),
     /// An unbounded extent: `unsupported` with `unbounded-extent`.
     RequiresBound,
+    /// A protocol subject whose symbolic capacities are unbound.
+    UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
     /// An operation-contract extent whose bound availability is request data.
     OperationContractRequiresBound { finite_bound_available: bool },
     /// A finite trace population exceeds the bound declared by its hyper clause.
@@ -5494,7 +5513,7 @@ fn has_replay_materialization_failure(report: &EngineReport) -> bool {
     clippy::too_many_arguments,
     reason = "Move the original routing, claim and backend metadata without a second context holder"
 )]
-#[implements("FR-226-AC-13", "FR-276-AC-4")]
+#[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-785-AC-2")]
 fn settle_finished_report(
     index: RequestIndex,
     kind: Capability,
@@ -6606,6 +6625,14 @@ fn settle(
         EngineReport::Refused(Refusal::NotStatistical) => disposed(
             DispositionKind::InvalidRequest,
             Diagnostic::new(CatalogCode::new("invalid_capability", "not-statistical")),
+            backend,
+        ),
+        EngineReport::Refused(Refusal::UnboundProtocolCapacities(capacities)) => disposed(
+            DispositionKind::RequiresBound,
+            Diagnostic {
+                code: CatalogCode::new("requires_bound", "requires-bound"),
+                payload: Payload::UnboundProtocolCapacities(capacities),
+            },
             backend,
         ),
         EngineReport::Refused(Refusal::RequiresBound)

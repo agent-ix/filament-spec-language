@@ -786,10 +786,18 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
             .is_some()
             .then(|| invocation.cloned())
             .flatten(),
-        // The source wire arm carries no independently selected observation.
-        // Leave this absent so decode refuses function replay before evaluation;
-        // invocation identity cannot stand in for observation identity.
-        observation: None,
+        // A function replay is rooted at the exact initial observation from
+        // which this counterexample was found. Keep that identity separate
+        // from the invocation document selected by the caller.
+        observation: shape
+            .members
+            .function
+            .as_ref()
+            .and_then(|_| binding.initial.get(payload.initial_state))
+            .map(|document| filament_semantic_value::value_path::ObservationIdentity {
+                authority: document.authority.clone(),
+                identity: document.identity.clone(),
+            }),
         source_invocation: shape
             .members
             .function

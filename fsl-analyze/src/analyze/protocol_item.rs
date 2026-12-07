@@ -179,11 +179,7 @@ pub(super) fn protocol_clause_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let protocol = form.protocol.as_ref()?;
-    let diagnostic_grant_required = package
-        .graph()
-        .protocol(&protocol.protocol)
-        .and_then(|definition| ResolvedMemory::resolve(definition, &protocol.memory).ok())
-        .is_some_and(|memory| super::diagnostics::uses_ra(&memory));
+    let diagnostic_grant_required = super::diagnostics::protocol_requires_grant(protocol);
     let node: Option<&'a TemporalClauseNode> =
         match form.item_kind {
             ItemKind::Formula => {
