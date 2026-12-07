@@ -1196,6 +1196,7 @@ fn read<'d>(
 /// item list is removed before this call because its FR-290 shape is owned by
 /// the generate lifecycle, not by Analyze's item reader.
 #[implements("FR-280-AC-12", "FSpec-FR-834-AC-9")]
+#[implements("FR-620-AC-22")]
 pub(super) fn admit_generate_inputs(
     directory: &Path,
     document: &serde_json::Value,
@@ -1352,6 +1353,7 @@ pub(super) fn admit_generate_inputs(
                     limits: input.limits,
                     deadline_ms: input.deadline_ms,
                     invocation: input.invocation,
+                    source_observation: input.source_observation,
                     certification: input.certification_override,
                     boundary,
                     diagnostics: input.diagnostics,
@@ -1403,6 +1405,7 @@ pub(super) fn admit_generate_inputs(
                     limits: members.limits,
                     deadline_ms,
                     invocation: members.invocation,
+                    source_observation: members.source_observation,
                     certification: certification_override,
                     boundary,
                     diagnostics,

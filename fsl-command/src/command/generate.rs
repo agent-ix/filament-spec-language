@@ -128,6 +128,7 @@ pub struct GenerateSourceInputs {
     pub(crate) limits: fsl_analyze::analyze::AnalyzeLimits,
     pub(crate) deadline_ms: Option<u64>,
     pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
     pub(crate) certification: Option<fsl_replay::CertificationPolicy>,
     pub(crate) boundary: Option<GenerateBoundary>,
     pub(crate) diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
@@ -192,6 +193,7 @@ pub struct GeneratePackageInputs {
     pub(crate) limits: fsl_analyze::analyze::AnalyzeLimits,
     pub(crate) deadline_ms: Option<u64>,
     pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
     pub(crate) certification: Option<fsl_replay::CertificationPolicy>,
     pub(crate) boundary: Option<GenerateBoundary>,
     pub(crate) diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
@@ -271,6 +273,11 @@ impl GenerateSourceInputs {
         &self,
     ) -> Option<&filament_semantic_value::value_path::InvocationDocumentRef> {
         self.invocation.as_ref()
+    }
+    /// The caller-selected source observation for function-target replay.
+    #[implements("FR-620-AC-22")]
+    pub fn source_observation(&self) -> Option<&fsl_semantics::model::observation::DocumentRef> {
+        self.source_observation.as_ref()
     }
     /// The request's explicit certification policy, if present.
     pub fn certification(&self) -> Option<&fsl_replay::CertificationPolicy> {
@@ -539,6 +546,11 @@ impl GeneratePackageInputs {
         &self,
     ) -> Option<&filament_semantic_value::value_path::InvocationDocumentRef> {
         self.invocation.as_ref()
+    }
+    /// The caller-selected source observation for function-target replay.
+    #[implements("FR-620-AC-22")]
+    pub fn source_observation(&self) -> Option<&fsl_semantics::model::observation::DocumentRef> {
+        self.source_observation.as_ref()
     }
     /// The request's explicit certification policy, if present.
     pub fn certification(&self) -> Option<&fsl_replay::CertificationPolicy> {
@@ -3770,6 +3782,13 @@ mod tests {
         request_path
     }
 
+    fn selected_source_observation() -> fsl_semantics::model::observation::DocumentRef {
+        fsl_semantics::model::observation::DocumentRef {
+            authority: "caller-authority".to_owned(),
+            identity: "ix://caller/selected-pre-state".to_owned(),
+        }
+    }
+
     #[test]
     #[trace("FR-280-AC-12")]
     fn route_subject_flag_follows_the_admitted_model_or_protocol_subject() {
@@ -4777,7 +4796,11 @@ mod tests {
         > {
             self.preparations += 1;
             match inputs {
-                GenerateAdmittedInputs::Package(_) => {
+                GenerateAdmittedInputs::Package(package) => {
+                    assert_eq!(
+                        package.source_observation(),
+                        Some(&selected_source_observation())
+                    );
                     let (prepared, selections, registry) =
                         self.inner.prepare(inputs, items, cancel)?;
                     self.retained =
@@ -4785,6 +4808,10 @@ mod tests {
                     Ok((prepared, selections, registry))
                 }
                 GenerateAdmittedInputs::Source(source) => {
+                    assert_eq!(
+                        source.source_observation(),
+                        Some(&selected_source_observation())
+                    );
                     assert_eq!(source.program().source().text(), UNIT);
                     assert!(matches!(source.parsed_program(), Some(Ok(_))));
                     assert!(matches!(source.take_parsed_program(), Some(Ok(_))));
@@ -4825,11 +4852,19 @@ mod tests {
         "FSpec-FR-834-AC-1",
         "FSpec-FR-834-AC-2",
         "FSpec-FR-834-AC-12",
-        "FR-286-AC-44"
+        "FR-286-AC-44",
+        "FR-620-AC-22"
     )]
     fn source_and_package_public_ports_retain_identical_artifacts_without_rereading_source() {
         let directory = tempfile::tempdir().unwrap();
         let package_path = package_request(directory.path());
+        let mut package_request: Value =
+            serde_json::from_str(&std::fs::read_to_string(&package_path).unwrap()).unwrap();
+        package_request["request"]["source_observation"] = json!({
+            "authority": "caller-authority",
+            "identity": "ix://caller/selected-pre-state"
+        });
+        std::fs::write(&package_path, package_request.to_string()).unwrap();
         let mut executor = BothInputRoutes {
             inner: FakeExecutor {
                 cancel_in_callback: None,
@@ -4853,6 +4888,10 @@ mod tests {
         source["request"].as_object_mut().unwrap().remove("package");
         source["request"]["program"] = json!({"source":{"file":"unit.native", "authority":"agent-ix",
             "identity":"test:requirements", "document":"Requirements", "formal_revision":1}});
+        source["request"]["source_observation"] = json!({
+            "authority": "caller-authority",
+            "identity": "ix://caller/selected-pre-state"
+        });
         let generated = generate_bytes(
             directory.path(),
             &serde_json::to_vec(&source).unwrap(),
