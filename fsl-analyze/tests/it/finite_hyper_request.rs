@@ -471,7 +471,7 @@ fn assert_exhaustive_finite_hyper_disposition(
 
 /// FSpec FR-191-AC-7: a finite-hyper proof by direct evaluation is exhaustive
 /// and uncertified; a certified-required request withholds it.
-#[trace("FSpec-FR-191-AC-7")]
+#[trace("TC-1417", "FR-191-AC-7")]
 #[test]
 fn finite_hyper_exhaustive_proof_is_uncertified_on_source_route() {
     let source = unit(&format!(
@@ -501,7 +501,7 @@ fn finite_hyper_exhaustive_proof_is_uncertified_on_source_route() {
 
 /// FSpec FR-191-AC-7: the admitted checked-package route preserves the same
 /// exhaustive/uncertified proof and FR-331 certification gate.
-#[trace("FSpec-FR-191-AC-7")]
+#[trace("TC-1417", "FR-191-AC-7")]
 #[test]
 fn finite_hyper_exhaustive_proof_is_uncertified_on_package_route() {
     let source = unit(&format!(
