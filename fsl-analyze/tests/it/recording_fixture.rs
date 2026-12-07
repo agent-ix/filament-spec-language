@@ -397,19 +397,34 @@ pub(crate) fn litmus_root(
     population: &str,
     key: &str,
 ) -> Value {
-    let checked = crate::litmus::package_called("recording-fixture", source);
-    let documents = crate::litmus::Documents::new();
-    let subject = documents.subject(&checked, protocol, &[]);
-    let system =
-        ModelSystem::new(subject.model.simulation).expect("the selected litmus model is admitted");
-    caller_root(
-        &system,
-        &crate::litmus::key(object_type),
-        &ModelInstance {
-            population: crate::litmus::key(population),
-            key: key.to_owned(),
+    use crate::protocol_recording_fixture_handoffs::{with_fixture_routes_for, FixtureModel};
+
+    let selected = std::cell::RefCell::new(None);
+    with_fixture_routes_for(
+        source,
+        protocol,
+        FixtureModel::Litmus,
+        None,
+        |route, _, system, _, _, _| {
+            if route == "source" {
+                *selected.borrow_mut() = Some(crate::recording_root_input::caller_root(
+                    system.model(),
+                    &crate::litmus::key(object_type),
+                    &ModelInstance {
+                        population: crate::litmus::key(population),
+                        key: key.to_owned(),
+                    },
+                    fsl_replay::ObservationIdentity {
+                        authority: "test".to_owned(),
+                        identity: "selected-origin-claim".to_owned(),
+                    },
+                ));
+            }
         },
-    )
+    );
+    selected
+        .into_inner()
+        .expect("the source route exposes the selected litmus model owner")
 }
 
 pub(crate) fn litmus_subject(source: &str, protocol: &str, population: &str, key: &str) -> Value {
