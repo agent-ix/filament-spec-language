@@ -1088,7 +1088,6 @@ fn settle_over_base_with(
             limits,
             certification: Default::default(),
             invocation: None,
-            source_observation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &filament_exact::Cancel::new(),
