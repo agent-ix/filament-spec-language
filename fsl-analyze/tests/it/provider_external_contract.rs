@@ -465,7 +465,9 @@ fn scalar_refuses_nonlinear_multiplication_in_dead_branch() {
     let refusal = refusal.lock().expect("the refusal record lock");
     assert!(matches!(
         refusal.as_ref(),
-        Some(provider::ScalarQueryEncodingRefusal::Unsupported(_))
+        Some(provider::ScalarQueryEncodingRefusal::Encoding(
+            fsl_replay::ScalarSmtEncodingRefusal::Unsupported(_)
+        ))
     ));
 }
 
