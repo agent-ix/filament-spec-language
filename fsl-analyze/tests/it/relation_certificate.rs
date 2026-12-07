@@ -1112,7 +1112,11 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
             assert!(matches!(adapted, ProductClosureCheck::Accepted));
         } else {
             let ProductClosureCheck::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
+                cause: IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::MaxRelationTuples,
+                    value: 63,
+                    required: None,
+                },
                 tuple: Some(stop),
                 ..
             } = check
@@ -1120,7 +1124,11 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
                 panic!("expected complete first unpaid tuple, got {check:?}");
             };
             let ProductClosureCheck::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
+                cause: IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::MaxRelationTuples,
+                    value: 63,
+                    required: None,
+                },
                 tuple: Some(adapted_stop),
                 ..
             } = adapted
