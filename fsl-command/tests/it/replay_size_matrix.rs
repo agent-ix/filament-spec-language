@@ -219,6 +219,13 @@ fn request_wire(
 ) -> ReplayRequestWire {
     let name = QualifiedName::new(vec![Identifier::new("ready").expect("function name")])
         .expect("qualified function name");
+    let documents = source_documents();
+    let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: INVOCATION_IDENTITY.to_owned(),
+        revision_namespace: "commits".to_owned(),
+        revision: "fixture".to_owned(),
+    };
     ReplayRequestWire {
         certificate: None,
         profile_selections: vec![],
@@ -226,22 +233,12 @@ fn request_wire(
         dependencies: vec![],
         replay_target: RequestTargetWire::function(name, site.declaration.clone()),
         source: ReplaySource::Input(Vec::new()),
-        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: INVOCATION_IDENTITY.to_owned(),
-            revision_namespace: "commits".to_owned(),
-            revision: "fixture".to_owned(),
-        }),
+        invocation: Some(invocation.clone()),
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
             identity: OBSERVATION_IDENTITY.to_owned(),
         }),
-        source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: INVOCATION_IDENTITY.to_owned(),
-            revision_namespace: "commits".to_owned(),
-            revision: "fixture".to_owned(),
-        }),
+        source_invocation: Some(invocation.clone()),
         obligation_identity: site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
@@ -284,12 +281,24 @@ fn request_wire(
         supplied_limits: None,
         object_environment: None,
         declared_domains: vec![],
-        byte_provision: vec![(
-            AUTHORITY.to_owned(),
-            SOURCE_ID.to_owned(),
-            source_text.as_bytes().to_vec(),
-        )],
-        documents: source_documents(),
+        byte_provision: vec![
+            (
+                AUTHORITY.to_owned(),
+                SOURCE_ID.to_owned(),
+                source_text.as_bytes().to_vec(),
+            ),
+            (
+                invocation.authority.clone(),
+                invocation.identity.clone(),
+                documents[0].clone(),
+            ),
+            (
+                "test".to_owned(),
+                OBSERVATION_IDENTITY.to_owned(),
+                documents[1].clone(),
+            ),
+        ],
+        documents,
     }
 }
 
@@ -308,16 +317,48 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
     let node_json = |node: &filament_exact::NodeKey| {
         fsl_foundation::node_wire::node_key_to_json(node).expect("node key serializes")
     };
-    let invocation = wire.invocation.as_ref().map(|invocation| {
-        json!({
-            "authority": invocation.authority,
-            "identity": invocation.identity,
-            "revision_namespace": invocation.revision_namespace,
-            "revision": invocation.revision,
+    let invocation_value =
+        |invocation: &filament_semantic_value::value_path::InvocationDocumentRef| {
+            json!({
+                "authority": invocation.authority,
+                "identity": invocation.identity,
+                "revision_namespace": invocation.revision_namespace,
+                "revision": invocation.revision,
+            })
+        };
+    let invocation = wire
+        .invocation
+        .as_ref()
+        .map(invocation_value)
+        .expect("function replay has its product invocation");
+    let source_invocation = wire
+        .source_invocation
+        .as_ref()
+        .map(invocation_value)
+        .expect("input replay has its selected invocation");
+    let observation = wire
+        .observation
+        .as_ref()
+        .map(|observation| {
+            json!({
+                "authority": observation.authority,
+                "identity": observation.identity,
+            })
         })
-    });
+        .expect("function replay has its selected observation");
     let obligation = &wire.obligation_identity;
-    let provision = &wire.byte_provision[0];
+    let provisions = wire
+        .byte_provision
+        .iter()
+        .enumerate()
+        .map(|(index, provision)| {
+            json!({
+                "authority": provision.0.as_str(),
+                "identity": provision.1.as_str(),
+                "bytes_path": format!("provision-{index}.bin")
+            })
+        })
+        .collect::<Vec<_>>();
     json!({
         "format": "native-replay/1",
         "request": {
@@ -335,7 +376,12 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
                 "over": null
             },
             "invocation": invocation,
-            "source": {"kind":"claim_free"},
+            "observation": observation,
+            "source": {
+                "kind": "input",
+                "assignments": [],
+                "invocation": source_invocation
+            },
             "obligation_identity": {
                 "node_id": node_json(obligation.node()),
                 "model": obligation.model().map(|model| model.as_str()),
@@ -348,11 +394,7 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
             "supplied_limits": null,
             "object_environment": null,
             "declared_domains": [],
-            "byte_provision": [{
-                "authority": provision.0.as_str(),
-                "identity": provision.1.as_str(),
-                "bytes_path": "unit.native"
-            }]
+            "byte_provision": provisions
         }
     })
 }
@@ -392,11 +434,13 @@ fn command_replay_with_exact_input_bound(wire: &ReplayRequestWire) -> Value {
     let directory = tempfile::tempdir().expect("replay workspace");
     let request_path = directory.path().join("request.json");
     std::fs::write(&request_path, &bytes).expect("request file writes");
-    std::fs::write(
-        directory.path().join("unit.native"),
-        &wire.byte_provision[0].2,
-    )
-    .expect("source provision writes");
+    for (index, provision) in wire.byte_provision.iter().enumerate() {
+        std::fs::write(
+            directory.path().join(format!("provision-{index}.bin")),
+            &provision.2,
+        )
+        .expect("byte provision writes");
+    }
 
     // FR-071 charges the package, target, backend and provided source bytes;
     // the fixed-size JSON envelope punctuation is not part of that counter.
