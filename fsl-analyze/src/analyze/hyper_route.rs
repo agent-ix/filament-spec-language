@@ -416,9 +416,15 @@ fn single(
             {
                 Ok(settled) => settled,
                 Err(refusal) => {
-                    return Ok(EngineReport::Refused(
-                        super::items::product_settlement_refusal(refusal)?,
-                    ));
+                    let refusal = match refusal {
+                        fsl_replay::ExistentialSettlementRefusal::Product(refusal) => {
+                            super::items::product_settlement_refusal(refusal)?
+                        }
+                        fsl_replay::ExistentialSettlementRefusal::InvalidInstance { .. } => {
+                            Refusal::Failed(BROKEN)
+                        }
+                    };
+                    return Ok(EngineReport::Refused(refusal));
                 }
             };
         super::accounting::update(accounting, |core| {

@@ -80,7 +80,7 @@ pub use step_view::{
 pub use subject::{
     open_protocol_systems, open_protocol_systems_with_initial_limit, open_systems,
     open_systems_with_initial_limit, with_protocol_systems_with_initial_limit,
-    with_refinement_abstract_world, AbstractInitial, AbstractProtocolBinding,
+    AbstractInitial, AbstractProtocolBinding,
     ProtocolSystemsRefusal, RefinementSystems, SubjectRefusal,
 };
 

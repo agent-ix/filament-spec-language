@@ -236,8 +236,8 @@ fn run(
                         );
                         Ok::<_, fsl_replay::ReplayRefusal>(())
                     };
-                fsl_replay::refinement::with_refinement_abstract_world(
-                    refinement, concrete, package, cancel, |owner| {
+                crate::model_check::refinement_kernel::with_source_abstract_world(
+                    refinement, concrete, package, |owner| {
                         if let Some(binding) = &form.abstract_protocol_binding {
                             crate::model_check::refinement_kernel::with_protocol_systems_with_initial_limit(
                                 refinement, concrete, owner, abstract_initial.clone(), binding.over.clone(),

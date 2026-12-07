@@ -41,7 +41,7 @@ pub(crate) use step_view::step_view_over;
 pub(crate) use subject::open_protocol_systems;
 pub(crate) use subject::{
     open_systems, open_systems_with_initial_limit, with_protocol_systems_with_initial_limit,
-    RefinementSystems,
+    with_source_abstract_world, RefinementSystems,
 };
 
 pub(crate) fn protocol_transition_class(

@@ -352,12 +352,7 @@ fn reading_of(report: &ClauseRunReport, horizon: u64) -> DecidingReading {
             TemporalVerdict::Violated { at } | TemporalVerdict::Undefined { at, .. },
         ) => Some(*at),
         ClauseDisposition::Temporal(TemporalVerdict::SharedWindowUndefined(window)) => {
-            match &window.verdict {
-                fsl_eval::temporal::WindowVerdict::Undefined(undefined) => {
-                    Some(undefined.at.index())
-                }
-                _ => None,
-            }
+            window.undefined_position()
         }
         _ => report
             .finite_window
@@ -368,9 +363,9 @@ fn reading_of(report: &ClauseRunReport, horizon: u64) -> DecidingReading {
                 }
                 fsl_replay::spine::FiniteWindowReportView::Shared(window) => window
                     .evaluation
-                    .support
-                    .iter()
-                    .map(|support| support.position.index())
+                    .support_positions()
+                    .into_iter()
+                    .map(|(position, _)| position)
                     .min(),
             }),
     };

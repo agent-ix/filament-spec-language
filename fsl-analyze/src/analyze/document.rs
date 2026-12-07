@@ -7653,7 +7653,9 @@ fn generic_finite_replay_disposition(
                 .undefined_cause
                 .as_ref()
                 .ok_or(AnalyzeDocumentError::Fault)?;
-            return fsl_replay::spine::undefined_item_disposition_value(cause)
+            return fsl_replay::spine::undefined_item_disposition_value(
+                fsl_replay::undefined_reason(cause),
+            )
                 .map(Some)
                 .map_err(|_| AnalyzeDocumentError::Fault);
         }
