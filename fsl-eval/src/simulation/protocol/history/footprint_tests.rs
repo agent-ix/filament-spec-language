@@ -146,7 +146,12 @@ fn exercise(
 fn original_static_operation_footprints_keep_native_fields_and_membership_at_exact_retained_bound()
 {
     let (result, usage, stopped, expected) = exercise(1_000_000, 1_000_000);
-    assert_eq!(result.unwrap(), expected);
+    let footprint = result.unwrap_or_else(|error| {
+        panic!(
+            "preliminary retained-cost measurement stopped: {error:?}; usage={usage:?}; cause={stopped:?}"
+        )
+    });
+    assert_eq!(footprint, expected);
     assert!(stopped.is_none());
     assert!(usage.retained_bytes > 0);
     for bound in [
@@ -176,7 +181,12 @@ fn original_static_operation_footprints_keep_native_fields_and_membership_at_exa
 #[test]
 fn original_static_operation_footprints_keep_first_native_work_denial_and_exact_completion() {
     let (result, usage, stopped, expected) = exercise(1_000_000, 1_000_000);
-    assert_eq!(result.unwrap(), expected);
+    let footprint = result.unwrap_or_else(|error| {
+        panic!(
+            "preliminary work-cost measurement stopped: {error:?}; usage={usage:?}; cause={stopped:?}"
+        )
+    });
+    assert_eq!(footprint, expected);
     assert!(stopped.is_none());
     assert!(usage.work_units > 0);
     for bound in [
@@ -285,7 +295,12 @@ fn selection_run(
                         meter,
                         budget,
                     )
-                    .expect("actual owner-funded admitted projection");
+                    .unwrap_or_else(|error| {
+                        panic!(
+                            "actual owner-funded admitted projection failed: {error:?}; usage={:?}",
+                            owner.usage()
+                        )
+                    });
                 let bytes = std::mem::size_of::<crate::value::ProjectedClause>();
                 budget.reserve(bytes).expect("actual prepared row fits");
                 let requested = (prepared.len() + 1)
