@@ -610,10 +610,12 @@ fn member_control<'a>(item: &'a Value, node: &str, identity: &str) -> &'a Value 
 #[trace("TC-2955", "FR-990-AC-7")]
 #[test]
 fn every_supplied_member_observed_and_premised_proves_the_recording() {
-    let run = run(
+    let run = run_protocol_with_i2_work_units(
         "population-all-present",
+        FANOUT,
         &recording(&["x", "y"], &["x", "y"], "closed"),
         Some(known()),
+        10_000_000,
     );
     let item = run.item(0);
     assert_eq!(label(&item), "proved", "{item}");

@@ -1913,7 +1913,6 @@ fn inspect_origin<'p, M: MemoryModel>(
             return Ok(incomplete());
         }
         if !covered_internal
-            && !by_step[step].is_empty()
             && by_step[step]
                 .iter()
                 .all(|position| document.observations[*position].kind == ObservationKind::Activate)

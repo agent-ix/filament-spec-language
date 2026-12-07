@@ -693,7 +693,7 @@ type RecordingPrefixPublication = (
     clippy::too_many_arguments,
     reason = "The native entry consumes the actual original selected inputs without a context DTO."
 )]
-#[implements("FR-895-AC-56", "FR-621-AC-42")]
+#[implements("FR-895-AC-56", "FR-621-AC-42", "FR-990-AC-9")]
 fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
     index: fsl_foundation::RequestIndex,
     input: &super::recording_input::Input<'a, '_>,
@@ -1132,6 +1132,14 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         recording_native_stop_terminal(index, stopped, diagnostic_storage)
     } else if let Some(refusal) = facts.owner_refusal() {
         recording_owner_refusal_terminal(index, refusal, diagnostic_storage)
+    } else if assessment.global.label == "inconclusive" {
+        recording_complete_terminal(
+            index,
+            &assessment,
+            diagnostic_storage
+                .take_backend()
+                .expect("original backend was prepared"),
+        )
     } else {
         recording_incomplete_input_with_diagnostic(index, diagnostic_storage)
     };
