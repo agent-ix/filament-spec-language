@@ -719,7 +719,10 @@ fn terminal_state_graph_settlements_match_strict_package_claim_route() {
                     matches!(source, fsl_replay::StateGraphOutcome::Witnessed { .. }),
                     "{name}: {source:?}"
                 );
-                assert!(matches!(package, fsl_replay::TerminalValue::Proved { .. }));
+                assert!(matches!(
+                    package.native_value(),
+                    fsl_replay::TerminalValue::Proved { .. }
+                ));
             }
             "all-undefined" => {
                 assert!(
