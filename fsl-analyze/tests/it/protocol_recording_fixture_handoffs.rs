@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Genuine compiler/package inputs for origin recording lifecycle fixtures.
 
+mod await_window;
+mod clocks;
 mod closed_public;
 mod corpus;
 mod lifecycle;
-mod await_window;
-mod clocks;
 mod raw_replay;
 mod transport;
 
@@ -780,7 +780,7 @@ fn authored_checkpoint_with_retry(
         FinalCheckpoint::Unrecovered => Status::Unrecovered,
     };
     let expected_summary = final_checkpoint.summary();
-    let definition = fsl_replay::with_native_protocol_prefix(
+    let definition = fsl_replay::protocol_analysis::with_producer_native_protocol_prefix(
         system,
         budget,
         selector,
@@ -1143,8 +1143,13 @@ pub(super) fn authored_mixed_checkpoint(
             fsl_replay::read_protocol_step(step, &format!("/lifecycle/prefix/{at}")).unwrap()
         })
         .collect::<Vec<_>>();
-    let encoded =
-        fsl_replay::with_native_protocol_prefix(system, budget, selector, &steps, cancel, |view| {
+    let encoded = fsl_replay::protocol_analysis::with_producer_native_protocol_prefix(
+        system,
+        budget,
+        selector,
+        &steps,
+        cancel,
+        |view| {
             let rows = system
                 .recording_registrations(view.checkpoint(prefix.len()).unwrap(), instance)
                 .unwrap()
@@ -1185,8 +1190,9 @@ pub(super) fn authored_mixed_checkpoint(
                         .expect("funded original definition writer")
                 })
                 .collect::<Vec<_>>()
-        })
-        .expect("every supplied full step is a genuine original bounded successor");
+        },
+    )
+    .expect("every supplied full step is a genuine original bounded successor");
     for template in 0..expected_count {
         observations[3 + template]["evidence"]["definition"] = encoded[template].clone();
     }

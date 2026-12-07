@@ -1297,7 +1297,8 @@ fn prepare_with(
     step_reader: &mut dyn FnMut(
         Value,
         String,
-    ) -> Result<fsl_replay::outcome::ProtocolWireStep, RecordingRefusal>,
+    )
+        -> Result<fsl_replay::outcome::ProtocolWireStep, RecordingRefusal>,
 ) -> Result<Option<PreparedLifecycle>, RecordingRefusal> {
     if original_indices.len() != document.observations.len() {
         return Err(RecordingRefusal::fault(
@@ -1499,14 +1500,15 @@ fn prepare_structural(
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolSystem, RecordingRegistrationView, Status, StepKind,
 };
-use fsl_replay::{NativeProtocolPrefixRefusal, NativeProtocolPrefixView};
+use fsl_replay::protocol_analysis::ProducerNativeProtocolPrefixView;
+use fsl_replay::NativeProtocolPrefixRefusal;
 
 fn incomplete() -> NativeAuthority {
     NativeAuthority::Incomplete { source: None }
 }
 
 fn evidence_invalid_at<M: MemoryModel>(
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     base: &'static str,
     index: usize,
     member: &'static str,
@@ -1540,7 +1542,7 @@ fn evidence_invalid_at<M: MemoryModel>(
 }
 
 fn same_path<M: MemoryModel>(
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     a: &fsl_eval::simulation::protocol::ThreadPath,
     b: &fsl_eval::simulation::protocol::ThreadPath,
 ) -> Result<bool, NativeProtocolPrefixRefusal> {
@@ -1557,7 +1559,7 @@ fn same_path<M: MemoryModel>(
 
 /// These are coordinates inside one authentic checkpoint, not persistent occurrence IDs.
 fn same_registration<M: MemoryModel>(
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     a: &RecordingRegistrationView<'_>,
     b: &RecordingRegistrationView<'_>,
 ) -> Result<bool, NativeProtocolPrefixRefusal> {
@@ -1570,7 +1572,7 @@ fn same_registration<M: MemoryModel>(
 
 fn snapshots<'p, M: MemoryModel>(
     system: &'p ProtocolSystem<'_, M>,
-    prefix: &NativeProtocolPrefixView<'p, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'p, M>,
     checkpoint: usize,
     instance: u64,
 ) -> Result<Vec<RecordingRegistrationView<'p>>, NativeProtocolPrefixRefusal> {
@@ -1596,7 +1598,7 @@ fn snapshots<'p, M: MemoryModel>(
 }
 
 fn active_threads<M: MemoryModel>(
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     registration: &RecordingRegistrationView<'_>,
 ) -> Result<usize, NativeProtocolPrefixRefusal> {
     let mut threads = registration.live_compensation_threads();
@@ -1673,7 +1675,7 @@ fn summary(outcome: &str) -> Option<fsl_replay::ConformanceRecoveryOutcome> {
 
 #[implements("FSpec-FR-737-AC-11")]
 fn original_definition<'a, M: MemoryModel>(
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &'a super::CheckedProtocol<'_>,
     index: usize,
 ) -> Result<&'a NodeKey, NativeProtocolPrefixRefusal> {
@@ -1691,7 +1693,7 @@ fn original_definition<'a, M: MemoryModel>(
 #[implements("FSpec-FR-737-AC-11", "FR-895-AC-54")]
 fn inspect_origin<'p, M: MemoryModel>(
     system: &'p ProtocolSystem<'_, M>,
-    prefix: &NativeProtocolPrefixView<'p, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'p, M>,
     protocol: &super::CheckedProtocol<'_>,
     document: &AdmittedRecording,
     original_indices: &[usize],
@@ -2454,7 +2456,7 @@ fn inspect_origin<'p, M: MemoryModel>(
 
 fn record_matches<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
     original_bytes: usize,
     step: usize,
@@ -2515,7 +2517,7 @@ fn record_matches<M: MemoryModel>(
 /// The caller has already verified the same original selected clause.
 fn native_control_node<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
     step: usize,
 ) -> Result<Option<fsl_semantics::source::ProtocolNodeId>, NativeProtocolPrefixRefusal> {
@@ -2551,7 +2553,7 @@ fn native_control_node<M: MemoryModel>(
 #[implements("FR-895-AC-63")]
 fn node_matches<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
     step: usize,
     instance: u64,
@@ -2626,7 +2628,7 @@ fn node_matches<M: MemoryModel>(
 }
 
 fn selected_invalid<M: MemoryModel>(
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     entry: usize,
     member: &'static str,
 ) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
@@ -2638,7 +2640,7 @@ fn selected_invalid<M: MemoryModel>(
 }
 
 fn inspect_on_each<M: MemoryModel>(
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     document: &AdmittedRecording,
     original_indices: &[usize],
     prepared: &PreparedLifecycle,
@@ -2732,7 +2734,7 @@ fn inspect_on_each<M: MemoryModel>(
 }
 
 fn same_message<M: MemoryModel>(
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     a: &fsl_eval::simulation::protocol::MessageOccurrence,
     b: &fsl_eval::simulation::protocol::MessageOccurrence,
 ) -> Result<bool, NativeProtocolPrefixRefusal> {
@@ -2747,7 +2749,7 @@ fn same_message<M: MemoryModel>(
 #[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11")]
 fn inspect_communications<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     instance: u64,
     document: &AdmittedRecording,
     indices: &[usize],
@@ -2845,7 +2847,7 @@ fn inspect_communications<M: MemoryModel>(
 }
 fn inspect_effect_sources<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
     document: &AdmittedRecording,
     indices: &[usize],
@@ -2976,8 +2978,10 @@ fn prepare_native<M: MemoryModel>(
     count: usize,
 ) -> Result<Option<PreparedLifecycle>, RecordingRefusal> {
     let mut charge = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     };
     prepare_with(
         document,
@@ -2986,7 +2990,7 @@ fn prepare_native<M: MemoryModel>(
         &mut charge,
         &mut |raw, pointer| {
             // Borrow original RawValue text; no parsed-Value rendering/copy.
-            fsl_replay::admit_native_protocol_charge(
+            fsl_replay::protocol_analysis::admit_native_protocol_charge(
                 system,
                 original,
                 cancel,
@@ -3073,7 +3077,7 @@ fn own_text<M: MemoryModel>(
     text: &str,
 ) -> Result<(), RecordingRefusal> {
     // Existing shallow owner tariff: one directly owned buffer plus its initialized bytes.
-    fsl_replay::admit_native_protocol_charge(
+    fsl_replay::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -3082,7 +3086,7 @@ fn own_text<M: MemoryModel>(
         locus,
     )
     .map_err(RecordingRefusal::native_prefix_failure)?;
-    fsl_replay::admit_native_protocol_charge(
+    fsl_replay::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -3101,8 +3105,10 @@ fn own_recording<M: MemoryModel>(
     document: &AdmittedRecording,
 ) -> Result<(), RecordingRefusal> {
     let charge = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     };
     if let Some(tables) = document.join_tables.as_ref() {
         charge(NativeJoinChargeKind::Work, tables.len() as u128 + 1)?;
@@ -3139,20 +3145,20 @@ fn own_recording<M: MemoryModel>(
             for (name, value) in map {
                 charge(NativeJoinChargeKind::Work, 1)?;
                 own_text(system, original, cancel, locus, name)?;
-                fsl_replay::admit_native_protocol_json_ownership(
+                fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
                     system, original, cancel, value, locus,
                 )
                 .map_err(RecordingRefusal::native_prefix_failure)?;
             }
         }
         if let Some(value) = observation.record.as_ref() {
-            fsl_replay::admit_native_protocol_json_ownership(
+            fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
                 system, original, cancel, value, locus,
             )
             .map_err(RecordingRefusal::native_prefix_failure)?;
         }
         if let Some(value) = observation.evidence.as_ref() {
-            fsl_replay::admit_native_protocol_json_ownership(
+            fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
                 system,
                 original,
                 cancel,
@@ -3162,7 +3168,7 @@ fn own_recording<M: MemoryModel>(
             .map_err(RecordingRefusal::native_prefix_failure)?;
         }
         if let Some(value) = observation.occurrence.as_ref() {
-            fsl_replay::admit_native_protocol_json_ownership(
+            fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
                 system,
                 original,
                 cancel,
@@ -3186,8 +3192,10 @@ fn own_recording<M: MemoryModel>(
         document.correlations.len() as u128 + 1,
     )?;
     if let Some(raw) = document.lifecycle.as_ref() {
-        fsl_replay::admit_native_protocol_json_ownership(system, original, cancel, raw, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)?;
+        fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
+            system, original, cancel, raw, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)?;
     }
     Ok(())
 }
@@ -3200,7 +3208,7 @@ fn own_workflow_key<M: MemoryModel>(
     key: &fsl_foundation::WorkflowInstanceKey,
 ) -> Result<(), RecordingRefusal> {
     own_text(system, original, cancel, locus, key.authority())?;
-    fsl_replay::admit_native_protocol_charge(
+    fsl_replay::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -3209,7 +3217,7 @@ fn own_workflow_key<M: MemoryModel>(
         locus,
     )
     .map_err(RecordingRefusal::native_prefix_failure)?;
-    fsl_replay::admit_native_protocol_charge(
+    fsl_replay::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -3247,7 +3255,7 @@ fn retain_selected<M: MemoryModel>(
             locus,
             carrier.authority().as_str(),
         )?;
-        fsl_replay::admit_native_protocol_charge(
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
             system,
             original,
             cancel,
@@ -3412,8 +3420,10 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         &super::RecordingAssessment,
         &AdmittedRecording,
         Option<&NodeKey>,
-    )
-        -> Result<Arc<fsl_replay::outcome::ProtocolConformanceOutput>, RecordingRefusal>,
+    ) -> Result<
+        Arc<fsl_replay::outcome::ProtocolConformanceOutput>,
+        RecordingRefusal,
+    >,
 ) -> Result<Arc<super::RecordingAssessment>, RecordingRefusal> {
     if !same_original_scope(input, &document.protocol, system) {
         return Err(RecordingRefusal::fault(
@@ -3422,8 +3432,10 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         ));
     }
     let mut charge = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     };
     // Both handles must exist to preserve the prepared safe rows if later
     // ownership admission fails. No payload is retained by these empty slots.
@@ -3650,7 +3662,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         ));
         return Ok(());
     };
-    if let Err(error) = fsl_replay::admit_native_protocol_charge(
+    if let Err(error) = fsl_replay::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -3662,8 +3674,10 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         return Ok(());
     }
     let mut charge = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     };
     if let Err(error) = preserve_causality(document, indices, prepared, &mut charge) {
         facts.authority = if error.is_lifecycle_evidence() {
@@ -3698,7 +3712,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         };
         return Ok(());
     }
-    let observed = fsl_replay::with_native_protocol_prefix(
+    let observed = fsl_replay::protocol_analysis::with_producer_native_protocol_prefix(
         system,
         original,
         prepared.initial_state,
@@ -3731,7 +3745,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
 #[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11")]
 fn native_delivery<'p, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
-    prefix: &NativeProtocolPrefixView<'p, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'p, M>,
     step: usize,
     instance: u64,
 ) -> Result<
@@ -3796,7 +3810,7 @@ fn native_delivery<'p, M: MemoryModel>(
 /// the actual new delivery, rather than a new offered recording fact arm.
 #[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11")]
 fn duplicate_covered<M: MemoryModel>(
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     document: &AdmittedRecording,
     indices: &[usize],
     prepared: &PreparedLifecycle,
@@ -3865,7 +3879,7 @@ fn duplicate_covered<M: MemoryModel>(
 #[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11", "FR-895-AC-60")]
 fn timeout_covered<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
-    prefix: &NativeProtocolPrefixView<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
     instance: u64,
     document: &AdmittedRecording,

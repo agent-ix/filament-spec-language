@@ -291,7 +291,9 @@ impl AssessedRootDraft {
         use crate::NativeProtocolPrefixRefusal as P;
         use filament_contract_model::NativeJoinChargeKind as K;
         let mut charge = |kind, amount| {
-            crate::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+            crate::protocol_analysis::admit_native_protocol_charge(
+                system, original, cancel, kind, amount, locus,
+            )
         };
         charge(K::Work, 1)?;
         let mut text = |value: &str| {
@@ -466,7 +468,7 @@ impl AssessedRoot {
                 let mut remaining = position;
                 let mut digits = 0;
                 loop {
-                    crate::admit_native_protocol_charge(
+                    crate::protocol_analysis::admit_native_protocol_charge(
                         system,
                         original,
                         cancel,
@@ -480,7 +482,7 @@ impl AssessedRoot {
                     }
                     remaining /= 10;
                 }
-                crate::admit_native_protocol_charge(
+                crate::protocol_analysis::admit_native_protocol_charge(
                     system,
                     original,
                     cancel,
@@ -488,7 +490,7 @@ impl AssessedRoot {
                     digits as u128,
                     locus,
                 )?;
-                crate::admit_native_protocol_charge(
+                crate::protocol_analysis::admit_native_protocol_charge(
                     system,
                     original,
                     cancel,

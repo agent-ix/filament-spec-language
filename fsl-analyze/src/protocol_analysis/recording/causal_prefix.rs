@@ -23,8 +23,10 @@ pub(crate) fn recording_counterexample_indices_funded<
 ) -> Result<(Vec<usize>, Option<usize>), RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind::Work;
     let mut charge = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     };
     charge(Work, 1)?;
     assessment.decisive_obligation().ok_or_else(|| {
@@ -359,8 +361,10 @@ pub(crate) fn recording_counterexample_funded<M: fsl_eval::simulation::protocol:
     // Serialize LOCAL -> compact above, then MOVE the same funded vector into
     // original ownership scope. Never expose or use this map as public authority.
     causal_original_indices(&mut kept, admitted, &mut |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     })?;
     Ok((output, kept, position))
 }
@@ -379,8 +383,10 @@ pub(crate) fn recording_prefix_bytes_funded<M: fsl_eval::simulation::protocol::M
 ) -> Result<Vec<u8>, RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
     let mut charge = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     };
     prefix_check_kept(admitted, kept, &mut charge)?;
     // The first existing serializer pass scans the actual admitted input's
@@ -880,8 +886,10 @@ mod funded_causal_prefix_tests {
                 Ok(())
             },
             &mut |kind, amount| {
-                fsl_replay::admit_recording_read_charge(&original, &cancel, kind, amount, locus)
-                    .map_err(RecordingRefusal::native_prefix_failure)
+                fsl_replay::protocol_analysis::admit_recording_read_charge(
+                    &original, &cancel, kind, amount, locus,
+                )
+                .map_err(RecordingRefusal::native_prefix_failure)
             },
         )
         .unwrap();
@@ -909,7 +917,7 @@ mod funded_causal_prefix_tests {
             source: NativeJoinLocusSource::AdapterRow(3),
             form: "recording_causal_prefix",
         };
-        fsl_replay::admit_recording_read_charge(
+        fsl_replay::protocol_analysis::admit_recording_read_charge(
             &original,
             &cancel,
             NativeJoinChargeKind::Work,
@@ -917,7 +925,7 @@ mod funded_causal_prefix_tests {
             locus,
         )
         .unwrap();
-        let denied = fsl_replay::admit_recording_read_charge(
+        let denied = fsl_replay::protocol_analysis::admit_recording_read_charge(
             &original,
             &cancel,
             NativeJoinChargeKind::Work,
@@ -927,8 +935,10 @@ mod funded_causal_prefix_tests {
         .unwrap_err();
         cancel.cancel(filament_exact::CancelCause::Deadline);
         let stopped = causal_prefix_order_core(6, |_| Ok(()), &mut |kind, amount| {
-            fsl_replay::admit_recording_read_charge(&original, &cancel, kind, amount, locus)
-                .map_err(RecordingRefusal::native_prefix_failure)
+            fsl_replay::protocol_analysis::admit_recording_read_charge(
+                &original, &cancel, kind, amount, locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)
         })
         .unwrap_err();
         assert_eq!(stopped.native_prefix(), Some(&denied));
@@ -1069,8 +1079,10 @@ mod retained_prefix_encoding_tests {
             form: "sparse_causal_scope",
         };
         let mut charge = |kind, amount| {
-            fsl_replay::admit_recording_read_charge(&original, &cancel, kind, amount, locus)
-                .map_err(RecordingRefusal::native_prefix_failure)
+            fsl_replay::protocol_analysis::admit_recording_read_charge(
+                &original, &cancel, kind, amount, locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)
         };
         let local = causal_local_position(Some(5), &admitted, &mut charge)
             .unwrap()
@@ -1171,8 +1183,10 @@ pub(crate) fn recording_counterexample_payload_funded<
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<serde_json::Value, RecordingRefusal> {
     let mut charge = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     };
     prefix_check_kept(admitted, kept_local, &mut charge)?;
     let view = BorrowedRecordingPrefix {
@@ -1726,8 +1740,10 @@ pub(crate) fn recording_counterexample_retained_funded<
         assessment, admitted, &kept, system, original, cancel, locus,
     )?;
     causal_original_indices(&mut kept, admitted, &mut |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     })?;
     Ok((bytes, payload, kept, position))
 }

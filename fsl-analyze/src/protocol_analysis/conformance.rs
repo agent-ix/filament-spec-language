@@ -14,9 +14,9 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
+use fsl_replay::outcome::ProtocolConformanceOutput;
 use fsl_replay::TemporalCounterexample;
 use fsl_replay::{CounterexampleKind, FamilyPayload, ReplayLimits, TerminalRecord};
-use fsl_replay::outcome::ProtocolConformanceOutput;
 use ix_trace_rs::implements;
 
 type AccountingCapture = Result<ItemAccounting, AccountingError>;
@@ -533,7 +533,8 @@ fn recording_result(
                         cause: None,
                         diagnostic: None,
                     };
-                    let Some(prefix_output) = prefix_output.with_incomplete_input(&mut prefix_terminal)
+                    let Some(prefix_output) =
+                        prefix_output.with_incomplete_input(&mut prefix_terminal)
                     else {
                         return internal_fault();
                     };
@@ -720,7 +721,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             CatalogCode::new("invalid_runtime_input", "missing-member"),
         ));
     };
-    let belongs = match fsl_replay::native_protocol_recording_root_matches(
+    let belongs = match fsl_replay::protocol_analysis::native_protocol_recording_root_matches(
         system, original, cancel, object, locus,
     ) {
         Ok(belongs) => belongs,
@@ -825,7 +826,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
          admitted: &super::recording::AdmittedRecording,
          deciding: Option<&filament_exact::NodeKey>| {
             let mut admit = |kind, amount| {
-                fsl_replay::admit_native_protocol_charge(
+                fsl_replay::protocol_analysis::admit_native_protocol_charge(
                     system, original, cancel, kind, amount, locus,
                 )
                 .map_err(super::recording::RecordingRefusal::native_prefix_failure)
@@ -1416,8 +1417,10 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
     use filament_contract_model::NativeJoinChargeKind as K;
     use serde_json::Value;
     let mut admit = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(super::recording::RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(super::recording::RecordingRefusal::native_prefix_failure)
     };
     let (bytes, semantic, kept, position) =
         super::recording::recording_counterexample_retained_funded(
@@ -1495,8 +1498,10 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
     member(
         "kind",
         Value::String(recording_output_text("recording", &mut |kind, amount| {
-            fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-                .map_err(super::recording::RecordingRefusal::native_prefix_failure)
+            fsl_replay::protocol_analysis::admit_native_protocol_charge(
+                system, original, cancel, kind, amount, locus,
+            )
+            .map_err(super::recording::RecordingRefusal::native_prefix_failure)
         })?),
     )?;
     member("recording", Value::String(encoded))?;
@@ -2648,11 +2653,8 @@ fn behavior_report(
     max_messages: Option<u64>,
     run_stats: fsl_replay::RunStats,
 ) -> crate::analyze::EngineReport {
-    use fsl_replay::{
-        ConformanceClosureOutput, ConformanceGlobalOutput,
-        TerminalRecord,
-    };
     use fsl_replay::outcome::ProtocolConformanceOutput;
+    use fsl_replay::{ConformanceClosureOutput, ConformanceGlobalOutput, TerminalRecord};
 
     let label = if record.value.incomplete_cause().is_some() {
         "incomplete"
@@ -3719,8 +3721,10 @@ pub(crate) fn recording_output_funded<M: fsl_eval::simulation::protocol::MemoryM
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<std::sync::Arc<ProtocolConformanceOutput>, super::recording::RecordingRefusal> {
     let mut admit = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(recording_output_native)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(recording_output_native)
     };
     admit(
         filament_contract_model::NativeJoinChargeKind::Storage,

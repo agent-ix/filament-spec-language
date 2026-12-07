@@ -2733,12 +2733,16 @@ mod tests {
                 source: NativeJoinLocusSource::PreparationOutput(7),
                 form: "recording-original-owned-view",
             };
-            fsl_replay::admit_recording_read_charge(&original, &cancel, kind, 7, locus).unwrap();
-            let denied =
-                fsl_replay::admit_recording_read_charge(&original, &cancel, kind, 4, locus)
-                    .unwrap_err();
+            fsl_replay::protocol_analysis::admit_recording_read_charge(
+                &original, &cancel, kind, 7, locus,
+            )
+            .unwrap();
+            let denied = fsl_replay::protocol_analysis::admit_recording_read_charge(
+                &original, &cancel, kind, 4, locus,
+            )
+            .unwrap_err();
             cancel.cancel(filament_exact::CancelCause::Deadline);
-            let later = fsl_replay::admit_recording_read_charge(
+            let later = fsl_replay::protocol_analysis::admit_recording_read_charge(
                 &original,
                 &cancel,
                 kind,

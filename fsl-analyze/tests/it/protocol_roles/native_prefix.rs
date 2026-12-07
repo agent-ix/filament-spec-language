@@ -1006,7 +1006,7 @@ fn native_prefix_codec_preparse_charge_preserves_actual_locus_and_original_stop(
         source: NativeJoinLocusSource::AdapterRow(7),
         form: "recording-raw-prefix",
     };
-    let denied = fsl_replay::admit_native_protocol_charge(
+    let denied = fsl_replay::protocol_analysis::admit_native_protocol_charge(
         &system,
         &allowance,
         &cancel,
@@ -1020,7 +1020,7 @@ fn native_prefix_codec_preparse_charge_preserves_actual_locus_and_original_stop(
     );
     cancel.cancel(CancelCause::Requested);
     assert_eq!(
-        fsl_replay::admit_native_protocol_charge(
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
             &system,
             &allowance,
             &cancel,
@@ -1033,7 +1033,7 @@ fn native_prefix_codec_preparse_charge_preserves_actual_locus_and_original_stop(
     );
     let fresh = budget(WORK, STORAGE);
     assert_eq!(
-        fsl_replay::admit_native_protocol_charge(
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
             &system,
             &fresh,
             &cancel,
@@ -1361,14 +1361,16 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         source: NativeJoinLocusSource::AdapterRow(8),
         form: "recording-retained-json",
     };
-    fsl_replay::admit_native_protocol_json_ownership(&system, &allowance, &cancel, &payload, locus)
-        .expect("original pre-prefix logical payload ownership");
+    fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
+        &system, &allowance, &cancel, &payload, locus,
+    )
+    .expect("original pre-prefix logical payload ownership");
     let before_read = allowance
         .0
         .lock()
         .expect("original private session ledger")
         .consumed();
-    fsl_replay::admit_recording_read_charge(
+    fsl_replay::protocol_analysis::admit_recording_read_charge(
         &allowance,
         &cancel,
         NativeJoinChargeKind::Work,
@@ -1414,7 +1416,7 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
     ] {
         let short = budget(work, storage);
         let short_system = original(&world, Some(&short), Some(&cancel));
-        let denied = fsl_replay::admit_native_protocol_json_ownership(
+        let denied = fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
             &short_system,
             &short,
             &cancel,
@@ -1425,20 +1427,20 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         assert!(
             matches!(denied, NativeProtocolPrefixRefusal::Budget { denied, locus: Some(actual), .. } if denied.kind == expected && actual == locus)
         );
-        assert_eq!(fsl_replay::admit_recording_read_charge(&short, &cancel, NativeJoinChargeKind::Storage, 0,
+        assert_eq!(fsl_replay::protocol_analysis::admit_recording_read_charge(&short, &cancel, NativeJoinChargeKind::Storage, 0,
             NativeJoinLocus { source: NativeJoinLocusSource::AdapterRow(999), form: "later-contextual-read" }), Err(denied),
             "private resource-only repeated calls preserve the original first unpaid charge and locus");
     }
     let foreign = budget(WORK, STORAGE);
     assert_eq!(
-        fsl_replay::admit_native_protocol_json_ownership(
+        fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
             &system, &foreign, &cancel, &payload, locus
         ),
         Err(NativeProtocolPrefixRefusal::ForeignBudget)
     );
     cancel.cancel(CancelCause::Deadline);
     assert!(matches!(
-        fsl_replay::admit_recording_read_charge(
+        fsl_replay::protocol_analysis::admit_recording_read_charge(
             &allowance,
             &cancel,
             NativeJoinChargeKind::Work,
@@ -1450,7 +1452,7 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         ))
     ));
     assert!(matches!(
-        fsl_replay::admit_native_protocol_json_ownership(
+        fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
             &system, &allowance, &cancel, &payload, locus
         ),
         Err(NativeProtocolPrefixRefusal::Cancelled(
@@ -1948,10 +1950,12 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                     source: NativeJoinLocusSource::AdapterRow(11),
                     form: "recording-caller-root-witness",
                 };
-                assert!(fsl_replay::native_protocol_recording_root_matches(
-                    system, allowance, cancel, &reference, locus
-                )
-                .unwrap());
+                assert!(
+                    fsl_replay::protocol_analysis::native_protocol_recording_root_matches(
+                        system, allowance, cancel, &reference, locus
+                    )
+                    .unwrap()
+                );
                 let mut original_node = None;
                 for observed in &world.initial {
                     // This is actual caller input authoring from the existing

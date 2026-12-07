@@ -40,23 +40,23 @@ use ix_trace_rs::implements;
 use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
 
+mod basis_wire;
 mod cross_check;
 #[cfg(test)]
 mod hyper_retention_tests;
-mod basis_wire;
 pub(crate) use basis_wire::serialize_bounded_solver;
+#[cfg(test)]
+mod graph_retention_tests;
 mod plugin;
 mod plugin_read;
 mod plugin_replay;
-#[cfg(test)]
-mod graph_retention_tests;
+mod read_proof_cap;
 #[cfg(test)]
 mod refusal_value_tests;
 mod retention;
-mod read_proof_cap;
 pub use read_proof_cap::RetainedProofView;
-pub use retention::RetainedUncertifiedProof;
 pub(crate) use retention::shared_storage_bytes;
+pub use retention::RetainedUncertifiedProof;
 mod warning_retention;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
@@ -2046,7 +2046,9 @@ impl TerminalValue {
     #[implements("FR-069-AC-1")]
     pub fn vacuous_proof_cause(&self) -> Option<ReportedInconclusiveCause<'_>> {
         match self.proof_basis() {
-            Some(ProofBasis::Checks { success_checks: 0 }) => Some(ReportedInconclusiveCause::KaniVacuousProof),
+            Some(ProofBasis::Checks { success_checks: 0 }) => {
+                Some(ReportedInconclusiveCause::KaniVacuousProof)
+            }
             _ => None,
         }
     }
@@ -2497,7 +2499,7 @@ impl RecordingObservationStorage {
         use filament_contract_model::NativeJoinChargeKind as K;
         // Fixed record copying and Arc-handle increments are funded before the
         // computation can deny; no late policy check is needed for a partial.
-        crate::admit_recording_read_charge(
+        crate::protocol_analysis::admit_recording_read_charge(
             original,
             cancel,
             K::Work,
@@ -2506,14 +2508,14 @@ impl RecordingObservationStorage {
         )?;
         let backend = backend
             .map(|text| {
-                crate::admit_recording_read_charge(
+                crate::protocol_analysis::admit_recording_read_charge(
                     original,
                     cancel,
                     K::Work,
                     text.len() as u128,
                     locus,
                 )?;
-                crate::admit_recording_read_charge(
+                crate::protocol_analysis::admit_recording_read_charge(
                     original,
                     cancel,
                     K::Storage,
@@ -2532,7 +2534,7 @@ impl RecordingObservationStorage {
                 Ok::<_, P>(BackendId::new(owned))
             })
             .transpose()?;
-        crate::admit_recording_read_charge(
+        crate::protocol_analysis::admit_recording_read_charge(
             original,
             cancel,
             K::Storage,
@@ -3457,14 +3459,22 @@ impl TerminalRecord {
     /// # Errors
     /// Returns the original report and the actual shared-storage denial.
     #[implements("FSpec-FR-331-AC-87")]
-    #[allow(clippy::result_large_err, reason = "Return the original native report on denial")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original native report on denial"
+    )]
     pub fn of_state_graph(
         request_index: RequestIndex,
         backend: BackendId,
         mut record: crate::StateGraphRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<(Self, crate::StateGraphRecord),
-        (crate::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)> {
+    ) -> Result<
+        (Self, crate::StateGraphRecord),
+        (
+            crate::StateGraphRecord,
+            fsl_foundation::budget::OutputAdmissionFailure,
+        ),
+    > {
         match record.value.try_split_for_retention(owner) {
             Ok((native, terminal)) => {
                 record.value = native;
@@ -4001,20 +4011,15 @@ impl TerminalRecord {
             backend,
             uncertified_basis,
         } = prepared;
-        if self.backend.as_ref().map(BackendId::as_str) != backend.as_ref().map(BackendId::as_str)
-        {
+        if self.backend.as_ref().map(BackendId::as_str) != backend.as_ref().map(BackendId::as_str) {
             return Err(P::Fault(
                 "recording observation backend differs from its original prepared selection",
             ));
         }
         let load_buffering_diagnostics = match self.load_buffering_diagnostics.as_mut() {
-            Some(stream) => Some(
-                stream
-                    .share_for_recording_observation()
-                    .ok_or(P::Fault(
-                        "recording observation diagnostic lacks a funded shared reservation",
-                    ))?,
-            ),
+            Some(stream) => Some(stream.share_for_recording_observation().ok_or(P::Fault(
+                "recording observation diagnostic lacks a funded shared reservation",
+            ))?),
             None => None,
         };
         let value = if proof_box {
@@ -4541,7 +4546,9 @@ mod tests {
             occurrence_index: Some(9),
             value_path: None,
             source: None,
-        }).try_share_family(&mut owner).expect("one admitted temporal source");
+        })
+        .try_share_family(&mut owner)
+        .expect("one admitted temporal source");
         let TemporalOutcome::FamilyIncompleteShared(source) = &outcome else {
             panic!("the original temporal family cause is shared");
         };
@@ -4553,9 +4560,16 @@ mod tests {
             IncompleteCause::SharedFamilySemanticIncomplete(Arc::clone(source)),
         );
         assert_eq!(Arc::strong_count(source), 2);
-        assert_eq!(owner.output_bytes(), used, "forwarding a handle needs no retention");
+        assert_eq!(
+            owner.output_bytes(),
+            used,
+            "forwarding a handle needs no retention"
+        );
         let cause = terminal.value().incomplete_cause().expect("incomplete");
-        assert!(std::ptr::eq(cause.semantic_cause().expect("semantic cause"), original));
+        assert!(std::ptr::eq(
+            cause.semantic_cause().expect("semantic cause"),
+            original
+        ));
         assert_eq!(cause.as_str(), "family-semantic-incomplete");
         assert!(terminal.value().measured_bytes() > 0);
         let wire = crate::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner)
@@ -4565,9 +4579,15 @@ mod tests {
         assert_eq!(wire["cause"]["cause"], "missing-value");
         assert_eq!(wire["cause"]["occurrence_index"], 9);
         assert_eq!(Arc::strong_count(source), 2, "the encoder only borrows");
-        assert!(std::ptr::eq(cause.semantic_cause().expect("same source"), original));
+        assert!(std::ptr::eq(
+            cause.semantic_cause().expect("same source"),
+            original
+        ));
         drop(outcome);
-        assert!(std::ptr::eq(cause.semantic_cause().expect("terminal retains source"), original));
+        assert!(std::ptr::eq(
+            cause.semantic_cause().expect("terminal retains source"),
+            original
+        ));
     }
 
     #[test]
@@ -5228,10 +5248,12 @@ mod tests {
                 output_bytes: 1_000_000,
             },
         );
-        let fields = incomplete_fields_with_funding(&Cause, &mut |request| projection_owner.admit_value_funding(request))
-            .expect("the actual fixture owner admits projection")
-            .expect("the cause supports projection")
-            .expect("the cause provides fields");
+        let fields = incomplete_fields_with_funding(&Cause, &mut |request| {
+            projection_owner.admit_value_funding(request)
+        })
+        .expect("the actual fixture owner admits projection")
+        .expect("the cause supports projection")
+        .expect("the cause provides fields");
 
         let terminal = |fields| {
             TerminalRecord::incomplete(
@@ -6443,7 +6465,6 @@ mod tests {
                     crate::spine::default_accounting(0),
                 ))
             }
-
         };
         for (name, is_witness) in [
             ("witness disagreement String", true),
@@ -6739,8 +6760,10 @@ mod tests {
         let b = read_backend_provider_envelope(&source_b, crate::ReplayLimits::default()).unwrap();
         let mut mixed = a;
         mixed.extend(b);
-        assert!(matches!(ProofResultEnvelope::to_source(&mixed),
-            Err(EnvelopeSourceRefusal::MixedSources)));
+        assert!(matches!(
+            ProofResultEnvelope::to_source(&mixed),
+            Err(EnvelopeSourceRefusal::MixedSources)
+        ));
     }
 
     #[test]
@@ -6919,20 +6942,15 @@ mod diagnostic_transport_tests {
             form: "recording_result_observation",
         };
         let reference_budget = recording_reference_budget(u64::MAX);
-        let prepared = RecordingObservationStorage::prepare(
-            &reference_budget,
-            &cancel,
-            None,
-            locus,
-        )
-        .expect("the original read owner funds terminal observation metadata");
+        let prepared =
+            RecordingObservationStorage::prepare(&reference_budget, &cancel, None, locus)
+                .expect("the original read owner funds terminal observation metadata");
 
         let grant = grant();
         let diagnostics = grant.budget(&cancel);
-        let reservation = crate::DiagnosticStreamReservation::new_for_recording_observation(
-            &diagnostics,
-        )
-        .expect("the diagnostic owner funds the shared envelope and observation handle");
+        let reservation =
+            crate::DiagnosticStreamReservation::new_for_recording_observation(&diagnostics)
+                .expect("the diagnostic owner funds the shared envelope and observation handle");
         let stream = reservation.finish(DiagnosticWarningStream::Complete {
             warnings: Vec::new(),
             usage: diagnostics.usage(),
@@ -6958,13 +6976,9 @@ mod diagnostic_transport_tests {
             .expect("the observation retains the diagnostic")
             .native() as *const _;
         assert!(std::ptr::eq(original_stream, observed_stream));
-        let second_prepared = RecordingObservationStorage::prepare(
-            &reference_budget,
-            &cancel,
-            None,
-            locus,
-        )
-        .expect("the original read owner can prepare a second metadata holder");
+        let second_prepared =
+            RecordingObservationStorage::prepare(&reference_budget, &cancel, None, locus)
+                .expect("the original read owner can prepare a second metadata holder");
         assert!(matches!(
             terminal.clone_recording_observation(second_prepared),
             Err(NativeProtocolPrefixRefusal::Fault(_))
@@ -7146,7 +7160,8 @@ mod diagnostic_transport_tests {
                 warnings,
                 cause: restored,
                 usage,
-            } = stream.native() else {
+            } = stream.native()
+            else {
                 panic!("the same native incomplete stream survives the move");
             };
             assert!(warnings.is_empty());
@@ -7173,7 +7188,7 @@ mod diagnostic_transport_tests {
             let read = read_backend_provider_envelope_with_diagnostics(
                 &source,
                 ReplayLimits::default(),
-                &context
+                &context,
             )
             .expect("the original zero-grant native stream must strict-read");
             assert_eq!(read.len(), 1);
@@ -7288,8 +7303,12 @@ mod diagnostic_transport_tests {
                 cancelled.backend().map(|backend| backend.as_str().as_ptr()),
                 backend_pointer
             );
-            assert!(matches!(cancelled.value().incomplete_cause(),
-                Some(IncompleteCause::Cancelled { source: CancelCause::Requested })));
+            assert!(matches!(
+                cancelled.value().incomplete_cause(),
+                Some(IncompleteCause::Cancelled {
+                    source: CancelCause::Requested
+                })
+            ));
             assert!(
                 cancelled.cross_check().is_none(),
                 "old proof evidence is cleared as on a fresh cancellation"
@@ -7315,10 +7334,12 @@ mod diagnostic_transport_tests {
                         load_pointer,
                         "endpoint storage also remains original"
                     );
-                    assert!(matches!(cause.native_stop(),
+                    assert!(matches!(
+                        cause.native_stop(),
                         Some(DiagnosticStop::Budget(
                             fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline)
-                        ))));
+                        ))
+                    ));
                     assert_eq!(*retained_usage, usage);
                 }
                 DiagnosticWarningStream::Complete { .. } => {

@@ -425,7 +425,7 @@ fn source_and_package_pending_candidate_keeps_real_successful_attempt_and_live_t
             .collect::<Vec<_>>();
         let selector =
             usize::try_from(recording["lifecycle"]["initial_state"].as_u64().unwrap()).unwrap();
-        fsl_replay::with_native_protocol_prefix(
+        fsl_replay::protocol_analysis::with_producer_native_protocol_prefix(
             system,
             budget,
             selector,

@@ -885,23 +885,36 @@ enum BasisPreparation {
 
 impl BasisPreparation {
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    fn for_record(record: &TerminalRecord, owner: &mut fsl_foundation::budget::OutputAdmission)
-        -> Result<Self, crate::CauseCodecError> {
+    fn for_record(
+        record: &TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, crate::CauseCodecError> {
         let owned = match record.value() {
             TerminalValue::Proved { basis, .. }
                 if ItemLabel::of(record.value()) == ItemLabel::Proved
                     && record.backend_basis().is_none()
-                    && record.storage_value().proof_source().is_none() => Some(basis),
-            TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified { basis: Some(basis), .. }) => Some(basis.as_ref()),
+                    && record.storage_value().proof_source().is_none() =>
+            {
+                Some(basis)
+            }
+            TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
+                basis: Some(basis),
+                ..
+            }) => Some(basis.as_ref()),
             _ => None,
         };
-        Ok(Self::Funded(owned.map(|basis| proof_basis_funding::project(basis, owner)).transpose()?))
+        Ok(Self::Funded(
+            owned
+                .map(|basis| proof_basis_funding::project(basis, owner))
+                .transpose()?,
+        ))
     }
 
     fn take_or_legacy(&mut self, basis: &ProofBasis) -> ProofBasisOutput {
         match self {
             Self::Legacy => ProofBasisOutput::Native(Box::new(basis.clone())),
-            Self::Funded(prepared) => prepared.take()
+            Self::Funded(prepared) => prepared
+                .take()
                 .expect("the funded canonical builder prepared this owned proof basis"),
         }
     }
@@ -1200,7 +1213,10 @@ impl ItemCause {
         Self::inconclusive_with_basis(cause, &mut BasisPreparation::Legacy)
     }
 
-    fn inconclusive_with_basis(cause: &ReportedInconclusiveCause, preparation: &mut BasisPreparation) -> Self {
+    fn inconclusive_with_basis(
+        cause: &ReportedInconclusiveCause,
+        preparation: &mut BasisPreparation,
+    ) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {
             ReportedInconclusiveCause::Cause(InconclusiveCause::CrossCheckDisagreement {
@@ -1694,7 +1710,7 @@ impl RecordingDocumentDiagnosticStorage {
         use crate::NativeProtocolPrefixRefusal as P;
         use filament_contract_model::NativeJoinChargeKind as Kind;
         let mut own = |text: &str| -> Result<String, P> {
-            crate::admit_native_protocol_charge(
+            crate::protocol_analysis::admit_native_protocol_charge(
                 system,
                 original,
                 cancel,
@@ -1702,7 +1718,7 @@ impl RecordingDocumentDiagnosticStorage {
                 text.len() as u128,
                 locus,
             )?;
-            crate::admit_native_protocol_charge(
+            crate::protocol_analysis::admit_native_protocol_charge(
                 system,
                 original,
                 cancel,
@@ -1726,7 +1742,7 @@ impl RecordingDocumentDiagnosticStorage {
         let recording_path = recording_path.map(&mut own).transpose()?;
         let invocation_path = invocation_path.map(&mut own).transpose()?;
         let message = own("recording lifecycle evidence")?;
-        crate::admit_native_protocol_charge(
+        crate::protocol_analysis::admit_native_protocol_charge(
             system,
             original,
             cancel,
@@ -1742,7 +1758,7 @@ impl RecordingDocumentDiagnosticStorage {
                 },
             ))
         })?;
-        crate::admit_native_protocol_charge(
+        crate::protocol_analysis::admit_native_protocol_charge(
             system,
             original,
             cancel,
@@ -1758,7 +1774,7 @@ impl RecordingDocumentDiagnosticStorage {
                 },
             ))
         })?;
-        crate::admit_native_protocol_charge(
+        crate::protocol_analysis::admit_native_protocol_charge(
             system,
             original,
             cancel,
@@ -2644,7 +2660,9 @@ impl RecordingFailureStorage {
             locus,
             |_| None,
             |kind, amount, at| {
-                crate::admit_native_protocol_charge(system, original, cancel, kind, amount, at)
+                crate::protocol_analysis::admit_native_protocol_charge(
+                    system, original, cancel, kind, amount, at,
+                )
             },
         )
     }
@@ -2661,7 +2679,9 @@ impl RecordingFailureStorage {
         backend: impl Fn(RequestIndex) -> Option<&'a str>,
     ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
         let mut charge = |kind, amount, at| {
-            crate::admit_recording_read_charge(original, cancel, kind, amount, at)
+            crate::protocol_analysis::admit_recording_read_charge(
+                original, cancel, kind, amount, at,
+            )
         };
         // One read failure has at most one attributed entry. Other retained
         // entries use root locus; their headers need no candidate-sized buffers.
@@ -2683,7 +2703,9 @@ impl RecordingFailureStorage {
     ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
         use filament_contract_model::NativeJoinChargeKind;
         let mut charge = |kind, amount, at| {
-            crate::admit_recording_read_charge(original, cancel, kind, amount, at)
+            crate::protocol_analysis::admit_recording_read_charge(
+                original, cancel, kind, amount, at,
+            )
         };
         charge(NativeJoinChargeKind::Work, 0, locus)?;
         if self
@@ -3107,7 +3129,9 @@ impl RecordingDiagnosticStorage {
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
         let mut charge = |kind, amount, at| {
-            crate::admit_native_protocol_charge(system, original, cancel, kind, amount, at)
+            crate::protocol_analysis::admit_native_protocol_charge(
+                system, original, cancel, kind, amount, at,
+            )
         };
         let mut prepared = RecordingFailureStorage::prepare_using(
             &[index],
@@ -3566,13 +3590,20 @@ impl SharedConformancePrefixOutput {
         use filament_contract_model::NativeJoinChargeKind as K;
         // Verify the actual original owner and observe its latched first denial
         // before touching or copying any metadata.
-        crate::admit_native_protocol_charge(system, original, cancel, K::Work, 0, locus)?;
+        crate::protocol_analysis::admit_native_protocol_charge(
+            system,
+            original,
+            cancel,
+            K::Work,
+            0,
+            locus,
+        )?;
         let raw = raw_payload
             .as_object_mut()
             .ok_or(crate::NativeProtocolPrefixRefusal::Fault(
                 "prepared recording prefix raw payload is an object",
             ))?;
-        crate::admit_native_protocol_charge(
+        crate::protocol_analysis::admit_native_protocol_charge(
             system,
             original,
             cancel,
@@ -3687,7 +3718,7 @@ fn shared_prefix_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
-    crate::admit_native_protocol_charge(
+    crate::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -3696,7 +3727,7 @@ fn shared_prefix_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
         locus,
     )?;
     // The original Admission JSON builder's object-node metadata tariff.
-    crate::admit_native_protocol_charge(
+    crate::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -3727,7 +3758,7 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
-    crate::admit_native_protocol_charge(
+    crate::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -3913,14 +3944,21 @@ fn shared_prefix_detail_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
 ) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
     loop {
-        crate::admit_native_protocol_charge(system, original, cancel, K::Work, 1, locus)?;
+        crate::protocol_analysis::admit_native_protocol_charge(
+            system,
+            original,
+            cancel,
+            K::Work,
+            1,
+            locus,
+        )?;
         match detail {
             ItemDiagnosticDetail::Shared(shared) => detail = &shared.item().detail,
             ItemDiagnosticDetail::Ordinary(fields) => {
                 let mut output = serde_json::Map::new();
                 let mut fields = fields.iter();
                 loop {
-                    crate::admit_native_protocol_charge(
+                    crate::protocol_analysis::admit_native_protocol_charge(
                         system,
                         original,
                         cancel,
@@ -3948,7 +3986,7 @@ fn shared_prefix_detail_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
                 let mut output = serde_json::Map::new();
                 let mut names = RecordingHeaderStorage::FIELDS.iter().enumerate();
                 loop {
-                    crate::admit_native_protocol_charge(
+                    crate::protocol_analysis::admit_native_protocol_charge(
                         system,
                         original,
                         cancel,
@@ -4031,7 +4069,14 @@ fn shared_prefix_integer_buffer(
     use filament_contract_model::NativeJoinChargeKind as K;
     let mut digits = 1u128;
     loop {
-        crate::admit_native_protocol_charge(system, original, cancel, K::Work, 1, locus)?;
+        crate::protocol_analysis::admit_native_protocol_charge(
+            system,
+            original,
+            cancel,
+            K::Work,
+            1,
+            locus,
+        )?;
         if magnitude < 10 {
             break;
         }
@@ -4039,8 +4084,22 @@ fn shared_prefix_integer_buffer(
         digits += 1;
     }
     let bytes = digits + u128::from(negative);
-    crate::admit_native_protocol_charge(system, original, cancel, K::Work, bytes * 2 + 1, locus)?;
-    crate::admit_native_protocol_charge(system, original, cancel, K::Storage, bytes, locus)
+    crate::protocol_analysis::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        K::Work,
+        bytes * 2 + 1,
+        locus,
+    )?;
+    crate::protocol_analysis::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        K::Storage,
+        bytes,
+        locus,
+    )
 }
 #[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_unsigned_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
@@ -4064,7 +4123,7 @@ fn shared_prefix_signed_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
-    crate::admit_native_protocol_charge(
+    crate::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -4311,7 +4370,10 @@ impl OutcomeItem {
 
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    fn terminal_item_with_basis(record: &TerminalRecord, mut preparation: BasisPreparation) -> Self {
+    fn terminal_item_with_basis(
+        record: &TerminalRecord,
+        mut preparation: BasisPreparation,
+    ) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
         let cause = match value {
@@ -4646,7 +4708,9 @@ impl OutcomeItem {
             ),
             basis,
             certification,
-            cross_check: value.proof_view().is_some()
+            cross_check: value
+                .proof_view()
+                .is_some()
                 .then(|| record.cross_check().cloned())
                 .flatten(),
             accounting: accounting::OutcomeAccounting::from_terminal(record),
@@ -4700,10 +4764,16 @@ impl OutcomeItem {
         record: &TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, crate::CauseCodecError> {
-        accounting::ItemAccounting::admit_warning_views(record, owner).map_err(|failure| match failure {
-            accounting::AccountingError::OutputAdmission(failure) => crate::CauseCodecError::OutputAdmission(failure),
-            accounting::AccountingError::WarningStorageOverflow => crate::CauseCodecError::PathAdmissionSizeOverflow,
-            _ => unreachable!("warning view admission returns only size or output denial"),
+        accounting::ItemAccounting::admit_warning_views(record, owner).map_err(|failure| {
+            match failure {
+                accounting::AccountingError::OutputAdmission(failure) => {
+                    crate::CauseCodecError::OutputAdmission(failure)
+                }
+                accounting::AccountingError::WarningStorageOverflow => {
+                    crate::CauseCodecError::PathAdmissionSizeOverflow
+                }
+                _ => unreachable!("warning view admission returns only size or output denial"),
+            }
         })?;
         let incomplete_cause = record.value().incomplete_cause();
         let family_cause = incomplete_cause.and_then(IncompleteCause::semantic_cause);
@@ -6100,14 +6170,10 @@ impl OutcomeDiagnostic {
 
         let (kind, limit, consumed) = match failure {
             OutputAdmissionFailure::Work {
-                limit,
-                consumed,
-                ..
+                limit, consumed, ..
             } => ("work", limit, consumed),
             OutputAdmissionFailure::OutputBytes {
-                limit,
-                consumed,
-                ..
+                limit, consumed, ..
             } => ("output_bytes", limit, consumed),
         };
         self.with_details(Some(serde_json::Map::from_iter([
@@ -8150,8 +8216,12 @@ impl OutcomeDocument {
                 .with_last_stage(replay_stage(refusal));
         }
         if let ReplayRefusal::WitnessCodec(error) = refusal {
-            return Self::new(Operation::Replay, replay_stage(refusal), error.catalog().0.category())
-                .with_diagnostics(vec![OutcomeDiagnostic::from_cause_codec_error(error)]);
+            return Self::new(
+                Operation::Replay,
+                replay_stage(refusal),
+                error.catalog().0.category(),
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::from_cause_codec_error(error)]);
         }
         if let Some(failure) = refusal.output_admission_failure() {
             let (code, cause) = crate::execute::output_admission_catalog(failure);
@@ -8578,7 +8648,8 @@ fn replay_row_output_failure(
     error: &crate::result::CauseCodecError,
 ) -> OutcomeDocument {
     let mut diagnostic = OutcomeDiagnostic::from_cause_codec_error(error);
-    diagnostic.message = format!("replay result row at position {row_position} did not serialize: {error}");
+    diagnostic.message =
+        format!("replay result row at position {row_position} did not serialize: {error}");
     OutcomeDocument::new(Operation::Replay, None, error.catalog().0.category())
         .with_diagnostics(vec![diagnostic])
 }
@@ -8666,8 +8737,9 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::Input(_) => Some(OutcomeStage::S8),
         ReplayRefusal::RuntimeValuePathComparison(_) => Some(OutcomeStage::S8),
         ReplayRefusal::CertificateRetention { .. } => Some(OutcomeStage::S8),
-        ReplayRefusal::OutputAdmission(_)
-        | ReplayRefusal::ValueMaterialization(_) => Some(OutcomeStage::S8),
+        ReplayRefusal::OutputAdmission(_) | ReplayRefusal::ValueMaterialization(_) => {
+            Some(OutcomeStage::S8)
+        }
         ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
         | ReplayRefusal::ReplayMaterializationReservationSizeOverflow => Some(OutcomeStage::S8),
     }

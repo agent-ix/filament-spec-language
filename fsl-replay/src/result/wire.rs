@@ -42,8 +42,8 @@ use crate::hybrid_replay::{HybridCounterexample, HybridCounterexampleKind};
 use crate::identity::TracePosition;
 use filament_semantic_value::catalog::Category;
 
-mod replay;
 mod diagnostic;
+mod replay;
 #[cfg(test)]
 mod value;
 use fsl_foundation::value_wire::{
@@ -853,7 +853,11 @@ pub(crate) fn decode_state_value(package: &CheckedPackage, text: &str) -> Option
 pub(crate) struct ProtocolWitnessWire {
     deciding_element: String,
     value_path: RuntimeValuePathWire,
-    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     trace_position: Option<String>,
 }
 
@@ -870,7 +874,14 @@ impl ProtocolWitnessWire {
     ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
         use crate::NativeProtocolPrefixRefusal as P;
         use filament_contract_model::NativeJoinChargeKind as K;
-        crate::admit_native_protocol_charge(system, original, cancel, K::Work, 1, locus)?;
+        crate::protocol_analysis::admit_native_protocol_charge(
+            system,
+            original,
+            cancel,
+            K::Work,
+            1,
+            locus,
+        )?;
         if record.quantifier.is_some()
             || record.index.is_some()
             || record.deciding_comparison.is_some()
@@ -890,7 +901,7 @@ impl ProtocolWitnessWire {
         };
         crate::read_native_protocol_node_key(system, original, cancel, node, locus)?;
         if let Some(position) = &record.trace_position {
-            crate::admit_native_protocol_charge(
+            crate::protocol_analysis::admit_native_protocol_charge(
                 system,
                 original,
                 cancel,
@@ -905,7 +916,7 @@ impl ProtocolWitnessWire {
             }
         }
         let mut copy = |value: &str| {
-            crate::admit_native_protocol_charge(
+            crate::protocol_analysis::admit_native_protocol_charge(
                 system,
                 original,
                 cancel,
@@ -913,7 +924,7 @@ impl ProtocolWitnessWire {
                 value.len() as u128,
                 locus,
             )?;
-            crate::admit_native_protocol_charge(
+            crate::protocol_analysis::admit_native_protocol_charge(
                 system,
                 original,
                 cancel,
@@ -950,7 +961,9 @@ impl ProtocolWitnessWire {
                         .ok_or(P::Fault("recording witness path storage bound overflowed"))?,
                 ),
             };
-            crate::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+            crate::protocol_analysis::admit_native_protocol_charge(
+                system, original, cancel, kind, amount, locus,
+            )
         };
         let value_path = RuntimeValuePathWire::project(&record.value_path, &mut path_funding)
             .map_err(|error| match error {
