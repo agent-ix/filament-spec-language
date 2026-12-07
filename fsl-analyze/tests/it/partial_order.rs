@@ -1399,7 +1399,7 @@ fn a_state_constraint_makes_the_transitions_it_reads_visible() {
             assert_eq!(por.visible(&initial, bump).expect("visibility"), expected);
         }
     }
-    // Every bump visible, nothing is left out: the run is the constrained run.
+    // Every bump is visible, so POR and the constrained run reach the same boundary.
     let constrained = |partial_order| {
         world
             .run(
@@ -1418,19 +1418,25 @@ fn a_state_constraint_makes_the_transitions_it_reads_visible() {
     let with_partial_order = constrained(true);
     let without_partial_order = constrained(false);
     let (
-        ModelCheckOutcome::HoldsReduced {
-            reductions: with_reductions,
+        ModelCheckOutcome::Reduction {
+            cause: with_cause,
             stats: with_stats,
         },
-        ModelCheckOutcome::HoldsReduced {
-            reductions: without_reductions,
+        ModelCheckOutcome::Reduction {
+            cause: without_cause,
             stats: without_stats,
         },
     ) = (with_partial_order, without_partial_order)
     else {
-        panic!("the all-visible constrained runs both complete without a counterexample");
+        panic!("the all-visible constrained runs both reach a constraint boundary");
     };
-    assert_eq!(with_reductions, without_reductions);
+    assert_eq!(
+        with_cause,
+        ReductionCause::ConstraintReached {
+            boundary_states: 12
+        }
+    );
+    assert_eq!(without_cause, with_cause);
     assert_eq!(with_stats, without_stats);
 }
 

@@ -6,7 +6,7 @@
 mod false_claim;
 
 use filament_exact::{Cancel, FieldValue, UnionMember, UnionValue, Value, ValueType};
-use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
@@ -18,7 +18,8 @@ use fsl_replay::refinement::{abstract_classes, open_systems};
 use fsl_replay::{
     replay_refinement_trace, settle_refinement, settle_refinement_refusal,
     settle_refinement_safety, Certification, ClosureRule, ClosureStutter, CounterexampleKind,
-    Execution, IncompleteCause, InconclusiveCause, Lasso, LivenessHalf, ModelCheckLimit,
+    DisagreementCause, Execution, IncompleteCause, InconclusiveCause, Lasso, LivenessHalf,
+    ModelCheckLimit,
     ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelStep, ModelTraceRefusal,
     ProofBasis, ReachedLimit, RefinementFailure, RefinementOutcome, RefinementRecord,
     RefinementTraceSettlement, ReplayRefusal, ResultLabel, RunStats, SafetyOutcome,
@@ -432,10 +433,7 @@ fn a_counterexample_that_replay_does_not_reproduce_never_settles_refuted() {
             stats,
         },
     );
-    assert!(matches!(
-        &record.value,
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
-    ));
+    assert_retained_refinement_replay_parity(&record.value);
     assert_eq!(record.label, ResultLabel::Inconclusive);
 
     let mut moved = *payload;
@@ -494,6 +492,21 @@ fn settle_item(subject: &Subject<'_>, outcome: RefinementOutcome) -> RefinementR
         |payload| replay(subject, payload),
     )
     .expect("the fixture native construction succeeds")
+}
+
+/// The retained replay handle records both completed verdicts when a
+/// refinement witness disagrees despite both runs finding a violation.
+fn assert_retained_refinement_replay_parity(value: &TerminalValue) {
+    let TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(handle)) =
+        value
+    else {
+        panic!("expected retained refinement replay parity, got {value:?}");
+    };
+    let DisagreementCause::Verdicts { proved, replayed } = handle.cause() else {
+        panic!("expected two completed verdicts, got {:?}", handle.cause());
+    };
+    assert_eq!(proved.category(), Category::Violation);
+    assert_eq!(replayed.category(), Category::Violation);
 }
 
 /// The lasso the liveness half of `outcome` refutes with.
@@ -587,19 +600,10 @@ fn a_lasso_of_another_kind_disagrees_and_an_unfair_lasso_is_refused() {
             })),
         },
     );
-    assert!(matches!(
-        &settled.record.value,
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
-    ));
-    assert!(matches!(
-        (settled.liveness(), &settled.record.value),
-        (
-            Some(TerminalValue::Inconclusive(
-                InconclusiveCause::ReplayParity(_)
-            )),
-            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
-        )
-    ));
+    assert_retained_refinement_replay_parity(&settled.record.value);
+    assert_retained_refinement_replay_parity(
+        settled.liveness().expect("liveness result is retained"),
+    );
 
     let fair = World::new(&cas_refines_counter());
     let Err(ReplayRefusal::UnfairLasso { constraint }) = replay(&cas(&fair), &payload) else {
