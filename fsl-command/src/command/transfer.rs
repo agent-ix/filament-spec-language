@@ -295,12 +295,7 @@ impl Transfer<'_> {
                 .iter()
                 .map(|index| clone_claim(&claim_premises[*index].resolved))
                 .collect::<Result<Vec<_>>>()?;
-            self.analyze(
-                package,
-                abstract_binding,
-                items,
-                limits,
-            )?
+            self.analyze(package, abstract_binding, items, limits)?
         };
         let mut analyzed = analyzed.iter();
 
@@ -756,6 +751,7 @@ impl Transfer<'_> {
                     package.graph().assurance_profile_selected(),
                 ),
                 invocation: None,
+                source_observation: None,
             },
             self.settle.negotiate,
             self.settle.cancel,

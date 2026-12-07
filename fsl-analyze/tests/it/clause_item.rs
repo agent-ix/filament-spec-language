@@ -321,12 +321,8 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
     // The item the document writes keeps the cause beside the counterexample:
     // `refuted`, never `undefined`, and FR-285 maps it to exit 10.
     let mut item_output = output_admission();
-    let item = fsl_analyze::analyze::analyze_item(
-        &mut terminals[0],
-        &found,
-        &mut item_output,
-    )
-    .expect("an item");
+    let item = fsl_analyze::analyze::analyze_item(&mut terminals[0], &found, &mut item_output)
+        .expect("an item");
     assert_eq!(item.category(), Category::Violation);
     assert_eq!(item.category().exit_code(), 10);
     let written = serde_json::to_value(&item).expect("an item is JSON");
@@ -402,8 +398,9 @@ fn an_unspelled_counterexample_fails_its_item_and_not_the_document() {
     assert!(found.is_empty());
     assert!(matches!(terminals[0].value(), TerminalValue::Failed));
     let mut document_output = output_admission();
-    let document = fsl_analyze::analyze::analyze_document(&mut terminals, &found, &mut document_output)
-        .expect("a failed item is an item");
+    let document =
+        fsl_analyze::analyze::analyze_document(&mut terminals, &found, &mut document_output)
+            .expect("a failed item is an item");
     let written = serde_json::to_value(&document).expect("a document is JSON");
     assert_eq!(written["items"][0]["result"], "failed");
     assert!(written["items"][0].get("counterexample").is_none());
@@ -1006,7 +1003,10 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
         .expect("the declared analysis output allowance admits this request")
     };
     let terminal = records[0].terminal().expect("a terminal record");
-    assert!(matches!(terminal.value(), TerminalValue::Failed), "{terminal:?}");
+    assert!(
+        matches!(terminal.value(), TerminalValue::Failed),
+        "{terminal:?}"
+    );
     assert_eq!(
         terminal
             .diagnostic()
@@ -1093,6 +1093,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
                 limits,
                 certification: Default::default(),
                 invocation: None,
+                source_observation: None,
             },
             &crate::analyze_cli_support::Fr290,
             &Cancel::new(),
@@ -1768,8 +1769,10 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
     ] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        assert!(matches!(source.replay_with_fixture_output(payload, &cancel),
-            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+        assert!(
+            matches!(source.replay_with_fixture_output(payload, &cancel),
+            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
+        );
         assert_eq!(cancel.tripped(), Some(cause));
     }
     over_package_route(&world, |input, bytes, supply| {
@@ -1796,8 +1799,10 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
         ] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            assert!(matches!(package.replay_with_fixture_output(payload, &cancel),
-                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+            assert!(
+                matches!(package.replay_with_fixture_output(payload, &cancel),
+                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
+            );
             assert_eq!(cancel.tripped(), Some(cause));
         }
     });
@@ -1840,8 +1845,10 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
     ] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        assert!(matches!(source.replay_with_fixture_output(payload, &cancel),
-            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+        assert!(
+            matches!(source.replay_with_fixture_output(payload, &cancel),
+            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
+        );
         assert_eq!(cancel.tripped(), Some(cause));
     }
     over_package_route(&world, |input, bytes, supply| {
@@ -1872,8 +1879,10 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
         ] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            assert!(matches!(package.replay_with_fixture_output(payload, &cancel),
-                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+            assert!(
+                matches!(package.replay_with_fixture_output(payload, &cancel),
+                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
+            );
             assert_eq!(cancel.tripped(), Some(cause));
         }
     });

@@ -794,6 +794,7 @@ fn kernel_replay_items_without(
                 revision_namespace: "test".to_owned(),
                 revision: "1".to_owned(),
             }),
+            source_observation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &filament_exact::Cancel::new(),

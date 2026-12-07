@@ -641,36 +641,6 @@ fn with_package_settlement<R>(
     } else {
         resolve_names(package, items)?
     };
-    let needs_invocation = named.iter().any(|named| {
-        matches!(named, Named::ProtocolFreedom { .. })
-            || matches!(named, Named::SuppliedProtocol { selection, .. } if selection.kind.as_deref() == Some("finite-replay"))
-    });
-    if needs_invocation
-        && invocation
-            .as_ref()
-            .is_none_or(|reference| !reference.is_named())
-    {
-        return Err(AnalyzeDocumentError::Refused(if invocation.is_some() {
-            super::super::AnalyzeRefusal::InvocationInvalid
-        } else {
-            super::super::AnalyzeRefusal::InvocationRequired
-        })
-        .into());
-    }
-    if needs_invocation
-        && source_observation.as_ref().is_none_or(|reference| {
-            reference.authority.trim().is_empty() || reference.identity.trim().is_empty()
-        })
-    {
-        return Err(
-            AnalyzeDocumentError::Refused(if source_observation.is_some() {
-                super::super::AnalyzeRefusal::SourceObservationInvalid
-            } else {
-                super::super::AnalyzeRefusal::SourceObservationRequired
-            })
-            .into(),
-        );
-    }
     // FR-1044: admit each selected composition's facts before constructing
     // owning worlds, so their native work and world work share this ledger.
     let mut facts: BTreeMap<RequestIndex, super::composition_item::CompositionFacts> =
@@ -1167,6 +1137,42 @@ fn with_package_settlement<R>(
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
     let model_input = input.as_ref().map(PackageModelInput::input);
+    let needs_invocation = model_input.as_ref().is_some_and(|model| {
+        resolved.iter().any(|item| match item {
+            ResolvedItem::Claim(claim) => {
+                super::super::claim_requires_function_invocation(model, &binding, &claim.item)
+            }
+            ResolvedItem::Simulation(_)
+            | ResolvedItem::Composition(_)
+            | ResolvedItem::Settled { .. } => false,
+        })
+    });
+    if needs_invocation
+        && invocation
+            .as_ref()
+            .is_none_or(|reference| !reference.is_named())
+    {
+        return Err(AnalyzeDocumentError::Refused(if invocation.is_some() {
+            super::super::AnalyzeRefusal::InvocationInvalid
+        } else {
+            super::super::AnalyzeRefusal::InvocationRequired
+        })
+        .into());
+    }
+    if needs_invocation
+        && source_observation.as_ref().is_none_or(|reference| {
+            reference.authority.trim().is_empty() || reference.identity.trim().is_empty()
+        })
+    {
+        return Err(
+            AnalyzeDocumentError::Refused(if source_observation.is_some() {
+                super::super::AnalyzeRefusal::SourceObservationInvalid
+            } else {
+                super::super::AnalyzeRefusal::SourceObservationRequired
+            })
+            .into(),
+        );
+    }
     // As the source route, before any item runs; the package route's one
     // model input says whether its claims read a timed model.
     let timed = model_input
@@ -1224,7 +1230,10 @@ fn with_package_settlement<R>(
         &ItemReads {
             admit: &admit,
             extent: &|item| {
-                if matches!(routes.get(&item.request_index), Some(Route::OperationContract(_))) {
+                if matches!(
+                    routes.get(&item.request_index),
+                    Some(Route::OperationContract(_))
+                ) {
                     return Ok(None);
                 }
                 let owner = if package.package().name() == item.claim.node().package() {
@@ -1422,7 +1431,10 @@ fn with_package_settlement<R>(
             })
             .collect();
         let diagnostic_items = if limits.diagnostics.is_some() {
-            records.iter().map(super::super::AnalyzeRecord::diagnostic_context).collect()
+            records
+                .iter()
+                .map(super::super::AnalyzeRecord::diagnostic_context)
+                .collect()
         } else {
             Vec::new()
         };

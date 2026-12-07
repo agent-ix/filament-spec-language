@@ -463,6 +463,7 @@ fn settle_source_call(
         limits,
         certification,
         invocation: None,
+        source_observation: None,
     };
     settle_run(run, settle.negotiate, settle.cancel).map_err(document_cause)
 }

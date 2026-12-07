@@ -136,6 +136,7 @@ fn settle_under_statuses(
         limits: request_limits,
         certification: Default::default(),
         invocation: None,
+        source_observation: None,
     };
 
     let cancel = Cancel::new();

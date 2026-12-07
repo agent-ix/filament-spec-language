@@ -202,6 +202,7 @@ fn native_premise_presence_reaches_structural_keys() {
             limits,
             certification: Default::default(),
             invocation: None,
+            source_observation: None,
             selections: &selections,
         },
         &crate::analyze_cli_support::Fr290,

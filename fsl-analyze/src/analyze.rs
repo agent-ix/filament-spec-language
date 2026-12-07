@@ -2162,7 +2162,8 @@ pub enum AnalyzeRefusal {
 
 /// Whether an admitted claim emits a function-target replay request.
 #[implements("FR-620-AC-17")]
-pub(crate) fn claim_requires_function_invocation(
+#[implements("FR-620-AC-22")]
+pub fn claim_requires_function_invocation(
     model: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     binding: &SubjectBinding<'_>,
     item: &request::ClaimItem,
@@ -2732,7 +2733,10 @@ fn analyze_document_routed_with_conformance(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
-    mut conformance: std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
+    mut conformance: std::collections::BTreeMap<
+        RequestIndex,
+        fsl_replay::outcome::ProtocolConformanceOutput,
+    >,
     shared_recording_outputs: &std::collections::BTreeMap<
         RequestIndex,
         fsl_replay::outcome::SharedRecordingOutput,
@@ -4079,7 +4083,9 @@ impl RecordingSettlement {
     }
     /// The original pre-prefix raw publication, sharing its funded rows.
     #[implements("FR-621-AC-42")]
-    pub fn safe_output(&self) -> Option<&std::sync::Arc<fsl_replay::outcome::ProtocolConformanceOutput>> {
+    pub fn safe_output(
+        &self,
+    ) -> Option<&std::sync::Arc<fsl_replay::outcome::ProtocolConformanceOutput>> {
         self.assessment.safe_output()
     }
 
@@ -4838,7 +4844,9 @@ impl AnalyzeRecord {
         };
         Some(
             wire.map_err(OutcomeItemError::from)
-                .and_then(|wire| OutcomeItem::from_analyze_using(terminal, wire, undefined, output_owner))
+                .and_then(|wire| {
+                    OutcomeItem::from_analyze_using(terminal, wire, undefined, output_owner)
+                })
                 .map(|item| {
                     if let Some(owner) = &self.recording_owner {
                         item.with_shared_recording_output(owner.publication.clone())
@@ -5567,7 +5575,8 @@ fn settle_finished_report(
         // resource stop or result. Preserve that terminal and its admitted rows;
         // later cancellation belongs to contextual result acquisition.
         EngineReport::GlobalConformance(report) if report.recording_owner.is_some() => None,
-        _ => verdict_cancellation(&report).map_or_else(|| cancel.tripped(), |settled| settled.cause()),
+        _ => verdict_cancellation(&report)
+            .map_or_else(|| cancel.tripped(), |settled| settled.cause()),
     };
     if let Some(source) = verdict_cancel {
         // The engine ran: keep its accounting owner so the incomplete item
@@ -5972,7 +5981,10 @@ fn settle(
     let mut pending_report = report;
     let report = loop {
         match pending_report {
-            EngineReport::Accounted { original, accounting } => {
+            EngineReport::Accounted {
+                original,
+                accounting,
+            } => {
                 overlays.push(Overlay::Accounting(accounting));
                 pending_report = *original;
             }
@@ -6035,9 +6047,7 @@ fn settle(
                 ..AnalyzeRecord::of(index, terminal(terminal_record))
             }
         }
-        EngineReport::Model(model) => {
-            settle_model_record(model, index, backend, output_admission)?
-        }
+        EngineReport::Model(model) => settle_model_record(model, index, backend, output_admission)?,
         EngineReport::Value(report) => {
             let (settled_record, counterexample) = value_check::settle(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);

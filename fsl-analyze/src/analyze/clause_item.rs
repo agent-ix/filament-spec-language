@@ -2450,6 +2450,10 @@ protocol Flow using p over (input: M::Widget) on origin {
             revision_namespace: "git".to_owned(),
             revision: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         };
+        let source_observation = fsl_semantics::model::observation::DocumentRef {
+            authority: "caller-source".to_owned(),
+            identity: "pre-call".to_owned(),
+        };
         let inputs = ReplayInputs {
             cancel: &cancel,
             reference_budget: None,
@@ -2462,7 +2466,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             backend: en1::BACKEND_ID,
             stutter_closure: false,
             invocation: Some(&invocation),
-            source_observation: None,
+            source_observation: Some(&source_observation),
         };
         let keys = package
             .graph()
@@ -2501,9 +2505,13 @@ protocol Flow using p over (input: M::Widget) on origin {
         .expect("the Source replay request emits its actual package");
         assert_eq!(wire.invocation.as_ref(), Some(&invocation));
         assert_eq!(wire.source_invocation.as_ref(), Some(&invocation));
-        assert!(
-            wire.observation.is_none(),
-            "analyze cannot derive source observation from the invocation reference"
+        assert_eq!(
+            wire.observation,
+            Some(filament_semantic_value::value_path::ObservationIdentity {
+                authority: "caller-source".to_owned(),
+                identity: "pre-call".to_owned(),
+            }),
+            "the independently selected source observation reaches function replay"
         );
         let bytes = wire.package.bytes();
         let admitted = fsl_package::admit_checked_package(

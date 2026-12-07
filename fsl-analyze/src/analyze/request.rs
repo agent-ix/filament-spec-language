@@ -724,6 +724,21 @@ pub(crate) fn with_analyze_bound<'a, R>(
         }
         _ => {}
     }
+    match (needs_invocation, analysis.source_observation.as_ref()) {
+        (true, None) => {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::SourceObservationRequired,
+            ));
+        }
+        (true, Some(reference))
+            if reference.authority.is_empty() || reference.identity.is_empty() =>
+        {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::SourceObservationInvalid,
+            ));
+        }
+        _ => {}
+    }
     let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
         Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),
         None => (
@@ -948,7 +963,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
             })
             .collect();
         let diagnostic_items = if limits.diagnostics.is_some() {
-            settled.iter().map(super::AnalyzeRecord::diagnostic_context).collect()
+            settled
+                .iter()
+                .map(super::AnalyzeRecord::diagnostic_context)
+                .collect()
         } else {
             Vec::new()
         };

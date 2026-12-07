@@ -262,7 +262,7 @@ fn receipt_binding_preserves_actual_source_outcome_and_model_truth() {
 }
 
 #[test]
-#[trace("FR-620-AC-17")]
+#[trace("FR-620-AC-17", "FR-620-AC-22")]
 fn derived_protocol_model_subject_items_do_not_require_caller_invocation() {
     for item_kind in [
         "deadlock-freedom",
@@ -277,6 +277,10 @@ fn derived_protocol_model_subject_items_do_not_require_caller_invocation() {
             .as_object_mut()
             .unwrap()
             .remove("invocation");
+        fixture.request["request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("source_observation");
 
         let outcome = analyze(&fixture.case.json(
             &format!("missing-invocation-{item_kind}.json"),
