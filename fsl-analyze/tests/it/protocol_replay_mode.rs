@@ -12,6 +12,17 @@ use crate::analyze_cli_support::{
     analyze, label, litmus_request, order_protocol, request_over, Run, Workspace,
 };
 
+fn assert_assessment_output_eq(
+    actual: &fsl_analyze::protocol_analysis::recording::RecordingAssessment,
+    expected: &fsl_analyze::protocol_analysis::recording::RecordingAssessment,
+) {
+    assert_eq!(
+        serde_json::to_value(actual).expect("assessment serializes"),
+        serde_json::to_value(expected).expect("assessment serializes"),
+        "incremental and batch public assessment output"
+    );
+}
+
 fn workflow_key() -> fsl_foundation::WorkflowInstanceKey {
     fsl_foundation::WorkflowInstanceKey::try_new("recording-test".into(), vec![0, 255, 128])
         .unwrap()
@@ -677,7 +688,10 @@ fn incremental_assessment_of_a_conforming_recording_ends_at_the_batch_verdict() 
     assert_violations_persist(&incremental);
     let batch =
         assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None).expect("batch");
-    assert_eq!(incremental.last(), Some(&batch));
+    assert_assessment_output_eq(
+        incremental.last().expect("final incremental assessment"),
+        &batch,
+    );
 }
 
 /// FR-895-AC-11, FR-895-AC-10: `Seller`'s local order puts `Note` before
@@ -720,7 +734,10 @@ fn incremental_assessment_reports_a_violation_from_the_prefix_that_shows_it() {
     assert_eq!(note.cause, Some(RecordingCause::Unexpected));
     let batch =
         assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None).expect("batch");
-    assert_eq!(incremental.last(), Some(&batch));
+    assert_assessment_output_eq(
+        incremental.last().expect("final incremental assessment"),
+        &batch,
+    );
 }
 
 /// One `Flow` replay item with `assessment` set to `assessment`.
@@ -2461,7 +2478,10 @@ fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) 
             .expect("source incremental assessment");
     let batch = assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None)
         .expect("source batch assessment");
-    assert_eq!(incremental.last(), Some(&batch));
+    assert_assessment_output_eq(
+        incremental.last().expect("final incremental assessment"),
+        &batch,
+    );
     let item_prefixes = item["prefixes"]
         .as_array()
         .expect("incremental item prefixes");

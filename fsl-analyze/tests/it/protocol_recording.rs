@@ -1108,7 +1108,12 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
                 .expect("incremental assessment"),
             );
         }
-        assert_eq!(incremental.expect("one recorded attempt"), batch);
+        assert_eq!(
+            serde_json::to_value(incremental.expect("one recorded attempt"))
+                .expect("assessment serializes"),
+            serde_json::to_value(&batch).expect("assessment serializes"),
+            "batch and incremental public assessment output"
+        );
     };
     assert_batch_incremental_parity(json!({"c": 130}));
     assert_batch_incremental_parity(json!({}));

@@ -3231,7 +3231,7 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
     let (_, item) = protocol_anchor(&world.checked, "R");
     let written = fsl_replay::protocol_temporal_wire(
         &counterexample,
-        &fsl_replay::ProtocolWire {
+        &fsl_replay::outcome::ProtocolWire {
             protocol: "R".to_owned(),
             over,
             roles: subject

@@ -1971,6 +1971,13 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                         subject: fsl_replay::ValuePathSubject::Object(reference.clone()),
                         steps: Vec::new(),
                     };
+                    let mut expected_path_output_owner =
+                        fsl_foundation::budget::OutputAdmission::new(
+                            fsl_foundation::budget::OutputAdmissionLimits {
+                                work_units: 10_000_000,
+                                output_bytes: 16_777_216,
+                            },
+                        );
                     for position in [Some(1), None] {
                         // Optional position is a representation check; eligibility
                         // for closed absence belongs to the native assessment.
@@ -1986,10 +1993,12 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                         let wire = record
                             .recording_wire_funded(system, allowance, cancel, locus)
                             .unwrap();
-                        assert_eq!(
-                            wire["value_path"],
-                            fsl_replay::runtime_value_path_json(&expected_path)
-                        );
+                        let expected_path_wire = fsl_replay::runtime_value_path_json(
+                            &expected_path,
+                            Some(&mut expected_path_output_owner),
+                        )
+                        .expect("the fixture admits the expected value path");
+                        assert_eq!(wire["value_path"], expected_path_wire);
                         if position.is_some() {
                             assert_eq!(wire["trace_position"], "1");
                         } else {
@@ -2000,7 +2009,9 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                             assert_eq!(wire["deciding_element"], *node);
                         }
                         original_node = Some(wire["deciding_element"].clone());
-                        assert_eq!(record.value_path, expected_path);
+                        assert_eq!(record.value_path.observation, expected_path.observation);
+                        assert_eq!(record.value_path.subject, expected_path.subject);
+                        assert!(record.value_path.steps.is_empty());
                         assert_eq!(
                             record.deciding_element,
                             fsl_replay::DecidingElement::Protocol(expected_node.clone())
