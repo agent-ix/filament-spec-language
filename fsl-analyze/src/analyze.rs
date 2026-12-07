@@ -7576,6 +7576,51 @@ mod tests {
         assert_eq!(wire["items"][0]["projections"][0]["role"], "Buyer");
     }
 
+    #[trace("FR-621-AC-42", "FR-990-AC-20")]
+    #[test]
+    fn analyze_document_preserves_disposition_diagnostic_in_record() {
+        let index = RequestIndex::new(0);
+        let pointer = "/request/items/0/recording/selection";
+        let terminal = TerminalRecord::disposition_invalid_request_by(
+            index,
+            Some(BackendId::new("conformance")),
+            CatalogCode::new("invalid_runtime_input", "invalid-value"),
+            [("member".to_owned(), serde_json::json!(pointer))]
+                .into_iter()
+                .collect(),
+        );
+        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 10_000,
+                output_bytes: 1_000_000,
+            },
+        );
+        let document = analyze_document_routed_with_conformance(
+            &mut [terminal],
+            &[],
+            &std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
+            &mut output_admission,
+        )
+        .expect("the declined item serializes");
+        let wire: serde_json::Value =
+            serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
+                .expect("the document is JSON");
+        let item = &wire["items"][0];
+
+        assert_eq!(item["record"]["settled_by"], "disposition");
+        assert_eq!(
+            item["record"]["diagnostic"]["code"],
+            "invalid_runtime_input"
+        );
+        assert_eq!(item["record"]["diagnostic"]["cause"], "invalid-value");
+        assert_eq!(item["record"]["diagnostic"]["detail"]["member"], pointer);
+        fsl_replay::read_recording_result_entry(item)
+            .expect("the analyzer's final record shape is readable");
+    }
+
     fn item<'a>(
         backend: &str,
         kind: Capability,
