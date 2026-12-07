@@ -2165,11 +2165,6 @@ fn channel_send_request(
 #[trace("FR-620-AC-17", "FR-620-AC-22")]
 #[test]
 fn typed_model_subject_protocol_replay_does_not_require_function_inputs_on_either_route() {
-    let ws = Workspace::new("package-protocol-model-subject-without-invocation");
-    let path = channel_send_request(&ws, 1, "block", "at-least-once", "", "false");
-    let original: Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
-
     for item_kind in [
         "deadlock-freedom",
         "time-lock-freedom",
@@ -2177,7 +2172,11 @@ fn typed_model_subject_protocol_replay_does_not_require_function_inputs_on_eithe
         "loop-invariant",
         "loop-termination",
     ] {
-        let mut request = original.clone();
+        let ws = Workspace::new(&format!("model-subject-{item_kind}"));
+        let path = channel_send_request(&ws, 1, "block", "at-least-once", "", "false");
+        let mut request: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("request"))
+                .expect("request JSON");
         request["request"]["items"][0]["temporal"]["item_kind"] = json!(item_kind);
         request["request"]
             .as_object_mut()
