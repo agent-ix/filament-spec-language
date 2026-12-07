@@ -119,7 +119,7 @@ fn protocol_subject() -> Value {
     json!({
         "protocol": {"protocol": "R",
         "over": {"reference": {"population": "ix://test/litmus/cores", "key": "core"}},
-        "roles": {"w": model}}
+        "roles": {"w": model, "r": model}}
     })
 }
 
