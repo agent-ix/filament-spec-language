@@ -656,7 +656,7 @@ pub fn check_state_graph(
     check_state_graph_with_accounting(request, output_owner, cancel, None)
 }
 
-#[implements("FR-621-AC-37")]
+#[implements("FR-126-AC-26", "FR-169-AC-8", "FR-621-AC-37")]
 fn check_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
@@ -982,7 +982,7 @@ fn check_state_graph_with_accounting(
                 .collect::<Result<Vec<_>, ModelCheckRefusal>>()
         })
         .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
-    Ok(StateGraphRun {
+    let mut run = StateGraphRun {
         graph: explored.graph,
         items,
         deadlock: explored.deadlock.map(|outcome| {
@@ -996,7 +996,9 @@ fn check_state_graph_with_accounting(
         phase_zero_started,
         exploration_started: true,
         fingerprint_key_inputs: request.fingerprint.map(|_| explored.fingerprint_key_inputs),
-    })
+    };
+    preserve_native_stop_shape(&mut run);
+    Ok(run)
 }
 
 pub(super) fn applied_reductions(
@@ -1153,6 +1155,7 @@ pub fn check_and_settle_state_graph_with_accounting(
 /// the failing replay callback. No partial instance result escapes as success.
 #[implements("FR-621-AC-25")]
 #[implements("FR-262-AC-14")]
+#[implements("FR-1046-AC-7")]
 #[implements("FSpec-FR-331-AC-87")]
 fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
@@ -1203,7 +1206,7 @@ fn check_and_settle_state_graph_until(
             // another instance vector or shifting the remaining native payloads.
             let original_last = instances.len() - 1;
             let instance = instances.swap_remove(index);
-            let mut allocation = None;
+            let mut replay_admission = None;
             let record = settle_state_graph(
                 instance,
                 &method,
@@ -1214,12 +1217,21 @@ fn check_and_settle_state_graph_until(
                 cancel,
                 |instance, loan| {
                     let result = replay(instance, loan);
-                    if let Err(ReplayRefusal::Admission(
-                        AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
-                    )) = &result
-                    {
-                        if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED {
-                            allocation = Some(record.clone());
+                    if let Err(ReplayRefusal::Admission(failure)) = &result {
+                        if failure.allocation_requested().is_some() {
+                            replay_admission = Some(match failure.as_ref() {
+                                AdmissionFailure::Refused(record) => ModelCheckRefusal::Admission(
+                                    Box::new(AdmissionFailure::Refused(record.clone())),
+                                ),
+                                AdmissionFailure::Incomplete(record) => {
+                                    ModelCheckRefusal::Admission(Box::new(
+                                        AdmissionFailure::Incomplete(record.clone()),
+                                    ))
+                                }
+                                AdmissionFailure::Fault(_) => unreachable!(
+                                    "an internal admission fault has no allocator request"
+                                ),
+                            });
                         }
                     }
                     result
@@ -1232,10 +1244,13 @@ fn check_and_settle_state_graph_until(
                     record
                 }
                 Err((original, refusal)) => {
+                    if let Some(admission) = replay_admission {
+                        return Err(StateGraphPipelineRefusal::Engine(admission));
+                    }
                     return Err(StateGraphPipelineRefusal::Settlement {
                         original,
                         refusal,
-                        allocation,
+                        allocation: None,
                     });
                 }
             };
@@ -1247,11 +1262,8 @@ fn check_and_settle_state_graph_until(
                 )?;
                 Ok(())
             });
-            if let Some(record) = allocation {
-                return Err(StateGraphPipelineRefusal::ReplayAllocation {
-                    original: instances.swap_remove(index),
-                    record,
-                });
+            if let Some(admission) = replay_admission {
+                return Err(StateGraphPipelineRefusal::Engine(admission));
             }
             settled.push(record);
         }
@@ -1368,7 +1380,7 @@ fn stopped_before_exploring(
     }
     #[cfg(not(feature = "test-support"))]
     let _ = (system, &mut graph);
-    Ok(StateGraphRun {
+    let mut run = StateGraphRun {
         items: views
             .iter()
             .map(|item| {
@@ -1412,7 +1424,56 @@ fn stopped_before_exploring(
         phase_zero_started,
         exploration_started: false,
         fingerprint_key_inputs: None,
-    })
+    };
+    preserve_native_stop_shape(&mut run);
+    Ok(run)
+}
+
+/// Keep public state-graph values in the native stop shape when the cause is
+/// the payload-free resource stop. The admitted Arc remains authoritative for
+/// settlement and all owned native causes retain their shared identity.
+#[implements("FR-126-AC-26", "FR-169-AC-8")]
+fn preserve_native_stop_shape(run: &mut StateGraphRun) {
+    fn end(end: &mut RunEnd) {
+        let RunEnd::StoppedShared { cause, limit } = end else {
+            return;
+        };
+        if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) {
+            *end = RunEnd::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                limit: *limit,
+            };
+        }
+    }
+
+    fn outcome(outcome: &mut StateGraphOutcome) {
+        match outcome {
+            StateGraphOutcome::WitnessedUnchecked { end: run_end, .. }
+            | StateGraphOutcome::NoDecision { end: run_end, .. } => end(run_end),
+            _ => {}
+        }
+    }
+
+    end(&mut run.graph.end);
+    for item in &mut run.items {
+        for instance in item {
+            outcome(&mut instance.outcome);
+        }
+    }
+    run.deadlock = run.deadlock.take().map(|outcome| match outcome {
+        ModelCheckOutcome::StoppedShared {
+            cause,
+            limit,
+            stats,
+        } if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) => {
+            ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                limit,
+                stats,
+            }
+        }
+        other => other,
+    });
 }
 
 /// The item-level FR-125 outcome over a subject with no initial state.
