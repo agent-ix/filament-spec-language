@@ -314,6 +314,18 @@ impl DiagnosticStreamReservation {
 }
 
 impl RecordedDiagnosticStream {
+    /// Share this stream for the pre-funded native recording observation.
+    /// Inline streams are constructed only for empty warnings and fixed-data
+    /// causes, so their clone needs no backing allocation; completed streams
+    /// retain the existing Arc owner.
+    #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
+    pub(crate) fn share_for_recording_observation(&self) -> Self {
+        match &self.0 {
+            Storage::Inline(stream) => Self(Storage::Inline(stream.clone())),
+            Storage::Shared(stream) => Self(Storage::Shared(Arc::clone(stream))),
+        }
+    }
+
     /// Retain an empty completion or a fixed-data empty stop without allocation.
     ///
     /// # Errors

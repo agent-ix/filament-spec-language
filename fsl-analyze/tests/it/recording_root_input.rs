@@ -4,7 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_foundation::witness::{RuntimeValuePath, ValuePathSubject};
+use fsl_replay::{RuntimeValuePath, ValuePathSubject};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -28,7 +28,8 @@ pub(crate) fn caller_root(
         observation,
         subject: ValuePathSubject::Object(object),
         steps: Vec::new(),
-    });
+    }, None)
+    .expect("the admitted fixture path has a wire representation");
     path.as_object_mut()
         .expect("the existing runtime path writer emits an object")
         .remove("root")

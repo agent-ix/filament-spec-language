@@ -3944,12 +3944,12 @@ impl TerminalRecord {
         }
     }
 
-    /// Copy the native recording terminal for public observations under the
-    /// original resource owner. Shared diagnostic handles do not copy rows or
-    /// errors; this method grants no evidence or result provenance.
+    /// Duplicate the native recording terminal for public observations under
+    /// the original resource owner. The original value and diagnostic owners
+    /// stay shared; this grants no evidence or result provenance.
     #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
     pub fn clone_recording_observation(
-        self,
+        &mut self,
         prepared: RecordingObservationStorage,
     ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
         use crate::NativeProtocolPrefixRefusal as P;
@@ -4018,7 +4018,10 @@ impl TerminalRecord {
                 certification: *certification,
             })
         } else {
-            TerminalValue::Shared(std::sync::Arc::new(self.value))
+            let original = std::mem::replace(&mut self.value, TerminalValue::Failed);
+            let shared = std::sync::Arc::new(original);
+            self.value = TerminalValue::Shared(std::sync::Arc::clone(&shared));
+            TerminalValue::Shared(shared)
         };
         Ok(Self {
             request_index: self.request_index,
@@ -4033,15 +4036,18 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
-            recording_diagnostic: self.recording_diagnostic,
-            recording_document_diagnostics: self.recording_document_diagnostics,
+            recording_diagnostic: self.recording_diagnostic.clone(),
+            recording_document_diagnostics: self.recording_document_diagnostics.clone(),
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
             disposed: self.disposed,
-            cross_check: self.cross_check,
-            warnings: self.warnings,
-            load_buffering_diagnostics: self.load_buffering_diagnostics,
+            cross_check: self.cross_check.clone(),
+            warnings: Vec::new().into(),
+            load_buffering_diagnostics: self
+                .load_buffering_diagnostics
+                .as_ref()
+                .map(crate::RecordedDiagnosticStream::share_for_recording_observation),
             verdict_cancellation: self.verdict_cancellation,
         })
     }

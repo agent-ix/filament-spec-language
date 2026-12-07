@@ -274,15 +274,14 @@ impl<'a> AnalyzeCompute<'a> {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "recording_result_observation",
         };
-        // Copy only native recording terminals using their pre-execution-funded
-        // duplicate text/capacity. Ordinary records and origins move unchanged.
+        // Duplicate only native recording terminals under their original
+        // pre-execution-funded text/capacity. Ordinary records and origins move unchanged.
         for slot in &owner.recording_settlements {
-            let at_record = owner
+            let record = owner
                 .records
-                .iter()
-                .position(|record| record.request_index() == slot.request_index())
+                .iter_mut()
+                .find(|record| record.request_index() == slot.request_index())
                 .expect("the original settlement belongs to its recorded terminal");
-            let record = owner.records.swap_remove(at_record);
             let at = owner
                 .observation_storage
                 .iter()
@@ -290,7 +289,7 @@ impl<'a> AnalyzeCompute<'a> {
                 .expect("the original selected recording observation was prepared");
             let (_, prepared) = owner.observation_storage.swap_remove(at);
             match selection.clone_recording_terminal_observation(record, prepared) {
-                Ok(copy) => owner.observation_records.push(copy),
+                Ok(observation) => owner.observation_records.push(observation),
                 Err(error) => {
                     session
                         .completion
@@ -304,9 +303,7 @@ impl<'a> AnalyzeCompute<'a> {
                 }
             }
         }
-        let mut records = std::mem::take(&mut owner.records);
-        records.extend(std::mem::take(&mut owner.observation_records));
-        records.sort_by_key(|record| record.request_index());
+        let records = std::mem::take(&mut owner.records);
         owner.records = std::mem::take(&mut owner.observation_records);
         let origins = std::mem::take(&mut owner.origins);
         let category = owner.category;

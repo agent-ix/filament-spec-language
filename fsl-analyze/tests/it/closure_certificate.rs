@@ -66,14 +66,22 @@ fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     })
 }
 
+struct SettledModelCheckForTest(fsl_replay::ModelCheckRecord);
+
+impl SettledModelCheckForTest {
+    fn record(&self) -> &fsl_replay::ModelCheckRecord {
+        &self.0
+    }
+}
+
 fn settle_without_replay(
     outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
     request: &CertificateRequest<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &Cancel,
-) -> fsl_replay::SettledModelCheck {
-    fsl_replay::settle_model_check_with_source(
+) -> SettledModelCheckForTest {
+    SettledModelCheckForTest(fsl_replay::settle_model_check(
         outcome,
         limits,
         request,
@@ -81,7 +89,7 @@ fn settle_without_replay(
         cancel,
         |_, _output_owner| panic!("a proof replays nothing"),
     )
-    .expect("the fixture native construction succeeds")
+    .expect("the fixture native construction succeeds"))
 }
 
 /// A Counter subject over the counters `keys`, from one initial snapshot.
@@ -1173,7 +1181,7 @@ fn an_interval_clause_proof_carries_monitor_keys_the_core_accepts() {
     else {
         panic!("the emptied certificate must retain the original rejection");
     };
-    assert_eq!(*rule, CertificateRule::InitialMissing);
+    assert_eq!(rule, CertificateRule::InitialMissing);
     assert_certificate_locus(actual_at.as_locus(), &CertificateLocus::ProductState(at));
 }
 
@@ -1432,7 +1440,7 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
     else {
         panic!("the missing successor must retain the original rejection");
     };
-    assert_eq!(*rule, CertificateRule::SuccessorMissing);
+    assert_eq!(rule, CertificateRule::SuccessorMissing);
     assert_certificate_locus(actual_at.as_locus(), &CertificateLocus::ProductState(at));
     assert_eq!(
         (record.record().label, record.record().basis),
@@ -1530,7 +1538,7 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
     else {
         panic!("the missing successor must retain the original rejection");
     };
-    assert_eq!(*rule, CertificateRule::SuccessorMissing);
+    assert_eq!(rule, CertificateRule::SuccessorMissing);
     assert_certificate_locus(actual_at.as_locus(), &CertificateLocus::ProductState(at));
     assert_eq!(
         (rejected.record().label, rejected.record().basis),
@@ -1578,7 +1586,7 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
     );
     assert!(matches!(
         work_units.record().value.incomplete_cause(),
-        Some(IncompleteCause::LimitReached { limit, value: 0, required: None }) if *limit == meter
+        Some(IncompleteCause::LimitReached { limit, value: 0, required: None }) if limit == meter
     ));
     assert_eq!(
         work_units.record().limit_reached,
@@ -1604,7 +1612,7 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
             settle_without_replay(source, &defaults, &request, &mut output_owner, &cancel);
         assert!(matches!(
             stopped.record().value.incomplete_cause(),
-            Some(IncompleteCause::Cancelled { source }) if *source == source_cause
+            Some(IncompleteCause::Cancelled { source }) if source == source_cause
         ));
         assert_eq!(stopped.record().limit_reached, None);
         assert_eq!(stopped.record().execution, Execution::ResourceIncomplete);
@@ -1693,7 +1701,7 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         );
         assert_eq!(cancel.cause(), Some(source));
         assert!(
-            matches!(settled.record().value.incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual_source }) if *actual_source == source)
+            matches!(settled.record().value.incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual_source }) if actual_source == source)
         );
         assert_eq!(settled.record().limit_reached, None);
         holding_source = settled.into_source();
@@ -2039,7 +2047,7 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
         else {
             panic!("the refused key must retain the original shape rejection");
         };
-        assert_eq!(*rule, CertificateRule::ShapeMismatch);
+        assert_eq!(rule, CertificateRule::ShapeMismatch);
         assert_certificate_locus(actual_at.as_locus(), &CertificateLocus::ProductState(at));
     }
     assert!(matches!(
