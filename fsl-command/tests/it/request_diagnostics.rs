@@ -733,6 +733,16 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                 // invocation, so the provided file exists.
                 let directory = tempfile::tempdir().unwrap();
                 std::fs::write(directory.path().join("entry.fsl"), "").unwrap();
+                std::fs::write(
+                    directory.path().join("source-invocation.json"),
+                    include_bytes!("../fixtures/cli-contract/source-invocation.json"),
+                )
+                .unwrap();
+                std::fs::write(
+                    directory.path().join("source-pre.json"),
+                    include_bytes!("../fixtures/cli-contract/source-pre.json"),
+                )
+                .unwrap();
                 let path = directory.path().join("request.json");
                 std::fs::write(&path, reduced.to_string()).unwrap();
                 call(entry, &path).expect("the request is refused")
