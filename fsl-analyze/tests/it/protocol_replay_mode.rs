@@ -828,8 +828,8 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
     }
 }
 
-/// FR-895-AC-26 / FSpec FR-059-AC-14: recording resolves a subject-bound symbolic capacity.
-#[trace("FR-895-AC-26", "FSpec-FR-059-AC-14")]
+/// FSpec FR-059-AC-14: recording resolves a subject-bound symbolic capacity.
+#[trace("FSpec-FR-059-AC-14")]
 #[test]
 fn a_bound_symbolic_capacity_refutes_an_over_capacity_recording() {
     let protocol = order_protocol(false)
