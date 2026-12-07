@@ -31,6 +31,34 @@ const CHILD_RESULT: &str = "FSL_FR284_CHILD_RESULT";
 const CHILD_CWD: &str = "FSL_FR284_CHILD_CWD";
 const CHILD_MODE: &str = "FSL_FR284_CHILD_MODE";
 const GENERATED_VARIABLES: usize = 200;
+const OBSERVATION_IDENTITY: &str = "ix://test/qualified-core-environment-observation";
+
+fn source_documents() -> Vec<Vec<u8>> {
+    let invocation = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": {
+            "authority": "test", "identity": "ix://test/invocation",
+            "revision_namespace": "test-revisions", "revision": "test-revision-1"
+        },
+        "context": "ix://test/fixture/Context",
+        "operation": "run",
+        "self": {"population": "ix://test/fixture/items", "key": "item"},
+        "pre": {"identity": {"authority": "test", "identity": OBSERVATION_IDENTITY}},
+        "post": {"identity": {"authority": "test", "identity": "ix://test/post-snapshot"}},
+        "parameters": {}, "result": null, "created": [], "deleted": []
+    });
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": OBSERVATION_IDENTITY},
+        "observation": "pre",
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": []
+    });
+    vec![
+        serde_json::to_vec(&invocation).expect("the invocation fixture serializes"),
+        serde_json::to_vec(&snapshot).expect("the pre-snapshot fixture serializes"),
+    ]
+}
 
 fn lifecycle_outcome() -> JsonValue {
     let identity = SourceIdentity::new("agent-ix", "test:lifecycle");
@@ -174,7 +202,7 @@ fn replay_outcome() -> JsonValue {
         invocation: Some(invocation.clone()),
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
-            identity: "ix://test/qualified-core-environment-observation".to_owned(),
+            identity: OBSERVATION_IDENTITY.to_owned(),
         }),
         source_invocation: Some(invocation),
         certificate: None,
@@ -191,7 +219,7 @@ fn replay_outcome() -> JsonValue {
             "test:counterexample".to_owned(),
             COUNTEREXAMPLE_SOURCE.to_vec(),
         )],
-        documents: Vec::new(),
+        documents: source_documents(),
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
