@@ -630,14 +630,6 @@ fn a_late_compensation_attempt_violates_its_window_and_an_unread_one_is_pending(
 #[trace("FSpec-FR-059-AC-11", "FR-636-AC-12", "FR-895-AC-47")]
 #[test]
 fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() {
-    use std::sync::{Arc, Mutex};
-
-    use filament_contract_model::NativeJoinBudget;
-    use filament_exact::Cancel;
-    use filament_semantic_value::identity_limits::IdentityLimits;
-    use fsl_eval::simulation::model::{ModelSystem, ReferenceBudget};
-    use fsl_eval::simulation::protocol::{ProtocolSystem, Sc};
-
     let base = crate::protocol_compensation::pay("true");
     let second_definition =
         crate::protocol_compensation::refund("Main::Paid", "dec", 1, "false", "never", "true")
@@ -702,53 +694,6 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
         "observations":observations, "local_order":{"w":[0,1,2,3]},
         "correlations":[], "closure":{"state":"open","premises":[]}
     });
-    let compensation = checked
-        .graph()
-        .protocol_node_keys("Pay")
-        .and_then(|keys| keys.compensations.get(&0))
-        .expect("the first declared compensation has a checked node key");
-    let mut native_documents = crate::fill::Documents::new();
-    let initial = native_documents.start("start", &[("c", 0)]);
-    let mut native_subject =
-        crate::fill::subject(&checked, &native_documents, vec![initial], "Pay", "c");
-    let native_budget: ReferenceBudget = (
-        Arc::new(Mutex::new(NativeJoinBudget::new(
-            1_000_000_000,
-            1_000_000_000,
-        ))),
-        IdentityLimits {
-            input_bytes: 8_000_000,
-        },
-    );
-    let cancel = Cancel::new();
-    native_subject.model.simulation.input = native_subject
-        .model
-        .simulation
-        .input
-        .clone()
-        .with_reference_budget(Arc::clone(&native_budget.0), native_budget.1);
-    let native_model =
-        ModelSystem::new(native_subject.model.simulation.clone()).expect("native model");
-    native_model.cancel_plan_with(&cancel);
-    let native_system = ProtocolSystem::new(native_model, &native_subject, Sc)
-        .expect("native protocol")
-        .with_identity_limits(native_budget.1);
-    let definition = fsl_replay::protocol_analysis::with_producer_native_protocol_prefix(
-        &native_system,
-        &native_budget,
-        0,
-        &[],
-        &cancel,
-        |prefix| {
-            prefix
-                .node_key_json(compensation)
-                .expect("funded projection of the selected checked definition")
-        },
-    )
-    .expect("the original checked protocol admits the selected empty prefix");
-    let mut recording = recording;
-    recording["observations"][2]["evidence"] = json!({"definition":definition});
-    recording["observations"][3]["evidence"] = json!({"definition":definition});
     let entry = json!({"file":"recording.json","identity":recording_identity()});
     let scopes = [
         ("max_compensation_definitions", definitions),
@@ -762,16 +707,9 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
 
     let make_item = |name: &str, ceiling: u64, assessment: &str| {
         let limits = serde_json::Map::from_iter([(name.to_owned(), json!(ceiling))]);
-        crate::recording_fixture::complete_item(
-            json!({"claim":"Pay", "kind":"global-conformance",
+        json!({"claim":"Pay", "kind":"global-conformance",
             "execution_instance": workflow_key(), "recording": recording_identity(), "assessment":assessment,
-            "temporal":{"limits":limits}}),
-            crate::recording_fixture::fill_root(&body, "Pay", "c"),
-            serde_json::to_value(workflow_key()).expect("typed workflow key"),
-            Some(crate::recording_fixture::fill_subject(
-                &body, "Pay", "cells", "c",
-            )),
-        )
+            "temporal":{"limits":limits}})
     };
     let mut items = Vec::new();
     for (name, ceiling) in scopes {
