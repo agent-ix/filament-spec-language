@@ -11,8 +11,14 @@ use serde_json::{json, Value};
 use fsl_analyze::protocol_analysis::recording::RecordingAssessment;
 
 use crate::analyze_cli_support::{
-    analyze, label, litmus_request, order_protocol, request_over, Run, Workspace,
+    analyze, litmus_request, order_protocol, request_over, Run, Workspace,
 };
+
+fn label(item: &Value) -> &str {
+    item["result"]
+        .as_str()
+        .unwrap_or_else(|| panic!("an item with a top-level result: {item}"))
+}
 
 fn assert_json_parity(
     left: &serde_json::Value,
