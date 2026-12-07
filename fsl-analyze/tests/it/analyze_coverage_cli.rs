@@ -227,6 +227,7 @@ fn always_possible_refutes_and_witnesses_repeat() {
 #[trace("TC-1589", "FR-629-AC-2")]
 #[trace("TC-1589", "FR-629-AC-3")]
 #[trace("TC-1589", "FR-629-AC-5")]
+#[ignore = "QSL-4363: fixture omits FR-620-AC-22 source_observation; Post-Alpha repair"]
 #[test]
 #[ignore = "QSL-4351"]
 fn release_acquire_races_and_selections() {

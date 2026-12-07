@@ -1935,6 +1935,10 @@ struct OutcomeItemRecord {
     settled_by: accounting::AccountingSettlement,
     #[serde(skip_serializing_if = "Option::is_none")]
     backend: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    witness_samples: Option<u64>,
 }
 
 impl OutcomeItemRecord {
@@ -1948,6 +1952,8 @@ impl OutcomeItemRecord {
         Self {
             settled_by,
             backend: None,
+            seed: None,
+            witness_samples: None,
         }
     }
 }
@@ -2594,6 +2600,8 @@ impl RecordingHeaderStorage {
                 accounting::AccountingSettlement::Result
             },
             backend,
+            seed: None,
+            witness_samples: None,
         });
         item.label = ItemLabel::of(value);
         item.result = (!invalid_request).then_some(item.label);
@@ -4995,6 +5003,8 @@ impl OutcomeItem {
             record: Some(OutcomeItemRecord {
                 settled_by: accounting::AccountingSettlement::Disposition,
                 backend: None,
+                seed: None,
+                witness_samples: None,
             }),
             result: None,
             label: ItemLabel::Declined,
@@ -5071,6 +5081,7 @@ impl OutcomeItem {
 
     /// The FR-331 item for one settled state-graph claim instance, including
     /// FR-391's method parameters and effective run limits.
+    #[implements("FR-628-AC-3", "FR-286-AC-32")]
     pub fn from_state_graph_using(
         record: &mut TerminalRecord,
         graph: &crate::StateGraphRecord,
@@ -5078,6 +5089,12 @@ impl OutcomeItem {
     ) -> Result<Self, OutcomeItemError> {
         let mut item = Self::from_terminal_using(record, owner)?;
         item.accounting = accounting::OutcomeAccounting::from_graph(record.request_index(), graph);
+        let output_record = item
+            .record
+            .as_mut()
+            .expect("a state-graph item has its terminal record");
+        output_record.seed = Some(graph.seed.to_string());
+        output_record.witness_samples = Some(graph.witness_samples);
         item.limit_reached = graph.limit_reached.map(|reached| ReachedLimitWire {
             limit: reached.limit.as_str(),
             value: reached.value,
@@ -5149,6 +5166,8 @@ impl OutcomeItem {
             record: Some(OutcomeItemRecord {
                 settled_by: accounting::AccountingSettlement::Result,
                 backend: None,
+                seed: None,
+                witness_samples: None,
             }),
             result: Some(ItemLabel::Refuted),
             label: ItemLabel::Refuted,
