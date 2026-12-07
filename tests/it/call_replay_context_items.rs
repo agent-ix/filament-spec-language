@@ -65,7 +65,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         &DependencyInput::default(),
         CallerLimits::default(),
         invocation.clone(),
-        invocation,
+        invocation.clone(),
         observation,
         source_documents,
         &call,
