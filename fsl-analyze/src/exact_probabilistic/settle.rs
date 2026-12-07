@@ -94,7 +94,7 @@ pub fn settle_product_refusal(
         ProductRefusal::Expansion(stop) => ExactProbBuildIssue::Expansion(stop),
         ProductRefusal::NotMarkov(cause) => ExactProbBuildIssue::NotMarkov(cause),
         ProductRefusal::UndecidedSuccessor(_) => ExactProbBuildIssue::UndecidedSuccessor,
-        ProductRefusal::PredicateRefused(outcome) => ExactProbBuildIssue::Predicate(outcome),
+        ProductRefusal::PredicateRefused(outcome) => ExactProbBuildIssue::Predicate(*outcome),
         ProductRefusal::PredicateShared(outcome) => ExactProbBuildIssue::PredicateShared(outcome),
         ProductRefusal::Translation(_) | ProductRefusal::Internal(_) => {
             ExactProbBuildIssue::BrokenInvariant

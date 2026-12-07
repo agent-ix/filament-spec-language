@@ -946,7 +946,7 @@ pub enum ProductRefusal {
     UndecidedSuccessor(Box<UndecidedSuccessor>),
     /// A claim predicate's evaluation was refused with no value undefined.
     #[error("a predicate was refused: {0:?}")]
-    PredicateRefused(ClauseOutcome),
+    PredicateRefused(Box<ClauseOutcome>),
     /// The predicate's original shared refusal or incomplete source.
     #[error("a predicate was refused: {0:?}")]
     PredicateShared(std::sync::Arc<ClauseOutcome>),
@@ -1018,6 +1018,12 @@ pub enum ProductRefusal {
     /// A broken internal invariant.
     #[error("internal fault: {0:?}")]
     Internal(InternalFault),
+}
+
+impl ProductRefusal {
+    pub(crate) fn predicate_refused(outcome: ClauseOutcome) -> Self {
+        Self::PredicateRefused(Box::new(outcome))
+    }
 }
 
 /// A product request (FR-196 `ExactProbRequest`).

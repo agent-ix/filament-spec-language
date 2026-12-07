@@ -43,7 +43,7 @@ pub(crate) fn duration_arithmetic(
     }
     match outcome {
         Outcome::Completed(value) => Ok(value),
-        Outcome::Incomplete(cause) => Err(ProductRefusal::PredicateRefused(
+        Outcome::Incomplete(cause) => Err(ProductRefusal::predicate_refused(
             fsl_eval::simulation::model::ClauseOutcome::Incomplete(cause),
         )),
         Outcome::Undefined(_) | Outcome::Refused(_) => Err(ProductRefusal::Internal(
@@ -710,9 +710,8 @@ mod tests {
         let stopped = measure.delay(&mut state, 2, &mut Meter::new(limits));
         assert!(matches!(
             stopped,
-            Err(ProductRefusal::PredicateRefused(
-                fsl_eval::simulation::model::ClauseOutcome::Incomplete(_)
-            ))
+            Err(ProductRefusal::PredicateRefused(outcome))
+                if matches!(outcome.as_ref(), fsl_eval::simulation::model::ClauseOutcome::Incomplete(_))
         ));
         assert_eq!(state, original);
         let cancel = filament_exact::Cancel::new();

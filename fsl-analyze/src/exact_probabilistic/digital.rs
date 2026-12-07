@@ -2565,7 +2565,7 @@ fn timed_refusal(stop: TimedStop) -> Halt {
 #[implements("FR-204-AC-45")]
 pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> ProductRefusal {
     match error {
-        ProbabilityDocumentError::Accounting(error) => ProductRefusal::PredicateRefused(
+        ProbabilityDocumentError::Accounting(error) => ProductRefusal::predicate_refused(
             fsl_eval::simulation::model::ClauseOutcome::Incomplete(*error),
         ),
         ProbabilityDocumentError::Cancelled(cause) => {
@@ -2697,7 +2697,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         .work(Integer::one()),
                 )
                 .map_err(|error| {
-                    Halt::from(ProductRefusal::PredicateRefused(
+                    Halt::from(ProductRefusal::predicate_refused(
                         fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
                     ))
                 })?;
@@ -10705,10 +10705,13 @@ mod current_ready_tests {
                 ) => {}
                 (
                     1,
-                    Halt::Refusal(ProductRefusal::PredicateRefused(
-                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                    )),
-                ) => assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits),
+                    Halt::Refusal(ProductRefusal::PredicateRefused(outcome)),
+                ) => {
+                    let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                        panic!("the original work limit outcome is retained")
+                    };
+                    assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
+                }
                 (
                     2,
                     Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
@@ -11116,10 +11119,13 @@ mod potential_enabled_tests {
                     ) => {}
                     (
                         1,
-                        Err(Halt::Refusal(ProductRefusal::PredicateRefused(
-                            fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                        ))),
-                    ) => assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits),
+                        Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome))),
+                    ) => {
+                        let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                            panic!("the original work limit outcome is retained")
+                        };
+                        assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
+                    }
                     _ => panic!("the collector retains its original first stop"),
                 }
                 if case == 2 {
@@ -11132,9 +11138,12 @@ mod potential_enabled_tests {
                 }
                 if case == 1 {
                     match builder.validate_current_posts(initial.discrete(), c) {
-                        Err(Halt::Refusal(ProductRefusal::PredicateRefused(
-                            fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                        ))) => assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits),
+                        Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
+                            let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                                panic!("the original work limit outcome is retained")
+                            };
+                            assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
+                        }
                         _ => panic!("selected validation preserves the original exhausted work"),
                     }
                 }
