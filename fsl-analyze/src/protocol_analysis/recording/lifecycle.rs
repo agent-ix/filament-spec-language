@@ -1688,7 +1688,7 @@ fn original_definition<'a, M: MemoryModel>(
 
 /// Private algorithm stage. The eventual private controller supplies only actual
 /// original-node and sealed-record codec operations; no external facts enter.
-#[implements("FSpec-FR-737-AC-11", "FR-895-AC-54")]
+#[implements("FSpec-FR-737-AC-11", "FR-895-AC-54", "FR-895-AC-56")]
 fn inspect_origin<'p, M: MemoryModel>(
     system: &'p ProtocolSystem<'_, M>,
     prefix: &NativeProtocolPrefixView<'p, M>,
@@ -1756,6 +1756,13 @@ fn inspect_origin<'p, M: MemoryModel>(
     by_step.resize_with(prefix.len(), Vec::new);
     for (position, observation) in document.observations.iter().enumerate() {
         prefix.admit_work(1)?;
+        if observation.kind == ObservationKind::Case {
+            // A selected case is a checked control annotation, not a native
+            // protocol transition. Raw assessment validates its node and guard;
+            // the native prefix covers the concrete actions that follow it.
+            covered[position] = true;
+            continue;
+        }
         let original = original_indices[position];
         let Some(step) = prepared.by_observation[original] else {
             return Ok(incomplete());
