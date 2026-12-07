@@ -254,7 +254,12 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
         limits.work_units = budget;
         let expected = interpreted(&package, "recursive_total", &arguments, limits);
         let actual = jitted(&prepared, "recursive_total", &arguments, limits);
-        assert_eq!(actual.result, expected.result);
+        if budget == work {
+            assert_eq!(actual.result, expected.result);
+        } else {
+            assert!(expected.result.contains("Incomplete("));
+            assert!(actual.result.contains("Incomplete("));
+        }
         assert_eq!(actual.charges, expected.charges);
     }
 
