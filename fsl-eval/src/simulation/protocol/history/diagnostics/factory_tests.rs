@@ -111,7 +111,44 @@ fn original_budget(result: &Production<()>) -> Option<&BudgetStop> {
 }
 fn complete(result: Production<()>) {
     let Ok((completion, point)) = result else {
-        panic!("the real supplied Source/Bare factory must reach H completion")
+        let cause = match &result {
+            Err((SetupStop::Native(Stop::Invariant(cause)), _, _)) => {
+                format!("native invariant: {cause:?}")
+            }
+            Err((
+                SetupStop::Native(Stop::Source(super::super::source::SourceStop::Invariant(cause))),
+                _,
+                _,
+            )) => {
+                format!("native source invariant: {cause:?}")
+            }
+            Err((
+                SetupStop::Native(Stop::Package(super::super::package::Stop::Invariant(cause))),
+                _,
+                _,
+            )) => format!("native package invariant: {cause:?}"),
+            Err((SetupStop::Driver(driver::Stop::Invariant(cause)), _, _)) => {
+                format!("driver invariant: {cause:?}")
+            }
+            Err((SetupStop::Driver(driver::Stop::Native(Stop::Invariant(cause))), _, _)) => {
+                format!("driver native invariant: {cause:?}")
+            }
+            Err((stop, _, _)) => match original_budget(&result) {
+                Some(budget) => format!("setup stop with diagnostic budget {budget:?}"),
+                None => format!(
+                    "other setup stop ({})",
+                    match stop {
+                        SetupStop::Driver(_) => "driver",
+                        SetupStop::Native(_) => "native",
+                        SetupStop::Point(_) => "point projection",
+                        SetupStop::Preparation(_) => "package preparation",
+                        SetupStop::Universe(_) => "universe",
+                    }
+                ),
+            },
+            Ok(_) => unreachable!(),
+        };
+        panic!("the real supplied Source/Bare factory must reach H completion: {cause}");
     };
     assert!(
         completion.stop.is_none(),
