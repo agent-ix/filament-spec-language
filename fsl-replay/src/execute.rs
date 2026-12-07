@@ -2521,6 +2521,7 @@ fn source_observation_admission_refusal(failure: AdmissionFailure) -> ReplayRefu
 
 /// Select the unique byte content for one source document identity across
 /// ordinary source provisions and the request's document provisions.
+#[implements("FR-071-AC-33")]
 fn resolve_source_document(
     request: &ReplayRequest,
     authority: &str,
@@ -2562,7 +2563,15 @@ fn resolve_source_document(
     }
     selected
         .map(<[u8]>::to_vec)
-        .ok_or_else(observation_invalid_refusal)
+        .ok_or_else(source_observation_unavailable_refusal)
+}
+
+#[implements("FR-071-AC-33")]
+fn source_observation_unavailable_refusal() -> ReplayRefusal {
+    ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
+        pointer: "/replay/observation",
+        cause: crate::request::InvocationIdentityCause::SourceUnavailable,
+    })
 }
 
 fn observation_invalid_refusal() -> ReplayRefusal {
