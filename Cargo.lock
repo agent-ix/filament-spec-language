@@ -1668,6 +1668,7 @@ dependencies = [
 name = "fsl-semantics"
 version = "0.1.0"
 dependencies = [
+ "agent-ix-semantic-ir",
  "allocation-counter",
  "filament-canonical",
  "filament-checked",

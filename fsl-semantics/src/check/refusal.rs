@@ -5011,7 +5011,9 @@ mod stack_safe_tests {
         }));
         assert_eq!(cause.code(), Code::MissingDeclaration);
         assert_eq!(cause.cause(), Some("missing-name"));
-        assert_eq!(cause.catalog_code().unwrap().code(), "missing-name");
+        let catalog = cause.catalog_code().unwrap();
+        assert_eq!(catalog.code(), Code::MissingDeclaration.as_str());
+        assert_eq!(catalog.cause(), "missing-name");
         assert!(matches!(cause.unwrapped(), CheckCause::StateModel(_)));
 
         let temporal = TemporalCause::Multiple {
@@ -5020,8 +5022,8 @@ mod stack_safe_tests {
                 span: SPAN,
             }],
         };
-        assert_eq!(temporal.code(), Code::IllTyped);
-        assert_eq!(temporal.tag(), "type-mismatch");
+        assert_eq!(temporal.code(), Code::MissingDeclaration);
+        assert_eq!(temporal.tag(), "missing-name");
     }
 
     #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]

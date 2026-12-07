@@ -3221,6 +3221,7 @@ mod stack_safe {
         fn children(self) -> Self::Children {
             let children: Vec<usize> = match self.kind() {
                 NodeKind::Value(child) | NodeKind::Not(child) => vec![*child],
+                NodeKind::Connective(_, _, left, right) => vec![*left, *right],
                 NodeKind::Call { arguments, .. } => arguments.clone(),
                 NodeKind::AllInstances { population } => vec![*population],
                 NodeKind::Dispatch {
