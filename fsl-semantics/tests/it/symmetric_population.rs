@@ -651,6 +651,25 @@ fn a_malformed_marker_and_another_extra_member_refuse() {
         let mut envelope: serde_json::Value =
             serde_json::from_slice(&document()).expect("valid JSON");
         envelope["populations"][0][member] = value;
+        if member == "unknown" {
+            // The upstream semantic-IR schema rejects unknown members before
+            // this FSL reader is given a ModelPackageDocument.
+            let bundle = json!({ "ir": envelope });
+            let bundle = agent_ix_semantic_ir::json::parse(
+                &serde_json::to_string(&bundle).expect("serialize schema input"),
+            )
+            .expect("the input bundle is JSON");
+            let diagnostics = agent_ix_semantic_ir::schema::decide(&bundle);
+            let refusal = diagnostics
+                .iter()
+                .find(|diagnostic| {
+                    diagnostic.pointer == "/ir/populations/0"
+                        && diagnostic.message == "the member unknown is not one this schema admits"
+                })
+                .expect("the semantic IR schema refuses an unknown population member");
+            assert_eq!(refusal.code, agent_ix_semantic_ir::schema::SCHEMA_VIOLATION);
+            continue;
+        }
         let bytes = serde_json::to_vec(&envelope).expect("valid JSON");
         let package =
             ModelPackageDocument::from_value(serde_json::from_slice(&bytes).expect("fixture JSON"));
