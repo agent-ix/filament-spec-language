@@ -5512,6 +5512,61 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             .find(|(_, value)| value.get("identity").and_then(Value::as_str) == Some(node))
     };
 
+    // A clause and an operation share the owning type's member namespace.
+    // Preserve that collision at the raw-document admission boundary, where
+    // its precise clause locus is still available.
+    if let Some(package) = records.first().map(|record| record.key().package.as_str()) {
+        for (type_position, type_value) in document
+            .get("types")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let operation_names: HashSet<&str> = type_value
+                .get("operations")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|operation| operation.get("name").and_then(Value::as_str))
+                .collect();
+            for (clause_position, clause) in type_value
+                .get("clauses")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let Some(name) = clause.get("clauseId").and_then(Value::as_str) else {
+                    continue;
+                };
+                if !operation_names.contains(name) {
+                    continue;
+                }
+                let Some(identity) = clause.get("identity").and_then(Value::as_str) else {
+                    continue;
+                };
+                refusals.push(ModelRefusal {
+                    code: Code::InvalidModelBinding,
+                    cause: ModelRefusalCause::ConflictingBinding {
+                        key: DeclarationKey {
+                            package: package.to_owned(),
+                            node: identity.to_owned(),
+                        },
+                        member: Some(
+                            format!("TypeDefinition.clauses[{clause_position}]")
+                                .parse()
+                                .expect("member path is valid"),
+                        ),
+                    },
+                    detail: format!(
+                        "$.types[{type_position}].clauses[{clause_position}]: clause id conflicts with an operation name"
+                    ),
+                });
+            }
+        }
+    }
+
     for record in records {
         match record {
             DomainPackageRecord::ObjectType(object) => {
@@ -5999,7 +6054,7 @@ fn read_nodes_partial(
 /// FR-056-AC-5: package graph references name declarations present in the
 /// selected package. Keep each absent target at the authored reference member
 /// and retain the identity and origin of the declaration that wrote it.
-#[implements("FR-056-AC-5")]
+#[implements("FSpec-FR-208-AC-5", "FR-056-AC-5")]
 fn unresolved_package_references(package_identity: &str, document: &Value) -> Vec<ModelRefusal> {
     fn identities<'a>(document: &'a Value, collection: &str) -> HashSet<&'a str> {
         document
@@ -6162,47 +6217,6 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
         .enumerate()
     {
         let type_at = format!("$.types[{position}]");
-        let operation_names: HashSet<&str> = type_value
-            .get("operations")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|operation| operation.get("name").and_then(Value::as_str))
-            .collect();
-        for (clause_position, clause) in type_value
-            .get("clauses")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            if clause
-                .get("clauseId")
-                .and_then(Value::as_str)
-                .is_some_and(|name| operation_names.contains(name))
-            {
-                if let (Some(package), Some(identity)) = (
-                    records.first().map(|record| record.key().package.as_str()),
-                    clause.get("identity").and_then(Value::as_str),
-                ) {
-                    let member_path: MemberPath =
-                        format!("TypeDefinition.clauses[{clause_position}]")
-                            .parse()
-                            .expect("member path is valid");
-                    refusals.push(ModelRefusal {
-                        code: Code::InvalidModelBinding,
-                        cause: ModelRefusalCause::ConflictingBinding {
-                            key: DeclarationKey {
-                                package: package.to_owned(),
-                                node: identity.to_owned(),
-                            },
-                            member: Some(member_path),
-                        },
-                        detail: format!("{type_at}.clauses[{clause_position}]: clause id conflicts with an operation name"),
-                    });
-                }
-            }
-        }
         for (field, target_set) in [
             ("occurrenceField", &declarations),
             ("supertypes", &types),
@@ -6386,13 +6400,13 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
                         "guard" => &clauses,
                         _ => &declarations,
                     };
-                    let exists_elsewhere = member == "guard"
-                        && reference.rsplit('/').next().is_some_and(|name| {
-                            clauses
-                                .iter()
-                                .any(|item| item.ends_with(&format!("/{name}")))
-                        });
-                    if !target_set.contains(reference.as_str()) && !exists_elsewhere {
+                    let owner = type_value.get("identity").and_then(Value::as_str);
+                    let is_owned_member = owner.is_some_and(|owner| {
+                        reference
+                            .strip_prefix(owner)
+                            .is_some_and(|suffix| suffix.starts_with('/'))
+                    });
+                    if !target_set.contains(reference.as_str()) || !is_owned_member {
                         let at = format!("{type_at}.transitions[{transition_position}].{member}");
                         refusals.push(missing_reference(
                             type_value,

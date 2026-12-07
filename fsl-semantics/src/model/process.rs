@@ -52,7 +52,7 @@ pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), Mo
             .keys()
             .find(|member| !PROCESS_MEMBERS.contains(&member.as_str()))
     }) {
-        return Err(ctx.malformed_in(unexpected, "unknown process member"));
+        return Err(ctx.malformed_in(unexpected, "unknown member on TypeDefinition"));
     }
     let identity_fields = ctx.identity_keys(context.package, "identityFields")?;
     let identity_fields_declared = context.type_value.get("identityFields").is_some();
