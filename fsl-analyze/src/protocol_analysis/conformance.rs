@@ -117,18 +117,28 @@ mod recording_payload_tests {
 /// Preserve the typed recording owner's ordinary input, assessment-bound or
 /// evaluator-fault classification. Retained lifecycle evidence is projected
 /// separately from its admitted assessment.
-#[implements("FR-531-AC-30", "FSpec-FR-737-AC-4", "FSpec-FR-737-AC-14")]
+#[implements(
+    "FR-531-AC-30",
+    "FR-990-AC-8",
+    "FR-990-AC-10",
+    "FSpec-FR-737-AC-4",
+    "FSpec-FR-737-AC-14"
+)]
 fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyze::Refusal {
     if refusal.is_recording_input() {
+        let detail = [("detail".to_owned(), serde_json::json!(refusal.to_string()))]
+            .into_iter()
+            .chain(
+                refusal
+                    .pointer()
+                    .map(|pointer| ("pointer".to_owned(), serde_json::json!(pointer))),
+            )
+            .collect();
         return crate::analyze::Refusal::declined_with_detail(
             fsl_replay::ProofRefusalCause::InvalidInput,
             fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
             refusal.code(),
-            refusal
-                .pointer()
-                .map(|pointer| ("pointer".to_owned(), serde_json::json!(pointer)))
-                .into_iter()
-                .collect(),
+            detail,
         );
     }
     if refusal.is_unavailable() {
@@ -683,7 +693,7 @@ type RecordingPrefixPublication = (
     clippy::too_many_arguments,
     reason = "The native entry consumes the actual original selected inputs without a context DTO."
 )]
-#[implements("FR-895-AC-56", "FR-621-AC-42")]
+#[implements("FR-895-AC-56", "FR-621-AC-42", "FR-990-AC-9")]
 fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
     index: fsl_foundation::RequestIndex,
     input: &super::recording_input::Input<'a, '_>,
@@ -1122,6 +1132,14 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         recording_native_stop_terminal(index, stopped, diagnostic_storage)
     } else if let Some(refusal) = facts.owner_refusal() {
         recording_owner_refusal_terminal(index, refusal, diagnostic_storage)
+    } else if assessment.global.label == "inconclusive" {
+        recording_complete_terminal(
+            index,
+            &assessment,
+            diagnostic_storage
+                .take_backend()
+                .expect("original backend was prepared"),
+        )
     } else {
         recording_incomplete_input_with_diagnostic(index, diagnostic_storage)
     };

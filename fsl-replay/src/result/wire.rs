@@ -965,26 +965,27 @@ impl ProtocolWitnessWire {
                 system, original, cancel, kind, amount, locus,
             )
         };
-        let value_path = RuntimeValuePathWire::project(&record.value_path, &mut path_funding)
-            .map_err(|error| match error {
-                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
-                    filament_exact::ValueFundingError::Policy(error),
-                ) => error,
-                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
-                    filament_exact::ValueFundingError::Allocation { requested },
-                ) => P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-                )),
-                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
-                    filament_exact::ValueFundingError::Capacity { requested },
-                ) => {
-                    let _ = requested;
-                    P::Fault("recording witness path exceeds representable capacity")
-                }
-                fsl_foundation::runtime_value_path_wire::PathProjectionError::Wire(_) => {
-                    P::Fault("recording witness path has no wire spelling")
-                }
-            })?;
+        let value_path =
+            RuntimeValuePathWire::project_object_root(&record.value_path, &mut path_funding)
+                .map_err(|error| match error {
+                    fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                        filament_exact::ValueFundingError::Policy(error),
+                    ) => error,
+                    fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                        filament_exact::ValueFundingError::Allocation { requested },
+                    ) => P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                    )),
+                    fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                        filament_exact::ValueFundingError::Capacity { requested },
+                    ) => {
+                        let _ = requested;
+                        P::Fault("recording witness path exceeds representable capacity")
+                    }
+                    fsl_foundation::runtime_value_path_wire::PathProjectionError::Wire(_) => {
+                        P::Fault("recording witness path has no wire spelling")
+                    }
+                })?;
         if !value_path.is_object_root_without_steps() {
             return Err(P::Fault("recording witness path is not an object root"));
         }
@@ -1935,6 +1936,32 @@ mod hybrid_duplicate_member_tests {
 mod recording_protocol_trace_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-207-AC-13")]
+    fn funded_protocol_witness_projection_accepts_an_object_root_without_steps() {
+        let path = RuntimeValuePath {
+            observation: ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "selected-origin-claim".to_owned(),
+            },
+            subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new("core").unwrap(),
+            )),
+            steps: Vec::new(),
+        };
+        let mut admit = |_: filament_exact::ValueFundingRequest| Ok::<(), ()>(());
+
+        let projected = RuntimeValuePathWire::project_object_root(&path, &mut admit)
+            .expect("protocol witness object roots are a supported funded projection");
+
+        assert!(projected.is_object_root_without_steps());
+        projected
+            .validate_shape()
+            .expect("the projected witness path has a valid wire shape");
+    }
 
     #[test]
     #[trace("FSpec-FR-351-AC-5")]
