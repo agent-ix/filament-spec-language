@@ -1823,11 +1823,13 @@ pub(crate) fn assess_selected_recording_native_prefixes<
 }
 
 /// Whether the selected declaration belongs to the implemented supplied-protocol slice.
+#[implements("FR-895-AC-46")]
 pub(crate) fn package_recording_supported(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     name: &str,
 ) -> Result<bool, RecordingRefusal> {
-    CheckedProtocol::package(input, name).map(|protocol| protocol.is_some())
+    CheckedProtocol::package(input, name)
+        .map(|protocol| protocol.is_some_and(|protocol| protocol.slots.repeats.is_empty()))
 }
 
 /// The checked protocol `name` of `package`, from source or package facts.

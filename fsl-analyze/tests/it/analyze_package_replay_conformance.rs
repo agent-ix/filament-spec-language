@@ -4,7 +4,7 @@
 //! `global-conformance` item over a supplied recording settle from the
 //! package bytes exactly as they settle from the authored source.
 
-use fsl_eval::simulation::protocol::StepKind;
+use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -12,7 +12,10 @@ use crate::analyze_cli_support::{
     analyze, label, litmus_request, order_protocol, package_selection, request_over, Run,
     Workspace, HANDOFF,
 };
-use crate::protocol_composition::{order_steps, order_steps_with_roles, trace_document};
+use crate::protocol_composition::{
+    order_steps, order_steps_for_protocol_with_roles_selecting, order_steps_with_roles,
+    trace_document,
+};
 
 fn selected_recording_root(source: &str, protocol: &str) -> Value {
     use crate::protocol_recording_fixture_handoffs::{with_fixture_routes_for, FixtureModel};
@@ -189,15 +192,7 @@ fn both_routes(name: &str, items: Value, documents: &[(&str, Value)]) -> (Run, R
         .iter()
         .any(|(_, document)| document["format"] == "filament.protocol-recording/1");
     let protocol = if has_recording {
-        // Keep the receive field individually visible to the choice owner.
-        // The guards call a checked function over that fact, incurring its
-        // function-call charge; a plain Boolean field read has no charge.
-        format!(
-            "function observed using v(x: Boolean): Boolean pure {{ x }}\n{}",
-            order_protocol(true)
-                .replace("when { not got.ok }", "when { not observed(got.ok) }")
-                .replace("when { got.ok }", "when { observed(got.ok) }")
-        )
+        recording_order_protocol()
     } else {
         order_protocol(true)
     };
@@ -367,6 +362,7 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use std::sync::{Arc, Mutex};
 
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("the genuine producer handoff compiles");
@@ -392,12 +388,17 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
             &mut budget,
         )
         .expect("the actual producer supply joins");
-    let owner = PackageModelInput::of(
+    let owner = PackageModelInput::of_with_native_budget(
         &bare,
         compiled.packages(),
         ModelNormalizationLimits::default(),
+        &mut budget,
     )
     .expect("native package input admits");
+    let input = owner.input().with_reference_budget(
+        Arc::new(Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     let mut payload = document.clone();
     payload
         .as_object_mut()
@@ -415,7 +416,7 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
     )
     .expect("source subject metadata");
     let package = fsl_analyze::protocol_analysis::recording::recording_predicate_package(
-        &owner.input(),
+        &input,
         &payload,
         "Flow::Main::Decide::yes",
         2,
@@ -461,7 +462,7 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
     );
     assert!(
         fsl_analyze::protocol_analysis::recording::recording_predicate_package(
-            &owner.input(),
+            &input,
             &foreign,
             "Flow::Main::Decide::yes",
             2,
@@ -992,16 +993,24 @@ fn a_whole_model_role_finite_replay_settles_as_the_source_route() {
     "FR-850-AC-2",
     "FR-990-AC-12",
     "FR-990-AC-14",
-    "FSpec-FR-059-AC-7"
+    "FR-990-AC-19",
+    "FSpec-FR-059-AC-7",
+    "FR-895-AC-56"
 )]
 #[test]
 fn a_conformance_recording_settles_as_the_source_route() {
-    let recording = recording_document("Flow");
-    let (source, package) = both_routes(
+    let protocol = recording_order_protocol();
+    let checked = crate::litmus::package_called("analyze-unit", &protocol);
+    let mut recording = recording_document("Flow");
+    let lifecycle = order_recording_lifecycle(&mut recording, &checked, "Flow");
+    recording["lifecycle"] = lifecycle;
+    let (source, package) = both_routes_with_protocol(
         "package-conformance-recording",
+        &protocol,
         json!([{"claim": "Flow", "kind": "global-conformance",
             "recording": {"authority": "test", "identity": "recording"},
-            "execution_instance": workflow_key()}]),
+            "execution_instance": workflow_key(),
+            "temporal": {"subject": bound_protocol_subject("core")}}]),
         &[("recording.json", recording)],
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
@@ -1157,8 +1166,12 @@ fn empty_protocol_over_settles_no_instance_in_both_routes() {
 }
 
 fn bound_protocol_subject(key: &str) -> Value {
+    bound_protocol_subject_for("Flow", key)
+}
+
+fn bound_protocol_subject_for(protocol: &str, key: &str) -> Value {
     let model = json!({"type": "model-binding", "selection": "test/litmus"});
-    json!({"protocol": {"protocol": "Flow",
+    json!({"protocol": {"protocol": protocol,
         "over": {"reference": {"population": "ix://test/litmus/cores", "key": key}},
         "roles": {"Buyer": model, "Seller": model}}})
 }
@@ -1476,7 +1489,7 @@ fn recording_document(protocol: &str) -> Value {
             {"kind": "case", "node": format!("{protocol}::Main::Decide::yes"), "role": "Seller",
              "instance": "w-1", "keys": {}},
             {"kind": "finish", "node": format!("{protocol}::Done"), "role": "Seller",
-             "instance": "w-1", "keys": {}, "record": {"zz": true}}
+             "instance": "w-1", "keys": {}, "record": true}
         ],
         "local_order": {"Seller": [1, 2, 3], "Buyer": [0]},
         "correlations": [{"send": 0, "receive": 1}],
@@ -1494,9 +1507,61 @@ fn recording_document(protocol: &str) -> Value {
     document
 }
 
+/// The order protocol used by recording routes, matching `both_routes` exactly.
+fn recording_order_protocol() -> String {
+    format!(
+        "function observed using v(x: Boolean): Boolean pure {{ x }}\n{}",
+        order_protocol(true)
+            .replace("when { not got.ok }", "when { not observed(got.ok) }")
+            .replace("when { got.ok }", "when { observed(got.ok) }")
+    )
+}
+
+fn order_recording_lifecycle(
+    recording: &mut Value,
+    package: &fsl_package::CheckedPackage,
+    protocol: &str,
+) -> Value {
+    let finish_record = recording["observations"][3]["record"]
+        .as_bool()
+        .expect("the finish observation carries its typed Boolean binder");
+    let prefix = order_steps_for_protocol_with_roles_selecting(
+        package,
+        protocol,
+        &["Buyer", "Seller"],
+        &[StepKind::Send, StepKind::Receive, StepKind::Finish],
+        |transition: &ProtocolTransition| {
+            if transition.kind() == StepKind::Finish {
+                return matches!(
+                    transition.binder_record(),
+                    Some(filament_exact::Value::Boolean(value)) if *value == finish_record
+                );
+            }
+            if transition.kind() != StepKind::Send {
+                return true;
+            }
+            transition
+                .send_record()
+                .and_then(fsl_replay::shared_wire::protocol_send_record_wire)
+                .and_then(|record| record.pointer("/payload/fields/0/value/value").cloned())
+                == Some(json!(true))
+        },
+    );
+    json!({
+        "initial_state": 0,
+        "prefix": prefix,
+        "bindings": [
+            {"observation": 0, "transition": 0},
+            {"observation": 1, "transition": 1},
+            {"observation": 3, "transition": 2}
+        ],
+        "horizon": {"observations": 4, "checkpoint": 3}
+    })
+}
+
 /// Admission: an admitted recording of another declared protocol
 /// cannot settle the selected claim, even when its own closed execution holds.
-#[trace("FR-850-AC-2", "FR-940-AC-6")]
+#[trace("FR-850-AC-2", "FR-940-AC-6", "FR-990-AC-19")]
 #[test]
 fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
     let flow = order_protocol(true);
@@ -1508,16 +1573,18 @@ fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
         &body,
         json!({"items": [{"claim": "Other", "kind": "global-conformance",
             "recording": {"authority": "test", "identity": "recording"},
-            "execution_instance": workflow_key()}]}),
+            "execution_instance": workflow_key(),
+            "temporal": {"subject": bound_protocol_subject_for("Other", "core")}}]}),
     );
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
     request["request"]["items"][0]["assessed_root"] =
         selected_recording_root(&crate::litmus::unit_text(&body), "Other");
-    ws.write(
-        "recording.json",
-        recording_document("Other").to_string().as_bytes(),
-    );
+    let checked = crate::litmus::package_called("analyze-unit", &body);
+    let mut recording = recording_document("Other");
+    let lifecycle = order_recording_lifecycle(&mut recording, &checked, "Other");
+    recording["lifecycle"] = lifecycle;
+    ws.write("recording.json", recording.to_string().as_bytes());
     request["request"]["documents"]
         .as_array_mut()
         .expect("documents")
@@ -1658,12 +1725,15 @@ fn a_predicate_join_over_a_package_settles_unsupported() {
         "execution_instance": workflow_key(),
         "observations": [], "local_order": {}, "correlations": [],
         "identity": {"authority": "test", "identity": "recording"},
-        "closure": {"state": "open", "premises": []}
+        "closure": {"state": "open", "premises": []},
+        "lifecycle": {"initial_state": 0, "prefix": [], "bindings": [],
+            "horizon": {"observations": 0, "checkpoint": 0}}
     });
     let ws = Workspace::new("package-predicate-join");
     let items = json!([{"claim": "Flow", "kind": "global-conformance",
         "recording": {"authority": "test", "identity": "recording"},
-        "execution_instance": workflow_key()}]);
+        "execution_instance": workflow_key(),
+        "temporal": {"subject": bound_protocol_subject("core")}}]);
     let path = litmus_request(&ws, &protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("json");
@@ -1716,12 +1786,15 @@ fn a_repeat_over_a_package_recording_has_no_partial_obligation_verdicts() {
         "execution_instance": workflow_key(),
         "identity": {"authority": "test", "identity": "recording"},
         "observations": [], "local_order": {}, "correlations": [],
-        "closure": {"state": "open", "premises": []}
+        "closure": {"state": "open", "premises": []},
+        "lifecycle": {"initial_state": 0, "prefix": [], "bindings": [],
+            "horizon": {"observations": 0, "checkpoint": 0}}
     });
     let ws = Workspace::new("package-repeat-recording-assessment");
     let items = json!([{"claim": "Flow", "kind": "global-conformance",
         "recording": {"authority": "test", "identity": "recording"},
-        "execution_instance": workflow_key()}]);
+        "execution_instance": workflow_key(),
+        "temporal": {"subject": bound_protocol_subject("core")}}]);
     let path = litmus_request(&ws, &protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");

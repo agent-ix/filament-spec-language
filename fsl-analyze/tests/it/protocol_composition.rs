@@ -35,8 +35,30 @@ pub(crate) fn order_steps_with_roles(
     roles: &[&str],
     kinds: &[StepKind],
 ) -> Vec<Value> {
+    order_steps_for_protocol_with_roles(package, "Flow", roles, kinds)
+}
+
+/// [`order_steps_with_roles`] for a selected protocol in an exact checked unit.
+pub(crate) fn order_steps_for_protocol_with_roles(
+    package: &fsl_package::CheckedPackage,
+    protocol: &str,
+    roles: &[&str],
+    kinds: &[StepKind],
+) -> Vec<Value> {
+    order_steps_for_protocol_with_roles_selecting(package, protocol, roles, kinds, |_| true)
+}
+
+/// [`order_steps_for_protocol_with_roles`] with an additional predicate for
+/// selecting a concrete transition of each requested kind.
+pub(crate) fn order_steps_for_protocol_with_roles_selecting(
+    package: &fsl_package::CheckedPackage,
+    protocol: &str,
+    roles: &[&str],
+    kinds: &[StepKind],
+    mut select: impl FnMut(&fsl_eval::simulation::protocol::ProtocolTransition) -> bool,
+) -> Vec<Value> {
     let documents = crate::litmus::Documents::new();
-    let mut subject = documents.subject(package, "Flow", &[]);
+    let mut subject = documents.subject(package, protocol, &[]);
     subject.roles = roles
         .iter()
         .map(|role| RoleBinding {
@@ -57,7 +79,7 @@ pub(crate) fn order_steps_with_roles(
             .expect("the state expands")
             .successors
             .into_iter()
-            .find(|(transition, _)| transition.kind() == *kind)
+            .find(|(transition, _)| transition.kind() == *kind && select(transition))
             .expect("the step is enabled");
         let key = system.canonical_state_key(&post).expect("the key encodes");
         let mut step = json!({
