@@ -4578,7 +4578,7 @@ fn native_target_constraint_refusals_name_the_keyword() {
             assert!(
                 refusals[0]
                     .detail
-                    .contains("agent-ix.semantic-ir.CONSTRAINT_NOT_APPLICABLE"),
+                    .contains("keyword: \"maxLength\" states no bound on a clock or a quantity"),
                 "{refusal:?}"
             );
         }
@@ -4590,8 +4590,8 @@ fn native_target_constraint_refusals_name_the_keyword() {
         );
     }
 
-    // A shared-reader refusal ends the whole document's intake before the
-    // otherwise-invalid Integer alias reaches FSL's declaration checks.
+    // Clock and Integer declaration refusals stay in reader order, with
+    // the Clock constraint reported before the Integer min constraint.
     let mut combined = documents.remove(0);
     let watch = combined["types"]
         .as_array_mut()
@@ -4617,14 +4617,14 @@ fn native_target_constraint_refusals_name_the_keyword() {
     other["constraints"][0]["appliesTo"] = json!(package("Other"));
     combined["types"].as_array_mut().expect("types").push(other);
     let refusal = crate::model_operations::admit(&serde_json::to_vec(&combined).expect("JSON"))
-        .expect_err("shared keyword refusal ends document intake");
+        .expect_err("both native bound constraints are invalid");
     let fsl_semantics::model::intake::UnitIntakeCause::Refused(refusals) = &refusal.cause else {
         panic!("{refusal:?}")
     };
     assert_eq!(
         refusals.len(),
-        1,
-        "the reader-refused document admits no FSL declaration checks: {refusal:?}"
+        2,
+        "both invalid native bounds are retained in reader order: {refusal:?}"
     );
     let actual: Vec<_> = refusals
         .iter()
@@ -4643,12 +4643,20 @@ fn native_target_constraint_refusals_name_the_keyword() {
         .collect();
     assert_eq!(
         actual,
-        [(
-            package("Watch"),
-            "TypeDefinition.constraints[1].keyword"
-                .parse()
-                .expect("member path")
-        )]
+        [
+            (
+                format!("{}/constraints/maxLength", package("Watch")),
+                "TypeDefinition.constraints[1].keyword"
+                    .parse()
+                    .expect("member path")
+            ),
+            (
+                format!("{}/constraints/min", package("Other")),
+                "TypeDefinition.constraints[0].keyword"
+                    .parse()
+                    .expect("member path")
+            ),
+        ]
     );
 }
 
