@@ -85,6 +85,7 @@ profile v = "filament.value.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
 model M = "example/config-version";
 protocol Flow using p over (input: Boolean) on origin {
+    role Observer on M::ConfigVersion;
     run sequence Main { check Ready using v { true }; }
     finish End as (finished: Boolean) { true };
 }
