@@ -43,8 +43,12 @@ pub(crate) fn caller_root(
 }
 
 fn recording_item(root: Option<Value>) -> Value {
+    recording_item_for(root, "root-recording")
+}
+
+fn recording_item_for(root: Option<Value>, identity: &str) -> Value {
     let mut item = json!({"claim":"Pay", "kind":"global-conformance",
-        "recording":{"authority":"test","identity":"root-recording"},
+        "recording":{"authority":"test","identity":identity},
         "execution_instance":{"authority":"test/workflow","kind":"workflow-instance","identity":[119,45,49]}});
     if let Some(root) = root {
         item["assessed_root"] = root;
@@ -53,6 +57,21 @@ fn recording_item(root: Option<Value>) -> Value {
 }
 
 fn run_selection(ws: &Workspace, route: &str, items: Vec<Value>) -> Run {
+    let recording = json!({"format":"filament.protocol-recording/1",
+        "identity":{"authority":"test","identity":"root-recording"},
+        "protocol":"Pay",
+        "execution_instance":{"authority":"test/workflow","kind":"workflow-instance","identity":[119,45,49]},
+        "observations":[],"local_order":{},"correlations":[],
+        "closure":{"state":"open","premises":[]}});
+    run_selection_with_recording(ws, route, items, &recording)
+}
+
+fn run_selection_with_recording(
+    ws: &Workspace,
+    route: &str,
+    items: Vec<Value>,
+    recording: &Value,
+) -> Run {
     let name = if route == "source" {
         "analyze.json"
     } else {
@@ -63,12 +82,6 @@ fn run_selection(ws: &Workspace, route: &str, items: Vec<Value>) -> Run {
     )
     .expect("the original request is JSON");
     request["request"]["items"] = Value::Array(items);
-    let recording = json!({"format":"filament.protocol-recording/1",
-        "identity":{"authority":"test","identity":"root-recording"},
-        "protocol":"Pay",
-        "execution_instance":{"authority":"test/workflow","kind":"workflow-instance","identity":[119,45,49]},
-        "observations":[],"local_order":{},"correlations":[],
-        "closure":{"state":"open","premises":[]}});
     ws.write("root-recording.json", recording.to_string().as_bytes());
     request["request"]["documents"]
         .as_array_mut()
@@ -76,6 +89,48 @@ fn run_selection(ws: &Workspace, route: &str, items: Vec<Value>) -> Run {
         .push(json!({"file":"root-recording.json"}));
     let path = ws.write("root-selection.json", request.to_string().as_bytes());
     analyze(&path)
+}
+
+fn routes_with_minimal_recording(check: impl Fn(&str, &Workspace, &ModelSystem<'_>, Value, Value)) {
+    use crate::protocol_recording_fixture_handoffs::{with_fixture_routes_for, FixtureModel};
+    const PAY_NO_OP: &str = r#"language "ix:native" edition "1-draft";
+profile pp = "filament.protocol.finite-global/v1";
+model M = "test/fill";
+protocol Pay using pp over (k: M::Cell) on origin {
+role w on M::Cell;
+run sequence Main { }
+finish Done as (done: Boolean) { done };
+}
+"#;
+    with_fixture_routes_for(
+        PAY_NO_OP,
+        "Pay",
+        FixtureModel::Fill,
+        None,
+        |route, ws, system, _, _, _| {
+            let root = caller_root(
+                system.model(),
+                &crate::fill::key("Cell"),
+                &ModelInstance {
+                    population: crate::fill::key("cells"),
+                    key: "c".to_owned(),
+                },
+                fsl_replay::ObservationIdentity {
+                    authority: "test".to_owned(),
+                    identity: "caller-root".to_owned(),
+                },
+            );
+            let recording = json!({"format":"filament.protocol-recording/1",
+                "identity":{"authority":"test","identity":"root-recording"},
+                "protocol":"Pay",
+                "execution_instance":{"authority":"test/workflow","kind":"workflow-instance","identity":[119,45,49]},
+                "observations":[],"local_order":{},"correlations":[],
+                "lifecycle":{"initial_state":0,"prefix":[],"bindings":[],
+                    "horizon":{"observations":0,"checkpoint":0}},
+                "closure":{"state":"open","premises":[]}});
+            check(route, ws, system.model(), root, recording);
+        },
+    );
 }
 
 fn routes(check: impl Fn(&str, &Workspace, &ModelSystem<'_>, Value)) {
@@ -188,21 +243,28 @@ fn recording_roots_reject_extra_members_wrong_subjects_and_every_behaviour_carri
 #[test]
 #[trace("FR-896-AC-12", "FSpec-FR-351-AC-8")]
 fn recording_request_echo_keeps_two_actual_caller_roots_and_the_same_checked_claim() {
-    routes(|route, ws, _, root| {
+    routes_with_minimal_recording(|route, ws, _, root, recording| {
         let mut other = root.clone();
         other["observation"]["identity"] = json!("another-caller-claim");
-        let run = run_selection(
+        let recording_identity = recording["identity"]["identity"]
+            .as_str()
+            .expect("the authored recording carries its document identity");
+        let run = run_selection_with_recording(
             ws,
             route,
             vec![
-                recording_item(Some(root.clone())),
-                recording_item(Some(other.clone())),
+                recording_item_for(Some(root.clone()), recording_identity),
+                recording_item_for(Some(other.clone()), recording_identity),
             ],
+            &recording,
         );
         let first = run.item(0);
         let second = run.item(1);
-        assert_eq!(first["request"]["assessed_root"], root, "{first}");
-        assert_eq!(second["request"]["assessed_root"], other, "{second}");
+        assert_eq!(first["request"]["assessed_root"], root, "{route}: {first}");
+        assert_eq!(
+            second["request"]["assessed_root"], other,
+            "{route}: {second}"
+        );
         assert_eq!(first["request"]["claim"], second["request"]["claim"]);
         assert_ne!(first["request"], second["request"]);
     });
