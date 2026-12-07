@@ -6407,7 +6407,8 @@ mod composition_gate_tests {
 }
 
 /// The original checked requirement's extent, without deriving a new request.
-#[implements("FSpec-FR-491-AC-11")]
+#[implements("FSpec-FR-491-AC-11", "FR-940-AC-28")]
+#[implements("FR-335-AC-2")]
 fn source_request_extent(
     package: &CheckedPackage,
     item: &ClaimItem,
@@ -6426,8 +6427,31 @@ fn source_request_extent(
                 .requirements()
                 .get_kind(&item.claim, item.kind)
         })
-        .map(|record| native_requirement_extent(record.requirements().extent()))
+        .map(|record| {
+            if item.kind == Capability::OperationContract {
+                native_operation_contract_extent(record.requirements().extent())
+            } else {
+                native_requirement_extent(record.requirements().extent())
+            }
+        })
         .transpose()
+}
+
+/// The operation-contract request carries the bound-availability decision,
+/// while its source-owned domain roots remain in the admitted requirement
+/// record rather than being duplicated in the request extent.
+#[implements("FR-335-AC-2", "FR-940-AC-28")]
+fn native_operation_contract_extent(
+    extent: &fsl_semantics::family::ClaimExtent,
+) -> Result<Value, serde_json::Error> {
+    use fsl_semantics::family::ClaimExtent;
+    match extent {
+        ClaimExtent::Bounded => Ok(json!({"classification": "bounded", "bounds": []})),
+        ClaimExtent::Unbounded(domains) => Ok(json!({
+            "classification": "unbounded",
+            "finite_bound_available": domains.all_boundable(),
+        })),
+    }
 }
 
 /// Encode the domains of an admitted requirement using the native identity form.
