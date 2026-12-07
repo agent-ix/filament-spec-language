@@ -24,11 +24,17 @@ pub(crate) fn caller_root(
     let object = system
         .written_reference(declared, instance)
         .expect("the original model admits the selected object");
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let mut path = fsl_replay::runtime_value_path_json(&RuntimeValuePath {
         observation,
         subject: ValuePathSubject::Object(object),
         steps: Vec::new(),
-    }, None)
+    }, Some(&mut output_owner))
     .expect("the admitted fixture path has a wire representation");
     path.as_object_mut()
         .expect("the existing runtime path writer emits an object")
