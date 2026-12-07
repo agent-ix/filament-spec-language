@@ -474,8 +474,11 @@ fn replay_protocol(
             }
         }
     };
-    let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
-    replay_protocol_trace_with_temporal_selections(
+    let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner).map_err(|error| {
+        eprintln!("qsl3899 source loop replay wire refusal: {error:?}");
+        error
+    })?;
+    let result = replay_protocol_trace_with_temporal_selections(
         wire,
         inputs.binding.packages,
         trace,
@@ -483,5 +486,9 @@ fn replay_protocol(
         inputs.reference_budget.clone(),
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
         inputs.limits.replay,
-    )
+    );
+    if let Err(error) = &result {
+        eprintln!("qsl3899 source loop replay execution refusal: {error:?}");
+    }
+    result
 }
