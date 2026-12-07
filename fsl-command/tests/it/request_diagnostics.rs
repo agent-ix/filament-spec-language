@@ -651,14 +651,12 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                 // is read while decoding: the missing file is refused.
                 std::fs::write(
                     directory.path().join("source-invocation.json"),
-                    include_bytes!(
-                        "../../../examples/protocol-recommendation/source-invocation.json"
-                    ),
+                    include_bytes!("../fixtures/cli-contract/source-invocation.json"),
                 )
                 .unwrap();
                 std::fs::write(
                     directory.path().join("source-pre.json"),
-                    include_bytes!("../../../examples/protocol-recommendation/source-pre.json"),
+                    include_bytes!("../fixtures/cli-contract/source-pre.json"),
                 )
                 .unwrap();
                 let (value, exit) = call(entry, &path).expect("entry.fsl is missing");

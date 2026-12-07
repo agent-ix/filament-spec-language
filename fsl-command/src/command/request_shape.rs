@@ -437,14 +437,14 @@ const REPLAY: &[Entry] = &[
     required(
         crate::replay_request::MEMBERS[13],
         Shape::Leaf(
-            "[{\"authority\":\"example\",\"bytes_path\":\"entry.fsl\",\"identity\":\"entry\"},{\"authority\":\"example\",\"bytes_path\":\"source-invocation.json\",\"identity\":\"recommendation-invocation\"},{\"authority\":\"example\",\"bytes_path\":\"source-pre.json\",\"identity\":\"recommendation-source-pre\"}]",
+            "[{\"authority\":\"example\",\"bytes_path\":\"entry.fsl\",\"identity\":\"entry\"},{\"authority\":\"example\",\"bytes_path\":\"source-invocation.json\",\"identity\":\"replay-example-invocation\"},{\"authority\":\"example\",\"bytes_path\":\"source-pre.json\",\"identity\":\"replay-example-pre\"}]",
         ),
     ),
     // A function target replayed from an input names the invocation it replays.
     Entry::Conditional(field("invocation", Shape::Leaf(REPLAY_INVOCATION))),
     Entry::Conditional(field(
         "observation",
-        Shape::Leaf("{\"authority\":\"example\",\"identity\":\"recommendation-source-pre\"}"),
+        Shape::Leaf("{\"authority\":\"example\",\"identity\":\"replay-example-pre\"}"),
     )),
 ];
 
@@ -1071,7 +1071,7 @@ const NODE_PACKAGE: &str = "{\"lock\":{\"sources\":[{\"authority\":\"example\",\
 const REPLAY_TARGET: &str = "{\"arguments\":false,\"members\":{\"function\":\"entry\"},\"occurrence_key\":{\"node_id\":{\"ordinal\":0,\"package\":\"example\",\"path\":[\"entry\"]},\"ordinal\":\"0\",\"role\":\"declaration\"},\"over\":null}";
 macro_rules! replay_invocation_json {
     () => {
-        "{\"authority\":\"example\",\"identity\":\"recommendation-invocation\",\"revision\":\"1\",\"revision_namespace\":\"example\"}"
+        "{\"authority\":\"example\",\"identity\":\"replay-example-invocation\",\"revision\":\"1\",\"revision_namespace\":\"example\"}"
     };
 }
 const REPLAY_INVOCATION: &str = replay_invocation_json!();
