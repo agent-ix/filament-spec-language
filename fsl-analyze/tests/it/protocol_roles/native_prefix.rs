@@ -1006,7 +1006,7 @@ fn native_prefix_codec_preparse_charge_preserves_actual_locus_and_original_stop(
         source: NativeJoinLocusSource::AdapterRow(7),
         form: "recording-raw-prefix",
     };
-    let denied = fsl_replay::protocol_analysis::admit_native_protocol_charge(
+    let denied = fsl_replay::admit_native_protocol_charge(
         &system,
         &allowance,
         &cancel,
@@ -1020,7 +1020,7 @@ fn native_prefix_codec_preparse_charge_preserves_actual_locus_and_original_stop(
     );
     cancel.cancel(CancelCause::Requested);
     assert_eq!(
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+        fsl_replay::admit_native_protocol_charge(
             &system,
             &allowance,
             &cancel,
@@ -1033,7 +1033,7 @@ fn native_prefix_codec_preparse_charge_preserves_actual_locus_and_original_stop(
     );
     let fresh = budget(WORK, STORAGE);
     assert_eq!(
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+        fsl_replay::admit_native_protocol_charge(
             &system,
             &fresh,
             &cancel,
@@ -1361,7 +1361,7 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         source: NativeJoinLocusSource::AdapterRow(8),
         form: "recording-retained-json",
     };
-    fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
+    fsl_replay::admit_native_protocol_json_ownership(
         &system, &allowance, &cancel, &payload, locus,
     )
     .expect("original pre-prefix logical payload ownership");
@@ -1370,7 +1370,7 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         .lock()
         .expect("original private session ledger")
         .consumed();
-    fsl_replay::protocol_analysis::admit_recording_read_charge(
+    fsl_replay::admit_recording_read_charge(
         &allowance,
         &cancel,
         NativeJoinChargeKind::Work,
@@ -1416,7 +1416,7 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
     ] {
         let short = budget(work, storage);
         let short_system = original(&world, Some(&short), Some(&cancel));
-        let denied = fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
+        let denied = fsl_replay::admit_native_protocol_json_ownership(
             &short_system,
             &short,
             &cancel,
@@ -1427,20 +1427,20 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         assert!(
             matches!(denied, NativeProtocolPrefixRefusal::Budget { denied, locus: Some(actual), .. } if denied.kind == expected && actual == locus)
         );
-        assert_eq!(fsl_replay::protocol_analysis::admit_recording_read_charge(&short, &cancel, NativeJoinChargeKind::Storage, 0,
+        assert_eq!(fsl_replay::admit_recording_read_charge(&short, &cancel, NativeJoinChargeKind::Storage, 0,
             NativeJoinLocus { source: NativeJoinLocusSource::AdapterRow(999), form: "later-contextual-read" }), Err(denied),
             "private resource-only repeated calls preserve the original first unpaid charge and locus");
     }
     let foreign = budget(WORK, STORAGE);
     assert_eq!(
-        fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
+        fsl_replay::admit_native_protocol_json_ownership(
             &system, &foreign, &cancel, &payload, locus
         ),
         Err(NativeProtocolPrefixRefusal::ForeignBudget)
     );
     cancel.cancel(CancelCause::Deadline);
     assert!(matches!(
-        fsl_replay::protocol_analysis::admit_recording_read_charge(
+        fsl_replay::admit_recording_read_charge(
             &allowance,
             &cancel,
             NativeJoinChargeKind::Work,
@@ -1452,7 +1452,7 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         ))
     ));
     assert!(matches!(
-        fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
+        fsl_replay::admit_native_protocol_json_ownership(
             &system, &allowance, &cancel, &payload, locus
         ),
         Err(NativeProtocolPrefixRefusal::Cancelled(
@@ -1951,7 +1951,7 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                     form: "recording-caller-root-witness",
                 };
                 assert!(
-                    fsl_replay::protocol_analysis::native_protocol_recording_root_matches(
+                    fsl_replay::native_protocol_recording_root_matches(
                         system, allowance, cancel, &reference, locus
                     )
                     .unwrap()
@@ -1975,18 +1975,13 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                         subject: fsl_replay::ValuePathSubject::Object(reference.clone()),
                         steps: Vec::new(),
                     };
-                    let path_json = |path: &fsl_replay::RuntimeValuePath| {
-                        fsl_replay::runtime_value_path_json(
-                            path,
-                            Some(&mut fsl_foundation::budget::OutputAdmission::new(
-                                fsl_foundation::budget::OutputAdmissionLimits {
-                                    work_units: u64::MAX,
-                                    output_bytes: u64::MAX,
-                                },
-                            )),
-                        )
-                        .expect("the admitted runtime path serializes")
-                    };
+                    let mut expected_path_output_owner =
+                        fsl_foundation::budget::OutputAdmission::new(
+                            fsl_foundation::budget::OutputAdmissionLimits {
+                                work_units: 10_000_000,
+                                output_bytes: 16_777_216,
+                            },
+                        );
                     for position in [Some(1), None] {
                         // Optional position is a representation check; eligibility
                         // for closed absence belongs to the native assessment.
@@ -2002,7 +1997,12 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                         let wire = record
                             .recording_wire_funded(system, allowance, cancel, locus)
                             .unwrap();
-                        assert_eq!(wire["value_path"], path_json(&expected_path));
+                        let expected_path_wire = fsl_replay::runtime_value_path_json(
+                            &expected_path,
+                            Some(&mut expected_path_output_owner),
+                        )
+                        .expect("the fixture admits the expected value path");
+                        assert_eq!(wire["value_path"], expected_path_wire);
                         if position.is_some() {
                             assert_eq!(wire["trace_position"], "1");
                         } else {
