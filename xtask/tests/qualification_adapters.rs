@@ -1592,7 +1592,7 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         "format":"filament.state.invocation/v1",
         "identity":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},
         "context":"fixture","operation":"negative","self":null,
-        "pre":{"authority":observation.authority,"identity":observation.identity}
+        "pre":{"identity":{"authority":observation.authority,"identity":observation.identity}}
     })).unwrap();
     let snapshot_bytes = serde_json::to_vec(&json!({
         "format":"filament.state.snapshot/v1",
