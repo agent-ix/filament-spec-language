@@ -14,6 +14,28 @@ use crate::analyze_cli_support::{
 };
 use crate::protocol_composition::{order_steps, order_steps_with_roles, trace_document};
 
+fn selected_recording_root(ws: &Workspace, protocol: &str) -> Value {
+    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
+        .expect("the original public compiler handoff");
+    let mut documents = crate::litmus::Documents::new();
+    documents.packages = compiled.packages().clone();
+    let subject = documents.subject(compiled.checked(), protocol, &[]);
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation)
+        .expect("the original selected model owner");
+    crate::recording_root_input::caller_root(
+        &system,
+        &crate::litmus::key("Core"),
+        &fsl_eval::model_subject::ModelInstance {
+            population: crate::litmus::key("cores"),
+            key: "core".to_owned(),
+        },
+        fsl_replay::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "selected-origin-claim".to_owned(),
+        },
+    )
+}
+
 fn selected_recording_routes(name: &str, protocol: &str, item: Value) -> (Run, Run) {
     let ws = Workspace::new(name);
     let path = litmus_request(&ws, protocol, json!({"items":[item]}));
@@ -33,25 +55,7 @@ fn selected_recording_routes(name: &str, protocol: &str, item: Value) -> (Run, R
     if request["request"]["items"][0].get("recording").is_some()
         && request["request"]["items"][0]["kind"] == "global-conformance"
     {
-        let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
-            .expect("the original public compiler handoff");
-        let mut documents = crate::litmus::Documents::new();
-        documents.packages = compiled.packages().clone();
-        let subject = documents.subject(compiled.checked(), "Flow", &[]);
-        let system = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation)
-            .expect("the original selected model owner");
-        let root = crate::recording_root_input::caller_root(
-            &system,
-            &crate::litmus::key("Core"),
-            &fsl_eval::model_subject::ModelInstance {
-                population: crate::litmus::key("cores"),
-                key: "core".to_owned(),
-            },
-            fsl_replay::ObservationIdentity {
-                authority: "test".to_owned(),
-                identity: "selected-origin-claim".to_owned(),
-            },
-        );
+        let root = selected_recording_root(&ws, "Flow");
         request["request"]["items"][0]["assessed_root"] = root.clone();
         members["items"][0]["assessed_root"] = root;
     }
@@ -217,6 +221,23 @@ fn both_routes_with_protocol_expect(
             .as_array_mut()
             .expect("documents")
             .push(json!({"file": file}));
+    }
+    if documents
+        .iter()
+        .any(|(_, document)| document["format"] == "filament.protocol-recording/1")
+    {
+        for item in request["request"]["items"]
+            .as_array_mut()
+            .expect("request items")
+        {
+            if item["kind"] == "global-conformance"
+                && item.get("execution_instance").is_some()
+                && item.get("recording").is_some()
+            {
+                let protocol = item["claim"].as_str().expect("protocol claim");
+                item["assessed_root"] = selected_recording_root(&ws, protocol);
+            }
+        }
     }
     ws.write("analyze.json", request.to_string().as_bytes());
     let source = analyze(&path);
@@ -1479,6 +1500,7 @@ fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
     );
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
+    request["request"]["items"][0]["assessed_root"] = selected_recording_root(&ws, "Other");
     ws.write(
         "recording.json",
         recording_document("Other").to_string().as_bytes(),
@@ -1620,6 +1642,7 @@ fn a_predicate_join_over_a_package_settles_unsupported() {
     );
     let recording = json!({
         "format": "filament.protocol-recording/1", "protocol": "Flow",
+        "execution_instance": workflow_key(),
         "observations": [], "local_order": {}, "correlations": [],
         "identity": {"authority": "test", "identity": "recording"},
         "closure": {"state": "open", "premises": []}
@@ -1631,6 +1654,7 @@ fn a_predicate_join_over_a_package_settles_unsupported() {
     let path = litmus_request(&ws, &protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("json");
+    request["request"]["items"][0]["assessed_root"] = selected_recording_root(&ws, "Flow");
     ws.write("recording.json", recording.to_string().as_bytes());
     request["request"]["documents"]
         .as_array_mut()
@@ -1675,6 +1699,7 @@ fn a_repeat_over_a_package_recording_has_no_partial_obligation_verdicts() {
 
     let recording = json!({
         "format": "filament.protocol-recording/1", "protocol": "Flow",
+        "execution_instance": workflow_key(),
         "identity": {"authority": "test", "identity": "recording"},
         "observations": [], "local_order": {}, "correlations": [],
         "closure": {"state": "open", "premises": []}
@@ -1686,6 +1711,7 @@ fn a_repeat_over_a_package_recording_has_no_partial_obligation_verdicts() {
     let path = litmus_request(&ws, &protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
+    request["request"]["items"][0]["assessed_root"] = selected_recording_root(&ws, "Flow");
     ws.write("recording.json", recording.to_string().as_bytes());
     request["request"]["documents"]
         .as_array_mut()
