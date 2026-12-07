@@ -157,6 +157,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
         let mut visited = false;
         let result = with_admitted_analyze(
             AnalyzeRun {
+                source_observation: None,
                 selections: &selections,
                 package: &checked,
                 binding,

@@ -79,6 +79,13 @@ fn run(
     limits: CallerLimits,
     cancel: &Cancel,
 ) -> Result<RunWithReplayContext, Box<RunRefusal>> {
+    let source_invocation = invocation_ref("source");
+    let invocation = invocation_ref("source");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "selected-observation".to_owned(),
+    };
+    let source_documents = crate::function_source_documents(&source_invocation, &observation);
     run_with_replay_context(
         identity(),
         "fixture".to_owned(),
@@ -87,12 +94,10 @@ fn run(
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         limits,
-        invocation_ref("source"),
-        invocation_ref("source"),
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "selected-observation".to_owned(),
-        },
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
         call,
         &ObjectEnvironment::default(),
         cancel,
@@ -154,17 +159,22 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
     let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
         .expect("packages")
         .into_value();
+    let source_invocation = invocation_ref("source");
+    let invocation = invocation_ref("source");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "selected-observation".to_owned(),
+    };
+    let source_documents = crate::function_source_documents(&source_invocation, &observation);
     PluginReplayContext::new(
         &checked,
         &emitted,
         &models,
         limits,
-        invocation_ref("source"),
-        invocation_ref("source"),
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "selected-observation".to_owned(),
-        },
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
     )
 }
 

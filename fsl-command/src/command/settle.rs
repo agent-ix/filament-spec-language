@@ -344,6 +344,7 @@ fn settle_admitted_call(
             budget,
             certification,
             invocation: None,
+            source_observation: None,
         },
         members.function(),
         &items,
@@ -452,6 +453,7 @@ fn settle_source_call(
     let documents = DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
     let run = AnalyzeRun {
+        source_observation: None,
         selections: &[],
         package,
         binding: subject.binding(packages, &documents),

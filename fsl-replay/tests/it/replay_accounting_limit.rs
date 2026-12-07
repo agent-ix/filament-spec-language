@@ -15,6 +15,7 @@ use fsl_replay::{
     WitnessValue,
 };
 use ix_trace_rs::trace;
+use serde_json::json;
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
@@ -62,6 +63,35 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     projection_bytes: u64::MAX,
 };
 
+const OBSERVATION_IDENTITY: &str = "ix://test/observation/tc-921-replay-accounting-limit";
+
+fn source_documents() -> Vec<Vec<u8>> {
+    let invocation = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": {
+            "authority": "test", "identity": "ix://test/invocation",
+            "revision_namespace": "test-revisions", "revision": "test-revision-1"
+        },
+        "context": "ix://test/fixture/Context",
+        "operation": "run",
+        "self": {"population": "ix://test/fixture/items", "key": "item"},
+        "pre": {"identity": {"authority": "test", "identity": OBSERVATION_IDENTITY}},
+        "post": {"identity": {"authority": "test", "identity": "ix://test/replay-accounting-limit-post"}},
+        "parameters": {}, "result": null, "created": [], "deleted": []
+    });
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": OBSERVATION_IDENTITY},
+        "observation": "pre",
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": []
+    });
+    vec![
+        serde_json::to_vec(&invocation).expect("the invocation fixture serializes"),
+        serde_json::to_vec(&snapshot).expect("the pre-snapshot fixture serializes"),
+    ]
+}
+
 fn request(source_text: &str, function: &str, argument: i64) -> ReplayRequestWire {
     request_with_value(
         source_text,
@@ -103,7 +133,7 @@ fn request_with_value(source_text: &str, function: &str, value: WitnessValue) ->
         }),
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
-            identity: "ix://test/observation/tc-921-replay-accounting-limit".to_owned(),
+            identity: OBSERVATION_IDENTITY.to_owned(),
         }),
         source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
@@ -124,7 +154,7 @@ fn request_with_value(source_text: &str, function: &str, value: WitnessValue) ->
             "test:tc-921".to_owned(),
             source_text.as_bytes().to_vec(),
         )],
-        documents: vec![],
+        documents: source_documents(),
     }
 }
 

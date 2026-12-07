@@ -1750,6 +1750,7 @@ fn settled_items(world: &Two, items: Option<serde_json::Value>) -> Vec<serde_jso
     );
     settle_run(
         AnalyzeRun {
+            source_observation: None,
             selections: &[],
             package: &world.package,
             binding,

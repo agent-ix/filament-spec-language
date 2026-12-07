@@ -1660,6 +1660,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             authority: "test".to_owned(),
             identity: "selected-observation".to_owned(),
         },
+        Vec::new(),
     );
     let graph = checked.package().graph();
     let (synthesized, inc): (Vec<_>, Vec<_>) = graph

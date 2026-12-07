@@ -916,17 +916,23 @@ fn fixture_of(
 }
 
 fn context(fixture: &Fixture, limits: CallerLimits) -> PluginReplayContext {
+    let source_invocation = invocation_ref("selected");
+    let invocation = invocation_ref("selected");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "fixture".to_owned(),
+        identity: "selected-observation".to_owned(),
+    };
+    let source_documents =
+        crate::test_support::function_source_documents(&source_invocation, &observation);
     PluginReplayContext::new(
         &fixture.checked,
         &fixture.emitted,
         &fixture.models,
         limits,
-        invocation_ref("selected"),
-        invocation_ref("selected"),
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "fixture".to_owned(),
-            identity: "selected-observation".to_owned(),
-        },
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
     )
 }
 

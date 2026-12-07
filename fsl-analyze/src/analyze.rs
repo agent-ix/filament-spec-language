@@ -699,6 +699,8 @@ pub struct RunInput<'a> {
     /// Caller-selected function invocation identity used by analyzer-generated
     /// function-target replay requests (FSL FR-620).
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// Caller-selected source observation identity for function-target replay.
+    pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'a> RunInput<'a> {
@@ -709,6 +711,7 @@ impl<'a> RunInput<'a> {
             package,
             model: fsl_eval::simulation::model::ModelCheckInput::source(package),
             invocation: None,
+            source_observation: None,
         }
     }
 
@@ -720,6 +723,18 @@ impl<'a> RunInput<'a> {
         invocation: filament_semantic_value::value_path::InvocationDocumentRef,
     ) -> Self {
         self.invocation = Some(invocation);
+        self
+    }
+
+    /// Bind the caller-selected source observation without deriving it from
+    /// the invocation, package, object environment or function target.
+    #[must_use]
+    #[implements("FR-620-AC-22")]
+    pub fn with_source_observation(
+        mut self,
+        source_observation: fsl_semantics::model::observation::DocumentRef,
+    ) -> Self {
+        self.source_observation = Some(source_observation);
         self
     }
 }
@@ -2077,6 +2092,13 @@ pub enum AnalyzeRefusal {
     /// supply its exact invocation document identity (FSL FR-620).
     #[error("function-target replay requires the caller-selected invocation document")]
     InvocationRequired,
+    /// A selected item can emit function-target replay but the caller did not
+    /// supply its independent source observation identity (FSL FR-620).
+    #[error("function-target replay requires the caller-selected source observation identity")]
+    SourceObservationRequired,
+    /// The caller-supplied source observation reference has an empty label.
+    #[error("the caller-selected source observation identity is malformed")]
+    SourceObservationInvalid,
     /// A selected native diagnostic route has no explicit request grant.
     #[error("request {request_index:?} requires diagnostics.load_buffering")]
     DiagnosticGrantRequired {
@@ -2546,7 +2568,9 @@ impl AnalyzeRefusal {
             | Self::EngineConflict { .. }
             | Self::CallerBound { .. }
             | Self::InvocationInvalid
-            | Self::InvocationRequired => OutcomeDocument::new(
+            | Self::InvocationRequired
+            | Self::SourceObservationInvalid
+            | Self::SourceObservationRequired => OutcomeDocument::new(
                 operation,
                 None,
                 fsl_foundation::Code::InvalidRequest.category(),

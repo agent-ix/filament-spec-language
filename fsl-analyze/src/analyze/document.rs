@@ -5072,6 +5072,8 @@ pub struct AnalyzeRun<'a> {
     pub certification: fsl_replay::CertificationPolicy,
     /// Caller-selected function invocation identity for generated replay.
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// Caller-selected source observation identity for generated replay.
+    pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
     /// The items as the caller stated them, in request order: the run
     /// refuses an item that states a limit the caller also set (FR-255
     /// "Caller limits and item limits"). Empty states no item members.
@@ -5618,6 +5620,7 @@ fn with_settlement<'a, R>(
         certification,
         selections,
         invocation,
+        source_observation,
     } = run;
     limits
         .engines
@@ -5648,6 +5651,7 @@ fn with_settlement<'a, R>(
     // owners and native-join allowance, after the native package admission.
     let mut analysis = super::RunInput::source(package);
     analysis.invocation = invocation.clone();
+    analysis.source_observation = source_observation.clone();
     let reference_budget = (
         std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
         super::reference_output::identity_limits(&limits),

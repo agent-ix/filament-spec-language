@@ -743,6 +743,7 @@ impl Transfer<'_> {
         }
         let analyzed = analyze_document(
             AnalyzeRun {
+                source_observation: None,
                 selections: &[],
                 package,
                 binding,

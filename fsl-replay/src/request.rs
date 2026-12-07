@@ -1669,6 +1669,12 @@ mod tests {
 
     fn wire(stage_seed: u64) -> ReplayRequestWire {
         let source_bytes = source_bytes(0xAB, 64);
+        let invocation = crate::test_invocation_ref();
+        let observation = ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "request-test-observation".to_owned(),
+        };
+        let documents = crate::test_support::function_source_documents(&invocation, &observation);
         ReplayRequestWire {
             certificate: None,
             package: raw_package_descriptor(
@@ -1697,12 +1703,9 @@ mod tests {
                 .expect("a fixture key"),
                 value: crate::witness::WitnessValue::Integer(42),
             }]),
-            invocation: Some(crate::test_invocation_ref()),
-            observation: Some(ObservationIdentity {
-                authority: "test".to_owned(),
-                identity: "request-test-observation".to_owned(),
-            }),
-            source_invocation: Some(crate::test_invocation_ref()),
+            invocation: Some(invocation.clone()),
+            observation: Some(observation),
+            source_invocation: Some(invocation),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![("x".to_owned(), "1".to_owned())]),
@@ -1712,7 +1715,7 @@ mod tests {
             object_environment: None,
             declared_domains: Vec::new(),
             byte_provision: vec![("registry".to_owned(), "pkg-a".to_owned(), source_bytes)],
-            documents: vec![],
+            documents,
         }
     }
 

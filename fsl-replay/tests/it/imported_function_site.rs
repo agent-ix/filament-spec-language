@@ -16,6 +16,7 @@ use fsl_replay::{
 };
 use fsl_replay::{CanonicalAssignment, EvaluatedValue};
 use ix_trace_rs::trace;
+use serde_json::json;
 use std::collections::BTreeMap;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -24,6 +25,7 @@ const BIG: &str = "function big using v(x: Int[0, 9]): Boolean pure { x > 5 }\n"
 const SMALL: &str = "function small using v(x: Int[0, 9]): Boolean pure { x < 2 }\n";
 const BOTH: &str = "function both using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure { a < b }\n";
 const UNIT_BODY: &str = "function q using v(x: Int[0, 9]): Boolean pure { u::big(x) }\n";
+const OBSERVATION_IDENTITY: &str = "selected-observation";
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: u64::MAX,
@@ -202,6 +204,44 @@ fn library_replay(
     assignments: Vec<CanonicalAssignment>,
 ) -> fsl_replay::InputArmResult {
     let source = ("a".to_owned(), "units".to_owned());
+    let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: OBSERVATION_IDENTITY.to_owned(),
+    };
+    let invocation_document = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": {
+            "authority": invocation.authority,
+            "identity": invocation.identity,
+            "revision_namespace": invocation.revision_namespace,
+            "revision": invocation.revision,
+        },
+        "context": "ix://test/fixture/Context",
+        "operation": "run",
+        "self": {"population": "ix://test/fixture/items", "key": "item"},
+        "pre": {"identity": {
+            "authority": observation.authority,
+            "identity": observation.identity,
+        }},
+        "post": {"identity": {
+            "authority": "test",
+            "identity": "ix://test/imported-function-site-post",
+        }},
+        "parameters": {}, "result": null, "created": [], "deleted": []
+    });
+    let snapshot_document = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": observation.authority, "identity": observation.identity},
+        "observation": "pre",
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": []
+    });
     let wire = ReplayRequestWire {
         certificate: None,
         profile_selections: vec![],
@@ -216,22 +256,9 @@ fn library_replay(
             site.function.declaration.clone(),
         ),
         source: ReplaySource::Input(assignments),
-        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
-        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "selected-observation".to_owned(),
-        }),
-        source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
+        invocation: Some(invocation.clone()),
+        observation: Some(observation),
+        source_invocation: Some(invocation),
         obligation_identity: site.function.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
@@ -245,7 +272,10 @@ fn library_replay(
             source.1,
             units_source(&format!("{BIG}{SMALL}{BOTH}")).into_bytes(),
         )],
-        documents: vec![],
+        documents: vec![
+            serde_json::to_vec(&invocation_document).expect("the invocation fixture serializes"),
+            serde_json::to_vec(&snapshot_document).expect("the snapshot fixture serializes"),
+        ],
     };
     let ReplayResult::Input(result) =
         crate::replay_with_model_input(wire, ReplayLimits::default()).expect("replays")

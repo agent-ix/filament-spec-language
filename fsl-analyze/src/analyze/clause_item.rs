@@ -443,6 +443,7 @@ impl<'a> ClauseSubject<'a> {
             timed: None,
             stutter_closure: selects_stutter_closure(self.temporal.as_ref()),
             invocation: None,
+            source_observation: None,
         };
         let shape = ReplayShape {
             target: RequestTargetWire::state_clause(name.clone()),
@@ -547,6 +548,8 @@ pub(super) struct ReplayInputs<'r, 'a> {
     pub(super) backend: &'static str,
     /// The explicit caller-selected invocation identity for function replay.
     pub(super) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// The independently caller-selected source observation for function replay.
+    pub(super) source_observation: Option<&'r fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// Retain the caller's original resource handle without copying its ledger.
@@ -617,6 +620,7 @@ pub(super) fn replay_over(
                 byte_provision: inputs.provision.wire_entries(),
                 backend: inputs.backend,
                 invocation: inputs.invocation,
+                source_observation: inputs.source_observation,
             },
             &shape.occurrence,
             payload,
@@ -764,6 +768,7 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
             byte_provision: inputs.provision.wire_entries(),
             backend: inputs.backend,
             invocation: inputs.invocation,
+            source_observation: inputs.source_observation,
         },
         shape,
         payload,
@@ -782,6 +787,8 @@ pub(crate) struct WireParts<'r, 'a> {
     pub(crate) byte_provision: Vec<(String, String, Vec<u8>)>,
     pub(crate) backend: &'static str,
     pub(crate) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation:
+        Option<&'r fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// FR-128's replay request over `package` and the witness envelope of
@@ -792,6 +799,7 @@ pub(crate) struct WireParts<'r, 'a> {
     "FR-621-AC-31",
     "FR-128-AC-18",
     "FR-620-AC-17",
+    "FR-620-AC-22",
     "FSpec-FR-323-AC-50",
     "FSpec-FR-207-AC-13",
     "FR-071-AC-33"
@@ -816,6 +824,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         byte_provision,
         backend,
         invocation,
+        source_observation,
     } = parts;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let transcript = || Witness::parse(shape.transcript).map_err(|_| fault("transcript"));
@@ -832,9 +841,17 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
             .is_some()
             .then(|| invocation.cloned())
             .flatten(),
-        // FR-071-AC-33: the Witness source has no independently selected
-        // observation metadata, so the strict reader refuses function replay.
-        observation: None,
+        observation: shape
+            .members
+            .function
+            .as_ref()
+            .and_then(|_| source_observation)
+            .map(
+                |source| filament_semantic_value::value_path::ObservationIdentity {
+                    authority: source.authority.clone(),
+                    identity: source.identity.clone(),
+                },
+            ),
         source_invocation: shape
             .members
             .function
@@ -883,6 +900,7 @@ pub(crate) fn request_and_envelope_model_subject<
         byte_provision,
         backend,
         invocation: _,
+        source_observation: _,
     } = parts;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let target = ModelSubjectTarget::from_occurrence(occurrence)
@@ -1010,13 +1028,20 @@ pub(crate) struct ProtocolReplayInputs<'r, 'a> {
     pub(crate) backend: &'static str,
     /// The explicit caller-selected invocation identity for function replay.
     pub(crate) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// The independently caller-selected source observation for function replay.
+    pub(crate) source_observation: Option<&'r fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// FR-217's replay of the protocol counterexample `payload` over the same
 /// source and subject, for the item `shape` names: the protocol analogue of
 /// [`replay_over`].
 #[implements("FR-217-AC-10", "FR-071-AC-34", "FR-941-AC-8")]
-#[implements("FR-620-AC-17", "FSpec-FR-323-AC-50", "FSpec-FR-207-AC-13")]
+#[implements(
+    "FR-620-AC-17",
+    "FR-620-AC-22",
+    "FSpec-FR-323-AC-50",
+    "FSpec-FR-207-AC-13"
+)]
 pub(crate) fn replay_protocol_over(
     inputs: &ProtocolReplayInputs<'_, '_>,
     shape: ReplayShape,
@@ -1048,6 +1073,7 @@ pub(crate) fn replay_protocol_over(
                 byte_provision: inputs.provision.wire_entries(),
                 backend: inputs.backend,
                 invocation: inputs.invocation,
+                source_observation: inputs.source_observation,
             },
             &occurrence,
             payload,
@@ -1076,8 +1102,16 @@ pub(crate) fn replay_protocol_over(
             .is_some()
             .then(|| inputs.invocation.cloned())
             .flatten(),
-        // FR-197's source arm has no observation metadata to bind here.
-        observation: None,
+        observation: members
+            .function
+            .as_ref()
+            .and_then(|_| inputs.source_observation)
+            .map(
+                |source| filament_semantic_value::value_path::ObservationIdentity {
+                    authority: source.authority.clone(),
+                    identity: source.identity.clone(),
+                },
+            ),
         source_invocation: members
             .function
             .is_some()
@@ -1142,6 +1176,7 @@ pub struct PackageClauseSubject<'a> {
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
     invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'a> PackageClauseSubject<'a> {
@@ -1174,6 +1209,7 @@ impl<'a> PackageClauseSubject<'a> {
                 binding,
                 limits,
                 invocation: None,
+                source_observation: None,
             },
             claim,
             run,
@@ -1195,6 +1231,7 @@ impl<'a> PackageClauseSubject<'a> {
             binding,
             limits,
             invocation,
+            source_observation,
         } = inputs;
         let key = claim.node();
         let input = package.input();
@@ -1224,6 +1261,7 @@ impl<'a> PackageClauseSubject<'a> {
             package_bytes,
             supply,
             invocation,
+            source_observation,
         })
     }
 
@@ -1266,6 +1304,7 @@ impl<'a> PackageClauseSubject<'a> {
             supply: self.supply,
             protocol,
             invocation: self.invocation,
+            source_observation: self.source_observation,
         }
         .item(index)
     }
@@ -1613,6 +1652,7 @@ impl<'a> PackageClauseSubject<'a> {
                 } else {
                     None
                 },
+                source_observation: None,
             },
             ReplayShape {
                 target: RequestTargetWire::state_clause(name.clone()),
@@ -1659,6 +1699,7 @@ struct PackageProtocolWork<'a> {
     supply: fsl_replay::HandoffSupply<'a>,
     protocol: ProtocolBinding,
     invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// FR-850/FR-940: a derived protocol freedom item anchored at the package
@@ -1674,6 +1715,8 @@ pub(super) struct PackageProtocolSelection<'a> {
     pub(super) index: RequestIndex,
     /// Caller-selected invocation for derived function-target replay.
     pub(super) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// Caller-selected source observation for derived function-target replay.
+    pub(super) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// FR-850/FR-940: a derived protocol freedom item anchored at the package
@@ -1693,6 +1736,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
         protocol,
         index,
         invocation,
+        source_observation,
     } = selection;
     PackageProtocolWork {
         input: package.input(),
@@ -1706,6 +1750,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
         supply,
         protocol,
         invocation,
+        source_observation,
     }
     .item(index)
 }
@@ -2062,6 +2107,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
                 byte_provision: Vec::new(),
                 backend: en1::BACKEND_ID,
                 invocation: self.invocation.as_ref(),
+                source_observation: self.source_observation.as_ref(),
             },
             shape,
             payload,
@@ -2286,6 +2332,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             backend: en1::BACKEND_ID,
             stutter_closure: false,
             invocation: Some(&invocation),
+            source_observation: None,
         };
         let keys = package
             .graph()

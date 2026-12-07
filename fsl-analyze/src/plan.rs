@@ -1346,7 +1346,9 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         crate::analyze::AnalyzeRefusal::EngineConflict { .. }
         | crate::analyze::AnalyzeRefusal::CallerBound { .. }
         | crate::analyze::AnalyzeRefusal::InvocationInvalid
-        | crate::analyze::AnalyzeRefusal::InvocationRequired => "invalid-value",
+        | crate::analyze::AnalyzeRefusal::InvocationRequired
+        | crate::analyze::AnalyzeRefusal::SourceObservationInvalid
+        | crate::analyze::AnalyzeRefusal::SourceObservationRequired => "invalid-value",
     })
 }
 
