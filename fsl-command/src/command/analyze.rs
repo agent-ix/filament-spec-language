@@ -3385,21 +3385,7 @@ pub(super) fn read_documents(
                 .map(str::to_owned);
             let identity = parsed
                 .get("identity")
-                .map(|value| {
-                    if format.as_deref() == Some("filament.state.invocation/v1") {
-                        let reference = serde_json::from_value::<
-                            filament_semantic_value::value_path::InvocationDocumentRef,
-                        >(value.clone())?;
-                        Ok(fsl_analyze::analyze::document::DocumentSelection {
-                            authority: reference.authority,
-                            identity: reference.identity,
-                        })
-                    } else {
-                        serde_json::from_value::<fsl_analyze::analyze::document::DocumentSelection>(
-                            value.clone(),
-                        )
-                    }
-                })
+                .map(|value| read_provisioned_document_identity(format.as_deref(), value))
                 .transpose()
                 .map_err(|error| {
                     invalid(
@@ -3510,6 +3496,27 @@ pub(super) fn read_documents(
         }
     }
     Ok(documents)
+}
+
+fn read_provisioned_document_identity(
+    format: Option<&str>,
+    value: &serde_json::Value,
+) -> std::result::Result<fsl_analyze::analyze::document::DocumentSelection, String> {
+    if format == Some("filament.state.invocation/v1") {
+        let selected = serde_json::from_value::<wire::InvocationSelection>(value.clone())
+            .map_err(|error| error.to_string())?;
+        let reference = selected.document_ref();
+        if !reference.is_named() {
+            return Err("invocation identity labels must be nonempty".to_owned());
+        }
+        Ok(fsl_analyze::analyze::document::DocumentSelection {
+            authority: reference.authority,
+            identity: reference.identity,
+        })
+    } else {
+        serde_json::from_value::<fsl_analyze::analyze::document::DocumentSelection>(value.clone())
+            .map_err(|error| error.to_string())
+    }
 }
 
 /// The limits every item of the run shares: FR-620's `limits` over the
