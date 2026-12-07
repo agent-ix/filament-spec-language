@@ -967,7 +967,8 @@ fn a_conformance_recording_settles_as_the_source_route() {
     let (source, package) = both_routes(
         "package-conformance-recording",
         json!([{"claim": "Flow", "kind": "global-conformance",
-            "recording": {"authority": "test", "identity": "recording"}}]),
+            "recording": {"authority": "test", "identity": "recording"},
+            "execution_instance": workflow_key()}]),
         &[("recording.json", recording)],
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
@@ -1429,7 +1430,7 @@ fn missing_protocol_role_declines_on_source_and_package_routes() {
 }
 
 fn recording_document(protocol: &str) -> Value {
-    json!({
+    let mut document = json!({
         "format": "filament.protocol-recording/1",
         "protocol": protocol,
         "observations": [
@@ -1452,7 +1453,12 @@ fn recording_document(protocol: &str) -> Value {
             {"kind": "branch", "node": format!("{protocol}::Main::Decide::no")},
             {"kind": "branch", "node": format!("{protocol}::Main::Decide::yes")}
         ]}
-    })
+    });
+    document["execution_instance"] = workflow_key();
+    for observation in document["observations"].as_array_mut().unwrap() {
+        observation["instance"] = workflow_key();
+    }
+    document
 }
 
 /// Admission: an admitted recording of another declared protocol
@@ -1468,7 +1474,8 @@ fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
         &ws,
         &body,
         json!({"items": [{"claim": "Other", "kind": "global-conformance",
-            "recording": {"authority": "test", "identity": "recording"}}]}),
+            "recording": {"authority": "test", "identity": "recording"},
+            "execution_instance": workflow_key()}]}),
     );
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
@@ -1619,7 +1626,8 @@ fn a_predicate_join_over_a_package_settles_unsupported() {
     });
     let ws = Workspace::new("package-predicate-join");
     let items = json!([{"claim": "Flow", "kind": "global-conformance",
-        "recording": {"authority": "test", "identity": "recording"}}]);
+        "recording": {"authority": "test", "identity": "recording"},
+        "execution_instance": workflow_key()}]);
     let path = litmus_request(&ws, &protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("json");
@@ -1673,7 +1681,8 @@ fn a_repeat_over_a_package_recording_has_no_partial_obligation_verdicts() {
     });
     let ws = Workspace::new("package-repeat-recording-assessment");
     let items = json!([{"claim": "Flow", "kind": "global-conformance",
-        "recording": {"authority": "test", "identity": "recording"}}]);
+        "recording": {"authority": "test", "identity": "recording"},
+        "execution_instance": workflow_key()}]);
     let path = litmus_request(&ws, &protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
