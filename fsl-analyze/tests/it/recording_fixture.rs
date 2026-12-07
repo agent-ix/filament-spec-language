@@ -4,7 +4,6 @@
 use filament_checked::key::DeclarationKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::SubjectSystem;
 use fsl_replay::{RuntimeValuePath, ValuePathSubject};
 use serde_json::{json, Value};
 
@@ -55,7 +54,7 @@ pub(crate) fn complete_origin_document(
             None | Some(Value::Null) => {
                 observation["instance"] = selected_instance.clone();
             }
-            Some(Value::String("w-1")) => {
+            Some(Value::String(value)) if value == "w-1" => {
                 observation["instance"] = selected_instance.clone();
             }
             Some(_) => {}
