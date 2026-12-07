@@ -89,14 +89,13 @@ mod scalar_smt_model_tests {
         let decoded = parse_scalar_value(&pair[1], 4096, &mut owner)
             .expect("funded exact parse")
             .expect("integer model value");
-        assert_eq!(
-            decoded,
-            Value::Integer(
-                "-1267650600228229401496703205376"
-                    .parse::<Integer>()
-                    .expect("exact integer")
-            )
-        );
+        let Value::Integer(decoded) = decoded else {
+            panic!("the model value is an exact integer")
+        };
+        let expected = "-1267650600228229401496703205376"
+            .parse::<Integer>()
+            .expect("exact integer");
+        assert_eq!(decoded.to_string(), expected.to_string());
     }
 }
 
