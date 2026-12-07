@@ -1692,8 +1692,10 @@ impl<'a> PackageProtocolWork<'a> {
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-621-AC-37")]
+    #[implements("FSpec-FR-520-AC-11")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
+        let diagnostic_grant_required = super::diagnostics::protocol_requires_grant(&self.protocol);
         let family = match self.form.item_kind {
             fsl_route::request::ItemKind::Formula => CLAUSE_FAMILY,
             fsl_route::request::ItemKind::DeadlockFreedom
@@ -1970,6 +1972,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
             },
         )
         .claimed(claim)
+        .with_diagnostic_grant_requirement(diagnostic_grant_required)
     }
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
