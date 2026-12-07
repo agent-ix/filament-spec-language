@@ -697,6 +697,14 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
+        let source_invocation = crate::test_invocation_ref();
+        let invocation = crate::test_invocation_ref();
+        let observation = ObservationIdentity {
+            authority: "fixture".to_owned(),
+            identity: "selected-observation".to_owned(),
+        };
+        let source_documents =
+            crate::test_support::function_source_documents(&source_invocation, &observation);
         let refusal = run_with_replay_context_using_allocator(
             &allocator,
             SourceIdentity::new("a", "u"),
@@ -706,12 +714,10 @@ mod tests {
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             CallerLimits::default(),
-            crate::test_invocation_ref(),
-            crate::test_invocation_ref(),
-            ObservationIdentity {
-                authority: "fixture".to_owned(),
-                identity: "selected-observation".to_owned(),
-            },
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
