@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-#[path = "smt/independent_query/script.rs"]
+#[path = "scalar_smt/script.rs"]
 mod script;
 
 use filament_checked::node::{
