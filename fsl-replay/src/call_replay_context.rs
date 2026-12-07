@@ -283,6 +283,7 @@ impl RunWithReplayContext {
 /// refusal returns no context and no members.
 #[implements(
     "FR-404-AC-1",
+    "FR-404-AC-2",
     "FR-404-AC-3",
     "FR-404-AC-5",
     "FR-404-AC-6",
@@ -305,6 +306,7 @@ pub fn run_with_replay_context(
     source_invocation: crate::InvocationDocumentRef,
     invocation: crate::InvocationDocumentRef,
     observation: ObservationIdentity,
+    source_documents: Vec<Vec<u8>>,
     call: &Call,
     objects: &ObjectEnvironment,
     cancel: &Cancel,
@@ -322,6 +324,7 @@ pub fn run_with_replay_context(
         source_invocation,
         invocation,
         observation,
+        source_documents,
         call,
         objects,
         cancel,
@@ -332,7 +335,7 @@ pub fn run_with_replay_context(
     clippy::too_many_arguments,
     reason = "the public replay-context entry passes its complete run input and allocator"
 )]
-#[implements("FR-404-AC-1", "FR-404-AC-11")]
+#[implements("FR-404-AC-1", "FR-404-AC-2", "FR-404-AC-11")]
 fn run_with_replay_context_using_allocator(
     allocator: &RunTokenAllocator,
     source: SourceIdentity,
@@ -345,6 +348,7 @@ fn run_with_replay_context_using_allocator(
     source_invocation: crate::InvocationDocumentRef,
     invocation: crate::InvocationDocumentRef,
     observation: ObservationIdentity,
+    source_documents: Vec<Vec<u8>>,
     call: &Call,
     objects: &ObjectEnvironment,
     cancel: &Cancel,
@@ -366,7 +370,7 @@ fn run_with_replay_context_using_allocator(
         &fsl_eval::execution::PrepareLimits::default(),
         None,
         cancel,
-        |checked, emitted, models| {
+        move |checked, emitted, models| {
             let graph = checked.package().graph();
             let members = associate(graph.requirements(), graph, &call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
@@ -379,6 +383,7 @@ fn run_with_replay_context_using_allocator(
                 source_invocation,
                 invocation,
                 observation,
+                source_documents,
             );
             Ok((members, context, package_id))
         },
@@ -441,6 +446,14 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
+        let source_invocation = crate::test_invocation_ref();
+        let invocation = crate::test_invocation_ref();
+        let observation = ObservationIdentity {
+            authority: "fixture".to_owned(),
+            identity: "selected-observation".to_owned(),
+        };
+        let source_documents =
+            crate::test_support::function_source_documents(&source_invocation, &observation);
         run_with_replay_context(
             SourceIdentity::new("a", "u"),
             "fixture".to_owned(),
@@ -449,12 +462,10 @@ mod tests {
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             limits,
-            crate::test_invocation_ref(),
-            crate::test_invocation_ref(),
-            ObservationIdentity {
-                authority: "fixture".to_owned(),
-                identity: "selected-observation".to_owned(),
-            },
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
@@ -514,17 +525,23 @@ mod tests {
             &call.function,
         )
         .expect("requirements associate with the call");
+        let source_invocation = crate::test_invocation_ref();
+        let invocation = crate::test_invocation_ref();
+        let observation = ObservationIdentity {
+            authority: "fixture".to_owned(),
+            identity: "selected-observation".to_owned(),
+        };
+        let source_documents =
+            crate::test_support::function_source_documents(&source_invocation, &observation);
         let context = PluginReplayContext::new(
             checked,
             emitted,
             models,
             limits,
-            crate::test_invocation_ref(),
-            crate::test_invocation_ref(),
-            ObservationIdentity {
-                authority: "fixture".to_owned(),
-                identity: "selected-observation".to_owned(),
-            },
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
         );
         let package_id = PackageId::from_checked_package(checked.package());
         let run_token = PROCESS_RUN_TOKEN_ALLOCATOR
@@ -864,17 +881,23 @@ mod tests {
             },
         )
         .expect("the oracle compiles independently under Kernel");
+        let source_invocation = crate::test_invocation_ref();
+        let invocation = crate::test_invocation_ref();
+        let observation = ObservationIdentity {
+            authority: "fixture".to_owned(),
+            identity: "selected-observation".to_owned(),
+        };
+        let source_documents =
+            crate::test_support::function_source_documents(&source_invocation, &observation);
         let oracle = PluginReplayContext::new(
             &composed.checked,
             &composed.emitted_unit,
             &composed.models,
             CallerLimits::default(),
-            crate::test_invocation_ref(),
-            crate::test_invocation_ref(),
-            ObservationIdentity {
-                authority: "fixture".to_owned(),
-                identity: "selected-observation".to_owned(),
-            },
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
         );
         let theirs = oracle
             .request(member.occurrence(), &bounds, &plugin(), input(parameter, x))
