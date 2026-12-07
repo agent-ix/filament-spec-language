@@ -1927,12 +1927,17 @@ impl<'a> PackageProtocolWork<'a> {
                         && program.form.controls.iter().any(|control| control.id == *repeat
                             && control.operation == fsl_package::protocol_view::ControlOperation::Repeat)) {
                         Some(repeat) => Some(repeat),
-                        None => return Ok(EngineReport::Refused(Refusal::Failed(
-                            filament_semantic_value::catalog::CatalogCode::new(
-                                "qsl3899-loop-identity-diagnostic",
-                                "established-invariant-broken",
-                            ),
-                        ))),
+                        None => {
+                            let mut detail = serde_json::Map::new();
+                            detail.insert(
+                                "qsl3899_branch".to_owned(),
+                                serde_json::json!("loop-identity"),
+                            );
+                            return Ok(EngineReport::Refused(Refusal::FailedWithDetail(
+                                BROKEN,
+                                Box::new(detail),
+                            )));
+                        }
                     }
                 } else { None };
                 drop(program);
@@ -2002,11 +2007,14 @@ impl<'a> PackageProtocolWork<'a> {
                     limits: self.form.limits,
                 };
                 let Some(certificate) = crate::model_check::protocol_certificate_request(certificate_subject, &[], make_item(), self.form.max_store_buffer, self.form.max_messages, self.form.max_live_instances, Some(&self.occurrence)) else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(
-                        filament_semantic_value::catalog::CatalogCode::new(
-                            "qsl3899-certificate-diagnostic",
-                            "established-invariant-broken",
-                        ),
+                    let mut detail = serde_json::Map::new();
+                    detail.insert(
+                        "qsl3899_branch".to_owned(),
+                        serde_json::json!("certificate"),
+                    );
+                    return Ok(EngineReport::Refused(Refusal::FailedWithDetail(
+                        BROKEN,
+                        Box::new(detail),
                     )));
                 };
                 let trace = ProtocolTraceSubject {
