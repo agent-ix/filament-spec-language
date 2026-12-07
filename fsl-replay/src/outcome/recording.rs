@@ -286,8 +286,11 @@ fn read_with_context(
     Ok(())
 }
 
+#[implements("FR-990-AC-20", "FR-621-AC-42")]
 pub(crate) fn is_recording_result_entry(entry: &Map<String, Value>) -> bool {
-    entry.contains_key("recording")
+    entry
+        .keys()
+        .any(|member| member != "recording" && is_recording_result_member(member))
         || entry
             .get("closure")
             .and_then(|closure| closure.get("producer"))
@@ -1156,6 +1159,72 @@ mod tests {
         json!({"format":"filament-outcome/1","operation":"analyze","last_stage":null,
             "category":item["category"],"items":[item],"diagnostics":[],"artifacts":[],"result":null,
             "aggregate":{"status":"incomplete","gaps":[]},"registry":[]})
+    }
+
+    #[trace("FR-990-AC-20", "FR-621-AC-42")]
+    #[test]
+    fn recording_identity_echo_without_result_payload_is_not_a_result_entry() {
+        use crate::{
+            BackendId, DeclineCode, OutcomeDiagnostic, ProofRefusalCause, RequestIndex,
+            TerminalRecord,
+        };
+        use fsl_foundation::diagnostic::CatalogCode;
+
+        let identity = json!({
+            "recording": {"authority": "test", "identity": "recording"}
+        });
+        let mut terminal = TerminalRecord::declined_with(
+            RequestIndex::new(0),
+            BackendId::new("fsl-analyze"),
+            ProofRefusalCause::InvalidInput,
+            DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            CatalogCode::new("invalid_runtime_input", "invalid-value"),
+        )
+        .with_diagnostic_detail(serde_json::Map::new());
+        let diagnostic = OutcomeDiagnostic::new(
+            Some("invalid-value"),
+            "invalid_runtime_input",
+            None,
+            "original request refused after recording identity admission",
+        );
+        let mut identity_item = native_item(&mut terminal, vec![diagnostic]);
+        identity_item["recording"] = identity["recording"].clone();
+        for member in [
+            "obligations",
+            "closure",
+            "global",
+            "max_messages",
+            "projections",
+            "replay",
+            "prefixes",
+            "instance_recovery",
+        ] {
+            identity_item
+                .as_object_mut()
+                .expect("native item")
+                .remove(member);
+        }
+        read_recording_result_entry(&identity)
+            .expect("identity-only refusal echo does not require result payload");
+        let schema = crate::outcome::outcome_schema().expect("published outcome schema compiles");
+        assert!(schema.is_valid(&analyze_document(identity_item)));
+
+        let mut partial = identity;
+        partial["obligations"] = json!([]);
+        match read_recording_result_entry(&partial)
+            .expect_err("any result payload requires the complete recording shape")
+        {
+            OutcomeReadError::Recording {
+                cause,
+                pointer,
+                locus,
+            } => {
+                assert_eq!(cause, RecordingResultCause::MissingMember);
+                assert_eq!(pointer, "/closure");
+                assert!(locus.is_empty());
+            }
+            error => panic!("expected recording shape error, got {error}"),
+        }
     }
 
     fn evidence_item(selection: bool) -> Value {

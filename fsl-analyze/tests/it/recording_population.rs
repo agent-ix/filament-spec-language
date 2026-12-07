@@ -4,10 +4,18 @@
 //! instances the request supplies, never from the members the observations
 //! name.
 
+use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::protocol::{
+    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind,
+};
+use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::analyze_cli_support::{analyze, label, litmus_request, Run, Workspace};
+use crate::analyze_cli_support::{
+    analyze, analyze_under, litmus_request, package_selection, Run, Workspace, HANDOFF,
+};
 
 /// FR-990-AC-7's fan-out fixture: replicated role `r` over `cells`, with a
 /// `parallel` of `left` and `right` joined `all`.
@@ -51,6 +59,9 @@ fn recording(observed: &[&str], premised: &[&str], state: &str) -> Value {
     let finish_position = observations.len();
     observations.push(json!({"kind": "finish", "node": "R::Done", "role": "w",
                              "keys": {}, "record": true}));
+    for observation in &mut observations {
+        observation["instance"] = workflow_instance();
+    }
     let order: Vec<usize> = (0..finish_position).collect();
     let mut premises = vec![json!({"kind": "execution", "node": "R::Done"})];
     for node in [LEFT, RIGHT] {
@@ -58,9 +69,102 @@ fn recording(observed: &[&str], premised: &[&str], state: &str) -> Value {
     }
     json!({
         "format": "filament.protocol-recording/1", "protocol": "R",
+        "identity": {"authority": "test", "identity": "recording"},
+        "execution_instance": workflow_instance(),
         "observations": observations, "local_order": {"r": order, "w": [finish_position]}, "correlations": [],
         "closure": {"state": state, "premises": premises}
     })
+}
+
+fn workflow_instance() -> Value {
+    workflow_instance_for(&[0, 255, 128])
+}
+
+fn workflow_instance_for(identity: &[u8]) -> Value {
+    serde_json::to_value(
+        fsl_foundation::WorkflowInstanceKey::try_new("test-runtime".to_owned(), identity.to_vec())
+            .expect("the original selected workflow identity"),
+    )
+    .expect("the original workflow identity has a wire representation")
+}
+
+fn workflow_bindings(recording: &Value, activations: &Value) -> Value {
+    let entries = recording["observations"]
+        .as_array()
+        .expect("recording observations")
+        .iter()
+        .enumerate()
+        .map(|(observation, entry)| {
+            let key = entry["instance"].to_string();
+            let activation = activations
+                .get(&key)
+                .expect("each recorded workflow has its native activation")
+                .as_u64()
+                .expect("the native activation index is numeric");
+            json!({"observation": observation, "instance": entry["instance"], "activation": activation})
+        })
+        .collect::<Vec<_>>();
+    json!({"authority": "test-runtime", "entries": entries})
+}
+
+fn label(item: &Value) -> &str {
+    item["result"]
+        .as_str()
+        .or_else(|| item["record"]["result"].as_str())
+        .unwrap_or_else(|| panic!("an item with a result label: {item}"))
+}
+
+fn protocol_subject() -> Value {
+    let model = json!({"type": "model-binding", "selection": "test/litmus"});
+    json!({
+        "protocol": {"protocol": "R",
+        "over": {"reference": {"population": "ix://test/litmus/cores", "key": "core"}},
+        "roles": {"w": model}}
+    })
+}
+
+fn assessed_root(name: &str, protocol: &str) -> Value {
+    let ws = Workspace::new(name);
+    let request_path = litmus_request(&ws, protocol, json!({"items": []}));
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(request_path).expect("the original analyze request"))
+            .expect("the analyze request is JSON");
+    let _ = package_selection(&ws, &request["request"]);
+    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
+        .expect("the original public compiler handoff");
+    let documents = crate::litmus::Documents::new();
+    let subject = documents.subject(compiled.checked(), "R", &[]);
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation)
+        .expect("the original selected model owner");
+    let declared = system
+        .reference_model()
+        .type_identity(&crate::litmus::key("Core"))
+        .expect("the original checked model declares Core");
+    let object = system
+        .written_reference(declared, &crate::litmus::core())
+        .expect("the original model admits core");
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    let mut root = fsl_replay::runtime_value_path_json(
+        &fsl_replay::RuntimeValuePath {
+            observation: fsl_replay::ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "selected-origin-claim".to_owned(),
+            },
+            subject: fsl_replay::ValuePathSubject::Object(object),
+            steps: Vec::new(),
+        },
+        Some(&mut output_owner),
+    )
+    .expect("the original admitted root has a wire representation");
+    root.as_object_mut()
+        .expect("the original runtime path writer emits an object")
+        .remove("root")
+        .expect("the original runtime path carries its root")
 }
 
 fn recording_for_instance(
@@ -74,13 +178,13 @@ fn recording_for_instance(
         .as_array_mut()
         .expect("observations")
     {
-        observation["instance"] = json!(instance);
+        observation["instance"] = workflow_instance_for(instance.as_bytes());
     }
     for premise in recording["closure"]["premises"]
         .as_array_mut()
         .expect("closure premises")
     {
-        premise["instance"] = json!(instance);
+        premise["instance"] = workflow_instance_for(instance.as_bytes());
     }
     recording
 }
@@ -137,21 +241,356 @@ fn run(name: &str, recording: &Value, population: Option<Value>) -> Run {
     run_protocol(name, FANOUT, recording, population)
 }
 
+fn raw_step(
+    system: &ProtocolSystem<'_, Sc>,
+    transition: &ProtocolTransition,
+    next: &ProtocolState<Sc>,
+) -> Value {
+    let key = system
+        .encoded_state_key(next, system.identity_limits())
+        .expect("the original native post-state writer");
+    let mut raw = json!({
+        "transition": fsl_replay::shared_wire::protocol_transition_wire(transition)
+            .expect("the original native transition writer"),
+        "post_state": fsl_replay::shared_wire::StateLocus::from(&key),
+    });
+    if let Some(send) = transition.send_record() {
+        raw["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(send)
+            .expect("the original native send-record writer");
+    }
+    raw
+}
+
+fn advance_to(
+    system: &ProtocolSystem<'_, Sc>,
+    initial: ProtocolState<Sc>,
+    mut prefix: Vec<Value>,
+    target: &str,
+    mut select: impl FnMut(&ProtocolTransition) -> bool,
+) -> (ProtocolState<Sc>, Vec<Value>, usize) {
+    let mut queue = VecDeque::from([(initial, Vec::<Value>::new())]);
+    let mut visited = 0usize;
+    let mut available = std::collections::BTreeSet::new();
+    let mut findings = std::collections::BTreeSet::new();
+    while let Some((state, segment)) = queue.pop_front() {
+        visited += 1;
+        assert!(visited <= 10_000, "the finite fixture route is reachable");
+        let expansion = system
+            .successors(&state)
+            .expect("the original native fixture expands");
+        for finding in &expansion.findings {
+            findings.insert(format!("{finding:?}"));
+        }
+        for (transition, next) in expansion.successors {
+            available.insert(format!("{:?} {:?}", transition.kind(), transition.node()));
+            let mut path = segment.clone();
+            path.push(raw_step(system, &transition, &next));
+            if select(&transition) {
+                let index = prefix.len() + path.len() - 1;
+                prefix.extend(path);
+                return (next, prefix, index);
+            }
+            queue.push_back((next, path));
+        }
+    }
+    panic!("the authored observation {target} has an enabled native transition; available={available:?}; findings={findings:?}")
+}
+
+fn native_lifecycle(_name: &str, protocol: &str, recording: &Value) -> (Value, Value) {
+    let package = crate::litmus::package_called("analyze-unit", protocol);
+    let documents = crate::litmus::Documents::new();
+    let mut subject = documents.subject(&package, "R", &[]);
+    subject.roles = vec![fsl_eval::model_subject::RoleBinding {
+        role: "w".to_owned(),
+        model: crate::litmus::PACKAGE.to_owned(),
+    }];
+    let model = ModelSystem::new(subject.model.simulation.clone())
+        .expect("the original model owner admits");
+    let system =
+        ProtocolSystem::new(model, &subject, Sc).expect("the original protocol owner admits");
+    let mut state = system
+        .try_initial()
+        .expect("the original initial states settle")
+        .into_iter()
+        .next()
+        .expect("the model has an initial state");
+    let mut prefix = Vec::new();
+    let mut bindings = Vec::new();
+    let mut activations = serde_json::Map::new();
+    let mut native_instances = serde_json::Map::new();
+    let on_each = recording.get("execution_instance").is_none();
+    let mut prepared_instances = BTreeSet::new();
+    let observations = recording["observations"]
+        .as_array()
+        .expect("recording observations");
+    let mut representative_members = BTreeMap::<(String, String), String>::new();
+    for observation in observations {
+        let Some(branch) = fanout_branch_for(observation["node"].as_str().unwrap_or_default())
+        else {
+            continue;
+        };
+        let Some(identity) = observation["role_instance"]["identity"].as_str() else {
+            continue;
+        };
+        let key = (observation["instance"].to_string(), branch.to_owned());
+        representative_members
+            .entry(key)
+            .and_modify(|representative| {
+                if identity < representative.as_str() {
+                    *representative = identity.to_owned();
+                }
+            })
+            .or_insert_with(|| identity.to_owned());
+    }
+    for observation in observations {
+        let instance_key = observation["instance"].to_string();
+        if on_each && !activations.contains_key(&instance_key) {
+            let mut activation_ordinal = None;
+            let (next, next_prefix, activation_step) = advance_to(
+                &system,
+                state,
+                prefix,
+                "workflow activation",
+                |transition| {
+                    if transition.kind() != StepKind::Activate {
+                        return false;
+                    }
+                    activation_ordinal = transition.started_instance();
+                    true
+                },
+            );
+            state = next;
+            prefix = next_prefix;
+            activations.insert(instance_key.clone(), json!(activation_step));
+            native_instances.insert(
+                instance_key.clone(),
+                json!(activation_ordinal.expect("the selected activation has its native ordinal")),
+            );
+        }
+        if !prepared_instances.insert(instance_key.clone()) {
+            continue;
+        }
+        let role_instances = observations
+            .iter()
+            .filter(|entry| entry["instance"].to_string() == instance_key)
+            .filter_map(|entry| entry["role_instance"]["identity"].as_str())
+            .collect::<BTreeSet<_>>();
+        let activation_ordinal = native_instances
+            .get(&instance_key)
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        for identity in role_instances {
+            let (next, next_prefix, _) = advance_to(
+                &system,
+                state,
+                prefix,
+                &format!("spawn of role r member {identity}"),
+                |transition| {
+                    if transition.kind() != StepKind::Spawn
+                        || !transition
+                            .role_instance()
+                            .is_some_and(|(role, _, instance)| {
+                                role == "r" && instance == activation_ordinal
+                            })
+                    {
+                        return false;
+                    }
+                    let wire: Value = serde_json::from_slice(
+                        &system
+                            .transition_key(transition)
+                            .expect("the original transition identity"),
+                    )
+                    .expect("the original transition identity is JSON");
+                    wire["object"]["identity"] == identity
+                },
+            );
+            state = next;
+            prefix = next_prefix;
+        }
+    }
+    for (observation_index, observation) in recording["observations"]
+        .as_array()
+        .expect("recording observations")
+        .iter()
+        .enumerate()
+    {
+        if let (Some(branch), Some(identity)) = (
+            fanout_branch_for(observation["node"].as_str().unwrap_or_default()),
+            observation["role_instance"]["identity"].as_str(),
+        ) {
+            let representative = representative_members
+                .get(&(observation["instance"].to_string(), branch.to_owned()));
+            if representative.is_some_and(|representative| *representative != identity) {
+                continue;
+            }
+        }
+        let kind = match observation["kind"].as_str().expect("observation kind") {
+            "finish" => StepKind::Finish,
+            "event" => StepKind::Event,
+            other => panic!("the fixture observation kind {other} has a native route"),
+        };
+        let node = observation["node"].as_str().expect("observation node");
+        let suffix = node.split_once("::").map_or(node, |(_, suffix)| suffix);
+        let suffix = suffix.replace("::", "/");
+        let role_instance = observation["role_instance"]["identity"].as_str();
+        let instance_key = observation["instance"].to_string();
+        let activation_ordinal = native_instances
+            .get(&instance_key)
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let (next, next_prefix, transition) = advance_to(
+            &system,
+            state,
+            prefix,
+            &format!("observation {observation_index} {node}"),
+            |candidate| {
+                if candidate
+                    .thread()
+                    .is_none_or(|thread| thread.instance != activation_ordinal)
+                {
+                    return false;
+                }
+                if candidate.kind() != kind
+                    || !candidate
+                        .node()
+                        .is_some_and(|candidate_node| candidate_node.ends_with(&suffix))
+                {
+                    return false;
+                }
+                if let Some(record) = observation.get("record") {
+                    let wire = fsl_replay::shared_wire::protocol_transition_wire(candidate)
+                        .expect("the original recorded event writer");
+                    if wire["record"]["value"] != *record {
+                        return false;
+                    }
+                }
+                let Some(expected) = role_instance else {
+                    return true;
+                };
+                let Some(actor) = candidate.actor() else {
+                    return false;
+                };
+                if actor.role != "r" {
+                    return false;
+                }
+                let wire: Value = serde_json::from_slice(
+                    &system
+                        .transition_key(candidate)
+                        .expect("the original transition identity"),
+                )
+                .expect("the original transition identity is JSON");
+                wire["actor"]["identity"] == expected
+            },
+        );
+        state = next;
+        prefix = next_prefix;
+        bindings.push(json!({"observation": observation_index, "transition": transition}));
+    }
+    let checkpoint = prefix.len();
+    (
+        json!({
+            "initial_state": 0,
+            "prefix": prefix,
+            "bindings": bindings,
+            "horizon": {"observations": recording["observations"].as_array().unwrap().len(),
+                "checkpoint": checkpoint},
+        }),
+        Value::Object(activations),
+    )
+}
+
+fn fanout_branch_for(node: &str) -> Option<&'static str> {
+    [LEFT, RIGHT]
+        .into_iter()
+        .find(|branch| node.starts_with(&format!("{branch}::")))
+}
+
 fn run_protocol(name: &str, protocol: &str, recording: &Value, population: Option<Value>) -> Run {
+    run_protocol_inner(name, protocol, recording, population, true, None)
+}
+
+fn run_protocol_with_i2_work_units(
+    name: &str,
+    protocol: &str,
+    recording: &Value,
+    population: Option<Value>,
+    work_units: u64,
+) -> Run {
+    run_protocol_inner(
+        name,
+        protocol,
+        recording,
+        population,
+        true,
+        Some(work_units),
+    )
+}
+
+fn run_protocol_without_lifecycle(
+    name: &str,
+    protocol: &str,
+    recording: &Value,
+    population: Option<Value>,
+) -> Run {
+    run_protocol_inner(name, protocol, recording, population, false, None)
+}
+
+fn run_protocol_inner(
+    name: &str,
+    protocol: &str,
+    recording: &Value,
+    population: Option<Value>,
+    build_lifecycle: bool,
+    i2_work_units: Option<u64>,
+) -> Run {
     let ws = Workspace::new(name);
+    let on_each = protocol.contains("on each");
+    let mut recording = recording.clone();
+    if on_each {
+        recording
+            .as_object_mut()
+            .expect("recording object")
+            .remove("execution_instance");
+    }
+    let activations = if build_lifecycle {
+        let (lifecycle, activations) = native_lifecycle(name, protocol, &recording);
+        recording["lifecycle"] = lifecycle;
+        activations
+    } else {
+        Value::Object(serde_json::Map::new())
+    };
     ws.write("recording.json", recording.to_string().as_bytes());
     let mut item = json!({"claim": "R", "kind": "global-conformance",
+                          "assessed_root": assessed_root(name, protocol),
                           "recording": {"authority": "test", "identity": "recording"}});
+    if on_each {
+        item["workflow_bindings"] = workflow_bindings(&recording, &activations);
+    } else {
+        item["execution_instance"] = workflow_instance();
+    }
     if let Some(population) = population {
         item["population"] = population;
     }
-    analyze(&litmus_request(
+    item["temporal"] = json!({"subject": protocol_subject()});
+    let request = litmus_request(
         &ws,
         protocol,
         json!({"items": [item],
-               "documents": [{"file": "recording.json",
-                              "identity": {"authority": "test", "identity": "recording"}}]}),
-    ))
+        "documents": [
+                   {"file": "snapshot-0.json"},
+            {"file": "recording.json",
+             "identity": {"authority": "test", "identity": "recording"}}
+        ]}),
+    );
+    let run = if let Some(work_units) = i2_work_units {
+        analyze_under(
+            &request,
+            &[(fsl_foundation::Setting::I2WorkUnits, work_units)],
+        )
+    } else {
+        analyze(&request)
+    };
+    run
 }
 
 fn member_control<'a>(item: &'a Value, node: &str, identity: &str) -> &'a Value {
@@ -209,10 +648,12 @@ fn every_supplied_member_observed_and_premised_proves_the_recording() {
 #[trace("TC-2955", "FR-990-AC-8")]
 #[test]
 fn a_member_absent_from_the_recording_is_refused_or_refuted() {
-    let omitted = run(
+    let omitted = run_protocol_with_i2_work_units(
         "population-omitted-premise",
+        FANOUT,
         &recording(&["x"], &["x"], "closed"),
         Some(known()),
+        10_000_000,
     );
     let item = omitted.item(0);
     assert_eq!(
@@ -223,10 +664,12 @@ fn a_member_absent_from_the_recording_is_refused_or_refuted() {
     assert!(detail.contains(LEFT) && detail.contains("y"), "{item}");
     assert!(item.get("obligations").is_none(), "{item}");
 
-    let premised = run(
+    let premised = run_protocol_with_i2_work_units(
         "population-unobserved-member",
+        FANOUT,
         &recording(&["x"], &["x", "y"], "closed"),
         Some(known()),
+        10_000_000,
     );
     let item = premised.item(0);
     assert_eq!(label(&item), "refuted", "{item}");
@@ -236,10 +679,12 @@ fn a_member_absent_from_the_recording_is_refused_or_refuted() {
         assert_eq!(entry["cause"], "missing", "{item}");
     }
 
-    let open = run(
+    let open = run_protocol_with_i2_work_units(
         "population-unobserved-open",
+        FANOUT,
         &recording(&["x"], &["x", "y"], "open"),
         Some(known()),
+        10_000_000,
     );
     let item = open.item(0);
     assert_eq!(label(&item), "inconclusive", "{item}");
@@ -252,10 +697,12 @@ fn a_member_absent_from_the_recording_is_refused_or_refuted() {
 #[trace("TC-2955", "FR-990-AC-9")]
 #[test]
 fn an_unknown_population_leaves_closure_scope_incomplete() {
-    let run = run(
+    let run = run_protocol_with_i2_work_units(
         "population-unknown",
+        FANOUT,
         &recording(&["x", "y"], &["x", "y"], "closed"),
         None,
+        10_000_000,
     );
     let item = run.item(0);
     assert_eq!(label(&item), "inconclusive", "{item}");
@@ -276,10 +723,12 @@ fn an_unknown_population_leaves_closure_scope_incomplete() {
 #[trace("TC-2955", "FR-990-AC-9")]
 #[test]
 fn an_unknown_population_with_open_closure_keeps_scope_incomplete() {
-    let run = run(
+    let run = run_protocol_with_i2_work_units(
         "population-unknown-open",
+        FANOUT,
         &recording(&["x", "y"], &["x", "y"], "open"),
         None,
+        10_000_000,
     );
     let item = run.item(0);
     assert_eq!(label(&item), "inconclusive", "{item}");
@@ -311,7 +760,7 @@ fn defective_populations_refuse_the_item_or_the_request() {
             "missing-name",
         ),
         (
-            json!([{"role": "r", "instance": "w-1", "members": [member("x"), member("y")]}]),
+            json!([{"role": "r", "instance": workflow_instance_for(b"w-1"), "members": [member("x"), member("y")]}]),
             "invalid-value",
         ),
         (
@@ -329,8 +778,9 @@ fn defective_populations_refuse_the_item_or_the_request() {
         (json!([]), "missing-member"),
     ];
     for (index, (population, subcode)) in item_refusals.into_iter().enumerate() {
-        let run = run(
+        let run = run_protocol_without_lifecycle(
             &format!("population-item-refusal-{index}"),
+            FANOUT,
             &complete,
             Some(population),
         );
@@ -364,8 +814,9 @@ fn defective_populations_refuse_the_item_or_the_request() {
     .into_iter()
     .enumerate()
     {
-        let run = run(
+        let run = run_protocol_without_lifecycle(
             &format!("population-request-refusal-{index}"),
+            FANOUT,
             &complete,
             Some(population),
         );
@@ -382,15 +833,18 @@ fn defective_populations_refuse_the_item_or_the_request() {
     }
 
     let ws = Workspace::new("population-without-recording");
+    let root = assessed_root("population-without-recording", FANOUT);
     let run = analyze(&litmus_request(
         &ws,
         FANOUT,
-        json!({"items": [{"claim": "R", "kind": "global-conformance", "population": known()}]}),
+        json!({"items": [{"claim": "R", "kind": "global-conformance",
+                          "execution_instance": workflow_instance(), "assessed_root": root,
+                          "population": known()}]}),
     ));
     assert_eq!(run.exit, 20);
     assert!(run.document().to_string().contains("/items/0/population"));
 
-    let open_with_out_of_population_member = run_protocol(
+    let open_with_out_of_population_member = run_protocol_without_lifecycle(
         "population-open-outside-declaration",
         FANOUT,
         &recording(&["x", "z"], &["x", "z"], "open"),
@@ -427,7 +881,7 @@ fn on_each_population_groups_match_recorded_instances() {
         &protocol,
         &recording,
         Some(json!([
-            {"role": "r", "instance": "a", "members": [member("x")]}
+            {"role": "r", "instance": workflow_instance_for(b"a"), "members": [member("x")]}
         ])),
     );
     let item = missing_instance_group.item(0);
@@ -442,7 +896,7 @@ fn on_each_population_groups_match_recorded_instances() {
     assert!(
         item["record"]["diagnostic"]["detail"]
             .to_string()
-            .contains("b"),
+            .contains("ObjectIdentity([98])"),
         "{item}"
     );
 
@@ -451,9 +905,9 @@ fn on_each_population_groups_match_recorded_instances() {
         &protocol,
         &recording,
         Some(json!([
-            {"role": "r", "instance": "a", "members": [member("x")]},
-            {"role": "r", "instance": "b", "members": [member("x")]},
-            {"role": "r", "instance": "extra", "members": [member("x")]}
+            {"role": "r", "instance": workflow_instance_for(b"a"), "members": [member("x")]},
+            {"role": "r", "instance": workflow_instance_for(b"b"), "members": [member("x")]},
+            {"role": "r", "instance": workflow_instance_for(b"extra"), "members": [member("x")]}
         ])),
     );
     let item = extra_instance_group.item(0);
@@ -468,7 +922,7 @@ fn on_each_population_groups_match_recorded_instances() {
     assert!(
         item["record"]["diagnostic"]["detail"]
             .to_string()
-            .contains("extra"),
+            .contains("ObjectIdentity([101, 120, 116, 114, 97])"),
         "{item}"
     );
 }
@@ -487,25 +941,43 @@ fn an_incremental_prefix_assesses_only_the_instances_it_has_begun() {
         recording_for_instance("b", &["x"], &["x"], "closed"),
     ]);
     let population = json!([
-        {"role": "r", "instance": "a", "members": [member("x")]},
-        {"role": "r", "instance": "b", "members": [member("x")]}
+        {"role": "r", "instance": workflow_instance_for(b"a"), "members": [member("x")]},
+        {"role": "r", "instance": workflow_instance_for(b"b"), "members": [member("x")]}
     ]);
     let ws = Workspace::new("population-incremental");
+    let mut recording = recording;
+    recording
+        .as_object_mut()
+        .expect("recording object")
+        .remove("execution_instance");
+    let (lifecycle, activations) =
+        native_lifecycle("population-incremental", &protocol, &recording);
+    recording["lifecycle"] = lifecycle;
     ws.write("recording.json", recording.to_string().as_bytes());
+    let bindings = workflow_bindings(&recording, &activations);
+    let root = assessed_root("population-incremental", &protocol);
     let run = |assessment: Option<&str>| {
         let mut item = json!({"claim": "R", "kind": "global-conformance",
+                              "workflow_bindings": bindings,
+                              "assessed_root": root,
+                              "temporal": {"subject": protocol_subject()},
                               "recording": {"authority": "test", "identity": "recording"},
                               "population": population});
         if let Some(assessment) = assessment {
             item["assessment"] = json!(assessment);
         }
-        analyze(&litmus_request(
+        let request = litmus_request(
             &ws,
             &protocol,
             json!({"items": [item],
-                   "documents": [{"file": "recording.json",
+                   "documents": [{"file": "snapshot-0.json"},
+                                 {"file": "recording.json",
                                   "identity": {"authority": "test", "identity": "recording"}}]}),
-        ))
+        );
+        analyze_under(
+            &request,
+            &[(fsl_foundation::Setting::I2WorkUnits, 10_000_000)],
+        )
         .item(0)
     };
     let batch = run(None);

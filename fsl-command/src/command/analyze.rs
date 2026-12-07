@@ -200,6 +200,7 @@ mod receipt_failure_tests {
     }
 }
 
+#[implements("FR-990-AC-10")]
 fn validate_activated_population(
     position: usize,
     population: &serde_json::Value,
@@ -234,10 +235,10 @@ fn validate_activated_population(
             return invalid_at(role_pointer, "role must be a string".to_owned());
         }
         if let Some(instance) = group.get("instance") {
-            if !instance.is_null() && !instance.is_string() {
+            if !instance.is_null() && fsl_foundation::WorkflowInstanceKey::read(instance).is_err() {
                 return invalid_at(
                     format!("{group_pointer}/instance"),
-                    "instance must be a string or null".to_owned(),
+                    "instance must be null or a closed workflow-instance key".to_owned(),
                 );
             }
         }

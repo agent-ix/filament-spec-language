@@ -736,9 +736,7 @@ impl<E> From<filament_exact::ValueFundingError<E>> for PathProjectionError<E> {
 }
 
 impl RuntimeValuePathWire {
-    /// Materialize the existing path shape only after its owner admits work and copies.
-    #[implements("FSpec-FR-331-AC-87", "FR-226-AC-13")]
-    pub fn project<E>(
+    fn project_materialized<E>(
         path: &RuntimeValuePath,
         before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
     ) -> Result<Self, PathProjectionError<E>> {
@@ -778,8 +776,37 @@ impl RuntimeValuePathWire {
             initialized_bytes: keys,
         })
         .map_err(ValueFundingError::Policy)?;
-        let wire = Self::of(path)?;
+        Ok(Self::of(path)?)
+    }
+
+    /// Materialize a semantic-incomplete path after its owner admits work and copies.
+    #[implements("FSpec-FR-331-AC-87", "FR-226-AC-13")]
+    pub fn project<E>(
+        path: &RuntimeValuePath,
+        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+    ) -> Result<Self, PathProjectionError<E>> {
+        let wire = Self::project_materialized(path, before)?;
         wire.validate_semantic_incomplete()?;
+        Ok(wire)
+    }
+
+    /// Materialize a root-only object path after its owner admits work and copies.
+    ///
+    /// Protocol witness records use an object root without steps, which is a
+    /// distinct valid path shape from semantic-incomplete paths.
+    #[implements("FSpec-FR-207-AC-13", "FR-226-AC-13")]
+    pub fn project_object_root<E>(
+        path: &RuntimeValuePath,
+        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+    ) -> Result<Self, PathProjectionError<E>> {
+        if !matches!(&path.subject, ValuePathSubject::Object(_)) || !path.steps.is_empty() {
+            return Err(ValueWireError::Shape("object-root path subject or steps").into());
+        }
+        let wire = Self::project_materialized(path, before)?;
+        wire.validate_shape()?;
+        if !wire.is_object_root_without_steps() {
+            return Err(ValueWireError::Shape("object-root wire subject or steps").into());
+        }
         Ok(wire)
     }
 }

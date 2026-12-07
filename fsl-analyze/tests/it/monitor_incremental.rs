@@ -919,7 +919,19 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
                 "{name}: {:?}",
                 report.disposition
             );
-            let bytes = spine::write_clause_run_result(report).unwrap();
+            let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: 10_000_000,
+                    output_bytes: 16_777_216,
+                },
+            );
+            let bytes = spine::write_clause_run_result_for_with_admission(
+                report,
+                None,
+                None,
+                &mut output_owner,
+            )
+            .unwrap();
             let spine::NativeRunResult::Clause(decoded) =
                 spine::read_native_run_result(&bytes).unwrap()
             else {
@@ -2122,6 +2134,28 @@ fn members(report: &ClauseRunReport) -> String {
     )
 }
 
+/// Compare the canonical published report while omitting run-specific usage.
+/// Owned and carried reports share the same wire meaning even when their
+/// in-memory `FiniteWindowReportView` variants differ.
+fn published_members(report: &ClauseRunReport) -> serde_json::Value {
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    let bytes =
+        spine::write_clause_run_result_for_with_admission(report, None, None, &mut output_owner)
+            .expect("the report has an admitted wire representation");
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&bytes).expect("the clause result is canonical JSON");
+    document
+        .as_object_mut()
+        .expect("the clause result is an object")
+        .remove("usage");
+    document
+}
+
 /// FR-820-AC-1 (TC-2320): `Bounded`, `Reaches` and `always holds(level <= 1)`
 /// over levels 0, 1, 2, 1, 0: the report after each `advance` is FR-330's
 /// over the prefix of that length, member for member.
@@ -2976,8 +3010,8 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             cancel: &Cancel::new(),
         });
         assert_eq!(
-            members(&limited.report),
-            members(&expected),
+            published_members(&limited.report),
+            published_members(&expected),
             "{clock}: the complete limited report equals batch under the same ceiling"
         );
     }
@@ -4839,7 +4873,7 @@ fn a_window_becomes_a_final_verdict_once_completeness_covers_it() {
 fn an_incomplete_window_short_of_min_count_is_two_valued() {
     let levels = [2, 0, 2, 0, 1, 1];
     let covered = clause_progressed("TwosMin", &levels, &[(5, 5)]).remove(0);
-    assert_eq!(members(&covered.0), members(&covered.1));
+    assert_eq!(published_members(&covered.0), published_members(&covered.1));
     assert!(
         matches!(
             covered.1.disposition,
@@ -4849,7 +4883,7 @@ fn an_incomplete_window_short_of_min_count_is_two_valued() {
         covered.1.disposition
     );
     let (carried, batch) = clause_progressed("TwosMin", &levels, &[(2, 5)]).remove(0);
-    assert_eq!(members(&carried), members(&batch));
+    assert_eq!(published_members(&carried), published_members(&batch));
     assert!(
         !format!("{:?}", batch.disposition).contains("InsufficientData"),
         "{:?}",

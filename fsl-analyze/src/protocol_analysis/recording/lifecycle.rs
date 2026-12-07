@@ -1881,18 +1881,18 @@ fn inspect_origin<'p, M: MemoryModel>(
         if matches!(
             transition.kind(),
             StepKind::Activate
-                | StepKind::Fork
-                | StepKind::Join
                 | StepKind::Memory
                 | StepKind::Fence
                 | StepKind::Recommend
-                | StepKind::Spawn
-                | StepKind::Retire
                 | StepKind::Lose
         ) {
             return Ok(incomplete());
         }
         let covered_internal = match transition.kind() {
+            // These transitions only establish the original native control
+            // structure around separately bound observations. The prefix
+            // reader has already checked their identity and post-state.
+            StepKind::Fork | StepKind::Join | StepKind::Spawn | StepKind::Retire => true,
             StepKind::Duplicate => {
                 duplicate_covered(prefix, document, original_indices, prepared, step)?
             }
@@ -1913,6 +1913,7 @@ fn inspect_origin<'p, M: MemoryModel>(
             return Ok(incomplete());
         }
         if !covered_internal
+            && !by_step[step].is_empty()
             && by_step[step]
                 .iter()
                 .all(|position| document.observations[*position].kind == ObservationKind::Activate)
@@ -2646,9 +2647,77 @@ fn selected_invalid<M: MemoryModel>(
     Ok(authority)
 }
 
-fn inspect_on_each<M: MemoryModel>(
+/// Whether a raw member action is covered by the same fan-out branch premise
+/// that records the member reaching its join.
+#[implements("FR-990-AC-7", "FR-990-AC-8")]
+fn fanout_observation_reaches_join<M: MemoryModel>(
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
+    protocol: &super::CheckedProtocol<'_>,
     document: &AdmittedRecording,
+    closure: &super::RecordingClosure,
+    observation: &Observation,
+    instance: &fsl_foundation::WorkflowInstanceKey,
+) -> Result<bool, NativeProtocolPrefixRefusal> {
+    let Some(member) = observation.role_instance.as_ref() else {
+        return Ok(false);
+    };
+    if observation.instance.as_ref() != Some(instance) {
+        return Ok(false);
+    }
+    prefix.admit_work(
+        (protocol.controls.controls.len() + protocol.owners.len() + closure.premises.len()) as u128
+            + 1,
+    )?;
+    prefix.admit_work(
+        (document.input_bytes
+            + observation.node.len()
+            + observation.role.len()
+            + instance.authority().len()
+            + instance.identity().len()
+            + member.authority.len()
+            + member.identity.len()) as u128
+            + 1,
+    )?;
+    let mut matched = false;
+    for control in &protocol.controls.controls {
+        prefix.admit_work(1)?;
+        if !matches!(
+            control.kind,
+            filament_semantic_value::protocol::ProtocolNodeKind::Case
+                | filament_semantic_value::protocol::ProtocolNodeKind::Branch
+        ) {
+            continue;
+        }
+        let node = super::protocol_node_name(protocol, control.node.0);
+        if !observation.node.starts_with(&format!("{node}::"))
+            || !super::fanout_roles_under(protocol, &node).contains(observation.role.as_str())
+        {
+            continue;
+        }
+        matched = true;
+        if !closure.premises.iter().any(|premise| {
+            premise.kind == super::RecordingPremiseKind::Branch
+                && premise.instance.as_ref()
+                    == protocol
+                        .on_each
+                        .then_some(observation.instance.as_ref())
+                        .flatten()
+                && premise.node == node
+                && premise.role_instance.as_ref() == Some(member)
+        }) {
+            return Ok(false);
+        }
+    }
+    Ok(matched)
+}
+
+#[implements("FR-896-AC-6", "FR-990-AC-7", "FR-990-AC-8", "FR-990-AC-12")]
+fn inspect_on_each<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    prefix: &ProducerNativeProtocolPrefixView<'_, M>,
+    protocol: &super::CheckedProtocol<'_>,
+    document: &AdmittedRecording,
+    closure: &super::RecordingClosure,
     original_indices: &[usize],
     prepared: &PreparedLifecycle,
     selected: Option<&super::RecordingWorkflowBindings>,
@@ -2656,6 +2725,17 @@ fn inspect_on_each<M: MemoryModel>(
     let Some(selected) = selected else {
         return Ok(incomplete());
     };
+
+    // Each selection binds one workflow key to its actual native Activate
+    // transition. Keep those associations while checking the observations and
+    // terminal lifecycle for that same instance.
+    let mut lifetimes: Vec<(
+        usize,
+        u64,
+        &fsl_foundation::WorkflowInstanceKey,
+        Option<usize>,
+    )> = Vec::new();
+    prefix.reserve_items(&mut lifetimes, selected.entries().len())?;
     for (position, observation) in document.observations.iter().enumerate() {
         prefix.admit_work(selected.entries().len() as u128)?;
         let original = original_indices[position];
@@ -2665,7 +2745,7 @@ fn inspect_on_each<M: MemoryModel>(
             .enumerate()
             .find(|(_, binding)| binding.observation() == original)
         else {
-            continue;
+            return Ok(incomplete());
         };
         let Some(activation) = prefix.transition(binding.activation()) else {
             return selected_invalid(prefix, entry, "activation");
@@ -2677,7 +2757,17 @@ fn inspect_on_each<M: MemoryModel>(
             return selected_invalid(prefix, entry, "activation");
         };
         let Some(step) = prepared.by_observation[original] else {
-            continue;
+            if fanout_observation_reaches_join(
+                prefix,
+                protocol,
+                document,
+                closure,
+                observation,
+                binding.instance(),
+            )? {
+                continue;
+            }
+            return Ok(incomplete());
         };
         if step <= binding.activation() {
             return selected_invalid(prefix, entry, "activation");
@@ -2690,6 +2780,35 @@ fn inspect_on_each<M: MemoryModel>(
             .is_none_or(|thread| thread.instance != instance)
         {
             return selected_invalid(prefix, entry, "activation");
+        }
+        if !matches!(
+            observation.kind,
+            ObservationKind::Event | ObservationKind::Finish
+        ) {
+            // Other action families need their own native lifecycle join
+            // before they can authorize a complete on-each result.
+            return Ok(incomplete());
+        }
+        if !physical_kind(observation.kind, action.kind())
+            || !node_matches(system, prefix, protocol, step, instance, observation)?
+        {
+            return evidence_invalid_at(prefix, "/lifecycle/bindings", entry, "transition");
+        }
+        match record_matches(
+            system,
+            prefix,
+            protocol,
+            document.input_bytes,
+            step,
+            observation,
+        )?
+        .0
+        {
+            None => return Ok(incomplete()),
+            Some(false) => {
+                return evidence_invalid_at(prefix, "/observations", original, "record");
+            }
+            Some(true) => {}
         }
         for index in binding.activation() + 1..=step {
             prefix.admit_work(1)?;
@@ -2712,6 +2831,32 @@ fn inspect_on_each<M: MemoryModel>(
                 return selected_invalid(prefix, entry, "activation");
             }
         }
+        let lifetime = if let Some(lifetime) =
+            lifetimes
+                .iter_mut()
+                .find(|(activation_step, _, _instance, _finish)| {
+                    *activation_step == binding.activation()
+                }) {
+            if lifetime.1 != instance || lifetime.2 != binding.instance() {
+                return selected_invalid(prefix, entry, "instance");
+            }
+            lifetime
+        } else {
+            prefix.admit_work(1)?;
+            lifetimes.push((binding.activation(), instance, binding.instance(), None));
+            lifetimes
+                .last_mut()
+                .ok_or(NativeProtocolPrefixRefusal::Fault(
+                    "admitted on-each lifecycle slot",
+                ))?
+        };
+        if observation.kind == ObservationKind::Finish {
+            if lifetime.3.replace(step).is_some() {
+                return selected_invalid(prefix, entry, "activation");
+            }
+        } else if lifetime.3.is_some() {
+            return selected_invalid(prefix, entry, "activation");
+        }
         for other in selected.entries().iter().take(entry) {
             prefix.admit_work(original_indices.len() as u128 + 1)?;
             if !original_indices.contains(&other.observation()) {
@@ -2733,11 +2878,190 @@ fn inspect_on_each<M: MemoryModel>(
                 return selected_invalid(prefix, entry, "instance");
             }
         }
-        let _ = observation;
     }
-    // Selected relationships never cover native workflow Activate. There is
-    // deliberately no approved raw workflow-start arm, even after these joins.
-    Ok(incomplete())
+
+    if lifetimes.is_empty() {
+        return Ok(incomplete());
+    }
+    let mut selected_for_prefix = 0usize;
+    for binding in selected.entries() {
+        prefix.admit_work(original_indices.len() as u128 + 1)?;
+        if original_indices.contains(&binding.observation()) {
+            selected_for_prefix += 1;
+        }
+    }
+    if selected_for_prefix != document.observations.len() {
+        return Ok(incomplete());
+    }
+    for (activation, instance, _, finish) in &lifetimes {
+        let Some(finish) = finish else {
+            return Ok(incomplete());
+        };
+        // A covered workflow ends at its selected Finish. No later native
+        // transition may continue under that workflow identity.
+        for step in finish + 1..prefix.len() {
+            prefix.admit_work(1)?;
+            let transition = prefix
+                .transition(step)
+                .ok_or(NativeProtocolPrefixRefusal::Fault(
+                    "native on-each terminal transition",
+                ))?;
+            if transition
+                .thread()
+                .is_some_and(|thread| thread.instance == *instance)
+            {
+                return selected_invalid(prefix, 0, "activation");
+            }
+        }
+        let _ = activation;
+    }
+
+    // Every native Activate/observable action in the retained prefix must be
+    // accounted for by one selected workflow and one original observation.
+    for step in 0..prefix.len() {
+        prefix.admit_work(1)?;
+        let transition = prefix
+            .transition(step)
+            .ok_or(NativeProtocolPrefixRefusal::Fault(
+                "native on-each coverage transition",
+            ))?;
+        let Some(thread) = transition.thread() else {
+            if transition.kind() == StepKind::Activate
+                && lifetimes.iter().any(|(activation, instance, _, _)| {
+                    *activation == step && transition.started_instance() == Some(*instance)
+                })
+            {
+                continue;
+            }
+            if matches!(transition.kind(), StepKind::Spawn | StepKind::Retire) {
+                let Some((role, object, protocol_instance)) = transition.role_instance() else {
+                    return Ok(incomplete());
+                };
+                let Some((_, _, selected_key, _)) = lifetimes
+                    .iter()
+                    .find(|(_, instance, _, _)| *instance == protocol_instance)
+                else {
+                    return Ok(incomplete());
+                };
+                let actor_is_selected = document.observations.iter().zip(original_indices).any(
+                    |(observation, original)| {
+                        observation.instance.as_ref() == Some(*selected_key)
+                            && prepared.by_observation[*original]
+                                .and_then(|candidate| prefix.transition(candidate))
+                                .is_some_and(|candidate| {
+                                    candidate
+                                        .thread()
+                                        .is_some_and(|thread| thread.instance == protocol_instance)
+                                        && candidate.actor().is_some_and(|actor| {
+                                            actor.role == role && actor.object == *object
+                                        })
+                                })
+                    },
+                );
+                if actor_is_selected {
+                    continue;
+                }
+                return Ok(incomplete());
+            }
+            return Ok(incomplete());
+        };
+        let Some((_, _, _, _)) = lifetimes
+            .iter()
+            .find(|(_, instance, _, _)| *instance == thread.instance)
+        else {
+            return Ok(incomplete());
+        };
+        match transition.kind() {
+            StepKind::Activate => {
+                if !lifetimes.iter().any(|(activation, instance, _, _)| {
+                    *activation == step && *instance == thread.instance
+                }) {
+                    return Ok(incomplete());
+                }
+            }
+            StepKind::Fork | StepKind::Join => {}
+            StepKind::Spawn | StepKind::Retire => {
+                let Some((role, object, protocol_instance)) = transition.role_instance() else {
+                    return Ok(incomplete());
+                };
+                if protocol_instance != thread.instance {
+                    return Ok(incomplete());
+                }
+                let actor_is_selected = document.observations.iter().zip(original_indices).any(
+                    |(observation, original)| {
+                        observation.instance.as_ref().is_some_and(|key| {
+                            lifetimes.iter().any(|(_, instance, selected_key, _)| {
+                                *instance == protocol_instance && *selected_key == key
+                            })
+                        }) && prepared.by_observation[*original]
+                            .and_then(|candidate| prefix.transition(candidate))
+                            .is_some_and(|candidate| {
+                                candidate
+                                    .thread()
+                                    .is_some_and(|thread| thread.instance == protocol_instance)
+                                    && candidate.actor().is_some_and(|actor| {
+                                        actor.role == role && actor.object == *object
+                                    })
+                            })
+                    },
+                );
+                if !actor_is_selected {
+                    return Ok(incomplete());
+                }
+            }
+            StepKind::Event | StepKind::Finish => {
+                let bound = document.observations.iter().zip(original_indices).any(
+                    |(observation, original)| {
+                        prepared.by_observation[*original] == Some(step)
+                            && observation.instance.as_ref().is_some_and(|key| {
+                                lifetimes.iter().any(|(_, candidate, selected_key, _)| {
+                                    *candidate == thread.instance && *selected_key == key
+                                })
+                            })
+                    },
+                );
+                if !bound {
+                    return Ok(incomplete());
+                }
+            }
+            _ => return Ok(incomplete()),
+        }
+    }
+
+    let mut summaries = Vec::new();
+    prefix.reserve_items(&mut summaries, lifetimes.len())?;
+    for (_, instance, key, finish) in &lifetimes {
+        let finish = finish.ok_or(NativeProtocolPrefixRefusal::Fault(
+            "selected on-each finish",
+        ))?;
+        let transition = prefix
+            .transition(finish)
+            .ok_or(NativeProtocolPrefixRefusal::Fault(
+                "native on-each finish transition",
+            ))?;
+        let Some(outcome) = transition.finished_recovery_summary() else {
+            return Ok(incomplete());
+        };
+        let Some(outcome) = summary(outcome) else {
+            return Err(NativeProtocolPrefixRefusal::Fault(
+                "native on-each recovery summary",
+            ));
+        };
+        prefix.admit_owned_storage((key.authority().len() + key.identity().len()) as u128 + 1)?;
+        summaries.push(fsl_replay::ConformanceInstanceRecoveryOutput {
+            instance: (*key).clone(),
+            outcome,
+        });
+    }
+    prefix.admit_owned_storage(
+        (std::mem::size_of::<Vec<fsl_replay::ConformanceInstanceRecoveryOutput>>()
+            + 2 * std::mem::size_of::<usize>()) as u128,
+    )?;
+    Ok(NativeAuthority::Complete {
+        horizon: prefix.len(),
+        summaries: std::sync::Arc::new(summaries),
+        registrations: Vec::new(),
+    })
 }
 
 fn same_message<M: MemoryModel>(
@@ -3586,7 +3910,23 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
     cancel: &Cancel,
     locus: NativeJoinLocus,
 ) -> Result<(), RecordingRefusal> {
-    let facts = unique_facts(owner)?;
+    let assessment = Arc::get_mut(owner).ok_or_else(|| {
+        RecordingRefusal::fault(
+            "recording-native-facts-owner",
+            "private native facts have one owner",
+        )
+    })?;
+    let closure = &assessment.closure;
+    let facts = assessment
+        .native
+        .as_mut()
+        .and_then(Arc::get_mut)
+        .ok_or_else(|| {
+            RecordingRefusal::fault(
+                "recording-native-facts-owner",
+                "private native facts have one owner",
+            )
+        })?;
     if !matches!(facts.authority, NativeAuthority::Incomplete { .. }) {
         return Ok(());
     }
@@ -3605,6 +3945,7 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
     };
     let result = qualify_native_document(
         facts,
+        closure,
         protocol,
         bytes,
         system,
@@ -3621,6 +3962,7 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
 
 fn qualify_native_document<'a, M: MemoryModel + 'static>(
     facts: &mut RecordingNativeFacts,
+    closure: &super::RecordingClosure,
     protocol: &super::CheckedProtocol<'a>,
     bytes: &[u8],
     system: &ProtocolSystem<'a, M>,
@@ -3727,7 +4069,9 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         cancel,
         |prefix| {
             if protocol.on_each {
-                inspect_on_each(&prefix, document, indices, prepared, carrier)
+                inspect_on_each(
+                    &system, &prefix, protocol, document, closure, indices, prepared, carrier,
+                )
             } else {
                 inspect_origin(
                     system,

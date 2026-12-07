@@ -117,18 +117,28 @@ mod recording_payload_tests {
 /// Preserve the typed recording owner's ordinary input, assessment-bound or
 /// evaluator-fault classification. Retained lifecycle evidence is projected
 /// separately from its admitted assessment.
-#[implements("FR-531-AC-30", "FSpec-FR-737-AC-4", "FSpec-FR-737-AC-14")]
+#[implements(
+    "FR-531-AC-30",
+    "FR-990-AC-8",
+    "FR-990-AC-10",
+    "FSpec-FR-737-AC-4",
+    "FSpec-FR-737-AC-14"
+)]
 fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyze::Refusal {
     if refusal.is_recording_input() {
+        let detail = [("detail".to_owned(), serde_json::json!(refusal.to_string()))]
+            .into_iter()
+            .chain(
+                refusal
+                    .pointer()
+                    .map(|pointer| ("pointer".to_owned(), serde_json::json!(pointer))),
+            )
+            .collect();
         return crate::analyze::Refusal::declined_with_detail(
             fsl_replay::ProofRefusalCause::InvalidInput,
             fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
             refusal.code(),
-            refusal
-                .pointer()
-                .map(|pointer| ("pointer".to_owned(), serde_json::json!(pointer)))
-                .into_iter()
-                .collect(),
+            detail,
         );
     }
     if refusal.is_unavailable() {
