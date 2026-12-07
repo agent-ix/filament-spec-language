@@ -15,6 +15,13 @@ pub(super) enum NativeCase {
     Clause,
     NotSelected,
     Function(Box<BuiltCase>),
+    IncompleteOutcome(Box<NativeOutcome>),
+}
+
+pub(super) struct NativeOutcome {
+    pub(super) id: String,
+    pub(super) expected: Value,
+    pub(super) outcome: Result<fsl_replay::spine::CallOutcome, Box<fsl_replay::spine::RunRefusal>>,
 }
 
 #[implements(
@@ -28,6 +35,8 @@ pub(super) enum NativeCase {
 pub(super) fn build(
     root: &Path,
     files: &[Value],
+    id: &str,
+    expected: &Value,
     schemas: Option<&CallSchemas>,
     inputs: &mut CaseInputs,
     cancel: &Cancel,
@@ -168,6 +177,9 @@ pub(super) fn build(
     {
         return Err(invalid());
     }
+    if expected.pointer("/value/category").and_then(Value::as_str) == Some("incomplete") {
+        return run_incomplete_outcome(path, request, id, expected, &read, cancel);
+    }
     // These selections change compilation or call semantics that this parity
     // adapter does not represent. They remain findings, never exemptions.
     for name in ["integer_division", "refinement_internals"] {
@@ -276,6 +288,130 @@ pub(super) fn build(
         .map(|case| NativeCase::Function(Box::new(case)))
 }
 
+#[implements("FR-563-AC-17")]
+fn run_incomplete_outcome(
+    request_path: &str,
+    request: &Value,
+    id: &str,
+    expected: &Value,
+    read: &impl Fn(&Value) -> Result<(String, Vec<u8>), UnbuildableCause>,
+    cancel: &Cancel,
+) -> Result<NativeCase, UnbuildableCause> {
+    use fsl_replay::spine::{Call, CallSnapshot, SuppliedObservation, WireArgument};
+
+    let function = request["call"]["function"]
+        .as_str()
+        .ok_or_else(|| UnbuildableCause::InvalidCall(request_path.to_owned()))?;
+    let raw_arguments = request["call"]["arguments"]
+        .as_array()
+        .ok_or_else(|| UnbuildableCause::InvalidCall(request_path.to_owned()))?;
+    let mut call = Call::new(
+        function.to_owned(),
+        Vec::new(),
+        fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+    );
+    call.wire_arguments = raw_arguments
+        .iter()
+        .map(|argument| {
+            let parameter = argument
+                .get("parameter")
+                .and_then(Value::as_str)
+                .ok_or_else(|| UnbuildableCause::InvalidCall(request_path.to_owned()))?;
+            let value = argument
+                .get("value")
+                .ok_or_else(|| UnbuildableCause::InvalidCall(request_path.to_owned()))?;
+            Ok(WireArgument {
+                parameter: parameter.to_owned(),
+                value: native_run_value(value)
+                    .ok_or_else(|| UnbuildableCause::InvalidCall(request_path.to_owned()))?,
+                selected_object: None,
+            })
+        })
+        .collect::<Result<_, UnbuildableCause>>()?;
+    if let Some(snapshot) = request["call"].get("snapshot") {
+        let (snapshot_path, bytes) = read(snapshot)?;
+        let observation = SuppliedObservation::from_document(&snapshot_path, bytes)
+            .map_err(|_| UnbuildableCause::InvalidObservations)?;
+        call.snapshot = Some(CallSnapshot {
+            observation,
+            limits: fsl_semantics::model::observation::ObservationLimits::default(),
+            admission_limits: fsl_semantics::model::population::PopulationAdmissionLimits::default(
+            ),
+            relationship_selection: None,
+            relationship_extents: None,
+            relationship_navigation: None,
+        });
+    }
+    let (source_path, source_bytes) = read(&request["program"]["source"]["file"])?;
+    let source_path = Path::new(&source_path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| UnbuildableCause::InvalidCall(request_path.to_owned()))?;
+    let model_bytes = request["models"]
+        .as_array()
+        .ok_or_else(|| UnbuildableCause::InvalidCall(request_path.to_owned()))?
+        .iter()
+        .map(|model| read(&model["source"]["file"]).map(|(_, bytes)| bytes))
+        .collect::<Result<Vec<_>, _>>()?;
+    let packages = fsl_model_intake::package_input(model_bytes.iter().map(Vec::as_slice))
+        .map_err(|_| UnbuildableCause::InvalidCall(request_path.to_owned()))?;
+    let identity = fsl_foundation::SourceIdentity::new("agent-ix", source_path);
+    let outcome = fsl_replay::spine::run(
+        identity,
+        "parity".to_owned(),
+        source_path,
+        &source_bytes,
+        &packages,
+        &fsl_replay::spine::DependencyInput::default(),
+        fsl_replay::spine::SpineLimits::default(),
+        &call,
+        &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+        cancel,
+    );
+    Ok(NativeCase::IncompleteOutcome(Box::new(NativeOutcome {
+        id: id.to_owned(),
+        expected: expected.clone(),
+        outcome,
+    })))
+}
+
+#[implements("FR-563-AC-17")]
+fn native_run_value(value: &Value) -> Option<Value> {
+    match value.get("type").and_then(Value::as_str) {
+        Some("integer") => Some(json!({"integer": value.get("value")?})),
+        Some("boolean") => Some(json!({"boolean": value.get("value")?})),
+        Some("reference") => Some(json!({"reference": {
+            "universe": value.get("universe")?,
+            "type": value.get("object_type")?,
+            "object_identity": hex_decode(value.get("identity")?.as_str()?)?
+        }})),
+        None => Some(json!({"population": value.get("population")?})),
+        _ => None,
+    }
+}
+
+fn hex_decode(text: &str) -> Option<String> {
+    fn nibble(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    let encoded = text.as_bytes();
+    if encoded.len() % 2 != 0 {
+        return None;
+    }
+    encoded
+        .chunks_exact(2)
+        .map(|pair| Some((nibble(pair[0])? << 4) | nibble(pair[1])?))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
 /// Map a native run argument into the shared corpus-value decoder's input.
 /// Forms without an exact corpus equivalent remain unbuildable.
 fn native_argument_value(
@@ -294,49 +430,9 @@ fn native_argument_value(
             "kind": "boolean",
             "value": value.get("value").and_then(Value::as_bool).ok_or_else(undecodable)?
         })),
-        Some("reference") if object.len() == 4 => {
-            let identity = value
-                .get("identity")
-                .and_then(Value::as_str)
-                .ok_or_else(undecodable)?;
-            let universe = value.get("universe").ok_or_else(undecodable)?;
-            let object_type = value
-                .get("object_type")
-                .and_then(Value::as_object)
-                .filter(|object_type| object_type.len() == 2)
-                .ok_or_else(undecodable)?;
-            if !object_type
-                .get("owner_effective_type")
-                .is_some_and(Value::is_null)
-            {
-                return Err(undecodable());
-            }
-            let original = object_type
-                .get("original")
-                .and_then(Value::as_object)
-                .filter(|original| original.len() == 2)
-                .ok_or_else(undecodable)?;
-            let package = original
-                .get("package")
-                .and_then(Value::as_str)
-                .ok_or_else(undecodable)?;
-            let node = original
-                .get("node")
-                .and_then(Value::as_str)
-                .ok_or_else(undecodable)?;
-            let key =
-                fsl_semantics::model::key::model_node_key(package, "model", "object_type", node)
-                    .map_err(|_| undecodable())?;
-            let object_type = compiled
-                .wire_graph
-                .wire_value(&key)
-                .map_err(|_| undecodable())?;
-            Ok(json!({
-                "kind": "reference",
-                "universe": universe,
-                "type": object_type,
-                "object_identity": identity
-            }))
+        Some("reference") if object.len() == 4 => native_reference_value(value, compiled, index),
+        None if object.len() == 3 && object.contains_key("identity") => {
+            native_reference_value(value, compiled, index)
         }
         None if object.len() == 1 => {
             let name = value
@@ -347,6 +443,64 @@ fn native_argument_value(
         }
         _ => Err(undecodable()),
     }
+}
+
+#[implements("FR-563-AC-17")]
+fn native_reference_value(
+    value: &Value,
+    compiled: &super::CompiledSources,
+    index: usize,
+) -> Result<Value, UnbuildableCause> {
+    let undecodable = || UnbuildableCause::UndecodableArgument(index);
+    let object = value.as_object().ok_or_else(undecodable)?;
+    if value.get("type").is_some_and(|kind| kind != "reference")
+        || !["identity", "object_type", "universe"]
+            .iter()
+            .all(|key| object.contains_key(*key))
+    {
+        return Err(undecodable());
+    }
+    let identity = value
+        .get("identity")
+        .and_then(Value::as_str)
+        .ok_or_else(undecodable)?;
+    let universe = value.get("universe").ok_or_else(undecodable)?;
+    let object_type = value
+        .get("object_type")
+        .and_then(Value::as_object)
+        .filter(|object_type| object_type.len() == 2)
+        .ok_or_else(undecodable)?;
+    if !object_type
+        .get("owner_effective_type")
+        .is_some_and(Value::is_null)
+    {
+        return Err(undecodable());
+    }
+    let original = object_type
+        .get("original")
+        .and_then(Value::as_object)
+        .filter(|original| original.len() == 2)
+        .ok_or_else(undecodable)?;
+    let package = original
+        .get("package")
+        .and_then(Value::as_str)
+        .ok_or_else(undecodable)?;
+    let node = original
+        .get("node")
+        .and_then(Value::as_str)
+        .ok_or_else(undecodable)?;
+    let key = fsl_semantics::model::key::model_node_key(package, "model", "object_type", node)
+        .map_err(|_| undecodable())?;
+    let object_type = compiled
+        .wire_graph
+        .wire_value(&key)
+        .map_err(|_| undecodable())?;
+    Ok(json!({
+        "kind": "reference",
+        "universe": universe,
+        "type": object_type,
+        "object_identity": identity
+    }))
 }
 
 /// Named non-function input uses the same routing predicate as Runtime. Only

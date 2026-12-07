@@ -1069,10 +1069,20 @@ fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
         &Cancel::new(),
     )
     .expect("the selected native vectors are readable");
-    assert_eq!(report.units, 6);
     assert!(report.unbuildable.is_empty(), "{:#?}", report.unbuildable);
-    assert_eq!(
-        report.backends[0].total_findings, 0,
+    assert_eq!(report.units, 6, "{report:#?}");
+    assert_eq!(report.native_outcomes.len(), 2, "{report:#?}");
+    assert!(
+        report.native_outcomes.iter().all(|outcome| outcome.matched),
+        "{report:#?}"
+    );
+    assert!(
+        report.backends[0].unsupported.iter().any(|record| {
+            matches!(
+                record.unit.as_str(),
+                "V1-RUN-008-positive" | "V1-RUN-009-positive"
+            )
+        }),
         "{:#?}",
         report.backends[0]
     );
