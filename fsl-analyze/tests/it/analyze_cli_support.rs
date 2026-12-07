@@ -482,12 +482,23 @@ pub(crate) fn request_over(
             });
             Some(observation)
         };
-        if let (Some(observation), Ok(invocation)) = (
-            observation,
-            serde_json::from_value::<fsl_replay::InvocationDocumentRef>(
-                request["invocation"].clone(),
-            ),
-        ) {
+        let invocation = request["invocation"].as_object().and_then(|identity| {
+            Some(fsl_replay::InvocationDocumentRef {
+                authority: identity.get("authority")?.as_str()?.to_owned(),
+                identity: identity.get("identity")?.as_str()?.to_owned(),
+                revision_namespace: identity
+                    .get("revision_namespace")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                revision: identity
+                    .get("revision")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            })
+        });
+        if let (Some(observation), Some(invocation)) = (observation, invocation) {
             let mut documents = request["documents"].as_array().cloned().unwrap_or_default();
             for (name, bytes) in
                 fsl_replay::test_support::function_source_documents(&invocation, &observation)
