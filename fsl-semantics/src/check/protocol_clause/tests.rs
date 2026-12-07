@@ -149,17 +149,19 @@ fn check_refusals(
         &crate::check::test_support::ZeroRewardEvaluator,
     ) {
         Ok(graph) => {
-            let refusals: Vec<_> = graph
+            let has_refusal = graph
                 .protocol_refusals()
                 .iter()
                 .flat_map(|result| &result.refusals)
-                .filter(|refusal| not_emission(refusal))
-                .cloned()
-                .collect();
-            if refusals.is_empty() {
-                Ok(graph)
+                .any(not_emission);
+            if has_refusal {
+                Err(take_protocol_refusals(graph)
+                    .into_iter()
+                    .flat_map(|result| result.refusals)
+                    .filter(not_emission)
+                    .collect())
             } else {
-                Err(refusals)
+                Ok(graph)
             }
         }
         Err(refusals) => Err(refusals.into_iter().filter(not_emission).collect()),
