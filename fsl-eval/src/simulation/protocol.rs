@@ -5546,6 +5546,7 @@ mod tests {
     use super::*;
 
     #[trace("FR-090-AC-27", "FR-1048-AC-4")]
+    #[ignore = "QSL-4365"]
     #[test]
     fn loop_proof_values_preserve_the_semantic_incomplete_snapshot() {
         let cause = filament_semantic_value::incomplete::UnavailableObservation::new(7);

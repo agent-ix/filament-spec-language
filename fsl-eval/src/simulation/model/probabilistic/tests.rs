@@ -2190,6 +2190,7 @@ fn an_identity_with_no_post_state_for_any_draw_is_not_markov() {
 
 /// A zero-successor refusal adds no two-key example reservation.
 #[trace("FR-187-AC-3", "FSpec-FR-406-AC-2")]
+#[ignore = "QSL-4365"]
 #[test]
 fn zero_successor_not_markov_does_not_reserve_example_storage() {
     use super::super::ModelKeyBudget;

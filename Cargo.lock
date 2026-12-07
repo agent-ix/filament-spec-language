@@ -1632,6 +1632,7 @@ dependencies = [
  "fsl-foundation",
  "fsl-model-intake",
  "fsl-package",
+ "fsl-replay",
  "fsl-route",
  "fsl-semantics",
  "fsl-source",

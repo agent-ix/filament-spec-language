@@ -731,6 +731,7 @@ impl Values<'_> {
         self.storage(value.case().len())
     }
 
+    #[implements("FR-226-AC-13")]
     pub(in crate::simulation::model) fn type_copy(
         &mut self,
         value: &filament_exact::ValueType,
@@ -741,8 +742,25 @@ impl Values<'_> {
         // storage permission. Physical copy_footprint remains actual work and
         // allocator-request data; it is not a second retained debit. Outgoing
         // shallow references below are distinct from retained shared payload.
-        let result = self.budget.borrowed_type(value);
-        self.borrowed(result)?;
+        // Inline type markers have no borrowed backing to retain. Keep the
+        // callback for descriptors that carry shared/native backing only.
+        if !matches!(
+            value,
+            ValueType::Boolean
+                | ValueType::Integer
+                | ValueType::Float(_)
+                | ValueType::Text(_)
+                | ValueType::Population(_)
+                | ValueType::Uuid
+                | ValueType::Timestamp
+                | ValueType::String
+                | ValueType::Bytes
+                | ValueType::JsonObject
+                | ValueType::ClockReference
+        ) {
+            let result = self.budget.borrowed_type(value);
+            self.borrowed(result)?;
+        }
         match value {
             ValueType::Int(value) => {
                 self.integer_type_copy_work(value.lower())?;

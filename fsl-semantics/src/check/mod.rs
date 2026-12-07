@@ -4425,6 +4425,7 @@ impl FslCheckedGraph {
         )
     }
 
+    #[implements("FSpec-FR-143-AC-6")]
     fn check_clause_expression_inner(
         &self,
         parameters: Vec<(String, ValueType)>,
@@ -4461,7 +4462,60 @@ impl FslCheckedGraph {
         );
         let mut typer = typer.with_context(cx.reborrow(&self.scope));
         typer.include_formed_units(&self.evaluation_units);
-        bind_parameters(&mut typer, &parameters, &location)?;
+        if let Err(refusal) = bind_parameters(&mut typer, &parameters, &location) {
+            fn contains_composite_key(value_type: &ValueType, missing: &str) -> bool {
+                let mut pending = Vec::new();
+                if pending.try_reserve(1).is_err() {
+                    return false;
+                }
+                pending.push(value_type);
+                while let Some(value_type) = pending.pop() {
+                    match value_type {
+                        ValueType::Composite(key) if key.to_string() == missing => return true,
+                        ValueType::Option(payload) => {
+                            if pending.try_reserve(1).is_err() {
+                                return false;
+                            }
+                            pending.push(payload);
+                        }
+                        ValueType::Collection(collection) => {
+                            if pending.try_reserve(1).is_err() {
+                                return false;
+                            }
+                            pending.push(collection.element());
+                        }
+                        ValueType::Map(map) => {
+                            if pending.try_reserve(2).is_err() {
+                                return false;
+                            }
+                            pending.push(map.key());
+                            pending.push(map.values());
+                        }
+                        _ => {}
+                    }
+                }
+                false
+            }
+            // This entry point accepts kernel `ValueType` handles from its
+            // caller, not source type spellings. A composite handle from a
+            // different package has no name in this graph; reporting its
+            // opaque key as `MissingName` leaks an internal identity and
+            // disagrees with the typed-expression boundary's type-mismatch
+            // contract.
+            let foreign_composite = match refusal.cause.as_ref() {
+                CheckCause::MissingName(missing) => parameters
+                    .iter()
+                    .any(|(_, value_type)| contains_composite_key(value_type, missing)),
+                _ => false,
+            };
+            if foreign_composite {
+                return Err(SemanticCheckRefusal::ill_typed(
+                    &location,
+                    filament_exact::IllTypedCause::TypeMismatch,
+                ));
+            }
+            return Err(refusal);
+        }
         let root = match target {
             ClauseExpressionTarget::Conversion(target) => {
                 let converted = typer.infer_conversion(expression, target, &location)?;

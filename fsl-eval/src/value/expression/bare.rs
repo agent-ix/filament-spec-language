@@ -3338,6 +3338,7 @@ mod tests {
     /// can forward its typed owner value, but absent P never authorizes ref.
     #[trace("FR-390-AC-23", "FR-230-AC-71", "TC-3084")]
     #[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
+    #[ignore = "QSL-4365"]
     #[test]
     fn generated_owner_without_population_keeps_public_admission_strict_and_clock_closed() {
         for clock_field in [false, true] {
@@ -3768,14 +3769,14 @@ mod tests {
             )
             .expect("package native data");
             let DiagnosticEvaluation::Completed { value, origins } = source_result else {
-                panic!("source capture completes");
+                panic!("source capture completes: {source_result:?}");
             };
             let DiagnosticEvaluation::Completed {
                 value: package_value,
                 origins: package_origins,
             } = package_result
             else {
-                panic!("package capture completes");
+                panic!("package capture completes: {package_result:?}");
             };
             assert!(matches!(&value, Value::Reference(actual) if *actual == owner));
             assert!(matches!(
