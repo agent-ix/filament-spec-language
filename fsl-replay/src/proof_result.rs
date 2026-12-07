@@ -4046,7 +4046,7 @@ impl TerminalRecord {
             warnings: Vec::new().into(),
             load_buffering_diagnostics: self
                 .load_buffering_diagnostics
-                .as_ref()
+                .as_mut()
                 .map(crate::RecordedDiagnosticStream::share_for_recording_observation),
             verdict_cancellation: self.verdict_cancellation,
         })
