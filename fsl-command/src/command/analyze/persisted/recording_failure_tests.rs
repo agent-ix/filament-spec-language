@@ -471,8 +471,8 @@ fn genuine_source_and_package_partial_ok_accounting_cannot_use_err_omission() {
                     "{route}: naked partial entry has no carrying original Err authority"
                 );
                 assert_eq!(
-                    settlement.accounting().as_ref().unwrap(),
-                    &original_accounting,
+                    serde_json::to_value(settlement.accounting().as_ref().unwrap()).unwrap(),
+                    serde_json::to_value(&original_accounting).unwrap(),
                     "{route}: private original accounting remains unchanged"
                 );
                 assert_eq!(executions, 1, "{route}: no repair or rerun");

@@ -1956,9 +1956,19 @@ mod recording_protocol_trace_tests {
         let DecidingElement::Protocol(deciding) = &record.deciding_element else {
             unreachable!()
         };
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: u64::MAX,
+                output_bytes: u64::MAX,
+            },
+        );
         let value = serde_json::json!({
             "deciding_element": deciding,
-            "value_path": crate::runtime_value_path_json(&record.value_path),
+            "value_path": crate::runtime_value_path_json(
+                &record.value_path,
+                Some(&mut output_owner),
+            )
+            .expect("the test owner admits value-path output"),
         });
         let wire: ProtocolWitnessWire = serde_json::from_value(value.clone()).unwrap();
         wire.validate_recording().unwrap();

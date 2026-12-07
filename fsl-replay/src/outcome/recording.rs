@@ -1110,7 +1110,7 @@ mod tests {
     use serde_json::{json, Value};
 
     fn native_item(
-        terminal: &crate::TerminalRecord,
+        terminal: &mut crate::TerminalRecord,
         diagnostics: Vec<crate::OutcomeDiagnostic>,
     ) -> Value {
         use crate::outcome::{
@@ -1182,7 +1182,7 @@ mod tests {
         .as_object()
         .expect("details")
         .clone();
-        let terminal = if selection {
+        let mut terminal = if selection {
             TerminalRecord::disposition_invalid_request(
                 RequestIndex::new(0),
                 CatalogCode::new(code, "invalid-value"),
@@ -1225,7 +1225,7 @@ mod tests {
             "original lifecycle input refused",
         )
         .with_details(Some(detail));
-        native_item(&terminal, vec![diagnostic])
+        native_item(&mut terminal, vec![diagnostic])
     }
 
     #[trace("FR-990-AC-20", "FR-621-AC-38")]
@@ -1413,8 +1413,8 @@ mod tests {
                 CatalogCode::new("runtime_invariant", "established-invariant-broken"),
             ),
         ];
-        for terminal in terminals {
-            let item = native_item(&terminal, Vec::new());
+        for mut terminal in terminals {
+            let item = native_item(&mut terminal, Vec::new());
             let document = analyze_document(item.clone());
             let read = read_outcome_document(
                 &serde_json::to_vec(&document).expect("complete native frame"),
@@ -1451,16 +1451,14 @@ mod tests {
                     .is_err()
             );
         }
-        let complete = native_item(
-            &TerminalRecord::tested(RequestIndex::new(0), backend()),
-            Vec::new(),
-        );
+        let mut complete_terminal = TerminalRecord::tested(RequestIndex::new(0), backend());
+        let complete = native_item(&mut complete_terminal, Vec::new());
         refusal(
             &complete,
             RecordingResultCause::MissingMember,
             "/instance_recovery",
         );
-        let ordinary = TerminalRecord::declined_with(
+        let mut ordinary = TerminalRecord::declined_with(
             RequestIndex::new(0),
             backend(),
             ProofRefusalCause::InvalidInput,
@@ -1468,7 +1466,7 @@ mod tests {
             CatalogCode::new("invalid_runtime_input", "invalid-value"),
         )
         .with_diagnostic_detail(serde_json::Map::new());
-        let item = native_item(&ordinary, Vec::new());
+        let item = native_item(&mut ordinary, Vec::new());
         refusal(&item, RecordingResultCause::MissingMember, "/diagnostics");
     }
 
@@ -1482,12 +1480,12 @@ mod tests {
             .as_object()
             .expect("original read details")
             .clone();
-        let terminal = TerminalRecord::disposition_invalid_request(
+        let mut terminal = TerminalRecord::disposition_invalid_request(
             RequestIndex::new(0),
             CatalogCode::new("invalid_result", "unknown-member"),
             detail.clone(),
         );
-        let mut item = native_item(&terminal, Vec::new());
+        let mut item = native_item(&mut terminal, Vec::new());
         item["diagnostic"] = item["record"]
             .as_object_mut()
             .expect("record")

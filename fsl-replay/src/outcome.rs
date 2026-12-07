@@ -10461,6 +10461,7 @@ mod tests {
     #[test]
     fn conformance_compensation_members_preserve_order_and_omit_empty_sets() {
         let mut obligation = ConformanceObligationOutput {
+            attempt_outcomes: None,
             obligation: json!({"kind": "compensation"}),
             verdict: "violated".to_owned(),
             cause: None,
@@ -12761,7 +12762,7 @@ mod shared_recording_publication_tests {
             shared.prefixes().unwrap()[0].output(),
             raw.as_ref()
         ));
-        let mut ordinary = raw.as_ref().clone();
+        let mut ordinary = Arc::try_unwrap(raw()).expect("the ordinary fixture owns its rows");
         ordinary.global = Some(global);
         ordinary.instance_recovery = Some(summaries.as_ref().clone());
         ordinary.prefixes = Some(vec![ordinary_prefix]);

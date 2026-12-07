@@ -1777,6 +1777,7 @@ mod tests {
                 ),
             );
             let error = RunError {
+                recording_retained: None,
                 cause,
                 sources: crate::Sources::default(),
             };
@@ -1855,6 +1856,7 @@ mod tests {
     #[trace("FR-286-AC-21")]
     fn malformed_codec_output_stays_an_output_failure_without_a_budget_or_native_request() {
         let failure = RunError {
+            recording_retained: None,
             cause: RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(
                 fsl_replay::CauseCodecError::Shape("record"),
             )),

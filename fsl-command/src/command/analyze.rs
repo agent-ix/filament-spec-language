@@ -137,6 +137,7 @@ mod receipt_failure_tests {
             location: None,
         });
         let error = RunError {
+            recording_retained: None,
             cause: native_construction_shared_cause(Arc::clone(&source)),
             sources: crate::Sources::default(),
         };
@@ -156,6 +157,7 @@ mod receipt_failure_tests {
 
         let source = Arc::new(ClauseOutcome::NotBoolean);
         let error = RunError {
+            recording_retained: None,
             cause: native_construction_shared_cause(Arc::clone(&source)),
             sources: crate::Sources::default(),
         };

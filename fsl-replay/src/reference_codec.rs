@@ -4462,13 +4462,26 @@ mod ordinary_item_number_tests {
             end: None,
             undefined: None,
         };
+        let mut terminal = crate::TerminalRecord::from_value(
+            fsl_foundation::RequestIndex::new(0),
+            crate::TerminalValue::Refuted,
+        );
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: u64::MAX,
+                output_bytes: u64::MAX,
+            },
+        );
+        let item = crate::OutcomeItem::from_state_graph_using(
+            &mut terminal,
+            &record,
+            &mut output_owner,
+        )
+        .expect("the test owner admits the ordinary state-graph item");
         let document = crate::OutcomeDocument::settled(
             crate::Operation::Analyze,
             None,
-            vec![crate::OutcomeItem::from_state_graph(
-                fsl_foundation::RequestIndex::new(0),
-                &record,
-            )],
+            vec![item],
         )
         .with_empty_analyze_members();
         let original: Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
