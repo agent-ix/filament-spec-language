@@ -45,7 +45,8 @@ fn three_genuine_specialized_packets_are_not_selected_beside_a_real_function() {
             "id":format!("specialized-{number}"),
             "applicability":{"consumer_types":["runtime"]},
             "subject":{"consumer_type":"runtime","operation":"run"},
-            "input":{"files":files}
+            "input":{"files":files},
+            "expected":{"disposition":"value","value":null}
         }));
     }
     std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();

@@ -1904,7 +1904,7 @@ fn replay_execute_generators_keep_format_identity() {
     for function in [
         "proved",
         "parity_unit",
-        "tc_166_case_variant_functions_each_replay_their_own_body",
+        "tc_166_case_variant_function_names_select_distinct_declarations",
         "tc_913_a_u64_field_model_recompiles_to_its_package",
     ] {
         let source = fixture_text(

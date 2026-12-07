@@ -922,7 +922,9 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             .unwrap();
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.0.work_units,
+                // This output owner builds the fixture counterexample; the
+                // caller limit under test is applied later by Driver::replay.
+                work_units: fsl_replay::CallerLimits::default().accounting.0.work_units,
                 output_bytes: limits.spine.package.emit().output_bytes,
             },
         );

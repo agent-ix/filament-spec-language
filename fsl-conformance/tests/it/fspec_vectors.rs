@@ -14,14 +14,18 @@ fn orders() -> Value {
     crate::published_fspec::json("proposals/checked-package-v2/domain-package-acme-orders.json")
 }
 
-/// The record refusals of a domain package document, empty when every node
-/// reads.
+/// The admission or record-reader refusals of a domain package document,
+/// empty when every node reads.
 fn refusal_codes(document: &Value) -> Vec<Code> {
     let bytes = serde_json::to_vec(document).expect("JSON");
-    let input = fsl_model_intake::package_input([bytes.as_slice()])
-        .expect("the document declares an identity");
-    let (_, parsed) =
-        admit("acme/orders", &input, IntakeLimits::default()).expect("the selection admits");
+    let input = match fsl_model_intake::package_input([bytes.as_slice()]) {
+        Ok(input) => input,
+        Err(refusal) => return vec![refusal.code],
+    };
+    let (_, parsed) = match admit("acme/orders", &input, IntakeLimits::default()) {
+        Ok(admitted) => admitted,
+        Err(refusal) => return vec![refusal.code],
+    };
     match read_records("acme/orders", &parsed) {
         Ok(_) => Vec::new(),
         Err(refusals) => refusals.into_iter().map(|refusal| refusal.code).collect(),

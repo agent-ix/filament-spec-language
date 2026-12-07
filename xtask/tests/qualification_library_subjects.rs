@@ -156,7 +156,7 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
 }
 
 #[test]
-#[ignore = "needs the FSpec fixtures directory named by FSPEC_CORPUS_DIR"]
+#[ignore = "QSL-4360: needs the FSpec fixtures directory named by FSPEC_CORPUS_DIR"]
 #[trace(
     "FR-964-AC-5",
     "FR-964-AC-6",

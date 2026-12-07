@@ -238,7 +238,7 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
         },
         SeamLocation {
             file: "fsl-replay/src/execute.rs".to_owned(),
-            item: "replay_function".to_owned(),
+            item: "replay_with_cancel_temporal_selections_and_counter".to_owned(),
         },
         // FR-100: `fsl_replay::spine::run`'s own seam over
         // `FamilyOutcome`, mirroring `execute::replay`'s above.

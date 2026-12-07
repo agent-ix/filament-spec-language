@@ -406,8 +406,9 @@ const LAYER_PERMITTED_MODULES: &[&str] = &[
     // The type environment's stage-limit mapping (F and SV imports only).
     "value::environment_stage",
     "library",
-    // Layer 3, `check` core itself.
+    // Layer 3, `check` core itself and its borrowed source identity helpers.
     "check",
+    "source",
     "family",
     // The crate-private fault mapping (QSL-4187): it only translates `check`
     // error types into `InternalFault` values and imports from `check`, `model`

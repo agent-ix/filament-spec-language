@@ -384,9 +384,21 @@ fn a_timestamped_trace_runs_from_a_request_file_and_returns_the_ledger() {
         let stamped: Vec<(u64, i64)> = [0_u64, 2, 5].into_iter().zip(levels).collect();
         typed.selection = typed_timestamped(&stamped, &missing);
         let selection = typed.selection.clone();
+        let work_units = typed.accounting.work_units;
         let report = fsl_replay::spine::run_clause(*typed.into_request()).expect("a report");
-        let typed_bytes = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
-            .expect("the report writes");
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units,
+                output_bytes: fsl_replay::spine::PackageLimits::default().output_bytes,
+            },
+        );
+        let typed_bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
+            &report,
+            Some(&selection),
+            None,
+            &mut output_owner,
+        )
+        .expect("the report writes under its funded owner");
         let typed_document: Value = serde_json::from_slice(&typed_bytes).unwrap();
         assert_eq!(typed_document, document, "run {index}");
         assert_eq!(
