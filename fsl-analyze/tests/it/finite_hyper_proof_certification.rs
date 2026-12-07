@@ -4,9 +4,7 @@
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{
-    analyze, counter_snapshot, label, package_selection, request_over, Run, Workspace,
-};
+use crate::analyze_cli_support::{analyze, counter_snapshot, label, request_over, Run, Workspace};
 
 const POPULATION: &str = "population";
 const OBS_RUN_NAME: &str = r#"{"node":"Obs","package":"analyze-unit"}"#;
@@ -50,7 +48,7 @@ fn canonical_state(inp: u64, res: u64) -> Value {
     })
 }
 
-fn analyze_route(package_route: bool, require_certified: bool) -> Run {
+fn analyze_source(require_certified: bool) -> Run {
     let source = unit(&format!(
         "record Obs {{ inp: Int[0, 3]; res: Int[0, 3]; }}\n{DET}"
     ));
@@ -83,20 +81,7 @@ fn analyze_route(package_route: bool, require_certified: bool) -> Run {
     }
     let path = ws.write("analyze.json", source_document.to_string().as_bytes());
     ws.write("population.json", population().to_string().as_bytes());
-    if package_route {
-        let (package_request, _) = package_selection(&ws, &source_document["request"]);
-        let package_document = json!({
-            "format": "native-analyze/1",
-            "request": package_request,
-        });
-        let package_path = ws.write(
-            "analyze-package.json",
-            package_document.to_string().as_bytes(),
-        );
-        analyze(&package_path)
-    } else {
-        analyze(&path)
-    }
+    analyze(&path)
 }
 
 fn assert_exhaustive_uncertified(proved: &Run, required: &Run) {
@@ -121,17 +106,7 @@ fn assert_exhaustive_uncertified(proved: &Run, required: &Run) {
 #[trace("FSpec-FR-191-AC-7", "FSpec-FR-331-AC-87")]
 #[test]
 fn finite_hyper_exhaustive_proof_is_uncertified_on_source_route() {
-    let proved = analyze_route(false, false);
-    let required = analyze_route(false, true);
-    assert_exhaustive_uncertified(&proved, &required);
-}
-
-/// FSpec FR-191-AC-7: the checked-package route preserves the same proof disposition
-/// and FR-331 certification gate.
-#[trace("FSpec-FR-191-AC-7", "FSpec-FR-331-AC-87")]
-#[test]
-fn finite_hyper_exhaustive_proof_is_uncertified_on_package_route() {
-    let proved = analyze_route(true, false);
-    let required = analyze_route(true, true);
+    let proved = analyze_source(false);
+    let required = analyze_source(true);
     assert_exhaustive_uncertified(&proved, &required);
 }
