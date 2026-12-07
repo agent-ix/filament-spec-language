@@ -2072,6 +2072,14 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(ref stop)) => {
             native_construction(*stop)
         }
+        ModelCheckRefusal::Protocol(refusal) => {
+            let mut detail = serde_json::Map::new();
+            detail.insert(
+                "qsl3899_protocol_refusal".to_owned(),
+                serde_json::Value::String(format!("{refusal:?}")),
+            );
+            Refusal::failed_with_detail(BROKEN, detail)
+        }
         ModelCheckRefusal::StateUnobservable(fsl_eval::simulation::ExpansionStop {
             allocation_requested: Some(ref requested),
             ..
@@ -2288,7 +2296,6 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::Liveness(LivenessRefusal::Automaton(_))
         | ModelCheckRefusal::Hyper(HyperRefusal::Automaton(_) | HyperRefusal::NoPartnerPath)
         | ModelCheckRefusal::Extent(_)
-        | ModelCheckRefusal::Protocol(_)
         | ModelCheckRefusal::Key(_)
         | ModelCheckRefusal::Item(_) => Refusal::Failed(BROKEN),
     }

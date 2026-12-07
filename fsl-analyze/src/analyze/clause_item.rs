@@ -1927,17 +1927,7 @@ impl<'a> PackageProtocolWork<'a> {
                         && program.form.controls.iter().any(|control| control.id == *repeat
                             && control.operation == fsl_package::protocol_view::ControlOperation::Repeat)) {
                         Some(repeat) => Some(repeat),
-                        None => {
-                            let mut detail = serde_json::Map::new();
-                            detail.insert(
-                                "qsl3899_branch".to_owned(),
-                                serde_json::json!("loop-identity"),
-                            );
-                            return Ok(EngineReport::Refused(Refusal::FailedWithDetail(
-                                BROKEN,
-                                Box::new(detail),
-                            )));
-                        }
+                        None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     }
                 } else { None };
                 drop(program);
@@ -2007,15 +1997,7 @@ impl<'a> PackageProtocolWork<'a> {
                     limits: self.form.limits,
                 };
                 let Some(certificate) = crate::model_check::protocol_certificate_request(certificate_subject, &[], make_item(), self.form.max_store_buffer, self.form.max_messages, self.form.max_live_instances, Some(&self.occurrence)) else {
-                    let mut detail = serde_json::Map::new();
-                    detail.insert(
-                        "qsl3899_branch".to_owned(),
-                        serde_json::json!("certificate"),
-                    );
-                    return Ok(EngineReport::Refused(Refusal::FailedWithDetail(
-                        BROKEN,
-                        Box::new(detail),
-                    )));
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let trace = ProtocolTraceSubject {
                     model: ModelTraceSubject {
