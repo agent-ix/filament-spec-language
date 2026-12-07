@@ -1690,7 +1690,7 @@ impl<'a> PackageClauseSubject<'a> {
 struct PackageProtocolWork<'a> {
     input: ModelCheckInput<'a>,
     clause: Option<fsl_semantics::check::CheckedTemporalClause>,
-    protocol_key: filament_exact::NodeKey,
+    key: filament_exact::NodeKey,
     occurrence: OccurrenceKey,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
@@ -1744,7 +1744,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
     PackageProtocolWork {
         input: package.input(),
         clause: None,
-        protocol_key,
+        key: protocol_key,
         occurrence: claim.clone(),
         binding,
         limits,
@@ -2083,7 +2083,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
         let replay_occurrence = match loop_repeat {
             Some(repeat) => OccurrenceKey::new(
-                self.protocol_key.clone(),
+                self.key.clone(),
                 filament_exact::Origin::new(
                     filament_exact::Role::new("repeat"),
                     u64::try_from(repeat.0).map_err(|_| fault("package-loop-proof-repeat-ordinal"))?,
@@ -2097,7 +2097,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
                     members: ReplayTargetMembers::state_clause(name),
-                    node: self.protocol_key.clone(),
+                    node: self.key.clone(),
                     occurrence: replay_occurrence.clone(),
                     transcript: CLAUSE_TRANSCRIPT,
                 }
@@ -2107,7 +2107,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
                 ReplayShape {
                     target: RequestTargetWire::function(target.clone(), replay_occurrence.clone()),
                     members: ReplayTargetMembers::function(target),
-                    node: self.protocol_key.clone(),
+                    node: self.key.clone(),
                     occurrence: replay_occurrence,
                     transcript: if self.form.item_kind == fsl_route::request::ItemKind::RaceFreedom
                     {
