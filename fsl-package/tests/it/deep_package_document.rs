@@ -9,14 +9,16 @@ use serde_json::Value;
 
 const DEPTH: usize = 100_000;
 
-/// The package JSON document with `payload` nested under 100,000 arrays.
+/// A valid package document with extension `payload` nested under 100,000 arrays.
 fn package_document() -> Vec<u8> {
-    let mut text = String::with_capacity(2 * DEPTH + 64);
-    text.push_str(r#"{"package":{"identity":"acme/orders","version":"1"},"payload":"#);
+    let mut text = String::with_capacity(2 * DEPTH + 512);
+    text.push_str(
+        r#"{"contractVersion":"2.0.0","package":{"identity":"acme/orders","version":"1.0.0","mappingVersions":[],"profileVersions":[]},"constructs":[],"types":[{"identity":"ix://acme/orders/Value","displayName":"Value","kind":"scalar","roles":[],"origin":{"generated":{"generatorIdentity":"ix://acme/orders/generator","generatorVersion":"1.0.0","inputIdentities":["ix://acme/orders/Value"]}},"constraints":[],"extensions":[],"unknownPolicy":"preserve","scalar":"integer"}],"extensions":[{"identity":"ix://acme/orders/deep","version":"1.0.0","required":false,"capability":"test:deep","payload":"#,
+    );
     text.push_str(&"[".repeat(DEPTH));
     text.push('0');
     text.push_str(&"]".repeat(DEPTH));
-    text.push('}');
+    text.push_str("}]}");
     text.into_bytes()
 }
 
@@ -63,7 +65,7 @@ fn assert_document_shape(document: &ModelPackageDocument) {
     let tree = document.tree();
     assert_eq!(tree["package"]["identity"], "acme/orders");
     assert_eq!(tree["package"]["version"], "1");
-    let mut value = &tree["payload"];
+    let mut value = &tree["extensions"][0]["payload"];
     for _ in 0..DEPTH {
         let array = value.as_array().expect("each payload level is an array");
         assert_eq!(array.len(), 1);
