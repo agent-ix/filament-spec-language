@@ -32,7 +32,10 @@ fn replay(wire: ReplayRequestWire, limits: ReplayLimits) -> Result<ReplayResult,
 
 fn test_output_owner(wire: &ReplayRequestWire) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: wire.accounting_limits.work_units,
+        // Output preparation is funded independently of the replay's kernel
+        // accounting limit. Tests that exercise output exhaustion supply a
+        // deliberately bounded owner at the call site.
+        work_units: u64::MAX,
         output_bytes: u64::MAX,
     })
 }
@@ -899,7 +902,23 @@ fn small(x: i64) -> ReplayRequestWire {
     )
 }
 
-fn function_replay_refuses_without_source_observation(wire: ReplayRequestWire) -> ReplayRefusal {
+fn function_replay_refuses_without_source_observation(
+    mut wire: ReplayRequestWire,
+) -> ReplayRefusal {
+    wire.documents.retain(|document| {
+        let format = serde_json::from_slice::<serde_json::Value>(document)
+            .ok()
+            .and_then(|document| {
+                document
+                    .get("format")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            });
+        !matches!(
+            format.as_deref(),
+            Some("filament.state.invocation/v1" | "filament.state.snapshot/v1")
+        )
+    });
     let refusal = replay(wire, ReplayLimits::default())
         .expect_err("the source does not select an observation identity");
     assert!(matches!(
