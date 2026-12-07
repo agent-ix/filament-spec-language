@@ -1555,7 +1555,7 @@ fn prepare_native_on_each_candidate<M: fsl_eval::simulation::protocol::MemoryMod
     {
         return Ok(());
     }
-    fsl_replay::admit_native_protocol_charge(
+    fsl_replay::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -1572,8 +1572,10 @@ fn prepare_native_on_each_candidate<M: fsl_eval::simulation::protocol::MemoryMod
         return Ok(());
     }
     let mut charge = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     };
     assessment.global.label = lifecycle::metadata_text("proved", &mut charge)?;
     assessment.global.basis = lifecycle::metadata_text("closed-scope", &mut charge)?;
