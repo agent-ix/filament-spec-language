@@ -1014,7 +1014,7 @@ fn a_location_named_by_function_survives_a_line_shift() {
 }
 
 #[cfg(feature = "test-support")]
-#[trace("FR-560-AC-3", "FR-563-AC-17")]
+#[trace("FR-560-AC-3", "FR-563-AC-17", "FR-563-AC-19")]
 #[test]
 fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
     use std::collections::BTreeSet;
@@ -1086,6 +1086,24 @@ fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
         "{:#?}",
         report.backends[0]
     );
+    for id in ["V1-EXPR-027-positive", "V1-EXPR-027-lower-boundary"] {
+        assert!(
+            report.backends[0]
+                .unsupported
+                .iter()
+                .any(|record| record.unit == id),
+            "expected an explicit Unsupported record for {id}: {:#?}",
+            report.backends[0]
+        );
+        assert!(
+            !report.backends[0].findings.iter().any(|finding| {
+                finding.unit == id
+                    && matches!(finding.kind, fsl_conformance::FindingKind::PrepareFailed)
+            }),
+            "{id} must not remain a PrepareFailed finding: {:#?}",
+            report.backends[0]
+        );
+    }
 }
 
 #[cfg(feature = "test-support")]
