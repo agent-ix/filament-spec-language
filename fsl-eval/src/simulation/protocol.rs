@@ -46,6 +46,7 @@ mod recording_view;
 mod roles;
 mod selection;
 mod settle;
+mod step_position;
 mod steps;
 mod tso;
 mod wire;
@@ -83,6 +84,7 @@ use crate::simulation::reduction::OfferedReductions;
 use crate::simulation::subject::ConstraintError;
 use crate::simulation::subject::{Bounded, Cut, InitialStateRefusal, SubjectSystem};
 use fsl_semantics::model::observation::Observation;
+pub use step_position::protocol_step_position;
 use steps::ProtocolExpansion;
 
 pub use access::{
@@ -4289,6 +4291,21 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
             .map(crate::simulation::StateKey::from_canonical_bytes)
     }
 
+    /// The position reached by a protocol transition, resolved against this
+    /// system's own checked protocol and controls (FSpec FR-828).
+    #[implements("FSpec-FR-828-AC-3", "FR-338-AC-27")]
+    fn step_position(
+        &self,
+        transition: Option<&Self::TransitionId>,
+    ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
+        protocol_step_position(
+            &self.model.input(),
+            &self.protocol_name,
+            transition,
+            self.identity_limits().input_bytes,
+        )
+    }
+
     fn loop_state_key(
         &self,
         state: &Self::State,
@@ -4411,100 +4428,6 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
 
     fn atom_state<'s>(&self, state: &'s Self::State) -> Cow<'s, ModelSimState> {
         self.memory.atom_values(&state.memory, &state.model)
-    }
-
-    /// The checked protocol step at the position a temporal atom reads it
-    /// (FSpec FR-828): the step into this state supplies its message,
-    /// delivery or effect identity. The initial position and terminal
-    /// stutter carry no identity.
-    #[implements("FSpec-FR-828-AC-3")]
-    fn step_position(
-        &self,
-        transition: Option<&Self::TransitionId>,
-    ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
-        let input = self.model.input();
-        let protocol_index = if let Some(package) = input.source_package() {
-            package
-                .graph()
-                .protocols()
-                .iter()
-                .position(|protocol| protocol.name == self.protocol_name)?
-        } else {
-            fsl_package::protocol_view::protocol_index(
-                input.admitted_package()?,
-                &self.protocol_name,
-            )?
-        };
-        let mut position =
-            fsl_semantics::model::object_environment::StepPosition::none(protocol_index);
-        let Some(step) = transition else {
-            return Some(position);
-        };
-        let instance = match step.kind() {
-            StepKind::Activate => step.started_instance(),
-            _ => step.thread().map(|thread| thread.instance),
-        };
-        if let Some(instance) = instance {
-            position = position.in_instance(
-                instance,
-                step.kind() == StepKind::Finish,
-                step.kind() == StepKind::Activate,
-            );
-        }
-        let identity = self.model.identity_limits();
-        let node = |text: &str| {
-            if let Some(protocol) = self.protocol {
-                protocol
-                    .controls
-                    .controls
-                    .iter()
-                    .find(|control| control.path.join("/") == text)
-                    .map(|control| control.node.0)
-            } else {
-                self.package_program
-                    .as_ref()?
-                    .controls
-                    .values()
-                    .find(|control| control.path.join("/") == text)
-                    .map(|control| control.id.0)
-            }
-        };
-        match step.kind() {
-            StepKind::Event => match step.business_effect() {
-                Some(effect) => Some(position.carrying(
-                    filament_checked::node::StepIdentityField::Effect,
-                    node(effect.node())?,
-                    key::canonical_bytes(effect, identity).ok()?,
-                )),
-                None => Some(position),
-            },
-            StepKind::Send => match step.message() {
-                Some(message) => Some(position.carrying(
-                    filament_checked::node::StepIdentityField::Message,
-                    node(step.node()?)?,
-                    key::canonical_bytes(message, identity).ok()?,
-                )),
-                None => Some(position),
-            },
-            StepKind::Receive => {
-                let delivery = step.delivery()?;
-                let at = node(step.node()?)?;
-                Some(
-                    position
-                        .carrying(
-                            filament_checked::node::StepIdentityField::Message,
-                            at,
-                            key::canonical_bytes(delivery.message(), identity).ok()?,
-                        )
-                        .carrying(
-                            filament_checked::node::StepIdentityField::Delivery,
-                            at,
-                            key::canonical_bytes(delivery, identity).ok()?,
-                        ),
-                )
-            }
-            _ => Some(position),
-        }
     }
 
     fn blocked(

@@ -500,7 +500,7 @@ fn parallel_counter_lasso_matches_serial_with_bounded_caches() {
 #[trace("TC-1417", "FR-126-AC-20")]
 #[test]
 fn model_safety_worker_modes_preserve_results() {
-    let world = self::world("", &[&[("a", 0), ("b", 0), ("c", 0)]]);
+    let world = self::world(WHEN, &[&[("a", 0), ("b", 0), ("c", 0)]]);
     let mut expected = None;
     for workers in [1, 2, 4, 64] {
         let outcome = run_with_workers(
@@ -534,7 +534,7 @@ fn model_safety_worker_modes_preserve_results() {
         }
     }
 
-    let reduced_world = self::world("", &[&[("a", 0), ("b", 0), ("c", 0)]]);
+    let reduced_world = self::world(WHEN, &[&[("a", 0), ("b", 0), ("c", 0)]]);
     let reductions = Reductions {
         partial_order: true,
         ..Reductions::default()

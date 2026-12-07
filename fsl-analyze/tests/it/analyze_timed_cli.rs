@@ -124,7 +124,7 @@ fn time_lock_freedom_proves_and_refutes_over_a_timed_subject() {
     assert_eq!(label(&items[0]), "proved");
     assert_eq!(items[0]["record"]["certification"], "certified");
     let (run, items) = run("timed-lock", &rpc_unit_with(3, "> 3", ">", ""), item);
-    assert_eq!(label(&items[0]), "refuted");
+    assert_eq!(label(&items[0]), "refuted", "{}", items[0]);
     assert_eq!(items[0]["counterexample"]["kind"], "time-lock");
     assert_eq!(items[0]["replay"]["reproduced"], true);
     assert_eq!(run.exit, 10);
