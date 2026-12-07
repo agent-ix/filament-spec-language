@@ -318,7 +318,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 &mut output_owner,
                 &Cancel::new()
             ),
-            Err(ProductClosureRefusal::Input("HP-5-instance"))
+            Err(fsl_replay::ExistentialSettlementRefusal::InvalidInstance { .. })
         ));
         assert_eq!(
             system
