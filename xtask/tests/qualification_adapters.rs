@@ -1618,6 +1618,13 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         snapshot_bytes.clone(),
     ));
     native_request.documents = vec![invocation_bytes.clone(), snapshot_bytes.clone()];
+    assert_eq!(
+        native_request.observation.as_ref().map(|observation| (
+            observation.authority.as_str(),
+            observation.identity.as_str(),
+        )),
+        Some(("agent-ix", "inputs/observation.native"))
+    );
     let mut owner = fixture_output_owner();
     let native = replay_with_packages(
         native_request.clone(),
