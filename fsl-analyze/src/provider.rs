@@ -754,7 +754,7 @@ pub enum ScalarQueryInconclusiveCause {
 }
 
 /// The scalar query's first-party terminal and the optional Z3 observation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum ScalarQuerySettlement {
     /// The primary invocation returned unsat; this remains uncertified.
     Proved {
@@ -1175,11 +1175,8 @@ fn decode_scalar_model(
     let ScalarSexp::List(entries) = root else {
         return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
     };
-    let entries = if matches!(entries.first(), Some(ScalarSexp::Atom("model"))) {
-        entries.into_iter().skip(1)
-    } else {
-        entries.into_iter()
-    };
+    let is_model = matches!(entries.first(), Some(ScalarSexp::Atom("model")));
+    let entries = entries.into_iter().skip(usize::from(is_model));
     let parameters = selection.target().parameters();
     let assignment_bytes = parameters
         .len()
@@ -1297,7 +1294,7 @@ fn parse_scalar_integer(
         Ok(value) => value,
         Err(_) => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
     };
-    let value = if negative { -magnitude } else { magnitude };
+    let value = if negative { magnitude.neg() } else { magnitude };
     Ok(Ok(Value::Integer(value)))
 }
 

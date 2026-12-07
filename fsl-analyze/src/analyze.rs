@@ -2311,6 +2311,9 @@ impl AnalyzeRefusal {
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
                     .with_diagnostics(native.diagnostics().to_vec())
             }
+            Self::ProviderOutputAdmission(failure) => {
+                output_retention_document(operation, failure, self.to_string())
+            }
             Self::HybridCertificateRetention { failure, .. } => {
                 let (code, cause) = fsl_replay::output_admission_catalog(failure);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
