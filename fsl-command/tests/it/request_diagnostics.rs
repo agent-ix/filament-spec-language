@@ -750,8 +750,7 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                 refusal(entry, &reduced)
             };
             assert_eq!(exit, 20, "{format} without {name}: {value}");
-            if format == "native-replay/1" && matches!(name.as_str(), "invocation" | "observation")
-            {
+            if format == "native-replay/1" && name == "invocation" {
                 // Required only of a function-target replay, so the request
                 // reader (FR-071-AC-33) names it, not the shape check.
                 assert_eq!(value["stage"], "request", "{value}");
@@ -764,6 +763,18 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                 };
                 assert!(
                     value["message"].as_str().unwrap().contains(pointer),
+                    "{value}"
+                );
+                continue;
+            }
+            if format == "native-replay/1" && name == "observation" {
+                assert_eq!(value["stage"], "request", "{value}");
+                assert_eq!(value["code"], "invalid-request", "{value}");
+                assert!(
+                    value["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("missing member at \"/observation\""),
                     "{value}"
                 );
                 continue;
