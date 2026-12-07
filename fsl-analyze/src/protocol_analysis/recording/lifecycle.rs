@@ -3838,6 +3838,9 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         let Some(observation) = document.observations.get(position) else {
             return false;
         };
+        if observation.kind != ObservationKind::Send {
+            return false;
+        }
         assessment.obligations.iter().any(|row| {
             row.obligation.kind == "enabledness"
                 && row.obligation.node.as_deref() == Some(observation.node.as_str())

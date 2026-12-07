@@ -714,6 +714,7 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
             input_bytes: 8_000_000,
         },
     );
+    let cancel = Cancel::new();
     native_subject.model.simulation.input = native_subject
         .model
         .simulation
@@ -722,10 +723,10 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
         .with_reference_budget(Arc::clone(&native_budget.0), native_budget.1);
     let native_model =
         ModelSystem::new(native_subject.model.simulation.clone()).expect("native model");
+    native_model.cancel_plan_with(&cancel);
     let native_system = ProtocolSystem::new(native_model, &native_subject, Sc)
         .expect("native protocol")
         .with_identity_limits(native_budget.1);
-    let cancel = Cancel::new();
     let definition = fsl_replay::protocol_analysis::with_producer_native_protocol_prefix(
         &native_system,
         &native_budget,

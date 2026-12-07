@@ -67,9 +67,10 @@ pub(crate) fn complete_origin_document(
 /// explicit typed workflow-instance identities. Every prefix step and
 /// observation binding comes from the selected checked protocol's real
 /// successor relation. Rows without a typed instance or dynamic-role rows
-/// remain unchanged so malformed or unsupported fixtures do not gain
-/// synthetic authority. Claimed local order and correlations remain untouched;
-/// they do not choose the native prefix chronology.
+/// remain unchanged. One unmatched send may remain unbound so the analyzer can
+/// assess its raw enabledness; the native owner admits that row only when the
+/// raw result identifies it as violated/unexpected. Claimed local order and
+/// correlations remain untouched; they do not choose native prefix chronology.
 pub(crate) fn complete_litmus_origin_document(
     recording: Value,
     source: &str,
@@ -254,6 +255,14 @@ fn match_native_successors(
             }
             prefix.pop();
         }
+    }
+    if remaining.len() == 1
+        && remaining
+            .first()
+            .and_then(|index| observations.get(*index))
+            .is_some_and(|observation| observation["kind"] == "send")
+    {
+        return Some(true);
     }
     Some(false)
 }
