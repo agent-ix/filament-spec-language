@@ -1187,7 +1187,7 @@ fn decode_scalar_model(
     let mut seen = vec![false; parameters.len()];
     for entry in entries {
         if cancel.cause().is_some() {
-            return Ok(Err(ScalarSmtModelFailure::TooComplex));
+            return Ok(Err(ScalarSmtModelFailure::Cancelled));
         }
         owner.admit_work(1)?;
         let ScalarSexp::List(pair) = entry else {
