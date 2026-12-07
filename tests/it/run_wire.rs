@@ -1571,7 +1571,11 @@ impl fsl_analyze::provider::ExternalProvider for Silent {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
         panic!("monitor sent the provider {} items", request.items().len())
     }
 }
@@ -2099,7 +2103,11 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
         use std::sync::atomic::Ordering;
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             self.events_before
@@ -2108,7 +2116,7 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         self.items
             .fetch_add(request.items().len(), Ordering::SeqCst);
         std::thread::sleep(self.delay);
-        provider_answers(request, &self.verdict)
+        Ok(provider_answers(request, &self.verdict))
     }
 }
 
@@ -2262,7 +2270,11 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
         use std::sync::atomic::Ordering;
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             self.events_before
@@ -2280,7 +2292,7 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
                 .wait(released)
                 .expect("the provider release lock is not poisoned");
         }
-        provider_answers(request, &self.verdict)
+        Ok(provider_answers(request, &self.verdict))
     }
 }
 
