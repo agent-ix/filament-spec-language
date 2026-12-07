@@ -51,6 +51,12 @@ fn conformance(name: &str, unit: &str, members: Value, documents: &[(&str, Value
             item,
             root,
             crate::recording_fixture::workflow_instance(),
+            Some(crate::recording_fixture::litmus_subject(
+                unit,
+                "Flow",
+                object_type.1,
+                object_type.2,
+            )),
         );
     }
     let files: Vec<Value> = documents

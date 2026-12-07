@@ -668,6 +668,12 @@ fn a_recording_conformance_proof_is_withheld_when_certification_is_required() {
                 "core",
             ),
             crate::recording_fixture::workflow_instance(),
+            Some(crate::recording_fixture::litmus_subject(
+                &order_protocol(true),
+                "Flow",
+                "cores",
+                "core",
+            )),
         );
         let extra = json!({"items": [item], "documents": [{"file": "recording.json"}],
             "require_certified": required});

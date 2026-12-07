@@ -375,6 +375,12 @@ fn replay_with(name: &str, protocol: &str, recording: &Value, entry: Value, item
                 item.clone(),
                 root,
                 execution_instance.clone(),
+                Some(crate::recording_fixture::litmus_subject(
+                    protocol,
+                    item["claim"].as_str().unwrap_or("Flow"),
+                    over.1,
+                    over.2,
+                )),
             );
         }
     }
@@ -548,9 +554,13 @@ fn a_late_compensation_attempt_violates_its_window_and_an_unread_one_is_pending(
                 &crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &body),
                 &crate::fill::document(),
                 &snapshots,
-                json!({"items": [{"claim": "Pay", "kind": "global-conformance",
-                                  "execution_instance": workflow_key(), "recording": recording_identity(),
-                                  "assessment": assessment}],
+                json!({"items": [crate::recording_fixture::complete_item(
+                       json!({"claim": "Pay", "kind": "global-conformance",
+                             "execution_instance": workflow_key(), "recording": recording_identity(),
+                             "assessment": assessment}),
+                       crate::recording_fixture::fill_root(&body, "Pay", "c"),
+                       serde_json::to_value(workflow_key()).expect("typed workflow key"),
+                       Some(crate::recording_fixture::fill_subject(&body, "Pay", "cells", "c")))],
                        "clocks": {"c": {"kind": "timed", "unit": "s"}},
                        "documents": documents_with(snapshots.len(),
                            json!({"file": "recording.json", "identity": recording_identity()}))}),
@@ -663,9 +673,16 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
 
     let make_item = |name: &str, ceiling: u64, assessment: &str| {
         let limits = serde_json::Map::from_iter([(name.to_owned(), json!(ceiling))]);
-        json!({"claim":"Pay", "kind":"global-conformance",
+        crate::recording_fixture::complete_item(
+            json!({"claim":"Pay", "kind":"global-conformance",
             "execution_instance": workflow_key(), "recording": recording_identity(), "assessment":assessment,
-            "temporal":{"limits":limits}})
+            "temporal":{"limits":limits}}),
+            crate::recording_fixture::fill_root(&body, "Pay", "c"),
+            serde_json::to_value(workflow_key()).expect("typed workflow key"),
+            Some(crate::recording_fixture::fill_subject(
+                &body, "Pay", "cells", "c",
+            )),
+        )
     };
     let mut items = Vec::new();
     for (name, ceiling) in scopes {
@@ -759,6 +776,9 @@ fn a_bound_symbolic_capacity_refutes_an_over_capacity_recording() {
         "roles":{"Buyer":binding,"Seller":binding},
         "capacities":{"Bound":"1"}
     }}}});
+    let mut item = item;
+    item["assessed_root"] =
+        crate::recording_fixture::litmus_root(&protocol, "Flow", "Core", "cores", "core");
     let snapshots = crate::litmus::Documents::new().snapshots.len();
     let result = analyze(&litmus_request(
         &ws,

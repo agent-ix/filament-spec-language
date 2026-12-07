@@ -64,6 +64,7 @@ pub(crate) fn complete_item(
     mut item: Value,
     assessed_root: Value,
     execution_instance: Value,
+    temporal_subject: Option<Value>,
 ) -> Value {
     if item["kind"] == "global-conformance" && item.get("recording").is_some() {
         if item.get("execution_instance").is_none() {
@@ -72,8 +73,42 @@ pub(crate) fn complete_item(
         if item.get("assessed_root").is_none() {
             item["assessed_root"] = assessed_root;
         }
+        if let Some(subject) = temporal_subject {
+            if item["temporal"].is_null() {
+                item["temporal"] = json!({});
+            }
+            if item["temporal"]["subject"].is_null() {
+                item["temporal"]["subject"] = subject;
+            }
+        }
     }
     item
+}
+
+/// Build the protocol-only temporal subject required by a selected recording.
+/// Role bindings come from the checked source's declared role names.
+pub(crate) fn protocol_subject(
+    source: &str,
+    protocol: &str,
+    package: &str,
+    over_population: &str,
+    over_key: &str,
+) -> Value {
+    let roles: serde_json::Map<String, Value> = source
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("role "))
+        .filter_map(|tail| tail.split_whitespace().next())
+        .map(|role| {
+            (
+                role.to_owned(),
+                json!({"type":"model-binding", "selection":package}),
+            )
+        })
+        .collect();
+    json!({"protocol":{"protocol":protocol,
+        "over":{"reference":{"population":format!("ix://{package}/{over_population}"),
+            "key":over_key}},
+        "roles":roles}})
 }
 
 /// Build the exact object-root wire value from the original selected model.
@@ -135,6 +170,14 @@ pub(crate) fn litmus_root(
             key: key.to_owned(),
         },
     )
+}
+
+pub(crate) fn litmus_subject(source: &str, protocol: &str, population: &str, key: &str) -> Value {
+    protocol_subject(source, protocol, "test/litmus", population, key)
+}
+
+pub(crate) fn fill_subject(source: &str, protocol: &str, population: &str, key: &str) -> Value {
+    protocol_subject(source, protocol, "test/fill", population, key)
 }
 
 /// Resolve a caller root for the fill protocol fixture.
