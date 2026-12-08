@@ -654,7 +654,7 @@ pub(crate) fn settle(
                 backend,
                 IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::from_setting(limit.setting()).unwrap_or(
-                        ModelCheckLimit::EvaluationMeter { counter: limit.kind() },
+                        ModelCheckLimit::ValueCheckMaxCases,
                     ),
                     value: limit.configured_bound(),
                     required: None,
