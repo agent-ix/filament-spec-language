@@ -432,26 +432,26 @@ impl Race<'_, '_> {
                 })
                 .cloned()
                 .collect::<Vec<_>>();
-            let race = region_given_race(
-                self.run.system,
-                self.run.timed,
-                self.run.claim,
-                self.run.watch,
-                self.run.binding,
+            let race = region_given_race(RegionGivenRaceRequest {
+                system: self.run.system,
+                timed: self.run.timed,
+                claim: self.run.claim,
+                watch: self.run.watch,
+                binding: self.run.binding,
                 current,
-                &given_actions,
-                self.run.caps,
-                self.base,
-                self.subdivisions,
-                self.run.scale,
-                self.run.deadline,
-                self.run.limits,
-                self.run.cancel,
+                actions: &given_actions,
+                caps: self.run.caps,
+                base_scale: self.base,
+                subdivisions: self.subdivisions,
+                scale: self.run.scale,
+                deadline: self.run.deadline,
+                limits: self.run.limits,
+                cancel: self.run.cancel,
                 meter,
                 storage,
                 reached,
                 pending,
-            )?;
+            })?;
             return Ok((
                 race.into_iter()
                     .filter(|choice| !choice.is_empty())

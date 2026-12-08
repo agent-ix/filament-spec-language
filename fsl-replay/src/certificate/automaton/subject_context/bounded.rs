@@ -15,10 +15,10 @@ pub(super) use fsl_eval::automaton::{BoundedKind, BoundedState};
 use ix_trace_rs::implements;
 use serde_json::Value as Enc;
 
-pub(super) struct CheckerOnEachStep {
-    pub(super) counted: bool,
-    pub(super) holds: bool,
-    pub(super) activates: bool,
+pub(crate) struct CheckerOnEachStep {
+    pub(crate) counted: bool,
+    pub(crate) holds: bool,
+    pub(crate) activates: bool,
 }
 
 pub(super) trait BoundedKindOps {

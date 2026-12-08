@@ -72,8 +72,8 @@ use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::automaton::subject_context::{
-    instances_for, over_for_run, Bounded as BoundedTranslation, LivenessTranslation,
-    Safety as SafetyTranslation, SafetyKeys as SafetyStates, Translation,
+    instances_for, over_for_run, Bounded as BoundedTranslation, CheckerOnEachStep,
+    LivenessTranslation, Safety as SafetyTranslation, SafetyKeys as SafetyStates, Translation,
 };
 use super::automaton::{translate, translate_counted, Monitor, PropertyAutomaton};
 use filament_exact::{Cancel, Meter, ScalarLimits};
@@ -2419,9 +2419,14 @@ impl<S: ClauseConstraints> Check<'_, S> {
             (None, false) => run.translation.start(holds),
             (None, true) => run.translation.start_each(holds, activates),
             (Some((monitor, _, counted)), false) => run.translation.step(monitor, counted, holds),
-            (Some((monitor, _, counted)), true) => run
-                .translation
-                .step_each(monitor, counted, holds, activates),
+            (Some((monitor, _, counted)), true) => run.translation.step_each(
+                monitor,
+                CheckerOnEachStep {
+                    counted,
+                    holds,
+                    activates,
+                },
+            ),
         };
         let key = run.translation.key(after).map_err(ClosureRefusal::from)?;
         let at = self.product_of(state_key.clone(), key)?;
