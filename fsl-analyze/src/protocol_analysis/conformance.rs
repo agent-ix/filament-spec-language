@@ -11,7 +11,7 @@ use fsl_eval::simulation::protocol::{
     live_instance_bound, ProtocolRefusal, ProtocolSystem, ProtocolTransition, Ra, Sc, StepKind,
     SubjectMemory, Tso,
 };
-use fsl_eval::simulation::{ExpansionStop, SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{EncodingRefusal, ExpansionStop, SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::outcome::ProtocolConformanceOutput;
@@ -2827,23 +2827,64 @@ fn internal_fault() -> crate::analyze::EngineReport {
     ))
 }
 
+/// What the pending-delivery search found.
+#[derive(Debug)]
+enum PendingFinish {
+    /// A state offering `finish` with a delivery pending.
+    Found(Box<TemporalCounterexample<ProtocolTransition>>),
+    /// No such state in the protocol system.
+    Absent,
+    /// A limit or a cancellation ended the search before it covered the
+    /// protocol system.
+    Cut {
+        cause: fsl_replay::IncompleteCause,
+        limit: Option<fsl_replay::ReachedLimit>,
+    },
+}
+
+/// Why the pending-delivery search could not go on.
+#[derive(Debug)]
+enum PendingFinishError {
+    Expansion(ExpansionStop),
+    Initial(Box<ProtocolRefusal>),
+    Key(EncodingRefusal),
+}
+
+impl PendingFinishError {
+    /// The item's refusal, with the codes the model check gives the same
+    /// failure.
+    #[implements("FR-896-AC-13")]
+    fn into_refusal(self) -> crate::analyze::Refusal {
+        use crate::model_check::ModelCheckRefusal;
+        match self {
+            Self::Expansion(stop) => crate::analyze::items::native_construction(stop),
+            Self::Initial(refusal) => {
+                crate::analyze::items::model_refusal(ModelCheckRefusal::Protocol(*refusal))
+            }
+            Self::Key(refusal) => {
+                crate::analyze::items::model_refusal(ModelCheckRefusal::Encoding(refusal))
+            }
+        }
+    }
+}
+
 fn pending_finish_counterexample(
     subject: &ProtocolSubject<'_>,
     limits: fsl_replay::ModelCheckLimits,
     max_messages: Option<u64>,
     max_live_instances: Option<u64>,
     cancel: &Cancel,
-) -> Result<Option<TemporalCounterexample<ProtocolTransition>>, ExpansionStop> {
+) -> Result<PendingFinish, PendingFinishError> {
     let live = live_instance_bound(max_live_instances);
     let Ok(model) = ModelSystem::new(subject.model.simulation.clone()) else {
-        return Ok(None);
+        return Ok(PendingFinish::Absent);
     };
     let message_bound =
         max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
     match SubjectMemory::of(&subject.memory, None, None) {
         SubjectMemory::Sc => {
             let Ok(system) = conformance_system(model, subject, Sc) else {
-                return Ok(None);
+                return Ok(PendingFinish::Absent);
             };
             let system = system
                 .with_channel_message_bound(message_bound)
@@ -2852,7 +2893,7 @@ fn pending_finish_counterexample(
         }
         SubjectMemory::Tso(memory) => {
             let Ok(system) = conformance_system(model, subject, memory) else {
-                return Ok(None);
+                return Ok(PendingFinish::Absent);
             };
             let system = system
                 .with_channel_message_bound(message_bound)
@@ -2862,7 +2903,7 @@ fn pending_finish_counterexample(
         SubjectMemory::Ra(memory) => {
             let channel_bound = memory.max_messages();
             let Ok(system) = conformance_system(model, subject, memory) else {
-                return Ok(None);
+                return Ok(PendingFinish::Absent);
             };
             let system = system
                 .with_channel_message_bound(channel_bound)
@@ -2901,14 +2942,14 @@ fn conformance_system<'a, M: fsl_eval::simulation::protocol::MemoryModel>(
 ///
 /// # Errors
 ///
-/// The [`ExpansionStop`] of the first state the search cannot expand: it
-/// says nothing about the states past that one.
-#[implements("FR-896-AC-13")]
+/// [`PendingFinishError`] for the first initial state it cannot construct,
+/// or state it cannot key or expand.
+#[implements("FR-896-AC-13", "FR-896-AC-14")]
 fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     limits: fsl_replay::ModelCheckLimits,
     cancel: &Cancel,
-) -> Result<Option<TemporalCounterexample<ProtocolTransition>>, ExpansionStop> {
+) -> Result<PendingFinish, PendingFinishError> {
     use std::collections::{BTreeSet, VecDeque};
 
     struct Pending<M: fsl_eval::simulation::protocol::MemoryModel> {
@@ -2920,12 +2961,8 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     let mut queue = VecDeque::new();
     let mut seen = BTreeSet::new();
     for (initial_state, state) in system.initial_iter().enumerate() {
-        let Ok(state) = state else {
-            return Ok(None);
-        };
-        let Ok((bytes, _)) = system.state_key(&state) else {
-            return Ok(None);
-        };
+        let state = state.map_err(|refusal| PendingFinishError::Initial(Box::new(refusal)))?;
+        let (bytes, _) = system.state_key(&state).map_err(PendingFinishError::Key)?;
         if seen.insert((initial_state, bytes)) {
             queue.push_back(Pending {
                 initial_state,
@@ -2934,6 +2971,12 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
             });
         }
     }
+    let max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
+    let max_transitions = u64::try_from(limits.limits.max_transitions).unwrap_or(u64::MAX);
+    let reached = |limit, value| PendingFinish::Cut {
+        cause: fsl_replay::IncompleteCause::ResourceExhausted,
+        limit: Some(fsl_replay::ReachedLimit { limit, value }),
+    };
     let mut expanded = 0_u64;
     let mut transitions = 0_u64;
     while let Some(Pending {
@@ -2942,25 +2985,28 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
         prefix,
     }) = queue.pop_front()
     {
-        if cancel.cause().is_some() {
-            return Ok(None);
+        if let Some(source) = cancel.cause() {
+            return Ok(PendingFinish::Cut {
+                cause: fsl_replay::IncompleteCause::Cancelled { source },
+                limit: None,
+            });
         }
-        if expanded >= u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX) {
-            return Ok(None);
+        if expanded >= max_states {
+            return Ok(reached(fsl_replay::ModelCheckLimit::MaxStates, max_states));
         }
         expanded += 1;
         let result = system.successors_bounded(&state);
         #[cfg(test)]
         let result =
             crate::model_check::scripted::apply(system.atom_state(&state).as_ref(), result);
-        let (expansion, _) = result?;
+        let (expansion, _) = result.map_err(PendingFinishError::Expansion)?;
         if system.has_pending_exactly_once_delivery(&state)
             && expansion
                 .successors
                 .iter()
                 .any(|(transition, _)| transition.kind() == StepKind::Finish)
         {
-            return Ok(Some(TemporalCounterexample {
+            return Ok(PendingFinish::Found(Box::new(TemporalCounterexample {
                 initial_state,
                 prefix,
                 over_binding: None,
@@ -2971,16 +3017,17 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
                 refinement: None,
                 final_delay: None,
                 closure_stutters: Vec::new(),
-            }));
+            })));
         }
         for (transition, next) in expansion.successors {
-            if transitions >= u64::try_from(limits.limits.max_transitions).unwrap_or(u64::MAX) {
-                return Ok(None);
+            if transitions >= max_transitions {
+                return Ok(reached(
+                    fsl_replay::ModelCheckLimit::MaxTransitions,
+                    max_transitions,
+                ));
             }
             transitions += 1;
-            let Ok((bytes, key)) = system.state_key(&next) else {
-                return Ok(None);
-            };
+            let (bytes, key) = system.state_key(&next).map_err(PendingFinishError::Key)?;
             if seen.insert((initial_state, bytes)) {
                 let mut next_prefix = prefix.clone();
                 next_prefix.push(fsl_replay::ModelStep {
@@ -2996,41 +3043,48 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
             }
         }
     }
-    Ok(None)
+    Ok(PendingFinish::Absent)
 }
 
 /// The model check's outcome joined with the pending-delivery search's.
 ///
 /// # Errors
 ///
-/// The search's [`ExpansionStop`], when the check found no violation and
-/// would report the item as holding: the search did not cover its states.
-#[implements("FR-896-AC-13")]
+/// The refusal of the search's [`PendingFinishError`], when the check found
+/// no violation and would report the item as holding.
+#[implements("FR-896-AC-13", "FR-896-AC-14")]
 fn with_pending_finish(
     outcome: fsl_replay::ModelCheckOutcome<ProtocolTransition>,
-    search: Result<Option<TemporalCounterexample<ProtocolTransition>>, ExpansionStop>,
-) -> Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ExpansionStop> {
+    search: Result<PendingFinish, PendingFinishError>,
+) -> Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, Box<crate::analyze::Refusal>> {
     use fsl_replay::ModelCheckOutcome as Outcome;
+    let stats = outcome.stats();
+    let holding = match &outcome {
+        Outcome::Holds { .. }
+        | Outcome::HoldsReduced { .. }
+        | Outcome::FingerprintComplete { .. }
+        | Outcome::BoundReached { .. } => true,
+        Outcome::Reduction { .. }
+        | Outcome::Memory { .. }
+        | Outcome::RecoveryView { .. }
+        | Outcome::Violated { .. }
+        | Outcome::RefutedIgnoringConstraints { .. }
+        | Outcome::Undecided { .. }
+        | Outcome::Stopped { .. }
+        | Outcome::StoppedShared { .. } => false,
+    };
     match search {
-        Ok(Some(counterexample)) => Ok(Outcome::Violated {
-            counterexample: Box::new(counterexample),
-            stats: outcome.stats(),
+        Ok(PendingFinish::Found(counterexample)) => Ok(Outcome::Violated {
+            counterexample,
+            stats,
         }),
-        Ok(None) => Ok(outcome),
-        Err(stop) => match outcome {
-            Outcome::Holds { .. }
-            | Outcome::HoldsReduced { .. }
-            | Outcome::FingerprintComplete { .. }
-            | Outcome::BoundReached { .. } => Err(stop),
-            Outcome::Reduction { .. }
-            | Outcome::Memory { .. }
-            | Outcome::RecoveryView { .. }
-            | Outcome::Violated { .. }
-            | Outcome::RefutedIgnoringConstraints { .. }
-            | Outcome::Undecided { .. }
-            | Outcome::Stopped { .. }
-            | Outcome::StoppedShared { .. } => Ok(outcome),
-        },
+        Ok(PendingFinish::Cut { cause, limit }) if holding => Ok(Outcome::Stopped {
+            cause,
+            limit,
+            stats,
+        }),
+        Err(error) if holding => Err(Box::new(error.into_refusal())),
+        Ok(PendingFinish::Cut { .. } | PendingFinish::Absent) | Err(_) => Ok(outcome),
     }
 }
 
@@ -3121,20 +3175,23 @@ fn every_behavior_result(
         Err(_) => return Ok(internal_fault()),
     };
     let run_stats = outcome.stats();
-    let pending_delivery = pending_finish_counterexample(
-        &scan_subject,
-        form.limits,
-        form.max_messages,
-        form.max_live_instances,
-        cancel,
-    );
+    let exactly_once = protocol.channels.iter().any(|channel| {
+        channel.delivery == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
+    });
+    let pending_delivery = if exactly_once {
+        pending_finish_counterexample(
+            &scan_subject,
+            form.limits,
+            form.max_messages,
+            form.max_live_instances,
+            cancel,
+        )
+    } else {
+        Ok(PendingFinish::Absent)
+    };
     let outcome = match with_pending_finish(outcome, pending_delivery) {
         Ok(outcome) => outcome,
-        Err(stop) => {
-            return Ok(crate::analyze::EngineReport::Refused(
-                crate::analyze::items::native_construction(stop),
-            ))
-        }
+        Err(refusal) => return Ok(crate::analyze::EngineReport::Refused(*refusal)),
     };
     let replay = |counterexample: &TemporalCounterexample<ProtocolTransition>,
                   _output_owner: &mut OutputAdmission| {
@@ -3198,11 +3255,7 @@ fn every_behavior_result(
     // FR-896-AC-11: the closure check reads neither a requirement nor the
     // exactly-once-premise channel premise, so a proof over a protocol with
     // either is `uncertified`; FR-1052 then settles it by policy.
-    let unchecked_premise = !protocol.requirements.is_empty()
-        || protocol.channels.iter().any(|channel| {
-            channel.delivery
-                == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
-        });
+    let unchecked_premise = !protocol.requirements.is_empty() || exactly_once;
     if unchecked_premise {
         if matches!(&record.value, fsl_replay::TerminalValue::Shared(_))
             && matches!(
@@ -4177,18 +4230,68 @@ mod tests {
                 &Cancel::new(),
             )
         };
-        assert!(matches!(search(), Ok(None)));
+        assert!(matches!(search(), Ok(PendingFinish::Absent)));
+        let check = || {
+            crate::model_check::check_protocol(
+                crate::model_check::ProtocolCheckRequest {
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
+                    workers: 1,
+                    subject: clone_protocol_subject(&subject),
+                    temporal_clock_selections: &[],
+                    item: fsl_replay::ModelCheckItem::DeadlockFreedom,
+                    constraint: None,
+                    max_depth: None,
+                    max_store_buffer: None,
+                    max_messages: None,
+                    ignore_memory_constraints: false,
+                    max_live_instances: None,
+                    limits: fsl_replay::ModelCheckLimits::default(),
+                },
+                &Cancel::new(),
+            )
+            .expect("the protocol checks")
+        };
+        let holds = check();
+        assert!(matches!(holds, fsl_replay::ModelCheckOutcome::Holds { .. }));
+        let stats = holds.stats();
 
         let stop = ExpansionStop::allocation(64);
         let _scripted = Scripted::install(move |_| Some(Script::Stop(stop)));
-        assert_eq!(search().expect_err("the expansion stops"), stop);
+        assert!(matches!(
+            search(),
+            Err(PendingFinishError::Expansion(found)) if found == stop
+        ));
+        let refused = |outcome, search| {
+            let refusal = with_pending_finish(outcome, search).expect_err("no holding verdict");
+            assert!(matches!(
+                *refusal,
+                crate::analyze::Refusal::Allocation { requested: 64, .. }
+            ));
+        };
+        refused(holds, search());
+        let bounded = || fsl_replay::ModelCheckOutcome::BoundReached { depth: 1, stats };
+        refused(bounded(), search());
 
-        let stats = fsl_replay::RunStats::default();
-        let bounded = fsl_replay::ModelCheckOutcome::BoundReached { depth: 1, stats };
-        assert_eq!(
-            with_pending_finish(bounded, search()).expect_err("no holding verdict"),
-            stop
-        );
+        let violated = fsl_replay::ModelCheckOutcome::Violated {
+            counterexample: Box::new(TemporalCounterexample {
+                initial_state: 0,
+                prefix: Vec::new(),
+                over_binding: None,
+                fairness: Vec::new(),
+                kind: CounterexampleKind::Deadlock,
+                lasso: None,
+                blocked: Vec::new(),
+                refinement: None,
+                final_delay: None,
+                closure_stutters: Vec::new(),
+            }),
+            stats,
+        };
+        assert!(matches!(
+            with_pending_finish(violated, search()),
+            Ok(fsl_replay::ModelCheckOutcome::Violated { .. })
+        ));
         let stopped = fsl_replay::ModelCheckOutcome::Stopped {
             cause: fsl_replay::IncompleteCause::ResourceExhausted,
             limit: None,
@@ -4197,6 +4300,25 @@ mod tests {
         assert!(matches!(
             with_pending_finish(stopped, search()),
             Ok(fsl_replay::ModelCheckOutcome::Stopped { .. })
+        ));
+
+        // A cancellation that ends the search leaves no holding verdict.
+        let cancel = Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let cut = pending_finish_counterexample(
+            &subject,
+            fsl_replay::ModelCheckLimits::default(),
+            None,
+            None,
+            &cancel,
+        );
+        assert!(matches!(
+            with_pending_finish(bounded(), cut),
+            Ok(fsl_replay::ModelCheckOutcome::Stopped {
+                cause: fsl_replay::IncompleteCause::Cancelled { .. },
+                limit: None,
+                ..
+            })
         ));
     }
 

@@ -573,6 +573,47 @@ fn a_limited_run_leaves_obligations_pending_and_closure_incomplete() {
     assert_eq!(item["global"]["complete"], false);
 }
 
+/// The pending-delivery search keys each initial state's states apart, the
+/// model check does not: four equal initial snapshots under `max_states` 4
+/// are covered by the check and not by the search, which therefore leaves no
+/// proof.
+#[trace("TC-2532", "FR-896-AC-14")]
+#[test]
+fn a_pending_delivery_search_cut_by_a_limit_leaves_no_proof() {
+    let base = crate::litmus::Documents::new()
+        .snapshots
+        .into_values()
+        .next()
+        .expect("the litmus snapshot");
+    let snapshots: Vec<Vec<u8>> = (0..4)
+        .map(|copy| {
+            let mut snapshot: Value = serde_json::from_slice(&base).expect("a JSON snapshot");
+            snapshot["identity"]["identity"] = json!(format!("copy-{copy}"));
+            snapshot.to_string().into_bytes()
+        })
+        .collect();
+    let item = |name: &str, temporal: Value| {
+        let mut item = json!({"claim": "Flow", "kind": "global-conformance"});
+        if !temporal.is_null() {
+            item["temporal"] = temporal;
+        }
+        analyze(&request_over(
+            &Workspace::new(name),
+            &crate::litmus::unit_text(&order_protocol(false)),
+            &crate::litmus::resulting_document(),
+            &snapshots,
+            json!({"items": [item]}),
+        ))
+        .item(0)
+    };
+    let unbounded = item("gc-pending-all", Value::Null);
+    assert_eq!(label(&unbounded), "refuted", "{unbounded}");
+    let cut = item("gc-pending-cut", json!({"limits": {"max_states": 4}}));
+    assert_eq!(cut["global"]["label"], "incomplete", "{cut}");
+    assert_eq!(cut["global"]["cause"], "limit-reached", "{cut}");
+    assert_eq!(cut["accounting"]["reached"], json!(["max_states"]), "{cut}");
+}
+
 /// The AC-4 request: `Courier` is implemented on `N::Core`, a model no
 /// population of the subject covers, and `subject` is the request's subject.
 fn missing_role_run(name: &str, protocol: &str, subject: Option<Value>) -> Run {
