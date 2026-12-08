@@ -27,6 +27,7 @@ pub(crate) use expression::native_protocol_session_policy;
 pub(crate) use expression::package_node_reads_diagnostic;
 pub(crate) use expression::package_operation_footprint_diagnostic;
 pub(crate) use expression::package_operation_footprint_diagnostic_selecting;
+pub(crate) use expression::PreparedDiagnosticPointOwner;
 pub use expression::PreparedDiagnosticPoints;
 pub(crate) use expression::PreparedDiagnosticSelection;
 pub use expression::{

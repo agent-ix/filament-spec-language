@@ -490,7 +490,7 @@ mod tests {
     use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
     use ix_trace_rs::trace;
 
-    fn target(protocol: &str) -> CheckedProtocolFairness {
+    fn make_target(protocol: &str) -> CheckedProtocolFairness {
         filament_checked::construct::checked_protocol_fairness(
             protocol.to_owned(),
             CheckedProtocolTarget::Root,
@@ -503,13 +503,13 @@ mod tests {
     #[trace("FR-212-AC-3")]
     fn authored_protocol_targets_must_match_on_both_routes() {
         for (route, expected) in [("source", "SourceFlow"), ("package", "PackageFlow")] {
-            let target = target("OtherFlow");
+            let target = make_target("OtherFlow");
 
             assert!(
                 require_target_protocol(expected, &target).is_err(),
                 "{route} route accepted a target qualified for another protocol"
             );
-            let matching = target(expected);
+            let matching = make_target(expected);
             assert!(
                 require_target_protocol(expected, &matching).is_ok(),
                 "{route} route rejected its matching protocol target"
