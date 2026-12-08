@@ -95,7 +95,46 @@ keep a third copy.
   translate to FSL's vocabulary and are FSL's to own.
 - Nothing that compares a wire string or re-derives a row Contract IR admits.
   `wire_form.rs` is deleted; `role_spelling` and `occurrence_role`
-  (`checked_v2.rs:478`, `:500`) are replaced by `as_wire` and `from_wire` on Contract IR's `CheckedOccurrenceRole`, which Contract IR adds (today the role is decoded only by serde).
+  (`checked_v2.rs:478`, `:500`) are replaced by `as_wire` and `from_wire` on
+  Contract IR's `CheckedOccurrenceRole`, which Contract IR adds (today the
+  role is decoded only by serde).
+
+### Behaviour change
+
+Switching FSL's readers to Contract IR's walk test changes reader output: a
+`map_value` node becomes a walk node (`body_walk_node` is true for it in
+`reader_protocol_projection`), as FR-322-AC-659 requires. The pull request
+that switches the readers adds a test tagged `FSpec-FR-322-AC-659` that reads
+a package with a `map_value` in a function body and asserts the walk, and
+names the change as following FR-322-AC-659. The emitter's output does not
+change, because it writes no `map_value`.
+
+### Order of pull requests
+
+Across the refinement records the order is: QSL-4377, QSL-4412, the
+fsl-semantics cuts (QSL-4438, ADR-041), then the fsl-eval kernel cuts
+(QSL-4439, ADR-042). The fsl-package inversions (QSL-4441) do not depend on
+those, but follow ADR-039's stop rule: a cut that needs a file another open
+pull request changes waits for that pull request.
+
+Within this record (QSL-4444, one pull request per repository):
+
+1. Contract IR: make the body-walk test public (`is_walk_node`,
+   `v2/body_locations.rs:86`, is `pub(super)` today) as a
+   `CheckedPackageV2` or `CheckedNodeKind` accessor tagged with the criteria
+   it implements, and add `as_wire` and `from_wire` on
+   `CheckedOccurrenceRole`. Contract IR releases a tag.
+2. FSL pin move to that release, following the dependency-version-move rule:
+   both revisions, the changed items, the FSL references to them, and the
+   focused tests that name them.
+3. FSL: the readers call the accessor (with the AC-659 test above), the role
+   spellings and `wire_form.rs` are deleted, the emitter writes spellings
+   through `as_wire`, the no-wire-spelling ratchet lands, and the producer
+   vector test lands.
+
+ADR-043's in-place inversions (its step 3) come after step 3 here, because
+their ratchet only reaches 0 once the reader calls Contract IR's accessor, and
+`wire_form.rs` is then gone rather than moved.
 
 ### A rule change after this decision
 
@@ -111,7 +150,7 @@ keep a third copy.
 | Rule | Guard |
 | --- | --- |
 | FSL writes no wire spelling | arch-lint rule over FSL production code: no string literal compared with or assigned to `node_tag`, `semantic_form`, an operation identity or a role, and no `from_wire` outside Contract IR. Ratchet from the measured count to 0 |
-| FSL's readers re-derive no row | the ADR-043 split map: `fsl-package-read` may not name `emit::body_locations` or any producer module; Cargo enforces it after extraction |
+| FSL's readers re-derive no row | `arch-lint crate-split spec/architecture/package-split.toml` (QSL-4435) over the ADR-043 split map: `fsl-package-read` may not name `emit::body_locations` or any producer module; Cargo enforces it after extraction |
 | The producer follows the standard | FSL test target that runs the emitter over every FSpec `checked-package-v2` vector with a producer side and compares its rows; it carries the vectors' trace tags |
 | The checker follows the standard | Contract IR's existing vector tests; an accessor added for FSL readers carries the criterion it implements |
 | Vocabulary is closed | Contract IR's exhaustive enums; FSL matches without a catch-all arm |
@@ -120,16 +159,20 @@ keep a third copy.
 
 - A vocabulary change is two edits in two repositories; a derived-row change
   is three; neither touches FSL's readers.
-- The map-value walk drift is fixed by deleting FSL's reader copy, and the
+- The map-value walk drift is fixed by deleting FSL's reader copy, which
+  changes reader output for `map_value` nodes (see Behaviour change). The
   emitter's copy is caught by the producer vector test when FSL first emits a
   `map_value`.
 - Contract IR gains public accessors for derived facts FSL readers use today
   (first: the body-walk node test). FB-05 still holds: Contract IR names no FSL
   type.
-- Contract IR's producer conformance tests depend on `fsl-package` as a
-  dev-dependency (`tests/conformance_fsl_exact_producer/`, 3 files). That is a
-  test-only edge from the checker's repository to the producer; it stays, and
-  the producer vector test in FSL is the primary guard.
+- Contract IR keeps two test-only routes to FSL. Its producer conformance
+  lane (`tests/conformance_fsl_exact_producer/`) spawns cargo on a helper
+  crate that names `fsl-package` and declares no Cargo dependency. The FSL
+  edge Cargo does declare is `tests/conformance_fsl_ir1384/Cargo.toml`
+  (`fsl-analyze`, `fsl-replay`, `fsl-semantics`, `fsl-foundation`, `branch =
+  "main"`), a lane the ordinary workspace gate does not build. Both stay; the
+  producer vector test in FSL is the primary guard.
 
 ## Alternatives Considered
 
