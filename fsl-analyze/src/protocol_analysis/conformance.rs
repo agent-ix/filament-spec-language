@@ -70,12 +70,20 @@ fn empty_population_report(
     }))
 }
 
+/// Why recording bytes are not admitted as a payload.
+#[derive(Debug, thiserror::Error)]
+enum RecordingAdmissionError {
+    #[error("recording document admission: {0}")]
+    Read(#[from] filament_canonical::ReadError),
+    #[error("recording document must be an object")]
+    NotObject,
+}
+
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
-fn recording_payload(bytes: &[u8], max_input_bytes: u64) -> Result<&[u8], String> {
-    let document = filament_canonical::read(bytes, max_input_bytes)
-        .map_err(|error| format!("recording document admission: {error}"))?;
+fn recording_payload(bytes: &[u8], max_input_bytes: u64) -> Result<&[u8], RecordingAdmissionError> {
+    let document = filament_canonical::read(bytes, max_input_bytes)?;
     if !matches!(document.root().node(), filament_canonical::Node::Object(_)) {
-        return Err("recording document must be an object".to_owned());
+        return Err(RecordingAdmissionError::NotObject);
     }
     Ok(bytes)
 }
@@ -381,7 +389,7 @@ fn recording_result(
                         fsl_replay::ProofRefusalCause::InvalidInput,
                         fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
                         CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                        [("detail".to_owned(), serde_json::json!(detail))]
+                        [("detail".to_owned(), serde_json::json!(detail.to_string()))]
                             .into_iter()
                             .collect(),
                     ),

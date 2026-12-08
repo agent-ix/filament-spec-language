@@ -1473,7 +1473,7 @@ impl serde::Serialize for ProviderRequest<'_> {
             .filter_map(|dependency| {
                 Some((
                     dependency.identity.clone(),
-                    WireGraph::of_package_bytes(&dependency.package).ok()?,
+                    WireGraph::read_package_bytes(&dependency.package).ok()?,
                 ))
             })
             .collect();
@@ -2763,7 +2763,7 @@ pub(crate) fn settle_items(
                 )
             }
         };
-        let Ok(graph) = WireGraph::of_package_bytes(bytes.bytes()) else {
+        let Ok(graph) = WireGraph::read_package_bytes(bytes.bytes()) else {
             for index in indices {
                 settled.insert(index, Err(Refusal::NotEmitted));
             }

@@ -263,7 +263,7 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
         .iter()
         .find_map(|(key, value)| (key == "ir").then_some(value))
         .expect("the validation envelope contains ir");
-    value_from_json(ir).map_err(|error| single_refusal(refusal(error)))
+    value_from_json(ir).map_err(|error| single_refusal(refusal(error.to_string())))
 }
 
 #[implements("FR-056-AC-19", "FR-056-AC-73")]
@@ -693,8 +693,19 @@ fn document_location(tokens: &[String]) -> String {
     location
 }
 
+/// Why a read package document has no `serde_json` value.
+#[derive(Debug, thiserror::Error)]
+enum ValueTreeError {
+    #[error("package number {lexeme} has no serde_json representation")]
+    Number { lexeme: String },
+    #[error("package document has no root value")]
+    NoRoot,
+}
+
 #[implements("FR-260-AC-5")]
-fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<serde_json::Value, String> {
+fn value_from_json(
+    root: &agent_ix_semantic_ir::json::Json,
+) -> Result<serde_json::Value, ValueTreeError> {
     use agent_ix_semantic_ir::json::Json;
 
     enum Work<'a> {
@@ -712,9 +723,9 @@ fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<serde_json
             Work::Visit(Json::Number(lexeme)) => {
                 let number = lexeme.parse::<serde_json::Number>().ok();
                 let Some(number) = number else {
-                    return Err(format!(
-                        "package number {lexeme} has no serde_json representation"
-                    ));
+                    return Err(ValueTreeError::Number {
+                        lexeme: lexeme.clone(),
+                    });
                 };
                 values.push(serde_json::Value::Number(number));
             }
@@ -740,9 +751,7 @@ fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<serde_json
             }
         }
     }
-    values
-        .pop()
-        .ok_or_else(|| "package document has no root value".to_owned())
+    values.pop().ok_or(ValueTreeError::NoRoot)
 }
 
 #[cfg(test)]

@@ -21,8 +21,8 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::source::Source;
 use fsl_replay::spine::{
     read_cover, read_ledger, read_lower_boundary, read_progress_assertion, read_sample_text,
-    read_trace_binding, write_clause_run_result, write_ledger, OverObject, ProgressLowerBoundary,
-    TimestampedMissingValuation, TimestampedOrderKey,
+    read_trace_binding, write_clause_run_result, write_ledger, ClauseRequestReadError, OverObject,
+    ProgressLowerBoundary, TimestampedMissingValuation, TimestampedOrderKey,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -444,8 +444,11 @@ enum Position {
 fn timed_record_number(
     value: &Value,
     member: &str,
-) -> std::result::Result<fsl_package::number::ExactRational, (String, String)> {
-    let refuse = |reason: &str| (member.to_owned(), reason.to_owned());
+) -> std::result::Result<fsl_package::number::ExactRational, ClauseRequestReadError> {
+    let refuse = |reason: &str| ClauseRequestReadError {
+        member: member.to_owned(),
+        reason: reason.to_owned(),
+    };
     let text = value
         .as_str()
         .ok_or_else(|| refuse("is a canonical exact rational string"))?;
@@ -461,8 +464,11 @@ fn read_record(
     line: &[u8],
     snapshots: &BTreeMap<String, Vec<u8>>,
     kind: MonitorTraceKind,
-) -> std::result::Result<Record, (String, String)> {
-    let refuse = |member: &str, reason: &str| (member.to_owned(), reason.to_owned());
+) -> std::result::Result<Record, ClauseRequestReadError> {
+    let refuse = |member: &str, reason: &str| ClauseRequestReadError {
+        member: member.to_owned(),
+        reason: reason.to_owned(),
+    };
     // Inspect raw names before Value can discard a duplicate. The shared
     // reader charges its arena against the already supplied record bytes.
     let bound = u64::try_from(line.len()).map_err(|error| refuse("record", &error.to_string()))?;
@@ -1062,7 +1068,7 @@ fn stream(
         let position = observed.checked_sub(1);
         let record = match read_record(&line, &inputs.snapshots, inputs.kind) {
             Ok(record) => record,
-            Err((member, reason)) => {
+            Err(ClauseRequestReadError { member, reason }) => {
                 refused += 1;
                 emit(refusal_event(index, position, &member, &reason));
                 continue;

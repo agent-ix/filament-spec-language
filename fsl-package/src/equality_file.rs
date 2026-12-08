@@ -6,7 +6,7 @@
 //! The rows are Contract IR's `SelectedEqualityApplicationRow`,
 //! `SelectedEqualityFactRow` and `SelectedSourceUnitRow`. Their node ids and
 //! keys are spelled with the wire node ids of the package
-//! (`WireGraph::of_package_bytes`). `read` derives no row from the package
+//! (`WireGraph::read_package_bytes`). `read` derives no row from the package
 //! bytes, a display name or source text.
 
 use std::collections::{BTreeMap, BTreeSet};

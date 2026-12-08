@@ -101,7 +101,8 @@ use filament_exact::{Cancel, Integer, Meter, Rational, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
-    position_automaton, AutomatonError, ClockedEdge, Read, Stamp, WindowClaim, WindowRefusal,
+    position_automaton, AutomatonError, ClockedEdge, Read, Stamp, WindowAtomStop, WindowClaim,
+    WindowRefusal,
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -2491,11 +2492,11 @@ impl<O> Checker<'_, '_, O> {
             let instance = claim
                 .instances
                 .get(instance)
-                .ok_or_else(|| "window-instance".to_owned())?;
+                .ok_or(WindowAtomStop::Instance)?;
             claim
                 .letters
                 .atom(atom, instance, state, &mut Meter::new(limits))
-                .map_err(|stop| format!("{stop:?}"))
+                .map_err(WindowAtomStop::Letter)
         };
         let mut automaton = window.claim.borrow_mut();
         let read = match from {

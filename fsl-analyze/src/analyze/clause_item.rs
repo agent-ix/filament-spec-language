@@ -2520,7 +2520,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             fsl_package::V2ReadLimits::bounded(1 << 24),
         )
         .expect("the strict reader admits the actual replay emission");
-        let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes)
+        let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)
             .expect("the replay package identities");
         let node = graph
             .wire_id(

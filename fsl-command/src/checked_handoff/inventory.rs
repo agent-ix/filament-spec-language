@@ -297,8 +297,8 @@ impl Inventory {
         if outcome.completeness() != &SourceInventoryCompleteness::Complete {
             return Err(unnameable("a complete inventory".to_owned()));
         }
-        let wire = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(package_bytes)
-            .map_err(unnameable)?;
+        let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(package_bytes)
+            .map_err(|error| unnameable(error.to_string()))?;
         let count = |value: usize, what: &str| {
             u64::try_from(value).map_err(|_| unnameable(format!("inventory {what}")))
         };

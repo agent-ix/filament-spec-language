@@ -2501,7 +2501,7 @@ fn hybrid_counterexample_wire(
     let locus = match &counterexample.kind {
         HybridCounterexampleKind::Formula => None,
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
-            let wire = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+            let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
                 compiled.emitted.package().bytes(),
             )
             .map_err(|_| {

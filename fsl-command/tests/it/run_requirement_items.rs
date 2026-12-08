@@ -610,7 +610,7 @@ fn package_scalar_held_claims_and_bad_calls_preserve_admission() {
     let baseline = command::run(&path, &Fr290).unwrap();
     let held = entries(&documents(&baseline).0)[0]["request"]["claim"].clone();
     let bytes = compile_handoff(directory.path());
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(&bytes).unwrap();
+    let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
     let mut structural = held.clone();
     structural["node"] = graph.structural_value(&held["node"]).unwrap();
     assert_ne!(structural, held, "the fixture must exercise a held operand");
@@ -797,7 +797,7 @@ fn package_scalar_records_preserve_provider_parity_and_admission() {
         "the malformed-call controls begin with no provider work"
     );
     let held = entries(&documents(&source_run).0)[0]["request"]["claim"].clone();
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(&bytes).unwrap();
+    let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
     let mut structural = held.clone();
     structural["node"] = graph.structural_value(&held["node"]).unwrap();
     assert_ne!(held, structural);
@@ -1738,7 +1738,7 @@ fn structural(directory: &Path, held: &Value) -> Value {
     .unwrap();
     command::compile(&path).expect("the unit compiles");
     let bytes = std::fs::read(directory.join("handoff/checked-package.json")).unwrap();
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(&bytes).unwrap();
+    let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
     let mut claim = held.clone();
     claim["node"] = graph.structural_value(&held["node"]).unwrap();
     assert!(

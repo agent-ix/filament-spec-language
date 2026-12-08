@@ -1026,7 +1026,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
     let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
         .expect("the package emits");
     let graph =
-        fsl_semantics::check::wire_id::WireGraph::of_package_bytes(emission.package().bytes())
+        fsl_semantics::check::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
             .expect("the emitted package has a graph");
     let mut resolved = graph
         .structural_value(&carrier["document"])

@@ -14177,7 +14177,7 @@ impl ForeignNodes {
             // Read the dependency's wire order from its own bytes, held by the
             // link-time emission to `limits.output_bytes`.
             // Retain only the positions needed by composition operands.
-            let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+            let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
                 emission.package().bytes(),
             )
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
@@ -14244,7 +14244,7 @@ impl ForeignNodes {
             let graph_bytes = emission.package().bytes();
             let graph_source_bytes =
                 u64::try_from(graph_bytes.len()).map_err(|_| EmitRefusal::SourceMapInvariant)?;
-            let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(graph_bytes)
+            let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(graph_bytes)
                 .map_err(|_| EmitRefusal::SourceMapInvariant)?;
             let wire_id = graph
                 .wire_id(key)

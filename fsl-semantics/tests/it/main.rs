@@ -194,11 +194,13 @@ pub(crate) fn package_input<'a>(
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| "fixture has no package.identity".to_owned())?
             .to_owned();
-        input.insert(
-            identity,
-            ModelPackageDocument::from_value(value),
-            bytes.len() as u64,
-        )?;
+        input
+            .insert(
+                identity,
+                ModelPackageDocument::from_value(value),
+                bytes.len() as u64,
+            )
+            .map_err(|duplicate| duplicate.to_string())?;
     }
     Ok(input)
 }

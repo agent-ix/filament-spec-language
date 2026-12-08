@@ -2152,10 +2152,10 @@ pub fn dependency_graphs(
             package: name.clone(),
             refusal: Box::new(refusal),
         })?;
-        let graph = WireGraph::of_package_bytes(emission.package().bytes()).map_err(|message| {
+        let graph = WireGraph::read_package_bytes(emission.package().bytes()).map_err(|error| {
             DependencyGraphsRefusal::Unreadable {
                 package: name.clone(),
-                message,
+                message: error.to_string(),
             }
         })?;
         graphs.insert(name, graph);

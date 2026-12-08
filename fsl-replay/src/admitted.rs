@@ -875,7 +875,7 @@ pub(crate) fn context_of(
         }
         pending.extend(dependency.dependencies().iter());
     }
-    let graph = WireGraph::of_package_bytes(package_bytes)
+    let graph = WireGraph::read_package_bytes(package_bytes)
         .map_err(|_| InternalFault::new("replay", "emitted-node-ids-rebuild-structural-keys"))?;
     Ok(AdmittedContext {
         package: name.clone(),

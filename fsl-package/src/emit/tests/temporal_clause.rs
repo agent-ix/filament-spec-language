@@ -717,7 +717,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     let emission = emit_selected(&package, &selections, crate::EmitLimits::fixture())
         .expect("all explicit clock configurations permit ordinary emission");
     let complete =
-        fsl_semantics::check::wire_id::WireGraph::of_package_bytes(emission.package().bytes())
+        fsl_semantics::check::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
             .expect("full graph");
     assert_eq!(
         partial.graph().keys(),

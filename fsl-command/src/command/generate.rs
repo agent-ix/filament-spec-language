@@ -2243,11 +2243,10 @@ impl GenerateRequest {
                 message: cause.to_string(),
             },
         )?;
-        let document =
-            crate::unique_json::read(bytes).map_err(|message| GenerateAdmissionError {
-                pointer: String::new(),
-                message,
-            })?;
+        let document = crate::unique_json::read(bytes).map_err(|error| GenerateAdmissionError {
+            pointer: String::new(),
+            message: error.to_string(),
+        })?;
         Self::admit(document.into_inner())
     }
 

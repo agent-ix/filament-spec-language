@@ -1645,7 +1645,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         )
         .expect("the unit compiles");
-        let wire = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(package.bytes())
+        let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(package.bytes())
             .expect("the emitted graph");
         let defined = unit
             .claims
@@ -1727,7 +1727,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         )
         .expect("the unit compiles");
-        let wire = WireGraph::of_package_bytes(package.bytes()).expect("the emitted graph");
+        let wire = WireGraph::read_package_bytes(package.bytes()).expect("the emitted graph");
         let claim_index = unit
             .claims
             .iter()
@@ -1854,7 +1854,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         )
         .expect("all four undefined expressions compile");
-        let wire = WireGraph::of_package_bytes(package.bytes()).expect("the emitted graph");
+        let wire = WireGraph::read_package_bytes(package.bytes()).expect("the emitted graph");
         let cases = [
             (
                 "DivisionCase",
@@ -1996,7 +1996,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         )
         .expect("the unit compiles");
-        fsl_semantics::check::wire_id::WireGraph::of_package_bytes(package.bytes())
+        fsl_semantics::check::wire_id::WireGraph::read_package_bytes(package.bytes())
             .expect("the emitted graph")
     }
 

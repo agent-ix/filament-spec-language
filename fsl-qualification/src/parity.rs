@@ -1913,7 +1913,7 @@ fn compile_sources_with_mode(
     let emitted = package(&checked, limits.package, cancel)
         .map_err(CompileStop::of_stage)?
         .into_value();
-    let wire_graph = fsl_replay::WireGraph::of_package_bytes(emitted.package().bytes())
+    let wire_graph = fsl_replay::WireGraph::read_package_bytes(emitted.package().bytes())
         .map_err(|_| CompileStop::Fault)?;
     Ok(CompiledSources {
         checked,

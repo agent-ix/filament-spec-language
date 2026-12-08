@@ -76,7 +76,7 @@ impl<M: MemoryModel> Reachable<M> {
         }
         system
             .restore_reconstruction(&node.reconstruction)
-            .map_err(ReachRefusal::Reconstruction)
+            .map_err(|error| ReachRefusal::Reconstruction(error.to_string()))
     }
 }
 

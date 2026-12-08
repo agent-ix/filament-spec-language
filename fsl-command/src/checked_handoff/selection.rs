@@ -391,8 +391,11 @@ impl Selection {
         // The native command keeps its already produced emission. Validate the
         // named reconstruction selectors without emitting that package again.
         crate::emit_checked_v2::clock_selections(&compiled.checked, &request.temporal_selections)?;
-        let wire = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes)
-            .map_err(|what| Error::Unnameable { what })?;
+        let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes).map_err(
+            |error| Error::Unnameable {
+                what: error.to_string(),
+            },
+        )?;
         let id = |key: &filament_exact::NodeKey, what: &str| {
             wire.wire_id(key).map_err(|_| Error::Unnameable {
                 what: what.to_owned(),

@@ -1898,7 +1898,7 @@ fn scheduled_wire(
 fn sampled_step_wire(
     step: &fsl_eval::simulation::SampledStep,
     declarations: &dyn WitnessDeclarations,
-) -> Result<Json, String> {
+) -> Result<Json, super::UnspelledMember> {
     use fsl_eval::simulation::model::TransitionId;
     use fsl_eval::simulation::DrawValue;
     let post_state = state(&step.post_state).map_err(|_| "/post_state".to_owned())?;
@@ -1972,12 +1972,12 @@ fn sampled_step_wire(
 fn sampled_end_wire(
     end: &fsl_eval::simulation::SampleEnd,
     declarations: &dyn WitnessDeclarations,
-) -> Result<Json, String> {
+) -> Result<Json, super::UnspelledMember> {
     use fsl_eval::simulation::SampleEnd;
     Ok(match end {
         SampleEnd::Crossing(step) => json!({
             "type": "crossing",
-            "step": sampled_step_wire(step, declarations).map_err(|at| format!("/step{at}"))?,
+            "step": sampled_step_wire(step, declarations).map_err(|member| format!("/step{}", member.at))?,
         }),
         SampleEnd::DenseIdleTail => json!({"type": "idle-tail"}),
         SampleEnd::Complete => json!({"type": "complete"}),
@@ -2040,7 +2040,7 @@ pub fn sampled_witness_wire(
     for (index, step) in witness.steps.iter().enumerate() {
         steps.push(
             sampled_step_wire(step, declarations)
-                .map_err(|at| unspelled(format!("/steps/{index}{at}")))?,
+                .map_err(|member| unspelled(format!("/steps/{index}{}", member.at)))?,
         );
     }
     let mut written = json!({
@@ -2051,8 +2051,8 @@ pub fn sampled_witness_wire(
         "value": value,
     });
     if let Some(end) = &witness.end {
-        written["end"] =
-            sampled_end_wire(end, declarations).map_err(|at| unspelled(format!("/end{at}")))?;
+        written["end"] = sampled_end_wire(end, declarations)
+            .map_err(|member| unspelled(format!("/end{}", member.at)))?;
     }
     Ok(written)
 }

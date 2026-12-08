@@ -191,6 +191,40 @@ impl Drop for Deep {
     }
 }
 
+/// Why bytes do not read as one JSON document with unique member names.
+#[derive(Debug, thiserror::Error)]
+pub enum UniqueJsonError {
+    /// The input length does not fit the reader's byte bound.
+    #[error(transparent)]
+    Length(#[from] std::num::TryFromIntError),
+    /// An object repeats a member name.
+    #[error(
+        "duplicate object key{} at byte {offset}",
+        .name.iter().map(|name| format!(" {name}")).collect::<String>()
+    )]
+    Duplicate {
+        /// The repeated name, where its string decodes.
+        name: Option<String>,
+        /// The byte offset of the later member's name.
+        offset: usize,
+    },
+    /// The shared reader refused the document.
+    #[error(transparent)]
+    Reader(filament_canonical::ReadError),
+    /// A number's lexeme does not decode.
+    #[error(transparent)]
+    Number(#[from] serde_json::Error),
+    /// An array has fewer values than its length.
+    #[error("JSON array children")]
+    ArrayChildren,
+    /// An object has fewer values than its member count.
+    #[error("JSON object children")]
+    ObjectChildren,
+    /// The document yielded no value.
+    #[error("missing JSON value")]
+    NoValue,
+}
+
 /// Read `bytes` as one JSON document, refusing a repeated member name.
 /// Numbers keep their original lexeme; nesting costs input bytes, not a
 /// fixed depth. The result releases its tree without recursing, so a caller
@@ -198,14 +232,14 @@ impl Drop for Deep {
 ///
 /// # Errors
 ///
-/// The reader's message for malformed JSON or a duplicate member name.
-pub fn read(bytes: &[u8]) -> std::result::Result<Deep, String> {
+/// [`UniqueJsonError`] for malformed JSON or a duplicate member name.
+pub fn read(bytes: &[u8]) -> std::result::Result<Deep, UniqueJsonError> {
     use filament_canonical::{Node, NodeRef, ReadError};
 
     // The file was admitted under the caller's byte ceiling. The shared
     // reader's arena and every conversion stack are bounded by those bytes;
     // neither introduces a second, hidden nesting ceiling.
-    let byte_bound = u64::try_from(bytes.len()).map_err(|error| error.to_string())?;
+    let byte_bound = u64::try_from(bytes.len())?;
     let document = filament_canonical::read(bytes, byte_bound).map_err(|error| match error {
         ReadError::DuplicateName { offset, .. } => {
             // The owner reports the start of the later member's JSON
@@ -214,12 +248,9 @@ pub fn read(bytes: &[u8]) -> std::result::Result<Deep, String> {
             let name = bytes.get(offset..).and_then(|bytes| {
                 String::deserialize(&mut serde_json::Deserializer::from_slice(bytes)).ok()
             });
-            match name {
-                Some(name) => format!("duplicate object key {name} at byte {offset}"),
-                None => format!("duplicate object key at byte {offset}"),
-            }
+            UniqueJsonError::Duplicate { name, offset }
         }
-        other => other.to_string(),
+        other => UniqueJsonError::Reader(other),
     })?;
     enum Task<'a> {
         Read(NodeRef<'a>),
@@ -236,9 +267,7 @@ pub fn read(bytes: &[u8]) -> std::result::Result<Deep, String> {
                 // The shared reader also exposes an f64 for canonical
                 // writing. Decode the original scalar lexeme instead: a
                 // qualification adapter must not round a supplied integer.
-                Node::Number(number) => {
-                    serde_json::from_str(number.text()).map_err(|error| error.to_string())?
-                }
+                Node::Number(number) => serde_json::from_str(number.text())?,
                 Node::String(value) => Value::String(value.to_owned()),
                 Node::Array(items) => {
                     let items = items.collect::<Vec<_>>();
@@ -264,7 +293,7 @@ pub fn read(bytes: &[u8]) -> std::result::Result<Deep, String> {
                 let start = values
                     .len()
                     .checked_sub(length)
-                    .ok_or("JSON array children")?;
+                    .ok_or(UniqueJsonError::ArrayChildren)?;
                 Value::Array(
                     values
                         .split_off(start)
@@ -277,7 +306,7 @@ pub fn read(bytes: &[u8]) -> std::result::Result<Deep, String> {
                 let start = values
                     .len()
                     .checked_sub(names.len())
-                    .ok_or("JSON object children")?;
+                    .ok_or(UniqueJsonError::ObjectChildren)?;
                 Value::Object(
                     names
                         .into_iter()
@@ -289,5 +318,5 @@ pub fn read(bytes: &[u8]) -> std::result::Result<Deep, String> {
         };
         values.push(Deep::new(value));
     }
-    values.pop().ok_or_else(|| "missing JSON value".to_owned())
+    values.pop().ok_or(UniqueJsonError::NoValue)
 }
