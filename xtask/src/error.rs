@@ -79,7 +79,7 @@ pub enum Code {
     /// QSL-4185: `cargo xtask trace-ids` found a cited criterion id no spec
     /// row defines.
     TraceIds,
-    /// QSL-4184: `cargo xtask function-size` found a non-test function over the limit.
+    /// QSL-4399: the workspace size ratchet found a new or growing size violation.
     FunctionSize,
     /// FR-270: `cargo xtask checked-input` found a stage entry that takes,
     /// or a stage crate function that rebuilds, a pre-check representation.
