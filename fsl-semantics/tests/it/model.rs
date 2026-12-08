@@ -49,6 +49,7 @@ mod model_identity_links;
 mod model_intake;
 #[cfg(feature = "test-support")]
 mod model_normalization;
+#[allow(dead_code, reason = "some fixtures are used only by other binaries")]
 mod model_operations;
 #[cfg(feature = "test-support")]
 mod model_population;
