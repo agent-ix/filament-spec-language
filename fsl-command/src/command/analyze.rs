@@ -7,8 +7,9 @@
 //! caller's [`Negotiate`].
 
 use std::path::Path;
+use std::time::Duration;
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
     resolve_items, settle_prove_run, with_admitted_analyze, with_admitted_package_analyze,
     with_admitted_package_prove, AdmittedAnalyze, AnalyzeDocumentError, AnalyzeRun,
@@ -22,6 +23,8 @@ use fsl_foundation::serde_object::Object;
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
+
+use deadline::with_deadline;
 
 use super::limits::CommandLimits;
 use super::settle::Settle;
@@ -653,7 +656,7 @@ fn run_package_with<R>(
             },
         })
     };
-    with_deadline(cancel, deadline_ms, || {
+    with_deadline(cancel, deadline_ms.map(Duration::from_millis), || {
         if operation == fsl_replay::Operation::Prove {
             with_admitted_package_prove(run, negotiate, cancel, invoke)
                 .map_err(|failure| package_run_cause(failure, package.package().name()))
@@ -1777,6 +1780,7 @@ pub struct AnalyzeExecution<'a> {
     inputs: execution::AnalyzeInputs<'a>,
 }
 
+pub(super) mod deadline;
 mod execution;
 pub(super) mod persisted;
 pub use execution::AnalyzeMeaningError;
@@ -2724,7 +2728,8 @@ fn with_settled_items<'u, R>(
                 .is_some_and(filament_semantic_value::value_path::InvocationDocumentRef::is_named),
         ) || selects_only_timed_claims(package, routed.items.as_deref())
         {
-            let attempt = with_deadline(settle.cancel, routed.deadline_ms, || {
+            let deadline = routed.deadline_ms.map(Duration::from_millis);
+            let attempt = with_deadline(settle.cancel, deadline, || {
                 settle_over_admitted_package(
                     package, packages, selections, catalog, routed, settle, &mut visit,
                 )
@@ -2737,8 +2742,9 @@ fn with_settled_items<'u, R>(
     }
     let visit = visit.expect("the visitor is unspent until a settlement takes it");
     // A fallback continues the one deadline; it never restarts it.
-    let deadline_ms = routed.deadline_ms.map(|deadline| {
-        deadline.saturating_sub(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX))
+    let remaining = routed.deadline_ms.map(|deadline| {
+        let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        Duration::from_millis(deadline.saturating_sub(elapsed))
     });
     let mut provision = SourceProvision::default().with_temporal_selections(selections.to_vec());
     let mut labels = Vec::new();
@@ -2828,7 +2834,7 @@ fn with_settled_items<'u, R>(
         source_observation: routed.source_observation.clone(),
     };
     if operation != fsl_replay::Operation::Analyze {
-        let mut settled = with_deadline(settle.cancel, deadline_ms, || {
+        let mut settled = with_deadline(settle.cancel, remaining, || {
             settle_prove_run(run, settle.negotiate, settle.cancel)
         })
         .map_err(document_cause)?;
@@ -2840,7 +2846,7 @@ fn with_settled_items<'u, R>(
             .map_err(document_cause)?;
         return Ok(visit(AdmittedAnalyze::completed(&registry, settled)));
     }
-    with_deadline(settle.cancel, deadline_ms, || {
+    with_deadline(settle.cancel, remaining, || {
         with_admitted_analyze(
             run,
             &registry,
@@ -2871,34 +2877,6 @@ fn document_cause(error: AnalyzeDocumentError) -> RunCause {
         }
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
         other => analyze_document_cause(other),
-    }
-}
-
-/// Run `work` with `cancel` cancelled for `deadline` once `deadline_ms`
-/// elapses (FR-287): a deadline of 0 has passed before any item runs.
-fn with_deadline<T>(cancel: &Cancel, deadline_ms: Option<u64>, work: impl FnOnce() -> T) -> T {
-    match deadline_ms {
-        None => work(),
-        Some(0) => {
-            cancel.cancel(CancelCause::Deadline);
-            work()
-        }
-        Some(milliseconds) => std::thread::scope(|scope| {
-            let (done, finished) = std::sync::mpsc::channel::<()>();
-            let timer = cancel.clone();
-            scope.spawn(move || {
-                let wait = std::time::Duration::from_millis(milliseconds);
-                if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = finished.recv_timeout(wait)
-                {
-                    timer.cancel(CancelCause::Deadline);
-                }
-            });
-            let value = work();
-            // The timer thread ends on this message or on its timeout; a
-            // closed channel also ends it.
-            let _ = done.send(());
-            value
-        }),
     }
 }
 
