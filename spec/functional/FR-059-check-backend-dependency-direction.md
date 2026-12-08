@@ -166,6 +166,7 @@ designated `fault` module path per crate.
 | FR-059-AC-14 | Every workspace package has exactly one policy rule; removing a rule, adding an unclassified member, or naming a nonexistent workspace package fails with that package's name. | Test |
 | FR-059-AC-15 | Forbidden optional, target-specific, renamed, normal and build dependencies fail naming the depending package, dependency package and kind; an allowed dev-only dependency passes as dev and fails as normal or build. | Test |
 | FR-059-AC-16 | The AST-based `fault-helpers` check passes new free `fault` or `malformed` helpers in one designated `fault` module path per crate, including a nested path; excludes `#[test]` and `cfg` predicates that require `test`, but counts `cfg(not(test))` and predicates that can be enabled without `test`; ignores methods and unchanged baseline helpers; and fails a second distinct helper module path and new local free helpers elsewhere. | Test |
+| FR-059-AC-17 | Invoked as `arch-lint crate-split <plan>`, the static source check reads the selected plan, requires every source module to have a planned crate, resolves crate-root, `self`, `super`, grouped-use and re-export paths, and fails when upward references, sideways references or the largest top-level module cycle exceed the plan's ratchets. Downward references pass, and a configured facade root-surface snapshot must match the source. | Test |
 
 ## Dependencies
 
