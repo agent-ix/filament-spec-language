@@ -288,7 +288,9 @@ fn read_with_context(
 
 #[implements("FR-990-AC-20", "FR-621-AC-38", "FR-621-AC-42")]
 pub(crate) fn is_recording_result_entry(entry: &Map<String, Value>) -> bool {
-    entry.contains_key("recording")
+    entry
+        .keys()
+        .any(|member| member != "recording" && is_recording_result_member(member))
         || entry
             .get("closure")
             .and_then(|closure| closure.get("producer"))
