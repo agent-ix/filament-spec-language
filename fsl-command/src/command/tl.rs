@@ -625,7 +625,7 @@ fn lowering_record(
         | None => TlClosure::Complete,
     };
     let support =
-        fsl_replay::spine::tl_support_of(subject.profile, future, past, extent, surrounding);
+        fsl_package::checked_views::support_of(subject.profile, future, past, extent, surrounding);
     let clause = subject.name.to_owned();
     let classified = match support {
         TlSupport::Unsupported { dimensions } => {
