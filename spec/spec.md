@@ -173,6 +173,7 @@ relationships:
   - target: ix://agent-ix/filament-spec-language/ADR-039
     type: contains
   - target: ix://agent-ix/filament-spec-language/ADR-042
+    type: contains
   - target: ix://agent-ix/filament-spec-language/ADR-041
     type: contains
   - target: ix://agent-ix/filament-spec-language/ADR-040

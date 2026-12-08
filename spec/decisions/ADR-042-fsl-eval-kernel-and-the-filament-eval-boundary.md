@@ -16,10 +16,10 @@ relationships:
 
 ## Status
 
-Proposed, 2026-12-08. Refines the layer-5 row of ADR-011 section 6.1. Fits
-ADR-040 (Proposed: engine homes), which keeps stepping and exploration in
+Accepted, 2026-12-08. Refines the layer-5 row of ADR-011 section 6.1. Fits
+ADR-040 (Accepted: engine homes), which keeps stepping and exploration in
 `fsl_eval::simulation` and key encoding in `fsl-eval-kernel` (D-1 as
-amended), and ADR-041 (Proposed: the `fsl-semantics` split).
+amended), and ADR-041 (Accepted: the `fsl-semantics` split).
 Changes no verdict, code, cause, canonical byte or work accounting.
 
 ## Context
