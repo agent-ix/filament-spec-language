@@ -80,7 +80,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::parse",
     "fsl_replay::spine::lifecycle::parse_with_context",
     "fsl_replay::spine::lifecycle::select",
-    "fsl_replay::spine::lifecycle::check_with_execution_points_and_source_inputs",
+    "fsl_replay::spine::lifecycle::check_controlled",
 ];
 pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
     "fsl_replay::target::ModelSubjectTarget",
