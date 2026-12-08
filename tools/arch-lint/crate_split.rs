@@ -47,6 +47,8 @@ struct Policy {
     #[serde(default)]
     consumers: Option<String>,
     #[serde(default)]
+    consumer_crate: Option<String>,
+    #[serde(default)]
     items: Option<String>,
     ratchet: Ratchet,
     crates: Vec<PlannedCrate>,
@@ -1008,8 +1010,8 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
 }
 
 /// The entries of the path-consumer inventory that are missing or no longer
-/// name `fsl-replay`; an empty inventory is itself a problem.
-fn consumer_problems(root: &Path, inventory: &str) -> Result<Vec<String>> {
+/// name the plan's crate; an empty inventory is itself a problem.
+fn consumer_problems(root: &Path, inventory: &str, crate_name: &str) -> Result<Vec<String>> {
     let path = root.join(inventory);
     let text = fs::read_to_string(&path).map_err(|error| Error::io(&path, error))?;
     let entries: Vec<&str> = text
@@ -1020,10 +1022,11 @@ fn consumer_problems(root: &Path, inventory: &str) -> Result<Vec<String>> {
         return Ok(vec!["the inventory lists no file".to_owned()]);
     }
     let mut problems = Vec::new();
+    let crate_ident = crate_name.replace('-', "_");
     for entry in entries {
         match fs::read_to_string(root.join(entry)) {
-            Ok(body) if body.contains("fsl-replay") || body.contains("fsl_replay") => {}
-            Ok(_) => problems.push(format!("{entry} no longer names fsl-replay")),
+            Ok(body) if body.contains(crate_name) || body.contains(&crate_ident) => {}
+            Ok(_) => problems.push(format!("{entry} no longer names {crate_name}")),
             Err(_) => problems.push(format!("{entry} is missing")),
         }
     }
@@ -1239,9 +1242,19 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
         ));
     }
     if let Some(inventory) = &policy.consumers {
-        for problem in consumer_problems(root, inventory)? {
-            passed = false;
-            report.push_str(&format!("  FAIL {inventory}: {problem}\n"));
+        match policy.consumer_crate.as_deref() {
+            Some(crate_name) => {
+                for problem in consumer_problems(root, inventory, crate_name)? {
+                    passed = false;
+                    report.push_str(&format!("  FAIL {inventory}: {problem}\n"));
+                }
+            }
+            None => {
+                passed = false;
+                report.push_str(&format!(
+                    "  FAIL {inventory}: plan must name consumer_crate\n"
+                ));
+            }
         }
     }
     if let Some(surface_path) = &policy.surface {
@@ -1291,6 +1304,7 @@ mod tests {
 source = "fsl-replay/src"
 surface = "spec/architecture/replay-root-surface.txt"
 consumers = "spec/architecture/replay-path-consumers.txt"
+consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
@@ -1734,19 +1748,29 @@ paths = ["top"]
     }
 
     #[test]
+    fn consumer_inventories_check_the_crate_named_by_the_plan() {
+        let dir = fixture(&[]);
+        write(dir.path(), "Cargo.toml", "members = [\"fsl-semantics\"]\n");
+        write(dir.path(), CONSUMERS, "Cargo.toml\n");
+        assert!(consumer_problems(dir.path(), CONSUMERS, "fsl-semantics")
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
     fn a_stale_or_empty_consumer_inventory_fails_the_run() {
         let dir = fixture(&[]);
         write(dir.path(), "Cargo.toml", "members = []\n");
-        let problems = consumer_problems(dir.path(), CONSUMERS).unwrap();
+        let problems = consumer_problems(dir.path(), CONSUMERS, "fsl-replay").unwrap();
         assert_eq!(problems, vec!["Cargo.toml no longer names fsl-replay"]);
         write(dir.path(), CONSUMERS, "# only a comment\ngone.rs\n");
         assert_eq!(
-            consumer_problems(dir.path(), CONSUMERS).unwrap(),
+            consumer_problems(dir.path(), CONSUMERS, "fsl-replay").unwrap(),
             vec!["gone.rs is missing"]
         );
         write(dir.path(), CONSUMERS, "# only a comment\n");
         assert_eq!(
-            consumer_problems(dir.path(), CONSUMERS).unwrap(),
+            consumer_problems(dir.path(), CONSUMERS, "fsl-replay").unwrap(),
             vec!["the inventory lists no file"]
         );
     }
