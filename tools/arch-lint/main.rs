@@ -20,6 +20,8 @@ mod crate_split;
 mod qualified_core;
 mod recursion_scan;
 mod reference_base;
+#[cfg(test)]
+mod too_many_arguments;
 mod trusted_base;
 
 use arch_lint::graph;

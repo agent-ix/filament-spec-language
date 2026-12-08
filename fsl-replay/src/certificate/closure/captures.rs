@@ -26,6 +26,24 @@ struct Lane {
     armed: bool,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum CaptureCounting {
+    Counted,
+    Uncounted,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum CaptureActivation {
+    Activated,
+    NotActivated,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum CaptureScope {
+    Scoped,
+    Unscoped,
+}
+
 struct Pending<S: SubjectSystem> {
     state: S::State,
     at: ProductStateRef,
@@ -279,7 +297,23 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 armed.push(lane.clone());
             } else {
                 next.push(self.read_capture_lane(
-                    keys, monitor, binding, lane, state, position, counted, false, scoped,
+                    keys,
+                    monitor,
+                    binding,
+                    lane,
+                    state,
+                    position,
+                    if counted {
+                        CaptureCounting::Counted
+                    } else {
+                        CaptureCounting::Uncounted
+                    },
+                    CaptureActivation::NotActivated,
+                    if scoped {
+                        CaptureScope::Scoped
+                    } else {
+                        CaptureScope::Unscoped
+                    },
                 )?);
             }
         }
@@ -339,7 +373,23 @@ impl<S: ClauseConstraints> Check<'_, S> {
         }
         for lane in forks {
             next.push(self.read_capture_lane(
-                keys, monitor, binding, &lane, state, position, counted, true, scoped,
+                keys,
+                monitor,
+                binding,
+                &lane,
+                state,
+                position,
+                if counted {
+                    CaptureCounting::Counted
+                } else {
+                    CaptureCounting::Uncounted
+                },
+                CaptureActivation::Activated,
+                if scoped {
+                    CaptureScope::Scoped
+                } else {
+                    CaptureScope::Unscoped
+                },
             )?);
         }
         next.extend(armed);
@@ -355,15 +405,15 @@ impl<S: ClauseConstraints> Check<'_, S> {
         lane: &Lane,
         state: &S::State,
         position: Option<&StepPosition>,
-        counted: bool,
-        activation: bool,
-        scoped: bool,
+        counting: CaptureCounting,
+        activation: CaptureActivation,
+        scope: CaptureScope,
     ) -> Step<Lane> {
         let ModelCheckItem::Clause { letters, .. } = self.item else {
             return Err(fault("a-capture-monitor-has-a-clause").into());
         };
         if let Some(position) = position {
-            let own = !scoped
+            let own = scope == CaptureScope::Unscoped
                 || lane.bound.is_some_and(|bound| {
                     !bound.removed && position.instance() == Some(bound.instance)
                 });
@@ -398,10 +448,16 @@ impl<S: ClauseConstraints> Check<'_, S> {
         if let Some(live) = automaton.live() {
             letter = letter.with(live);
         }
-        if let Some(when) = automaton.when().filter(|_| activation) {
+        if let Some(when) = automaton
+            .when()
+            .filter(|_| activation == CaptureActivation::Activated)
+        {
             letter = letter.with(when);
         }
-        if let Some(uncounted) = automaton.uncounted().filter(|_| !counted) {
+        if let Some(uncounted) = automaton
+            .uncounted()
+            .filter(|_| counting == CaptureCounting::Uncounted)
+        {
             letter = letter.with(uncounted);
         }
         let mut next = lane.clone();
