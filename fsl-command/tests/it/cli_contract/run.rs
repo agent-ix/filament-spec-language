@@ -50,7 +50,7 @@ fn with_provider_context(path: &std::path::Path, overrides: &RequestOverrides<'_
         limits: RunLimits::default(),
         overrides: *overrides,
         providers: Vec::new(),
-        options: options,
+        options,
         cancel: Some(&cancel),
         ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
     }) {

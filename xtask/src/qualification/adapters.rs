@@ -1036,7 +1036,7 @@ fn run(
             source: source_identity,
             package_name: "qualification".to_owned(),
             path: &source.path,
-            bytes: bytes,
+            bytes,
         },
         &packages,
         &spine::DependencyInput::default(),

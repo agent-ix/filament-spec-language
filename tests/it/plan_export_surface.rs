@@ -1814,7 +1814,7 @@ fn run_with_providers(
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     match fsl_command::command::run(&fsl_command::command::RunRequest {
-        providers: providers,
+        providers,
         options: fsl_analyze::provider::ProviderOptions::default(),
         cancel: Some(&filament_exact::Cancel::new()),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)

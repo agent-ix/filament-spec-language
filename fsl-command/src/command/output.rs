@@ -2559,10 +2559,10 @@ mod tests {
             let fsl_replay::spine::RunRefusal::Compile(refusal) =
                 *fsl_replay::spine::run(fsl_replay::RunRequest::new(
                     fsl_replay::CompileUnit {
-                        source: source,
+                        source,
                         package_name: "agent-ix/replay-source".to_owned(),
                         path: "program.native",
-                        bytes: bytes,
+                        bytes,
                     },
                     &packages,
                     &dependencies,

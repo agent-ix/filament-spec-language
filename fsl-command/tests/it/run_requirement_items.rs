@@ -555,7 +555,7 @@ fn package_scalar_requirement_records_equal_the_source_run() {
     let execute = |path: &Path| {
         command::run(&fsl_command::command::RunRequest {
             providers: vec![recording_provider(&seen, ProviderVerdict::Proved)],
-            options: options,
+            options,
             cancel: Some(&filament_exact::Cancel::new()),
             ..fsl_command::command::RunRequest::new(path, &Fr290)
         })
@@ -1107,8 +1107,8 @@ fn run_with_providers(request: &Path, scenario: Scenario) -> Option<ProviderRun>
         negotiations: AtomicUsize::new(0),
     };
     let document = match command::run(&fsl_command::command::RunRequest {
-        providers: providers,
-        options: options,
+        providers,
+        options,
         cancel: Some(&cancel),
         ..fsl_command::command::RunRequest::new(request, &negotiate)
     }) {
@@ -1290,7 +1290,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
             &seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        options: options,
+        options,
         cancel: Some(&cancel),
         ..fsl_command::command::RunRequest::new(&request, &Fr290)
     })
@@ -1312,7 +1312,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
             &seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        options: options,
+        options,
         cancel: Some(&cancel),
         ..fsl_command::command::RunRequest::new(&request, &Fr290)
     })
@@ -1335,7 +1335,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
             &seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        options: options,
+        options,
         cancel: Some(&cancel),
         ..fsl_command::command::RunRequest::new(&request, &Fr290)
     })
@@ -1366,7 +1366,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
             &seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        options: options,
+        options,
         cancel: Some(&cancel),
         ..fsl_command::command::RunRequest::new(&request, &Fr290)
     })
@@ -1426,7 +1426,7 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
             &seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        options: options,
+        options,
         cancel: Some(&cancel),
         ..fsl_command::command::RunRequest::new(&request, &negotiate)
     })
@@ -1471,7 +1471,7 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
             &default_seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        options: options,
+        options,
         cancel: Some(&cancel),
         ..fsl_command::command::RunRequest::new(&request, &Fr290)
     })

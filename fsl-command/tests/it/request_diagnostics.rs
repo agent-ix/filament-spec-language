@@ -38,7 +38,7 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
         Entry::ClauseReader => command::read_clause_run_request(path).err(),
         Entry::Run => command::run(&fsl_command::command::RunRequest {
             providers: Vec::new(),
-            options: options,
+            options,
             cancel: Some(&cancel),
             ..fsl_command::command::RunRequest::new(path, &Fr290)
         })

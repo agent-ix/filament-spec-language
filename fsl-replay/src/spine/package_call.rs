@@ -585,7 +585,7 @@ mod tests {
             crate::CompileUnit {
                 source: identity,
                 package_name: "config_version".to_owned(),
-                path: path,
+                path,
                 bytes: source.as_bytes(),
             },
             &models,

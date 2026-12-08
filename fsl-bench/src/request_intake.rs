@@ -223,8 +223,8 @@ impl RequestIntake {
             Verb::Export | Verb::Evidence => run_exit(
                 command::run(&fsl_command::command::RunRequest {
                     export: Some(verb.selection().expect("export selection")),
-                    limits: limits,
-                    overrides: overrides,
+                    limits,
+                    overrides,
                     ..fsl_command::command::RunRequest::new(&path, &SingleCandidate)
                 }),
                 verb.operation(),

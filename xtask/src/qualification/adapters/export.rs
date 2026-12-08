@@ -51,7 +51,7 @@ pub(super) fn execute(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execut
     let outcome = match command::run(&fsl_command::command::RunRequest {
         export: Some(ExportSelection::Ordinary),
         limits: RunLimits::default(),
-        overrides: overrides,
+        overrides,
         ..fsl_command::command::RunRequest::new(
             &directory.path().join(&file.path),
             &super::native_run::NoAnalysis(std::cell::Cell::new(false)),

@@ -96,14 +96,14 @@ fn run(
         },
         packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies: &DependencyInput::default(),
-        limits: limits,
-        source_invocation: source_invocation,
-        invocation: invocation,
-        observation: observation,
-        source_documents: source_documents,
-        call: call,
+        limits,
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
+        call,
         objects: &ObjectEnvironment::default(),
-        cancel: cancel,
+        cancel,
     })
 }
 

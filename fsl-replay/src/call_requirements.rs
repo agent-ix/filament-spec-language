@@ -279,7 +279,6 @@ mod tests {
     use super::*;
     use crate::spine::{self, DependencyInput, ParseRequest, SpineLimits};
     use filament_exact::Cancel;
-    use fsl_semantics::model::object_environment::ObjectEnvironment;
 
     const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\

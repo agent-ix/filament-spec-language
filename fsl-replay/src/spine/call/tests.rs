@@ -1077,7 +1077,7 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
             source: source(),
             package_name: "fixture".to_owned(),
             path: "spine-model.native",
-            bytes: bytes,
+            bytes,
         },
         &packages,
         &DependencyInput::default(),
