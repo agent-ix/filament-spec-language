@@ -1,5 +1,5 @@
 ---
-id: ADR-042
+id: ADR-044
 title: "Contract IR owns each package wire rule; FSL produces and consumes it"
 type: ADR
 relationships:
@@ -8,13 +8,13 @@ relationships:
   - target: ix://agent-ix/filament-spec-language/ADR-013
     type: depends_on
 ---
-# ADR-042: Contract IR owns each package wire rule; FSL produces and consumes it
+# ADR-044: Contract IR owns each package wire rule; FSL produces and consumes it
 
 ## Status
 
 Proposed, 2026-12-08. Applies to the `filament.checked-package/v2` wire
 between FSL, Contract IR (`filament-contract-model`) and FSpec. Works with
-ADR-041, which splits `fsl-package` into reader and writer crates.
+ADR-043, which splits `fsl-package` into reader and writer crates.
 
 ## Context
 
@@ -111,7 +111,7 @@ keep a third copy.
 | Rule | Guard |
 | --- | --- |
 | FSL writes no wire spelling | arch-lint rule over FSL production code: no string literal compared with or assigned to `node_tag`, `semantic_form`, an operation identity or a role, and no `from_wire` outside Contract IR. Ratchet from the measured count to 0 |
-| FSL's readers re-derive no row | the ADR-041 split map: `fsl-package-read` may not name `emit::body_locations` or any producer module; Cargo enforces it after extraction |
+| FSL's readers re-derive no row | the ADR-043 split map: `fsl-package-read` may not name `emit::body_locations` or any producer module; Cargo enforces it after extraction |
 | The producer follows the standard | FSL test target that runs the emitter over every FSpec `checked-package-v2` vector with a producer side and compares its rows; it carries the vectors' trace tags |
 | The checker follows the standard | Contract IR's existing vector tests; an accessor added for FSL readers carries the criterion it implements |
 | Vocabulary is closed | Contract IR's exhaustive enums; FSL matches without a catch-all arm |
