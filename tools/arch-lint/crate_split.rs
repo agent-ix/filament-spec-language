@@ -388,17 +388,21 @@ struct Source {
 }
 
 fn read_sources(src: &Path) -> Result<Vec<Source>> {
-    let shared = arch_lint::workspace::shared_paths_under(src);
+    let source_root = fs::canonicalize(src).map_err(|error| Error::io(src, error))?;
+    let shared = arch_lint::workspace::shared_paths_under(&source_root);
     let files = match shared {
         Some(paths) => paths,
-        None => walk::rs_files(src, |path, kind| {
+        None => walk::rs_files(&source_root, |path, kind| {
             kind == walk::Kind::Dir || walk::is_rs(path)
         })
         .map_err(|error| Error::io(&error.path, error.source))?,
     };
     let mut sources = Vec::new();
     for file in files.into_iter().filter(|file| walk::is_rs(file)) {
-        let relative = file.strip_prefix(src).unwrap_or(&file).to_path_buf();
+        let relative = file
+            .strip_prefix(&source_root)
+            .unwrap_or(&file)
+            .to_path_buf();
         let (text, parsed) = match (
             arch_lint::workspace::shared_text_path(&file),
             arch_lint::workspace::shared_syntax_path(&file),
