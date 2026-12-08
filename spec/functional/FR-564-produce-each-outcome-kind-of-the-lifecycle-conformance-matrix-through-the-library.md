@@ -52,6 +52,10 @@ FSL's library operations SHALL produce, for each applicable cell of the
 matrix below, an outcome of that cell's kind, whose FR-286 document has the
 cell's category and whose FR-285 exit code is the cell's.
 
+The lifecycle matrix and its library runner are product operations owned by
+`fsl-qualification`; the fault-injecting backend named in the execute row is
+a test fixture supplied by `fsl-conformance`.
+
 ### The eight outcome kinds
 
 | Kind | O-16 category (FR-285) | What tells it apart in the document | Exit |

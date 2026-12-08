@@ -79,7 +79,7 @@ pub(super) fn execute(
 ) -> Result<Execution, Failure> {
     let document = fsl_command::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
-    if !fsl_conformance::native_run_input::admits_subset(&document) {
+    if !crate::native_run_input::admits_subset(&document) {
         return Err(Failure::decode("/request", "native qualification input must select one call or clause without analysis requirements"));
     }
     let request = super::object(&document["request"], "/request")?;

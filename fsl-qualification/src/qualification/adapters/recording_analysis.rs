@@ -495,7 +495,7 @@ mod tests {
     #[test]
     #[trace("FR-350-AC-73")]
     fn recording_adapter_requires_host_in_original_preflight_before_input_io() {
-        let fspec = crate::published_fspec::directory("proposals/");
+        let fspec = crate::test_support::published_files_dir("proposals/");
         let mut prepared = qualification::prepare(fspec.path(), &[]).unwrap();
         prepared.scope_ids = vec!["recording-adapter-test".into()];
         prepared.corpus.vectors = vec![Vector {

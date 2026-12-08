@@ -4,8 +4,8 @@
 use super::{corpus_only, inc_corpus};
 use filament_eval::ExecutionBackendChoice;
 use filament_exact::Cancel;
-use fsl_conformance::{run_parity, BackendEntry, ParityLimits};
 use fsl_eval::execution::Interpreter;
+use fsl_qualification::{run_parity, BackendEntry, ParityLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -28,7 +28,7 @@ fn three_genuine_specialized_packets_are_not_selected_beside_a_real_function() {
         }
         let mut files = Vec::new();
         for name in names {
-            let bytes = fsl_conformance::specialized_test_assets::file(&name).expect(
+            let bytes = fsl_qualification::specialized_test_assets::file(&name).expect(
                 "the tracked packet supplies the complete genuine independent native input",
             );
             std::fs::write(corpus.path().join(&name), bytes).unwrap();

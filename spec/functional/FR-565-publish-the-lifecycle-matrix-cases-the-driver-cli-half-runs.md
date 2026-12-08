@@ -30,8 +30,8 @@ The same request through the library and through the CLI gives the same
 document (ADR-029 CB-4, FSpec FR-300-AC-3). The CLI is the driver's
 (FR-287), so the CLI half of the FR-564 matrix runs in the driver
 repository. For both halves to run the same cases without a copy, FSL SHALL
-publish the cases as a library in `fsl-conformance`, and the driver SHALL
-depend on that crate.
+publish the cases as a library in `fsl-qualification`, and the driver SHALL
+depend on that product crate.
 
 ```rust
 pub fn lifecycle_matrix() -> &'static [MatrixCell];
@@ -55,7 +55,9 @@ pub enum CaseStage { Read, Check, Package, Execute, Analyze, Monitor, Prove, Doc
 pub struct CaseError { pub stage: CaseStage, /* detail */ }
 ```
 
-`run_case` is `run_case_with` over an empty registry and `Engines::fsl()`.
+`lifecycle_matrix`, `run_case` and `run_case_with` are product-library
+operations owned by `fsl-qualification`. `run_case` is `run_case_with` over an
+empty registry and `Engines::fsl()`.
 FSL cannot link CG, so it holds no Kani descriptor and no copy of the Kani
 manifest: the driver, which links the Kani backend through CG, passes its own
 registry through `run_case_with`. A case whose operation takes neither
@@ -151,7 +153,7 @@ typed document or item, and the exit code, or `Err(CaseError)` with its stage.
 
 ## Overlap
 
-The driver repository depends on `fsl-conformance` and, for each `Case` of
+The driver repository depends on `fsl-qualification` and, for each `Case` of
 the `check`, `package`, `execute`, `analyze` and `monitor` rows, writes the
 case's inputs at their file names in the case's new working directory, runs
 the `quire` verb there, and asserts that the `ix_cli_kit` canonical JSON
@@ -168,7 +170,7 @@ the shipped `quire` binary does not enable (the precedent is its
   that cancels the operation's `Cancel` handle with `Requested` or
   `Deadline` before the first stage runs, as the case states.
 - **The `execute` tool-failure cell.** Under the same feature, the adapter
-  links `fsl-conformance`'s fault-injecting test backend into `quire` as a
+  links the `fsl-conformance` test fixture's fault-injecting backend into `quire` as a
   supplied backend, so the cell's `CallFailure::Fault` reaches the CLI.
 
 For the `prove` row it runs `quire prove` with the Kani provider and a

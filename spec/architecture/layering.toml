@@ -23,6 +23,7 @@ external = [
     "filament-plugin-host",
     "filament-semantic-value",
     "filament-specification-qualification",
+    "filament-observation",
     "filament-verification-contracts",
     "filament-walk",
     "fsl-aot",
@@ -85,10 +86,10 @@ normal = [
     "fsl-analyze",
     "fsl-command",
     "fsl-model-intake",
-    "fsl-conformance",
     "fsl-cst",
     "fsl-eval",
     "fsl-foundation",
+    "fsl-qualification",
     "fsl-jit",
     "fsl-package",
     "fsl-replay",
@@ -209,32 +210,49 @@ dev = ["filament-observation"]
 build = []
 
 [[packages]]
-name = "fsl-conformance"
-layer = "acceptance-support"
-core = false
+name = "fsl-qualification"
+layer = "product-support"
+core = true
 normal = [
     "filament-checked",
-    "fsl-model-intake",
+    "filament-contract-model",
     "filament-eval",
     "filament-exact",
     "filament-semantic-value",
     "filament-specification-qualification",
+    "filament-observation",
+    "filament-walk",
     "fsl-analyze",
+    "fsl-command",
+    "fsl-cst",
     "fsl-eval",
     "fsl-foundation",
+    "fsl-inspect",
+    "fsl-model-intake",
     "fsl-package",
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
     "filament-canonical",
 ]
+dev = ["fsl-analyze", "fsl-package", "fsl-replay", "fsl-semantics"]
+build = []
+
+[[packages]]
+name = "fsl-conformance"
+layer = "acceptance-support"
+core = false
+normal = []
 dev = [
+    "fsl-qualification",
     "filament-contract-model",
     "filament-verification-contracts",
     "fsl-command",
-    "fsl-conformance",
     "fsl-cst",
     "fsl-forms",
+    "fsl-analyze",
+    "fsl-package",
+    "fsl-semantics",
 ]
 build = []
 
@@ -508,7 +526,7 @@ normal = [
     "fsl-semantics",
     "filament-canonical",
 ]
-dev = ["fsl-conformance", "fsl-cst", "fsl-forms", "fsl-jit"]
+dev = ["fsl-qualification", "fsl-cst", "fsl-forms", "fsl-jit"]
 build = []
 
 [[packages]]

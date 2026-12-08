@@ -235,7 +235,7 @@ fn read(bytes: &[u8]) -> Result<QueryInput, Failure> {
     let mut decoder = serde_json::Deserializer::from_slice(bytes);
     let input: QueryInput = fsl_foundation::serde_object::from_object(&mut decoder)
         .map_err(|error| Failure::decode("/fixture", error.to_string()))?;
-    if input.fixture != fsl_conformance::runtime_owner_input::CLOSED_POPULATION_QUERY
+    if input.fixture != crate::runtime_owner_input::CLOSED_POPULATION_QUERY
         || !input.children.is_empty()
     {
         return Err(Failure::decode(
@@ -406,7 +406,7 @@ pub(super) fn request<'a>(
         let document = fsl_command::unique_json::read(bytes)
             .map_err(|message| Failure::decode(&file.path, message))?;
         if document.get("fixture").and_then(Value::as_str)
-            == Some(fsl_conformance::runtime_owner_input::CLOSED_POPULATION_QUERY)
+            == Some(crate::runtime_owner_input::CLOSED_POPULATION_QUERY)
         {
             if selected.is_some() {
                 return Err(Failure::decode(
@@ -416,7 +416,7 @@ pub(super) fn request<'a>(
             }
             selected = Some((*file, bytes.as_slice()));
         } else {
-            other |= fsl_conformance::runtime_owner_input::selects(&document);
+            other |= crate::runtime_owner_input::selects(&document);
         }
         other |= document
             .get("format")

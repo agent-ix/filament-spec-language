@@ -6,8 +6,8 @@ use std::fs;
 
 use filament_eval::ExecutionBackendChoice;
 use filament_exact::Cancel;
-use fsl_conformance::{run_parity, BackendEntry, ParityInputs, ParityLimits};
 use fsl_eval::execution::Interpreter;
+use fsl_qualification::{run_parity, BackendEntry, ParityInputs, ParityLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -72,16 +72,17 @@ fn positive_packet() -> Fixture {
 
 fn execute(fixture: &Fixture) -> Value {
     fixture.write();
-    let reports = xtask::qualification::runtime_owner_test_fixture::execute_corpus_vectors(
-        &fixture.fspec,
-        &[
-            OsString::from("--corpus"),
-            fixture.corpus.clone().into_os_string(),
-            OsString::from("--limit"),
-            OsString::from("i2.work_units=100000000"),
-        ],
-    )
-    .unwrap();
+    let reports =
+        fsl_qualification::qualification::runtime_owner_test_fixture::execute_corpus_vectors(
+            &fixture.fspec,
+            &[
+                OsString::from("--corpus"),
+                fixture.corpus.clone().into_os_string(),
+                OsString::from("--limit"),
+                OsString::from("i2.work_units=100000000"),
+            ],
+        )
+        .unwrap();
     // No lifecycle, parity or whole-corpus qualification verdict is produced.
     Value::Array(reports)
 }
