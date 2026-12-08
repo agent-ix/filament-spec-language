@@ -449,9 +449,8 @@ const LAYER_PERMITTED_MODULES: &[&str] = &[
     "check",
     "source",
     "family",
-    // The crate-private fault mapping (QSL-4187): it only translates `check`
-    // error types into `InternalFault` values and imports from `check`, `model`
-    // and the K, SV crates, so it sits in the `check` core layer.
+    // The crate-private fault leaf (QSL-4377): fault identities and generic
+    // stage failures. It imports nothing from `check` or `model`.
     "fault",
 ];
 

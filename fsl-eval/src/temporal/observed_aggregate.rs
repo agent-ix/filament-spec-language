@@ -114,7 +114,10 @@ fn evaluate_expression(
         meter,
     )
     .map_err(|_| {
-        crate::fault::letter_stop("temporal.observed-aggregate", "aggregate-expression-call")
+        crate::temporal::letters::letter_stop(
+            "temporal.observed-aggregate",
+            "aggregate-expression-call",
+        )
     })
 }
 
@@ -125,7 +128,7 @@ pub(super) fn magnitude(value: Value) -> Result<Rational, LetterStop> {
         Value::Integer(value) => Ok(Rational::from_integer(value)),
         Value::Rational(value) => Ok(value),
         Value::Quantity(quantity) => Ok(quantity.magnitude().clone()),
-        _ => Err(crate::fault::letter_stop(
+        _ => Err(crate::temporal::letters::letter_stop(
             "temporal.observed-aggregate",
             "aggregate-value-is-number",
         )),
@@ -180,7 +183,7 @@ impl SampleWindowSource<'_> {
         meter: &mut Meter,
     ) -> Result<WindowRead<Value>, LetterStop> {
         let expression = expression.ok_or_else(|| {
-            crate::fault::letter_stop(
+            crate::temporal::letters::letter_stop(
                 "temporal.observed-aggregate",
                 "aggregate-expression-present",
             )
@@ -215,7 +218,7 @@ impl SampleWindowSource<'_> {
     ) -> Result<WindowRead<bool>, LetterStop> {
         match self.read(expression, position, meter)? {
             WindowRead::Defined(Value::Boolean(held)) => Ok(WindowRead::Defined(held)),
-            WindowRead::Defined(_) => Err(crate::fault::letter_stop(
+            WindowRead::Defined(_) => Err(crate::temporal::letters::letter_stop(
                 "temporal.observed-aggregate",
                 "aggregate-condition-is-boolean",
             )),

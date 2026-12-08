@@ -31,6 +31,7 @@ use super::operator_parity::ScalarIdentityMismatch;
 use super::parity_identity::{
     parity_obligation, BoundEntries, Domain, ParityArgument, ParityPreimage,
 };
+use super::refusal::fault;
 use super::scalar_site::operand_identities;
 use super::{consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal};
 use crate::bounds::ReplayLimits;
@@ -40,7 +41,6 @@ use crate::composite::{
     NativeParityObservation, Refinement, VerifiedShadow, VerifiedShadowReport,
     VerifiedShadowResult,
 };
-use crate::fault::fault;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::scalar::{OperandIdentity, OperandRefusal, ScalarAgreement, ScalarClaim, ScalarOutcome};
 use crate::target::ReplayEntry;

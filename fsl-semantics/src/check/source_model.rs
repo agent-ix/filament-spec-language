@@ -14,7 +14,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::fault::source_object as fault;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Presence;
 use fsl_forms::{
@@ -1119,6 +1118,14 @@ pub fn source_identity(package_name: &str, position: usize) -> String {
 #[must_use]
 pub fn source_type_node_key(package_name: &str, object: &str) -> Option<filament_exact::NodeKey> {
     super::node_path::source_object_node_key(package_name, object)
+}
+
+/// Builds the source object's assembly error at its declaration span.
+fn fault(fault: SourceObjectFault, span: Span) -> AssemblyError {
+    AssemblyError {
+        cause: AssemblyCause::SourceObject(fault),
+        span,
+    }
 }
 
 #[cfg(test)]

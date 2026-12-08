@@ -157,14 +157,12 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
     /// `state`, the state of component `component`, observed once however
     /// many reads follow.
     fn observe(&self, component: usize, state: &ModelSimState) -> Result<Rc<Observed>, AtomStop> {
-        let system = self
-            .systems
-            .get(component)
-            .ok_or_else(|| crate::fault::atom_stop("hyper-letters", "a-component-has-a-system"))?;
-        let cache = self
-            .observed
-            .get(component)
-            .ok_or_else(|| crate::fault::atom_stop("hyper-letters", "a-component-has-a-system"))?;
+        let system = self.systems.get(component).ok_or_else(|| {
+            crate::model_subject::atom_stop("hyper-letters", "a-component-has-a-system")
+        })?;
+        let cache = self.observed.get(component).ok_or_else(|| {
+            crate::model_subject::atom_stop("hyper-letters", "a-component-has-a-system")
+        })?;
         let key = system
             .canonical_state_key(state)
             .map_err(|_| AtomStop::Unobservable(stop(BROKEN)))?;
@@ -195,17 +193,19 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
         instance: &ModelInstance,
     ) -> Result<HyperSlot, AtomStop> {
         let slot = self.clause.atom_slots().get(index).ok_or_else(|| {
-            crate::fault::atom_stop("hyper-letters", "a-slot-is-a-slot-of-the-clause")
+            crate::model_subject::atom_stop("hyper-letters", "a-slot-is-a-slot-of-the-clause")
         })?;
-        let system = self
-            .systems
-            .get(slot.trace())
-            .ok_or_else(|| crate::fault::atom_stop("hyper-letters", "a-component-has-a-system"))?;
+        let system = self.systems.get(slot.trace()).ok_or_else(|| {
+            crate::model_subject::atom_stop("hyper-letters", "a-component-has-a-system")
+        })?;
         let object = parameter_type(self.clause, slot.parameter()).map_err(|_| {
-            crate::fault::atom_stop("hyper-letters", "a-parameter-is-a-parameter-of-the-clause")
+            crate::model_subject::atom_stop(
+                "hyper-letters",
+                "a-parameter-is-a-parameter-of-the-clause",
+            )
         })?;
         let overlapping = self.overlapping.get(index).ok_or_else(|| {
-            crate::fault::atom_stop("hyper-letters", "a-slot-has-overlapping-populations")
+            crate::model_subject::atom_stop("hyper-letters", "a-slot-has-overlapping-populations")
         })?;
         let bound = observed
             .rows
@@ -222,13 +222,16 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
             Some(reference) => Ok(HyperSlot::Bound(Value::Reference(reference))),
             None => {
                 let type_key = system.model.type_key(object).ok_or_else(|| {
-                    crate::fault::atom_stop("hyper-letters", "a-parameter-type-is-declared")
+                    crate::model_subject::atom_stop("hyper-letters", "a-parameter-type-is-declared")
                 })?;
                 let key: ObjectReference = system
                     .model
                     .object_reference(type_key, &instance.key)
                     .map_err(|_| {
-                    crate::fault::atom_stop("hyper-letters", "instance-key-names-a-reference")
+                    crate::model_subject::atom_stop(
+                        "hyper-letters",
+                        "instance-key-names-a-reference",
+                    )
                 })?;
                 Ok(HyperSlot::Absent {
                     key,
@@ -297,7 +300,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
         meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
         if states.len() != self.systems.len() {
-            return Err(crate::fault::atom_stop(
+            return Err(crate::model_subject::atom_stop(
                 "hyper-letters",
                 "one-state-for-each-trace-variable",
             ));
@@ -314,7 +317,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
                 .parameters()
                 .get(slot.parameter())
                 .ok_or_else(|| {
-                    crate::fault::atom_stop(
+                    crate::model_subject::atom_stop(
                         "hyper-letters",
                         "a-parameter-is-a-parameter-of-the-clause",
                     )
@@ -323,10 +326,13 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
                 .iter()
                 .find(|binding| binding.parameter == parameter.name())
                 .ok_or_else(|| {
-                    crate::fault::atom_stop("hyper-letters", "the-instance-binds-every-parameter")
+                    crate::model_subject::atom_stop(
+                        "hyper-letters",
+                        "the-instance-binds-every-parameter",
+                    )
                 })?;
             let component = observed.get(slot.trace()).ok_or_else(|| {
-                crate::fault::atom_stop("hyper-letters", "a-component-has-a-state")
+                crate::model_subject::atom_stop("hyper-letters", "a-component-has-a-state")
             })?;
             slots.push(self.slot(index, component, &binding.instance)?);
         }
@@ -347,7 +353,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
             )
             .map_err(|failure| match failure {
                 CallFailure::Fault(internal) => AtomStop::Fault(internal),
-                _ => crate::fault::atom_stop("hyper-letters", "the-evaluation-is-admitted"),
+                _ => crate::model_subject::atom_stop("hyper-letters", "the-evaluation-is-admitted"),
             })?;
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
             Verdict::True => Ok(AtomReading::True),

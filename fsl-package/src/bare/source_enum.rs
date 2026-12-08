@@ -7,7 +7,7 @@ use filament_contract_model::{
 use filament_exact::{ValueType, VariantId};
 use serde::{Deserialize, Serialize};
 
-use super::{fault::malformed, IdentityFileRefusal, IdentityMember};
+use super::{malformed, IdentityFileRefusal, IdentityMember};
 use crate::equality_file::{OriginalNodeKey, OriginalValueType};
 
 #[derive(Deserialize, Serialize)]
