@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! QSL-4182: the module-cycle report and ratchet for the `fsl-replay` split.
+//! Static crate-split reference census and ratchet (QSL-4435).
 //!
-//! `arch-lint replay-split --fsl <path>` reads `spec/architecture/replay-split.toml`,
-//! which assigns every module path of `fsl-replay/src` to a planned crate with
+//! `arch-lint crate-split <plan> --fsl <path>` reads a TOML plan, which assigns
+//! every module path under its `source` to a planned crate with
 //! a rank. A reference from shipped code in one planned crate to another is a
 //! violation when the target has a higher rank (upward) or the same rank in a
 //! different crate (sideways). The report also gives the size of the largest
@@ -18,33 +18,38 @@
 //! re-exports are not followed). A bare `child::Item` path is a path into a
 //! child module. Paths inside macro bodies are not read.
 //!
-//! `--print-surface` lists the root names and public modules of `lib.rs`;
-//! the committed snapshot `spec/architecture/replay-root-surface.txt` must equal
-//! it, so a cut that changes the facade surface fails.
+//! `--print-surface` lists the root names and public modules of the selected
+//! plan's `lib.rs`; when configured, its committed snapshot must equal that
+//! list, so a cut that changes the facade surface fails.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use arch_lint::{
     error::{Code, Error, Result},
     walk,
 };
+use ix_trace_rs::implements;
 use serde::Deserialize;
 use syn::visit::Visit;
 
 use crate::api_surface::cfg_test_lines;
 
-const SRC: &str = "fsl-replay/src";
-const DATA: &str = "spec/architecture/replay-split.toml";
-const SURFACE: &str = "spec/architecture/replay-root-surface.txt";
-const CONSUMERS: &str = "spec/architecture/replay-path-consumers.txt";
-const ITEMS: &str = "spec/architecture/replay-split-items.toml";
-
 #[derive(Debug, Deserialize)]
 struct Policy {
+    source: String,
+    #[serde(default)]
+    surface: Option<String>,
+    #[serde(default)]
+    consumers: Option<String>,
+    #[serde(default)]
+    consumer_crate: Option<String>,
+    #[serde(default)]
+    items: Option<String>,
     ratchet: Ratchet,
     crates: Vec<PlannedCrate>,
 }
@@ -381,23 +386,43 @@ struct Source {
     relative: PathBuf,
     module: Vec<String>,
     lines: usize,
-    text: String,
+    parsed: Arc<syn::File>,
 }
 
 fn read_sources(src: &Path) -> Result<Vec<Source>> {
-    let files = walk::rs_files(src, |path, kind| {
-        kind == walk::Kind::Dir || walk::is_rs(path)
-    })
-    .map_err(|error| Error::io(&error.path, error.source))?;
+    let source_root = fs::canonicalize(src).map_err(|error| Error::io(src, error))?;
+    let shared = arch_lint::workspace::shared_paths_under(&source_root);
+    let files = match shared {
+        Some(paths) => paths,
+        None => walk::rs_files(&source_root, |path, kind| {
+            kind == walk::Kind::Dir || walk::is_rs(path)
+        })
+        .map_err(|error| Error::io(&error.path, error.source))?,
+    };
     let mut sources = Vec::new();
     for file in files.into_iter().filter(|file| walk::is_rs(file)) {
-        let relative = file.strip_prefix(src).unwrap_or(&file).to_path_buf();
-        let text = fs::read_to_string(&file).map_err(|error| Error::io(&file, error))?;
+        let relative = file
+            .strip_prefix(&source_root)
+            .unwrap_or(&file)
+            .to_path_buf();
+        let (text, parsed) = match (
+            arch_lint::workspace::shared_text_path(&file),
+            arch_lint::workspace::shared_syntax_path(&file),
+        ) {
+            (Some(text), Some(parsed)) => (text?.to_string(), parsed?),
+            _ => {
+                let text = fs::read_to_string(&file).map_err(|error| Error::io(&file, error))?;
+                let parsed = syn::parse_file(&text)
+                    .map(Arc::new)
+                    .map_err(|error| Error::source_parse(&file, error))?;
+                (text, parsed)
+            }
+        };
         sources.push(Source {
             module: module_of(&relative),
             lines: text.lines().count(),
             relative,
-            text,
+            parsed,
         });
     }
     if sources.iter().all(|source| source.module.is_empty()) {
@@ -412,8 +437,7 @@ fn read_sources(src: &Path) -> Result<Vec<Source>> {
 /// Root re-exports: the name a `pub use` in `lib.rs` binds, and the
 /// absolute path it names.
 fn root_exports(lib: &Source) -> Result<BTreeMap<String, Vec<String>>> {
-    let parsed =
-        syn::parse_file(&lib.text).map_err(|source| Error::source_parse(&lib.relative, source))?;
+    let parsed = &lib.parsed;
     let mut exports = BTreeMap::new();
     let collector = Collector::new(&[]);
     for item in &parsed.items {
@@ -465,8 +489,7 @@ fn reexports(sources: &[Source], known: &BTreeSet<Vec<String>>) -> Result<Reexpo
         .iter()
         .filter(|source| !is_test_file(&source.relative))
     {
-        let parsed = syn::parse_file(&source.text)
-            .map_err(|error| Error::source_parse(&source.relative, error))?;
+        let parsed = &source.parsed;
         let collector = Collector::new(&source.module).with_known(known);
         for item in &parsed.items {
             let syn::Item::Use(item_use) = item else {
@@ -518,10 +541,19 @@ fn through_reexports(
 
 /// The sorted root surface: `name` for each `pub use` leaf, `mod name` for
 /// each `pub mod`, `glob path` for each glob.
-pub(crate) fn surface(root: &Path) -> Result<Vec<String>> {
-    let lib_path = root.join(SRC).join("lib.rs");
-    let text = fs::read_to_string(&lib_path).map_err(|error| Error::io(&lib_path, error))?;
-    let parsed = syn::parse_file(&text).map_err(|source| Error::source_parse(&lib_path, source))?;
+#[implements("FR-059-AC-19")]
+fn surface(root: &Path, source: &Path) -> Result<Vec<String>> {
+    let lib_path = root.join(source).join("lib.rs");
+    let parsed = match arch_lint::workspace::shared_syntax_path(&lib_path) {
+        Some(parsed) => parsed?,
+        None => {
+            let text =
+                fs::read_to_string(&lib_path).map_err(|error| Error::io(&lib_path, error))?;
+            syn::parse_file(&text)
+                .map(Arc::new)
+                .map_err(|source| Error::source_parse(&lib_path, source))?
+        }
+    };
     let mut lines = BTreeSet::new();
     for item in &parsed.items {
         match item {
@@ -789,13 +821,15 @@ struct Counts {
     sideways: Vec<String>,
 }
 
+#[implements("FR-059-AC-19")]
 fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
     let map = Map::new(policy);
-    let sources = read_sources(&root.join(SRC))?;
+    let source_root = Path::new(&policy.source);
+    let sources = read_sources(&root.join(source_root))?;
     let lib = sources
         .iter()
         .find(|source| source.module.is_empty())
-        .ok_or_else(|| Error::new(Code::Usage, format!("{SRC}/lib.rs is missing")))?;
+        .ok_or_else(|| Error::new(Code::Usage, format!("{}/lib.rs is missing", policy.source)))?;
     let exports = root_exports(lib)?;
     let known = module_set(&sources);
     let reexported = reexports(&sources, &known)?;
@@ -817,7 +851,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
         return Err(Error::new(
             Code::Usage,
             format!(
-                "{DATA} owns no crate for: {}",
+                "plan owns no crate for: {}",
                 unmapped.into_iter().collect::<Vec<_>>().join(", ")
             ),
         ));
@@ -836,8 +870,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
         let Some((_, from_crate)) = map.owner(&source.module) else {
             continue;
         };
-        let parsed = syn::parse_file(&source.text)
-            .map_err(|error| Error::source_parse(&source.relative, error))?;
+        let parsed = &source.parsed;
         let excluded = cfg_test_lines(&parsed);
         let mut scan = Collector::new(&source.module).with_known(&known);
         AliasScan(&mut scan).visit_file(&parsed);
@@ -977,9 +1010,10 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
 }
 
 /// The entries of the path-consumer inventory that are missing or no longer
-/// name `fsl-replay`; an empty inventory is itself a problem.
-fn consumer_problems(root: &Path) -> Result<Vec<String>> {
-    let path = root.join(CONSUMERS);
+/// name the plan's crate; an empty inventory is itself a problem.
+#[implements("FR-059-AC-19")]
+fn consumer_problems(root: &Path, inventory: &str, crate_name: &str) -> Result<Vec<String>> {
+    let path = root.join(inventory);
     let text = fs::read_to_string(&path).map_err(|error| Error::io(&path, error))?;
     let entries: Vec<&str> = text
         .lines()
@@ -989,10 +1023,11 @@ fn consumer_problems(root: &Path) -> Result<Vec<String>> {
         return Ok(vec!["the inventory lists no file".to_owned()]);
     }
     let mut problems = Vec::new();
+    let crate_ident = crate_name.replace('-', "_");
     for entry in entries {
         match fs::read_to_string(root.join(entry)) {
-            Ok(body) if body.contains("fsl-replay") || body.contains("fsl_replay") => {}
-            Ok(_) => problems.push(format!("{entry} no longer names fsl-replay")),
+            Ok(body) if body.contains(crate_name) || body.contains(&crate_ident) => {}
+            Ok(_) => problems.push(format!("{entry} no longer names {crate_name}")),
             Err(_) => problems.push(format!("{entry} is missing")),
         }
     }
@@ -1003,7 +1038,14 @@ fn consumer_problems(root: &Path) -> Result<Vec<String>> {
 /// class counts, and the failures for an unclassified item, an unknown class
 /// or an item count above its ratchet. A classified item that no longer
 /// crosses is listed as resolved and is not a failure.
-fn item_report(items: &[CrossItem], table: &Table, ratchet: &Ratchet, passed: &mut bool) -> String {
+fn item_report(
+    items: &[CrossItem],
+    table: &Table,
+    ratchet: &Ratchet,
+    item_path: &str,
+    plan_path: &str,
+    passed: &mut bool,
+) -> String {
     let mut report = String::new();
     let classes: BTreeMap<&str, &Classified> = table
         .item
@@ -1026,7 +1068,7 @@ fn item_report(items: &[CrossItem], table: &Table, ratchet: &Ratchet, passed: &m
                 report.push_str(&format!("  FAIL {label}: {found} above ratchet {limit}\n"));
             }
             Some(limit) if found < limit => report.push_str(&format!(
-                "  {label}: {found} is below ratchet {limit}; lower `[ratchet]` in {DATA}\n"
+                "  {label}: {found} is below ratchet {limit}; lower `[ratchet]` in {plan_path}\n"
             )),
             _ => {}
         }
@@ -1035,7 +1077,7 @@ fn item_report(items: &[CrossItem], table: &Table, ratchet: &Ratchet, passed: &m
         if !CLASSES.contains(&entry.class.as_str()) {
             *passed = false;
             report.push_str(&format!(
-                "  FAIL {ITEMS}: {} has unknown class {}\n",
+                "  FAIL {item_path}: {} has unknown class {}\n",
                 entry.item, entry.class
             ));
         }
@@ -1067,7 +1109,7 @@ fn item_report(items: &[CrossItem], table: &Table, ratchet: &Ratchet, passed: &m
                     if wrong {
                         *passed = false;
                         report.push_str(&format!(
-                            "  FAIL {ITEMS}: {} is {} but its fields say {fields} (above: {:?}; carries {})\n",
+                            "  FAIL {item_path}: {} is {} but its fields say {fields} (above: {:?}; carries {})\n",
                             item.item,
                             entry.class,
                             derived.pulls_up,
@@ -1079,7 +1121,7 @@ fn item_report(items: &[CrossItem], table: &Table, ratchet: &Ratchet, passed: &m
             None => {
                 *passed = false;
                 report.push_str(&format!(
-                    "  FAIL {ITEMS}: {} ({} -> {}) is not classified\n",
+                    "  FAIL {item_path}: {} ({} -> {}) is not classified\n",
                     item.item, item.from, item.to
                 ));
             }
@@ -1133,18 +1175,29 @@ fn item_report(items: &[CrossItem], table: &Table, ratchet: &Ratchet, passed: &m
 }
 
 /// Run the report. `print_surface` prints the root surface instead.
-pub(crate) fn run(root: &Path, print_surface: bool) -> Result<(String, bool)> {
+#[implements("FR-059-AC-19")]
+pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<(String, bool)> {
+    let plan_name = plan_path.display().to_string();
+    let plan_path = if plan_path.is_absolute() {
+        plan_path.to_path_buf()
+    } else {
+        root.join(plan_path)
+    };
     if print_surface {
-        return Ok((surface(root)?.join("\n"), true));
+        let data = fs::read_to_string(&plan_path).map_err(|error| Error::io(&plan_path, error))?;
+        let policy: Policy = toml::from_str(&data)
+            .map_err(|error| Error::new(Code::LayeringPolicy, format!("{plan_name}: {error}")))?;
+        return Ok((surface(root, Path::new(&policy.source))?.join("\n"), true));
     }
-    let data_path = root.join(DATA);
-    let data = fs::read_to_string(&data_path).map_err(|error| Error::io(&data_path, error))?;
+    let data = fs::read_to_string(&plan_path).map_err(|error| Error::io(&plan_path, error))?;
     let policy: Policy = toml::from_str(&data)
-        .map_err(|error| Error::new(Code::LayeringPolicy, format!("{DATA}: {error}")))?;
+        .map_err(|error| Error::new(Code::LayeringPolicy, format!("{plan_name}: {error}")))?;
     let counts = analyse(root, &policy)?;
 
     let mut report = String::new();
-    report.push_str("QSL-4182 fsl-replay split: module cycles and planned-crate order\n");
+    report.push_str(&format!(
+        "crate split plan {plan_name}: reference direction and cycles\n"
+    ));
     report.push_str(&format!(
         "  top-level modules: {}; largest cycle: {} modules, {} of {} lines\n",
         counts.modules, counts.scc_modules, counts.scc_lines, counts.total_lines
@@ -1170,35 +1223,51 @@ pub(crate) fn run(root: &Path, print_surface: bool) -> Result<(String, bool)> {
             report.push_str(&format!("  FAIL {label}: {found} above ratchet {limit}\n"));
         } else if found < limit {
             report.push_str(&format!(
-                "  {label}: {found} is below ratchet {limit}; lower `[ratchet]` in {DATA}\n"
+                "  {label}: {found} is below ratchet {limit}; lower `[ratchet]` in {plan_name}\n"
             ));
         }
     }
-    let table_path = root.join(ITEMS);
-    let table_text =
-        fs::read_to_string(&table_path).map_err(|error| Error::io(&table_path, error))?;
-    let table: Table = toml::from_str(&table_text)
-        .map_err(|error| Error::new(Code::LayeringPolicy, format!("{ITEMS}: {error}")))?;
-    report.push_str(&item_report(
-        &counts.items,
-        &table,
-        &policy.ratchet,
-        &mut passed,
-    ));
-    for problem in consumer_problems(root)? {
-        passed = false;
-        report.push_str(&format!("  FAIL {CONSUMERS}: {problem}\n"));
-    }
-    let committed_path = root.join(SURFACE);
-    let committed =
-        fs::read_to_string(&committed_path).map_err(|error| Error::io(&committed_path, error))?;
-    let mut current = surface(root)?.join("\n");
-    current.push('\n');
-    if committed != current {
-        passed = false;
-        report.push_str(&format!(
-            "  FAIL root surface differs from {SURFACE} (arch-lint replay-split --print-surface)\n"
+    if let Some(items_path) = &policy.items {
+        let table_path = root.join(items_path);
+        let table_text =
+            fs::read_to_string(&table_path).map_err(|error| Error::io(&table_path, error))?;
+        let table: Table = toml::from_str(&table_text)
+            .map_err(|error| Error::new(Code::LayeringPolicy, format!("{items_path}: {error}")))?;
+        report.push_str(&item_report(
+            &counts.items,
+            &table,
+            &policy.ratchet,
+            items_path,
+            &plan_name,
+            &mut passed,
         ));
+    }
+    if let Some(inventory) = &policy.consumers {
+        match policy.consumer_crate.as_deref() {
+            Some(crate_name) => {
+                for problem in consumer_problems(root, inventory, crate_name)? {
+                    passed = false;
+                    report.push_str(&format!("  FAIL {inventory}: {problem}\n"));
+                }
+            }
+            None => {
+                passed = false;
+                report.push_str(&format!(
+                    "  FAIL {inventory}: plan must name consumer_crate\n"
+                ));
+            }
+        }
+    }
+    if let Some(surface_path) = &policy.surface {
+        let committed_path = root.join(surface_path);
+        let committed = fs::read_to_string(&committed_path)
+            .map_err(|error| Error::io(&committed_path, error))?;
+        let mut current = surface(root, Path::new(&policy.source))?.join("\n");
+        current.push('\n');
+        if committed != current {
+            passed = false;
+            report.push_str(&format!("  FAIL root surface differs from {surface_path} (arch-lint crate-split {plan_name} --fsl <path> --print-surface)\n"));
+        }
     }
     for (title, list) in [("upward", &counts.upward), ("sideways", &counts.sideways)] {
         if !list.is_empty() {
@@ -1214,6 +1283,17 @@ pub(crate) fn run(root: &Path, print_surface: bool) -> Result<(String, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
+
+    const DATA: &str = "spec/architecture/replay-split.toml";
+    const SURFACE: &str = "spec/architecture/replay-root-surface.txt";
+    const CONSUMERS: &str = "spec/architecture/replay-path-consumers.txt";
+    const ITEMS: &str = "spec/architecture/replay-split-items.toml";
+    const SRC: &str = "fsl-replay/src";
+
+    fn run(root: &Path, print_surface: bool) -> Result<(String, bool)> {
+        super::run(root, Path::new(DATA), print_surface)
+    }
 
     fn write(root: &Path, relative: &str, contents: &str) {
         let path = root.join(relative);
@@ -1222,6 +1302,12 @@ mod tests {
     }
 
     const POLICY: &str = r#"
+source = "fsl-replay/src"
+surface = "spec/architecture/replay-root-surface.txt"
+consumers = "spec/architecture/replay-path-consumers.txt"
+consumer_crate = "fsl-replay"
+items = "spec/architecture/replay-split-items.toml"
+
 [ratchet]
 upward = 0
 sideways = 0
@@ -1266,12 +1352,27 @@ paths = ["top"]
         for (path, text) in files {
             write(dir.path(), &format!("fsl-replay/src/{path}"), text);
         }
-        let surface_text = surface(dir.path()).unwrap().join("\n") + "\n";
+        let surface_text = surface(dir.path(), Path::new(SRC)).unwrap().join("\n") + "\n";
         write(dir.path(), SURFACE, &surface_text);
         write(dir.path(), "Cargo.toml", "members = [\"fsl-replay\"]\n");
         write(dir.path(), CONSUMERS, "# inventory\nCargo.toml\n");
         write(dir.path(), ITEMS, "item = []\n");
         dir
+    }
+
+    #[test]
+    #[trace("FR-059-AC-19")]
+    fn an_explicit_plan_path_selects_the_plan_being_checked() {
+        let dir = fixture(&[("low.rs", "use crate::high::Top;\npub struct Item;\n")]);
+        let alternate = "spec/architecture/alternate-split.toml";
+        write(dir.path(), alternate, POLICY);
+        let (report, passed) = super::run(dir.path(), Path::new(alternate), false).unwrap();
+        assert!(!passed, "{report}");
+        assert!(
+            report.contains("FAIL upward: 1 above ratchet 0"),
+            "{report}"
+        );
+        assert!(report.contains(alternate), "{report}");
     }
 
     fn counts(dir: &tempfile::TempDir) -> Counts {
@@ -1647,20 +1748,31 @@ paths = ["top"]
         );
     }
 
+    #[trace("FR-059-AC-19")]
+    #[test]
+    fn consumer_inventories_check_the_crate_named_by_the_plan() {
+        let dir = fixture(&[]);
+        write(dir.path(), "Cargo.toml", "members = [\"fsl-semantics\"]\n");
+        write(dir.path(), CONSUMERS, "Cargo.toml\n");
+        assert!(consumer_problems(dir.path(), CONSUMERS, "fsl-semantics")
+            .unwrap()
+            .is_empty());
+    }
+
     #[test]
     fn a_stale_or_empty_consumer_inventory_fails_the_run() {
         let dir = fixture(&[]);
         write(dir.path(), "Cargo.toml", "members = []\n");
-        let problems = consumer_problems(dir.path()).unwrap();
+        let problems = consumer_problems(dir.path(), CONSUMERS, "fsl-replay").unwrap();
         assert_eq!(problems, vec!["Cargo.toml no longer names fsl-replay"]);
         write(dir.path(), CONSUMERS, "# only a comment\ngone.rs\n");
         assert_eq!(
-            consumer_problems(dir.path()).unwrap(),
+            consumer_problems(dir.path(), CONSUMERS, "fsl-replay").unwrap(),
             vec!["gone.rs is missing"]
         );
         write(dir.path(), CONSUMERS, "# only a comment\n");
         assert_eq!(
-            consumer_problems(dir.path()).unwrap(),
+            consumer_problems(dir.path(), CONSUMERS, "fsl-replay").unwrap(),
             vec!["the inventory lists no file"]
         );
     }
