@@ -302,12 +302,22 @@ fn push_object<'a>(
     });
     let attributes = types
         .attributes(reference.object_type().clone())
-        .ok_or_else(|| call_failure("S6a", "admitted-object-type-not-declared"))?;
+        .ok_or_else(|| {
+            filament_eval::CallFailure::Fault(crate::fault::identity(
+                "S6a",
+                "admitted-object-type-not-declared",
+            ))
+        })?;
     let mut walks = Vec::new();
     for attribute in attributes {
         let slot = environment
             .attribute(types, reference, &attribute.identity())
-            .ok_or_else(|| call_failure("S6a", "admitted-object-member-not-stored"))?;
+            .ok_or_else(|| {
+                filament_eval::CallFailure::Fault(crate::fault::identity(
+                    "S6a",
+                    "admitted-object-member-not-stored",
+                ))
+            })?;
         let FieldValue::Present(value) = slot else {
             continue;
         };
@@ -382,8 +392,12 @@ fn walk(
             Value::Collection(collection) => {
                 for (index, element) in collection.elements().iter().enumerate() {
                     let mut path = path.clone();
-                    let index = u64::try_from(index)
-                        .map_err(|_| call_failure("S6a", "collection-index-exceeds-u64"))?;
+                    let index = u64::try_from(index).map_err(|_| {
+                        filament_eval::CallFailure::Fault(crate::fault::identity(
+                            "S6a",
+                            "collection-index-exceeds-u64",
+                        ))
+                    })?;
                     path.steps.push(ValuePathStep::Index(index));
                     stack.push(Walk {
                         path,
@@ -659,9 +673,11 @@ fn evaluate_values<I: ValueInvariant>(
                 });
             }
             _ => {
-                return Err(
-                    call_failure("S6a", "linked-type-invariant-completed-no-boolean").into(),
-                )
+                return Err(filament_eval::CallFailure::Fault(crate::fault::identity(
+                    "S6a",
+                    "linked-type-invariant-completed-no-boolean",
+                ))
+                .into())
             }
         }
         results.push(ValueInvariantResult {
@@ -678,11 +694,6 @@ fn evaluate_values<I: ValueInvariant>(
             ValueInvariantOutcome::True
         },
     })
-}
-
-/// Builds a call failure carrying the stable internal-fault identity.
-fn call_failure(stage: &'static str, invariant: &'static str) -> filament_eval::CallFailure {
-    filament_eval::CallFailure::Fault(crate::fault::identity(stage, invariant))
 }
 
 #[cfg(test)]

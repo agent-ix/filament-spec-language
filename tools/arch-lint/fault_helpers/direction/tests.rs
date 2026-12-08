@@ -105,6 +105,18 @@ fn each_upward_form_is_reported_with_its_rule_line_and_path() {
             2,
             "crate::check::X",
         ),
+        (
+            "#[cfg_attr(unix, derive(crate::check::Coded))]\npub struct S;",
+            Rule::Upward,
+            1,
+            "crate::check::Coded",
+        ),
+        (
+            "#[diagnostic::on_unimplemented(note = crate::check::NOTE)]\npub trait T {}",
+            Rule::Upward,
+            1,
+            "crate::check::NOTE",
+        ),
     ];
     for (source, rule, line, path) in fixtures {
         let report = scan(FILE, source);
@@ -207,6 +219,20 @@ fn permitted_forms_pass() {
         (
             "fsl-example/src/fault.rs",
             "pub fn a() {}\nmod nested {\n    use super::a;\n    fn b() { super::a() }\n}",
+        ),
+        // Tool attributes and tool lint names are not paths to items.
+        (
+            FILE,
+            r#"
+            #[rustfmt::skip]
+            #[clippy::msrv = "1.98"]
+            #[allow(clippy::needless_pass_by_value, rustdoc::broken_intra_doc_links)]
+            #[cfg_attr(unix, expect(clippy::too_many_lines, reason = "table"))]
+            pub fn a() {}
+
+            #[diagnostic::on_unimplemented(message = "no identity")]
+            pub trait Named {}
+            "#,
         ),
         // Not a fault module, so the rule does not read it.
         (

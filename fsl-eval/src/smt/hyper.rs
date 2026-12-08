@@ -39,6 +39,9 @@ use crate::smt::relation::{applications, check_domains, Application, CopyFacts, 
 use crate::smt::script::{Script, Sort, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind};
 
+/// [`SmtEncodingRefusal::fault`], this module's name for the constructor.
+const FAULT: fn(&'static str) -> SmtEncodingRefusal = SmtEncodingRefusal::fault;
+
 /// What the script of one hyper query is encoded from: the request of
 /// `encode_hyper_query` after its identity checks, and the query kind.
 pub struct HyperScriptRequest<'r, 'a> {
@@ -96,24 +99,22 @@ pub fn encode_hyper_script(
     let name = clause.name();
     let first_package = subjects
         .first()
-        .ok_or_else(|| SmtEncodingRefusal::fault("one subject for each alias"))?
+        .ok_or_else(|| FAULT("one subject for each alias"))?
         .simulation
         .input
         .source_package()
-        .ok_or_else(|| SmtEncodingRefusal::fault("hyper-encoding-reads-source-forms"))?;
+        .ok_or_else(|| FAULT("hyper-encoding-reads-source-forms"))?;
     let source_graph = first_package.graph();
     let aliases = clause.identity().aliases();
     let parameter_aliases = fsl_semantics::source::hyper_parameter_aliases(source_graph, name)
-        .ok_or_else(|| {
-            SmtEncodingRefusal::fault("source parameter aliases resolve by clause name")
-        })?;
+        .ok_or_else(|| FAULT("source parameter aliases resolve by clause name"))?;
 
     // A subject FR-120 does not admit is `subject-binding` at its alias.
     let mut systems = Vec::new();
     for (index, alias) in aliases.iter().enumerate() {
         let subject = subjects
             .get(index)
-            .ok_or_else(|| SmtEncodingRefusal::fault("one subject for each alias"))?;
+            .ok_or_else(|| FAULT("one subject for each alias"))?;
         let system =
             ModelSystem::new(subject.simulation.clone()).map_err(|_| Refusal::SubjectBinding {
                 alias: Some(alias.as_str().to_owned()),
@@ -145,9 +146,7 @@ pub fn encode_hyper_script(
             .aliases()
             .iter()
             .position(|alias| *alias == quantifier.model_alias())
-            .ok_or_else(|| {
-                SmtEncodingRefusal::fault("a quantifier names an alias of the clause")
-            })?;
+            .ok_or_else(|| FAULT("a quantifier names an alias of the clause"))?;
         let at = match used.iter().position(|seen| *seen == slot) {
             Some(at) => at,
             None => {
@@ -161,7 +160,7 @@ pub fn encode_hyper_script(
     for slot in &used {
         let system = systems
             .get(*slot)
-            .ok_or_else(|| SmtEncodingRefusal::fault("a system for each alias"))?;
+            .ok_or_else(|| FAULT("a system for each alias"))?;
         symbolics.push(system.symbolic()?);
     }
 
@@ -172,9 +171,11 @@ pub fn encode_hyper_script(
     let monitored = property.is_none();
     let mut per_position = u64::from(monitored);
     for at in &dense {
-        per_position += fields_of(symbolics.get(*at).ok_or_else(|| {
-            SmtEncodingRefusal::fault("a subject reading for each trace variable")
-        })?);
+        per_position += fields_of(
+            symbolics
+                .get(*at)
+                .ok_or_else(|| FAULT("a subject reading for each trace variable"))?,
+        );
     }
     let constants = depth.saturating_add(1).saturating_mul(per_position);
     if constants > limits.max_constants {
@@ -206,7 +207,7 @@ pub fn encode_hyper_script(
         let (Some(symbolic), Some(layout), Some(apps)) =
             (symbolics.get(at), layouts.get(at), apps_of.get(at))
         else {
-            return Err(SmtEncodingRefusal::fault(
+            return Err(FAULT(
                 "a reading, layout and applications for each variable",
             ));
         };
@@ -244,16 +245,14 @@ pub fn encode_hyper_script(
         sizes.push(
             names
                 .get(*at)
-                .ok_or_else(|| SmtEncodingRefusal::fault("tuple names for each trace variable"))?
+                .ok_or_else(|| FAULT("tuple names for each trace variable"))?
                 .len(),
         );
     }
     let universal = clause.mu_universal();
     let mut bindings = Vec::new();
     if parameter_aliases.len() != clause.parameters().len() {
-        return Err(SmtEncodingRefusal::fault(
-            "source and evaluator parameter orders agree",
-        ));
+        return Err(FAULT("source and evaluator parameter orders agree"));
     }
     for ((parameter, alias), (_, key)) in clause
         .parameters()
@@ -266,16 +265,16 @@ pub fn encode_hyper_script(
             .aliases()
             .iter()
             .position(|candidate| candidate == alias)
-            .ok_or_else(|| SmtEncodingRefusal::fault("a parameter names an alias of the clause"))?;
+            .ok_or_else(|| FAULT("a parameter names an alias of the clause"))?;
         let listed = systems
             .get(slot)
-            .ok_or_else(|| SmtEncodingRefusal::fault("a system for each alias"))?
+            .ok_or_else(|| FAULT("a system for each alias"))?
             .hyper_bindable(parameter.object())
-            .map_err(|_| SmtEncodingRefusal::fault("an instance the identity checks list"))?;
+            .map_err(|_| FAULT("an instance the identity checks list"))?;
         let bound = listed
             .into_iter()
             .find(|candidate| candidate.key == *key)
-            .ok_or_else(|| SmtEncodingRefusal::fault("an instance the identity checks list"))?;
+            .ok_or_else(|| FAULT("an instance the identity checks list"))?;
         bindings.push(ParameterBinding {
             parameter: parameter.name().to_owned(),
             instance: bound,
@@ -308,9 +307,7 @@ pub fn encode_hyper_script(
         };
         let refused = |conjunct: usize, digits: &[usize]| -> SmtEncodingRefusal {
             if universal.get(conjunct).is_none() {
-                return SmtEncodingRefusal::fault(
-                    "a refused conjunct is a conjunct of mu_universal",
-                );
+                return FAULT("a refused conjunct is a conjunct of mu_universal");
             }
             let site = fsl_semantics::source::hyper_match_site(source_graph, name, conjunct)
                 .unwrap_or_else(|| format!("hyper match {conjunct}"));
@@ -346,9 +343,7 @@ pub fn encode_hyper_script(
             Ok(MatchReading::Fails) => {}
             Ok(MatchReading::Undefined { conjunct, .. }) => {
                 if conjunct >= universal.len() {
-                    return Err(SmtEncodingRefusal::fault(
-                        "an undefined conjunct is a conjunct of mu_universal",
-                    ));
+                    return Err(FAULT("an undefined conjunct is a conjunct of mu_universal"));
                 }
                 kept.push(Joint {
                     digits: digits.clone(),
@@ -368,9 +363,7 @@ pub fn encode_hyper_script(
         while let Some(previous) = position.checked_sub(1) {
             position = previous;
             let (Some(digit), Some(size)) = (digits.get_mut(position), sizes.get(position)) else {
-                return Err(SmtEncodingRefusal::fault(
-                    "a digit and a size for each trace variable",
-                ));
+                return Err(FAULT("a digit and a size for each trace variable"));
             };
             *digit += 1;
             if *digit < *size {
@@ -404,9 +397,7 @@ pub fn encode_hyper_script(
                 limits.max_monitor_states,
             ) {
                 Err(SmtEncodingRefusal::Refused(Refusal::ItemTranslation(_))) => {
-                    return Err(SmtEncodingRefusal::fault(
-                        "a safety body translates to a monitor",
-                    ))
+                    return Err(FAULT("a safety body translates to a monitor"))
                 }
                 other => other?,
             },
@@ -529,26 +520,26 @@ impl Product<'_, '_> {
         self.dense
             .get(variable)
             .copied()
-            .ok_or_else(|| SmtEncodingRefusal::fault("a trace variable has a subject reading"))
+            .ok_or_else(|| FAULT("a trace variable has a subject reading"))
     }
 
     fn symbolic(&self, variable: usize) -> Result<&SymbolicSubject<'_>, SmtEncodingRefusal> {
         self.symbolics
             .get(self.at(variable)?)
-            .ok_or_else(|| SmtEncodingRefusal::fault("a subject reading for each trace variable"))
+            .ok_or_else(|| FAULT("a subject reading for each trace variable"))
     }
 
     fn layout(&self, variable: usize) -> Result<&StateLayout, SmtEncodingRefusal> {
         self.layouts
             .get(self.at(variable)?)
-            .ok_or_else(|| SmtEncodingRefusal::fault("a layout for each trace variable"))
+            .ok_or_else(|| FAULT("a layout for each trace variable"))
     }
 
     fn applications(&self, variable: usize) -> Result<&[Application<'_, '_>], SmtEncodingRefusal> {
         self.apps
             .get(self.at(variable)?)
             .map(Vec::as_slice)
-            .ok_or_else(|| SmtEncodingRefusal::fault("applications for each trace variable"))
+            .ok_or_else(|| FAULT("applications for each trace variable"))
     }
 
     fn copy(&self, position: u64, variable: usize) -> StateCopy {
@@ -575,21 +566,19 @@ impl Product<'_, '_> {
         let graph = self.symbolic(0)?.package.graph();
         let (condition, slots) =
             fsl_semantics::source::hyper_condition(graph, clause.name(), atom.index())
-                .ok_or_else(|| SmtEncodingRefusal::fault("a holds atom has a condition"))?;
+                .ok_or_else(|| FAULT("a holds atom has a condition"))?;
         let reads =
             fsl_semantics::source::hyper_component_reads(graph, clause.name(), atom.index())
-                .ok_or_else(|| SmtEncodingRefusal::fault("a holds atom has component reads"))?;
+                .ok_or_else(|| FAULT("a holds atom has component reads"))?;
         if slots != clause.atom_slots().len() {
-            return Err(SmtEncodingRefusal::fault(
-                "a condition binds one value for each atom slot",
-            ));
+            return Err(FAULT("a condition binds one value for each atom slot"));
         }
         let mut bound = Vec::new();
         for slot in clause.atom_slots() {
             let at = *self
                 .dense
                 .get(slot.trace())
-                .ok_or_else(|| SmtEncodingRefusal::fault("an atom slot names a trace variable"))?;
+                .ok_or_else(|| FAULT("an atom slot names a trace variable"))?;
             bound.push(Some(Sym::Object(self.object(at, slot.parameter())?)));
         }
         let site = match &condition.location().origin {
@@ -631,19 +620,17 @@ impl Product<'_, '_> {
             .clause
             .parameters()
             .get(parameter)
-            .ok_or_else(|| SmtEncodingRefusal::fault("an atom slot names a parameter"))?;
+            .ok_or_else(|| FAULT("an atom slot names a parameter"))?;
         let key = self
             .instance_key(declared.name())
-            .ok_or_else(|| SmtEncodingRefusal::fault("the instance binds every parameter"))?;
+            .ok_or_else(|| FAULT("the instance binds every parameter"))?;
         self.symbolics
             .get(at)
-            .ok_or_else(|| SmtEncodingRefusal::fault("a subject reading for each atom slot"))?
+            .ok_or_else(|| FAULT("a subject reading for each atom slot"))?
             .objects
             .iter()
             .position(|object| object.key == key)
-            .ok_or_else(|| {
-                SmtEncodingRefusal::fault("an instance key names an object of the layout")
-            })
+            .ok_or_else(|| FAULT("an instance key names an object of the layout"))
     }
 
     fn instance_key(&self, parameter: &str) -> Option<&str> {
@@ -703,9 +690,7 @@ impl Product<'_, '_> {
                             .get(variable)
                             .and_then(|disjuncts| disjuncts.get(*digit))
                             .cloned()
-                            .ok_or_else(|| {
-                                SmtEncodingRefusal::fault("a kept tuple names a component disjunct")
-                            })?,
+                            .ok_or_else(|| FAULT("a kept tuple names a component disjunct"))?,
                     );
                 }
                 tuples.push(Term::all(parts));
@@ -848,20 +833,18 @@ impl Product<'_, '_> {
             }
             for step in table.moves() {
                 let reads = letter_term(step.letter, &letter);
-                let reached = monitor_constant(position)
-                    .equal(Term::int(i64::try_from(step.to).map_err(|_| {
-                        SmtEncodingRefusal::fault("a monitor state index")
-                    })?));
+                let reached = monitor_constant(position).equal(Term::int(
+                    i64::try_from(step.to).map_err(|_| FAULT("a monitor state index"))?,
+                ));
                 let condition = if position == 0 {
                     if !self.kind.starts_initial() || step.from != table.initial() {
                         continue;
                     }
                     reads
                 } else {
-                    let before = monitor_constant(position - 1)
-                        .equal(Term::int(i64::try_from(step.from).map_err(|_| {
-                            SmtEncodingRefusal::fault("a monitor state index")
-                        })?));
+                    let before = monitor_constant(position - 1).equal(Term::int(
+                        i64::try_from(step.from).map_err(|_| FAULT("a monitor state index"))?,
+                    ));
                     Term::all([before, reads])
                 };
                 script.assert(&condition.implies(reached));
@@ -921,12 +904,9 @@ impl Product<'_, '_> {
             }
             Property::Monitor(table) => {
                 if let Some(rejecting) = table.rejecting() {
-                    disjuncts.push(
-                        monitor_constant(position)
-                            .equal(Term::int(i64::try_from(rejecting).map_err(|_| {
-                                SmtEncodingRefusal::fault("a monitor state index")
-                            })?)),
-                    );
+                    disjuncts.push(monitor_constant(position).equal(Term::int(
+                        i64::try_from(rejecting).map_err(|_| FAULT("a monitor state index"))?,
+                    )));
                 }
                 for atom in table.atoms() {
                     definedness.push(self.atom(*atom, position)?.1.not());
@@ -945,7 +925,7 @@ impl Product<'_, '_> {
         if let Some(step) = position.checked_sub(1) {
             let terms = joint
                 .get(usize::try_from(step).unwrap_or(usize::MAX))
-                .ok_or_else(|| SmtEncodingRefusal::fault("a joint step before each position"))?;
+                .ok_or_else(|| FAULT("a joint step before each position"))?;
             for (term, tuple) in terms.iter().zip(&self.kept) {
                 if tuple.undefined {
                     disjuncts.push(term.clone());
@@ -988,8 +968,6 @@ impl Product<'_, '_> {
             .get(operand.index())
             .cloned()
             .flatten()
-            .ok_or_else(|| {
-                SmtEncodingRefusal::fault("a state predicate reads only atoms and connectives")
-            })
+            .ok_or_else(|| FAULT("a state predicate reads only atoms and connectives"))
     }
 }

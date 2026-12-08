@@ -159,8 +159,13 @@ under the `src` directory of every workspace member, without a base revision.
 It reads every `use` and `pub use` leaf and every path that has two or more
 segments or starts with `crate`, `super`, `self` or `::`. It rejects glob
 imports, `extern crate`, a `#[path]` attribute on a module, and every macro
-other than a `core`, `alloc` or `std` macro; the tokens of a permitted macro
-are held to the same path rule.
+other than these `core`, `alloc` and `std` macros: `assert`, `assert_eq`,
+`assert_ne`, `concat`, `debug_assert`, `debug_assert_eq`, `debug_assert_ne`,
+`format`, `format_args`, `matches`, `panic`, `stringify`, `unreachable`, `vec`,
+`write` and `writeln`. The tokens of a permitted macro are held to the same
+path rule. A `clippy`, `rustfmt` or `diagnostic` tool attribute, and a
+`clippy`, `rustfmt` or `rustdoc` lint name inside an attribute, is not a path
+to an item; the other paths in an attribute's arguments are held to the rule.
 
 Both checks SHALL exclude `#[test]` items and `cfg` predicates that require the
 `test` predicate, but SHALL NOT exclude `cfg(not(test))` or a predicate that
@@ -185,7 +190,7 @@ can also be enabled without `test`.
 | FR-059-AC-14 | Every workspace package has exactly one policy rule; removing a rule, adding an unclassified member, or naming a nonexistent workspace package fails with that package's name. | Test |
 | FR-059-AC-15 | Forbidden optional, target-specific, renamed, normal and build dependencies fail naming the depending package, dependency package and kind; an allowed dev-only dependency passes as dev and fails as normal or build. | Test |
 | FR-059-AC-16 | The AST-based `fault-helpers` check fails a new free `fault` or `malformed` helper outside the crate's designated `fault` module when its return type names `InternalFault` or `FaultEnvelope`, directly, inside another type, by `use` rename or by a same-file `type` alias, and fails a second distinct `fault` module path in a crate. It passes a domain-typed helper elsewhere, new helpers in the one designated module including a nested path, methods and unchanged baseline helpers; excludes `#[test]` and `cfg` predicates that require `test`, but counts `cfg(not(test))` and predicates that can be enabled without `test`. | Test |
-| FR-059-AC-17 | The check fails, naming the rule, file, line and path, when non-test code of a `fault` module names anything outside the permitted set by `use`, `pub use` or qualified path, including inside a `core`, `alloc` or `std` macro, or has a glob import, `extern crate`, a `#[path]` module or another macro; the permitted forms pass. | Test |
+| FR-059-AC-17 | The check fails, naming the rule, file, line and path, when non-test code of a `fault` module names anything outside the permitted set by `use`, `pub use` or qualified path, including inside a permitted macro or an attribute's arguments, or has a glob import, `extern crate`, a `#[path]` module or a macro outside the permitted list; the permitted forms, tool attributes included, pass. | Test |
 | FR-059-AC-18 | Run over this workspace, the check scans exactly the workspace's `fault` modules and reports no violation of AC-17. | Test |
 
 ## Dependencies

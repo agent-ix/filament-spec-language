@@ -53,6 +53,9 @@ const STD_MACROS: &[&str] = &[
     "writeln",
 ];
 
+/// Namespaces that name a tool in an attribute, never an item.
+const TOOLS: &[&str] = &["clippy", "diagnostic", "rustdoc", "rustfmt"];
+
 /// First segments that need no import: the prelude and the primitive types.
 const PRELUDE: &[&str] = &[
     "AsMut",
@@ -420,11 +423,15 @@ impl Checker<'_> {
         }
     }
 
-    fn check_tokens(&mut self, tokens: &TokenStream) {
+    /// Checks the paths of a token stream. In an attribute's arguments a path
+    /// that starts with a tool namespace is a lint or tool name.
+    fn check_tokens(&mut self, tokens: &TokenStream, in_attribute: bool) {
         let mut found = TokenPaths { paths: Vec::new() };
         let ControlFlow::Continue(()) = walk::token_levels(tokens.clone(), (), &mut found);
         for (path, leading_colon, line) in found.paths {
-            self.check(&path, leading_colon, line);
+            if !(in_attribute && names_tool(&path, leading_colon)) {
+                self.check(&path, leading_colon, line);
+            }
         }
     }
 }
@@ -434,6 +441,13 @@ fn segments(path: &syn::Path) -> Vec<String> {
         .iter()
         .map(|segment| segment.ident.to_string())
         .collect()
+}
+
+fn names_tool(path: &[String], leading_colon: bool) -> bool {
+    !leading_colon
+        && path
+            .first()
+            .is_some_and(|first| TOOLS.contains(&first.as_str()))
 }
 
 fn line_of(path: &syn::Path) -> usize {
@@ -505,9 +519,13 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
     fn visit_attribute(&mut self, attribute: &'ast syn::Attribute) {
         let path = attribute.path();
-        self.check(&segments(path), path.leading_colon.is_some(), line_of(path));
+        let name = segments(path);
+        let leading_colon = path.leading_colon.is_some();
+        if !names_tool(&name, leading_colon) {
+            self.check(&name, leading_colon, line_of(path));
+        }
         if let syn::Meta::List(list) = &attribute.meta {
-            self.check_tokens(&list.tokens);
+            self.check_tokens(&list.tokens, true);
         }
     }
 
@@ -522,7 +540,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             _ => false,
         };
         if standard {
-            self.check_tokens(&invocation.tokens);
+            self.check_tokens(&invocation.tokens, false);
         } else {
             self.report(Rule::Macro, line_of(&invocation.path), path.join("::"));
         }

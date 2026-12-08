@@ -366,9 +366,8 @@ pub(crate) fn integer_to_i64(value: &Integer) -> Option<i64> {
     i64::try_from(if value.is_negative() { -wide } else { wide }).ok()
 }
 
-fn native_interval((low, high): (i128, i128)) -> Result<NativeIntegerInterval, Failure> {
-    NativeIntegerInterval::new(low, high)
-        .map_err(|_| fault("jit-native-interval-is-ordered").into())
+fn native_interval((low, high): (i128, i128)) -> Result<NativeIntegerInterval, PrepareFailure> {
+    NativeIntegerInterval::new(low, high).map_err(|_| fault("jit-native-interval-is-ordered"))
 }
 
 #[implements("FR-1056-AC-1")]
