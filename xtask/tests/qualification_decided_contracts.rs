@@ -2,7 +2,7 @@
 //! QSL-4237 corpus subject dispatch for the STD-778 decided contracts.
 
 use ix_trace_rs::trace;
-use xtask::qualification::{subject_scope, SubjectScope};
+use fsl_qualification::qualification::{subject_scope, SubjectScope};
 
 #[test]
 #[trace("FR-350-AC-43", "FR-350-AC-46")]

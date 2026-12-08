@@ -13,7 +13,7 @@ use filament_contract_model::{
 use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthorityValidationCaps, PlanRootRefusal,
 };
-use fsl_conformance::runtime_authority::{
+use crate::runtime_authority::{
     admit_plan_authority, PlanAuthorityQualificationError, ProgressInput,
 };
 use fsl_replay::{spine::SpineLimits, Cancel};
@@ -153,9 +153,9 @@ pub(super) fn request<'a>(
             .and_then(serde_json::Value::as_str)
             .is_some_and(super::native_run::is_native_request_label);
         other_fixture |= document.get("fixture").and_then(serde_json::Value::as_str)
-            == Some(fsl_conformance::runtime_owner_input::CLOSED_POPULATION_QUERY);
+            == Some(crate::runtime_owner_input::CLOSED_POPULATION_QUERY);
         if document.get("fixture").and_then(serde_json::Value::as_str)
-            == Some(fsl_conformance::runtime_owner_input::PLAN_AUTHORITY)
+            == Some(crate::runtime_owner_input::PLAN_AUTHORITY)
         {
             if selected.is_some() {
                 return Err(Failure::decode(

@@ -17,15 +17,36 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::path::PathBuf;
 
 use ix_trace_rs::implements;
 use xtask::{
     backend_agreement, canonical_types, checked_input, clean_clone, conformance, consumer_facades,
     error::{Error, Result},
     examples_check, facade_tests, function_size, limit_literals, merge_gate_recipe, parity,
-    pin_check, proofs, qualification, refinement, release, route_lint, seam_probe, string_edge,
+    pin_check, proofs, refinement, release, route_lint, seam_probe, string_edge,
     test_suites, trace_ids, Outcome,
 };
+
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11")]
+fn run_qualification(operands: &[OsString]) -> Result<Outcome> {
+    let fspec = xtask::published_fspec::directory("proposals/");
+    let backends = [(
+        filament_eval::ExecutionBackendChoice::Jit,
+        &fsl_jit::Jit,
+        Some(fsl_jit::coverage()),
+    )];
+    let inputs = fsl_qualification::qualify::QualifyInputs {
+        fspec: PathBuf::from(fspec.path()),
+        operands: operands.to_vec(),
+        _marker: std::marker::PhantomData,
+    };
+    let execution = fsl_qualification::qualify::execute_with_backends(&inputs, &backends)?;
+    Ok(Outcome {
+        stdout: execution.outcome.stdout,
+        code: execution.outcome.code,
+    })
+}
 
 const USAGE: &str = "usage: cargo xtask seam-probe\n       cargo xtask string-edge\n       \
                      cargo xtask route-lint\n       cargo xtask limit-literals\n       cargo xtask trace-ids\n       cargo xtask function-size [<crate-dir>...]\n       cargo xtask checked-input\n       \
@@ -63,7 +84,7 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
         return refinement::run(&workspace_root, operands);
     }
     if command == "qualify" {
-        return qualification::run(operands);
+        return run_qualification(operands);
     }
     if command == "parity" {
         return parity::run(operands);

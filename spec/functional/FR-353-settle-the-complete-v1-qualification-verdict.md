@@ -122,7 +122,7 @@ matrix case or parity preparation, and exit 2. It invents no native diagnostic
 code. Schema-invalid applicability has the same no-execution and assessment
 contract while retaining its schema instance path.
 
-Under the existing `test-support` feature, fixture library calls MAY supply
+Under `fsl-qualification`'s existing `test-support` feature, fixture library calls MAY supply
 finite inventory and raw policy-binding slices using the pinned standard's
 existing `InventoryCapability` and `ConformancePolicyBinding` types. The
 `QualifyInputs` fixture fields are `inventory` and `policy_bindings`, each an

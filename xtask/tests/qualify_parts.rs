@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 use ix_trace_rs::trace;
 use serde_json::Value;
-use xtask::qualify::{self, QualifyInputs};
+use fsl_qualification::qualify::{self, QualifyInputs};
 
 #[path = "common/qualification_corpus.rs"]
 mod qualification_corpus;
@@ -106,7 +106,7 @@ fn write_corpus(directory: &Path, document: &Value) {
     .expect("corpus document");
 }
 
-fn report(outcome: &xtask::Outcome) -> Value {
+fn report(outcome: &fsl_qualification::Outcome) -> Value {
     serde_json::from_str(&outcome.stdout).expect("the report is JSON")
 }
 
@@ -223,7 +223,7 @@ fn a_parity_backed_run_names_the_three_parts_and_qualifies() {
     use fsl_eval::execution::Interpreter;
     let (_fspec, mut inputs) = inputs();
     let interpreter = Interpreter;
-    inputs.parity = Some(xtask::qualify::ParityTestOverride {
+    inputs.parity = Some(fsl_qualification::qualify::ParityTestOverride {
         reference: &interpreter,
         backends: vec![(ExecutionBackendChoice::Jit, &interpreter, None)],
     });
@@ -244,14 +244,14 @@ fn a_parity_backed_run_names_the_three_parts_and_qualifies() {
 #[trace("TC-1396", "FR-567-AC-2")]
 #[test]
 fn a_failing_matrix_case_fails_the_gate_by_name() {
-    use fsl_conformance::{lifecycle_matrix, MatrixCell, OutcomeKind, Verb};
+    use fsl_qualification::{lifecycle_matrix, MatrixCell, OutcomeKind, Verb};
     let cells: Vec<MatrixCell> = lifecycle_matrix()
         .iter()
         .map(|cell| match cell {
             MatrixCell::Case(case)
                 if case.verb == Verb::Check && case.kind == OutcomeKind::Refusal =>
             {
-                MatrixCell::Case(fsl_conformance::MatrixCase {
+                MatrixCell::Case(fsl_qualification::MatrixCase {
                     expected_exit: 21,
                     ..*case
                 })
@@ -262,7 +262,7 @@ fn a_failing_matrix_case_fails_the_gate_by_name() {
     let (_fspec, mut gate) = inputs();
     gate.matrix = Some(cells);
     let interpreter = fsl_eval::execution::Interpreter;
-    gate.parity = Some(xtask::qualify::ParityTestOverride {
+    gate.parity = Some(fsl_qualification::qualify::ParityTestOverride {
         reference: &interpreter,
         backends: vec![(
             filament_eval::ExecutionBackendChoice::Jit,
@@ -292,7 +292,7 @@ fn a_wrong_jit_backend_fails_qualification_with_finding_detail() {
     let backend = RoundingBackend;
     let corpus = decimal_parity_fixture();
     inputs.operands[1] = corpus.path().into();
-    inputs.parity = Some(xtask::qualify::ParityTestOverride {
+    inputs.parity = Some(fsl_qualification::qualify::ParityTestOverride {
         reference: &interpreter,
         backends: vec![(filament_eval::ExecutionBackendChoice::Jit, &backend, None)],
     });
@@ -321,7 +321,7 @@ fn no_linked_backend_is_a_passing_no_backend_part() {
     use fsl_eval::execution::Interpreter;
     let (_fspec, mut inputs) = inputs();
     let interpreter = Interpreter;
-    inputs.parity = Some(xtask::qualify::ParityTestOverride {
+    inputs.parity = Some(fsl_qualification::qualify::ParityTestOverride {
         reference: &interpreter,
         backends: Vec::new(),
     });
@@ -340,9 +340,9 @@ fn no_linked_backend_is_a_passing_no_backend_part() {
 fn reference_fault_fails_qualification_by_finding() {
     use fsl_eval::execution::Interpreter;
     let (_fspec, mut inputs) = inputs();
-    let fault = fsl_conformance::FaultInjectingBackend;
+    let fault = fsl_qualification::FaultInjectingBackend;
     let interpreter = Interpreter;
-    inputs.parity = Some(xtask::qualify::ParityTestOverride {
+    inputs.parity = Some(fsl_qualification::qualify::ParityTestOverride {
         reference: &fault,
         backends: vec![(
             filament_eval::ExecutionBackendChoice::Jit,
@@ -400,16 +400,16 @@ fn a_replacement_unit_count_sets_the_generated_units_and_has_no_option() {
     let (_fspec, mut inputs) = inputs();
     let corpus = std::path::PathBuf::from(&inputs.operands[1]);
     let interpreter = fsl_eval::execution::Interpreter;
-    let mut corpus_only = fsl_conformance::ParityInputs::new(&corpus);
+    let mut corpus_only = fsl_qualification::ParityInputs::new(&corpus);
     corpus_only.count = 0;
-    let corpus_cases = fsl_conformance::run_parity(
+    let corpus_cases = fsl_qualification::run_parity(
         &[(
             filament_eval::ExecutionBackendChoice::Jit,
             &interpreter,
             None,
         )],
         &corpus_only,
-        &fsl_conformance::ParityLimits::default(),
+        &fsl_qualification::ParityLimits::default(),
         &filament_exact::Cancel::new(),
     )
     .expect("the fixture corpus is readable")
@@ -417,7 +417,7 @@ fn a_replacement_unit_count_sets_the_generated_units_and_has_no_option() {
 
     let counting = CountingBackend::default();
     inputs.parity_count = Some(3);
-    inputs.parity = Some(xtask::qualify::ParityTestOverride {
+    inputs.parity = Some(fsl_qualification::qualify::ParityTestOverride {
         reference: &interpreter,
         backends: vec![(filament_eval::ExecutionBackendChoice::Jit, &counting, None)],
     });
@@ -481,7 +481,7 @@ fn an_unbuildable_vector_fails_parity_and_a_duplicate_id_refuses() {
 
     inputs.operands[1] = corpus.path().into();
     let interpreter = fsl_eval::execution::Interpreter;
-    inputs.parity = Some(xtask::qualify::ParityTestOverride {
+    inputs.parity = Some(fsl_qualification::qualify::ParityTestOverride {
         reference: &interpreter,
         backends: vec![(
             filament_eval::ExecutionBackendChoice::Jit,
@@ -514,7 +514,7 @@ fn an_unbuildable_vector_fails_parity_and_a_duplicate_id_refuses() {
         .expect("vectors")
         .push(traversing);
     let counting = CountingBackend::default();
-    inputs.parity = Some(xtask::qualify::ParityTestOverride {
+    inputs.parity = Some(fsl_qualification::qualify::ParityTestOverride {
         reference: &interpreter,
         backends: vec![(filament_eval::ExecutionBackendChoice::Jit, &counting, None)],
     });
@@ -526,7 +526,7 @@ fn an_unbuildable_vector_fails_parity_and_a_duplicate_id_refuses() {
         };
         assert!(matches!(
             refusal,
-            xtask::error::Error::QualificationRefusal(_)
+            fsl_qualification::error::Error::QualificationRefusal(_)
         ));
         assert_eq!(refusal.exit_code(), 2);
     }
@@ -1027,7 +1027,7 @@ fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
 
     use filament_eval::ExecutionBackendChoice;
     use filament_exact::Cancel;
-    use fsl_conformance::{run_parity, ParityInputs, ParityLimits};
+    use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
 
     let fspec = fspec_dir();
     let fixtures = fspec
@@ -1098,7 +1098,7 @@ fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
     assert!(
         matches!(
             empty_comparison.kind,
-            fsl_conformance::FindingKind::EmptyComparison
+            fsl_qualification::FindingKind::EmptyComparison
         ) && empty_comparison.unit.is_empty()
             && empty_comparison.entry.is_empty()
             && empty_comparison.arguments.is_empty()
@@ -1118,7 +1118,7 @@ fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
         assert!(
             !report.backends[0].findings.iter().any(|finding| {
                 finding.unit == id
-                    && matches!(finding.kind, fsl_conformance::FindingKind::PrepareFailed)
+                    && matches!(finding.kind, fsl_qualification::FindingKind::PrepareFailed)
             }),
             "{id} must not remain a PrepareFailed finding: {:#?}",
             report.backends[0]
@@ -1132,7 +1132,7 @@ fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
 fn native_request_parity_orders_arguments_excludes_clauses_and_reports_bad_inputs() {
     use filament_eval::ExecutionBackendChoice;
     use filament_exact::{Cancel, Value};
-    use fsl_conformance::{
+    use fsl_qualification::{
         run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember,
         UnbuildableCause,
     };

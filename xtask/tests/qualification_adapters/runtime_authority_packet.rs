@@ -6,7 +6,7 @@ use std::fs;
 
 use filament_eval::ExecutionBackendChoice;
 use filament_exact::Cancel;
-use fsl_conformance::{run_parity, BackendEntry, ParityInputs, ParityLimits};
+use fsl_qualification::{run_parity, BackendEntry, ParityInputs, ParityLimits};
 use fsl_eval::execution::Interpreter;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -72,7 +72,7 @@ fn positive_packet() -> Fixture {
 
 fn execute(fixture: &Fixture) -> Value {
     fixture.write();
-    let reports = xtask::qualification::runtime_owner_test_fixture::execute_corpus_vectors(
+    let reports = fsl_qualification::qualification::runtime_owner_test_fixture::execute_corpus_vectors(
         &fixture.fspec,
         &[
             OsString::from("--corpus"),

@@ -17,7 +17,7 @@ fn request<'a>(inputs: &'a Inputs<'_>) -> Result<Option<(&'a InputFile, &'a [u8]
     // the sole descriptor decoder and validates every policy fact afterward.
     if !inputs.files.iter().any(|(file, bytes)| {
         file.kind == InputKind::Bytes
-            && fsl_conformance::runtime_owner_input::selects_i11_manifest(bytes)
+            && crate::runtime_owner_input::selects_i11_manifest(bytes)
     }) {
         return Ok(None);
     }

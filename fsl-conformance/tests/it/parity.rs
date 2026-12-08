@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
 use filament_exact::{Cancel, Integer, Meter, Outcome, Value};
 use filament_semantic_value::supplied_stop::SuppliedRun;
-use fsl_conformance::{
+use fsl_qualification::{
     run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember, ParityRefusal,
     ParityReport, UnbuildableCause,
 };
@@ -758,7 +758,7 @@ fn generated_decimal_probe_is_admitted_and_compared() {
         &backends,
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 1,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -781,7 +781,7 @@ fn generated_units_are_reproducible_for_the_default_seed() {
     let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &wrong, None)];
     let inputs = ParityInputs {
         corpus: corpus.path().to_path_buf(),
-        seed: fsl_conformance::DEFAULT_PARITY_SEED,
+        seed: fsl_qualification::DEFAULT_PARITY_SEED,
         count: 1,
         #[cfg(feature = "test-support")]
         clauses: Vec::new(),
@@ -931,7 +931,7 @@ fn run_vector_is_selected_with_its_single_decoded_tuple() {
         &backends,
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -966,7 +966,7 @@ fn multiple_source_files_are_checked_as_distinct_units_and_retained() {
         &backends,
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -997,7 +997,7 @@ fn alternating_backend_is_reported_nondeterministic() {
         &backends,
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -1059,7 +1059,7 @@ fn comparison_member_differences_are_named_and_reproducible() {
         }
         let inputs = ParityInputs {
             corpus: corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -1071,7 +1071,7 @@ fn comparison_member_differences_are_named_and_reproducible() {
         assert_eq!(findings.len(), 1, "member {member:?}: {findings:#?}");
         let finding = &findings[0];
         assert_eq!(finding.kind, FindingKind::Difference(member));
-        assert_eq!(finding.seed, fsl_conformance::DEFAULT_PARITY_SEED);
+        assert_eq!(finding.seed, fsl_qualification::DEFAULT_PARITY_SEED);
         assert_eq!(finding.unit, "run-inc-0");
         assert!(!finding.source.is_empty());
         assert_eq!(finding.entry, "inc");
@@ -1101,7 +1101,7 @@ fn prepare_failure_and_all_unsupported_are_reported() {
         &backends,
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 1,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -1130,7 +1130,7 @@ fn prepare_failure_and_all_unsupported_are_reported() {
         &backends,
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -1185,7 +1185,7 @@ fn coverage_gap_depends_on_declared_forms() {
         &backends,
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -1211,7 +1211,7 @@ fn coverage_gap_depends_on_declared_forms() {
         &backends,
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -1325,7 +1325,7 @@ fn reference_preparation_failures_are_findings() {
         (ExecutionBackendChoice::Jit, &interpreter, None),
     ];
     for fault in [false, true] {
-        let report = fsl_conformance::run_parity_with_reference(
+        let report = fsl_qualification::run_parity_with_reference(
             &FirstPrepareFails::new(fault),
             &backends,
             &corpus_only(corpus.path()),
@@ -1362,7 +1362,7 @@ fn reference_preparation_failures_are_findings() {
 
     // A generated unit has several entries: one finding for each.
     let generated = empty_corpus();
-    let report = fsl_conformance::run_parity_with_reference(
+    let report = fsl_qualification::run_parity_with_reference(
         &FirstPrepareFails::new(false),
         &backends,
         &ParityInputs {
@@ -1412,7 +1412,7 @@ fn comparison_is_not_charged_to_the_call_budget() {
         [(ExecutionBackendChoice::Jit, &UnmeteredCallBackend, None)];
     let mut limits = ParityLimits::default();
     limits.accounting.work_units = 0;
-    let report = fsl_conformance::run_parity_with_reference(
+    let report = fsl_qualification::run_parity_with_reference(
         &UnmeteredCallBackend,
         &backends,
         &corpus_only(corpus.path()),
@@ -1780,7 +1780,7 @@ fn unbuildable_vectors_are_listed_and_found_while_the_rest_run() {
         assert_eq!(report.backends[backend].total_findings, 16);
         assert!(report.backends[backend].compared > 1);
         for finding in &report.backends[backend].findings {
-            assert_eq!(finding.seed, fsl_conformance::DEFAULT_PARITY_SEED);
+            assert_eq!(finding.seed, fsl_qualification::DEFAULT_PARITY_SEED);
             assert!(finding.arguments.is_empty());
             assert!(finding.reference.is_none() && finding.result.is_none());
         }
@@ -2109,15 +2109,15 @@ fn a_clause_call_is_unselected_and_a_current_directory_path_is_read() {
 #[test]
 fn reference_fault_and_preflight_refusals_are_distinct() {
     let corpus = inc_corpus();
-    let reference = fsl_conformance::FaultInjectingBackend;
+    let reference = fsl_qualification::FaultInjectingBackend;
     let interpreter = Interpreter;
     let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &interpreter, None)];
-    let report = fsl_conformance::run_parity_with_reference(
+    let report = fsl_qualification::run_parity_with_reference(
         &reference,
         &backends,
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -2140,12 +2140,12 @@ fn reference_fault_and_preflight_refusals_are_distinct() {
     // tuple excludes that whole entry, with one entry-level report and no
     // comparisons against the backend for its remaining tuples.
     let generated_corpus = empty_corpus();
-    let multi_tuple = fsl_conformance::run_parity_with_reference(
+    let multi_tuple = fsl_qualification::run_parity_with_reference(
         &reference,
         &backends,
         &ParityInputs {
             corpus: generated_corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 1,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -2168,12 +2168,12 @@ fn reference_fault_and_preflight_refusals_are_distinct() {
     assert_eq!(multi_tuple.backends[0].compared, 0);
 
     let selective_reference = MutationBackend(Mutation::FaultOnNine);
-    let selective = fsl_conformance::run_parity_with_reference(
+    let selective = fsl_qualification::run_parity_with_reference(
         &selective_reference,
         &backends,
         &ParityInputs {
             corpus: generated_corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 1,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
@@ -2233,7 +2233,7 @@ fn finding_retention_is_bounded_without_stopping_the_run() {
         &backends,
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),

@@ -10,7 +10,7 @@ use ix_trace_rs::implements;
 
 use super::{Execution, Failure, InputFile, Inputs};
 
-pub(super) use fsl_conformance::specialized_run_input::selects;
+pub(super) use crate::specialized_run_input::selects;
 
 #[implements("FR-567-AC-14", "FR-350-AC-36")]
 pub(in crate::qualification) fn requires_host(
@@ -48,10 +48,10 @@ pub(super) fn execute(
 ) -> Result<Execution, Failure> {
     let document = fsl_command::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
-    if !fsl_conformance::specialized_run_input::admits_subset(&document) {
+    if !crate::specialized_run_input::admits_subset(&document) {
         return Err(Failure::decode("/request", "specialized qualification requires one source-backed testing, executing-plan or value-synthesis selection"));
     }
-    let references = fsl_conformance::specialized_run_input::references(&document);
+    let references = crate::specialized_run_input::references(&document);
     let directory = super::listed_request_directory(inputs, file, bytes, &references)?;
     let parsed = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
         .map_err(|error| Failure::decode("/limits", error.to_string()))?;

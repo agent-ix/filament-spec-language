@@ -2,7 +2,7 @@
 //! TC-1393: the FSL half of `prove` yields an item of each kind.
 
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_conformance::{OutcomeKind, Report, Verb};
+use fsl_qualification::{OutcomeKind, Report, Verb};
 use fsl_foundation::RequestIndex;
 use fsl_replay::{ItemLabel, TerminalValue, UnavailabilityCause};
 use ix_trace_rs::trace;

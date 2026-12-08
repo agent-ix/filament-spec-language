@@ -14,7 +14,7 @@ use filament_observation::authority::{
 };
 use fsl_analyze::monitor_root::{AdmittedPlanAuthority, PlanAuthorityRefusal};
 use fsl_command::unique_json::Deep;
-use fsl_conformance::runtime_authority::PlanAuthorityQualificationError;
+use crate::runtime_authority::PlanAuthorityQualificationError;
 use fsl_foundation::node_wire;
 use fsl_semantics::check::{TimeNominalNode, TimeNominalOrigin, TimeSourceKind};
 use fsl_semantics::value::{nominal_payload::NominalPayload, NodeOwner};

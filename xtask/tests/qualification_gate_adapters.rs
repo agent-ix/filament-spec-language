@@ -80,13 +80,13 @@ impl Corpus {
     /// matrix when a test needs to isolate its selected operation.
     fn settle_with_matrix(
         &self,
-        matrix: Option<Vec<fsl_conformance::MatrixCell>>,
+        matrix: Option<Vec<fsl_qualification::MatrixCell>>,
     ) -> (String, Value) {
         let operands = vec![
             OsString::from("--corpus"),
             self.root.clone().into_os_string(),
         ];
-        let execution = xtask::qualify::execute(&xtask::qualify::QualifyInputs {
+        let execution = fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
             fspec: self.fspec.clone(),
             operands,
             matrix,
@@ -432,7 +432,7 @@ fn the_checkout_vectors_for_gates_and_corpus_qualification_pass() {
         operands.push(OsString::from("--capability"));
         operands.push(OsString::from(id));
     }
-    let execution = xtask::qualify::execute(&xtask::qualify::QualifyInputs {
+    let execution = fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
         fspec: fspec.path().to_path_buf(),
         operands,
         matrix: None,

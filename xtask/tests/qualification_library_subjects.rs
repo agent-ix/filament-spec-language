@@ -12,7 +12,7 @@ use std::path::Path;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use xtask::qualification::{subject_scope, SubjectScope};
+use fsl_qualification::qualification::{subject_scope, SubjectScope};
 
 fn published_corpus() -> (TempDir, TempDir) {
     let fspec = xtask::published_fspec::directory("proposals/");
@@ -105,11 +105,11 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
     }
 }
 
-impl xtask::qualify::NativeAnalysis for Host {
+impl fsl_qualification::qualify::NativeAnalysis for Host {
     fn classify_expected(
         &self,
-        _subject: &xtask::qualification::Subject,
-        _expected: &xtask::qualification::Expected,
+        _subject: &fsl_qualification::qualification::Subject,
+        _expected: &fsl_qualification::qualification::Expected,
     ) -> Option<bool> {
         // Driver owns policy preflight; this host only exercises public commands.
         None
@@ -199,8 +199,8 @@ fn qualify_with_host(fspec: &Path, corpus: &Path, capabilities: &[&str], host: &
         operands.push("--capability".into());
         operands.push((*capability).into());
     }
-    let execution = xtask::qualify::execute_with_analysis(
-        &xtask::qualify::QualifyInputs {
+    let execution = fsl_qualification::qualify::execute_with_analysis(
+        &fsl_qualification::qualify::QualifyInputs {
             fspec: fspec.to_path_buf(),
             operands,
             matrix: None,
@@ -830,7 +830,7 @@ fn protocol_analysis_subject_requires_host_before_input_io() {
         .find(|file| file["kind"] == "source")
         .expect("source input");
     fs::remove_file(corpus.path().join(source["path"].as_str().unwrap())).unwrap();
-    let result = xtask::qualification::execute_with_fspec(
+    let result = fsl_qualification::qualification::execute_with_fspec(
         fspec.path(),
         &[
             OsString::from("--corpus"),
@@ -842,9 +842,9 @@ fn protocol_analysis_subject_requires_host_before_input_io() {
     assert!(
         matches!(
             result,
-            Err(xtask::error::Error::QualificationHostRefusal {
-                cause: xtask::error::QualificationCause::MissingAnalysisHost,
-                locus: xtask::error::QualificationLocus::AnalysisHost,
+            Err(fsl_qualification::error::Error::QualificationHostRefusal {
+                cause: fsl_qualification::error::QualificationCause::MissingAnalysisHost,
+                locus: fsl_qualification::error::QualificationLocus::AnalysisHost,
             })
         ),
         "missing host must refuse before the removed source is read"

@@ -67,7 +67,7 @@ impl Fixture {
             OsString::from("--corpus"),
             self.corpus.clone().into_os_string(),
         ];
-        let execution = xtask::qualify::execute(&xtask::qualify::QualifyInputs {
+        let execution = fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
             fspec: self.fspec.clone(),
             operands: args,
             matrix: None,

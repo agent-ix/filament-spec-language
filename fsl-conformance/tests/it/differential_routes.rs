@@ -7,7 +7,7 @@ use fsl_analyze::exact_probabilistic::{
     build_product, build_product_with_region_route, decide_reachability, ExactProbLimits,
     ExtRational, ProbBuild, ProductRequest, UnboundedObjective, UnboundedResult,
 };
-use fsl_conformance::{
+use fsl_qualification::{
     run_differential, DifferentialLimits, DifferentialReport, GeneratedModel, NamedRoute,
     RouteResult,
 };

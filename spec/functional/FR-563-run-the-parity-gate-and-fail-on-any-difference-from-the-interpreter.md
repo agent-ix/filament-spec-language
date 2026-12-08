@@ -37,7 +37,7 @@ it and its failure policy.
 
 ### The runner
 
-The runner is a library operation in `fsl-conformance`, an FSL crate outside
+The runner is a library operation in `fsl-qualification`, an FSL product crate outside
 the qualified core (ADR-029 CB-3 item 3, as amended):
 
 ```rust
@@ -53,9 +53,9 @@ pub fn run_parity(
 FR-350 reads it), the generator seed (default FR-295's
 `0x51534C2D4A495431`) and count (default 10,000). The reference is always
 the interpreter: a test may substitute a reference only through
-`run_parity_with_reference`, which exists only under `fsl-conformance`'s
+`run_parity_with_reference`, which exists only under `fsl-qualification`'s
 `test-support` feature, and `make parity` never enables it. `BackendCoverage`
-is the seam type FR-560 defines in `fsl-eval`, and `fsl-conformance` does not
+is the seam type FR-560 defines in `fsl-eval`, and `fsl-qualification` does not
 depend on `fsl-jit`. `make parity` runs the same operation over `fsl-aot`, an FSL crate
 (Overlap). `make parity` runs `cargo xtask parity`, which links every
 non-interpreter backend the FSL workspace has and calls `run_parity` with the
@@ -293,7 +293,7 @@ the unbuildable vectors, each with its id and cause, with their count; or
 | FR-563-AC-17 | A listed native-run/1 state-clause request is counted not selected before any CallInput is read. A native pure-function request with canonical Boolean/Integer named arguments is compared in declared parameter order under the existing domain checks; mutating the backend result produces a difference for that vector. A canonical argument without a parity adapter, a malformed or ambiguous request, or an unlisted dependency is unbuildable rather than unselected. Existing CallInput cases retain their selection, prefix-call and admission behavior. | Test |
 
 | FR-563-AC-18 | A native function request with an independently authored, matching complete filament-outcome/1 refusal-envelope oracle passes the corpus part and uses the existing expected-refusal exception for an excusable parity cause. Changing any meaningful oracle member still fails corpus comparison. A wrong envelope format/category, the same record-shaped value in legacy CallInput mode, or a non-excusable unlisted dependency does not gain that exception. | Test |
-| FR-563-AC-19 | For a selected native-run/1 function vector whose expected value is an `incomplete` `filament-outcome/1` document, `run_parity` calls the shared spine `run`, projects its `CallOutcome` through `OutcomeDocument::from_call`, and records the vector id, expected document, actual document and equality result in `native_outcomes`; the vector contributes one unit and is neither unbuildable nor not selected, and it is not sent to a non-interpreter backend. An exact document match adds no backend finding; any mismatch sets the report exit code to 1, preserves the expected and actual documents for diagnosis, and places the vector id and both documents in `xtask::qualify` `PartReport.failures`. | Test |
+| FR-563-AC-19 | For a selected native-run/1 function vector whose expected value is an `incomplete` `filament-outcome/1` document, `run_parity` calls the shared spine `run`, projects its `CallOutcome` through `OutcomeDocument::from_call`, and records the vector id, expected document, actual document and equality result in `native_outcomes`; the vector contributes one unit and is neither unbuildable nor not selected, and it is not sent to a non-interpreter backend. An exact document match adds no backend finding; any mismatch sets the report exit code to 1, preserves the expected and actual documents for diagnosis, and places the vector id and both documents in `fsl_qualification::qualify` `PartReport.failures`. | Test |
 | FR-563-AC-20 | When a selected native-run/1 vector supplies a canonical reference or population argument, the FSL parity adapter shall translate that descriptor to the shared corpus input form and resolve it through `corpus_input_value` against the admitted object environment. A reference descriptor carries its universe, object type and canonical hex-encoded object key; a population descriptor carries its name and uses existing admission and bounds. If lookup or admission does not produce an admitted reference or population binding, parity retains the existing undecodable or typed admission cause; it does not construct an object or binding from corpus text. | Test |
 
 
@@ -312,7 +312,7 @@ the unbuildable vectors, each with its id and cause, with their count; or
 
 `xtask parity` runs `run_parity` over `fsl-aot`, an FSL crate, and gates the
 AOT backend on it, constructing it with the fixture generator of `fsl-conformance` and
-the toolchain the run names (ADR-029 EB-6); the gate never calls the driver's or CG's `generate` (ADR-011 FB-11). The driver depends on `fsl-conformance` for the CLI half of the
+the toolchain the run names (ADR-029 EB-6); the gate never calls the driver's or CG's `generate` (ADR-011 FB-11). The driver depends on `fsl-qualification` for the CLI half of the
 matrix and for the real-generator AOT parity run: the driver repository owns that run, composing `fsl-aot` with its real generator and comparing it with the interpreter over the same parity cases (the driver's requirement tracked as IR-1540). FSL's own run, with the fixture generator, qualifies the backend's build-and-run harness, and the two runs together satisfy FR-295 and ADR-029 EB-5 for AOT.
 
 ## References

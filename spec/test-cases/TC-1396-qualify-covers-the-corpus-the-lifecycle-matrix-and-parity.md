@@ -20,12 +20,12 @@ and FR-567-AC-13 to FR-567-AC-15; FR-353-AC-6's conditional host requirement.
 
 ## Test Procedure
 
-The runs through `xtask::qualify::run` may set a replacement generated-unit
+The runs through `fsl_qualification::qualify::run` may set a replacement generated-unit
 count.
 
 1. Run `qualify` over FR-353-AC-1's passing fixture corpus with the matrix
    cases and a linked test backend that delegates to the interpreter.
-2. Through `xtask::qualify::run` under `test-support`, repeat with the matrix case set replaced by one whose `check`/`refusal`
+2. Through `fsl_qualification::qualify::run` under `test-support`, repeat with the matrix case set replaced by one whose `check`/`refusal`
    case expects exit 21.
 3. The same way, repeat step 1 with FR-295-AC-1's rounding backend supplied
    instead.
@@ -34,7 +34,7 @@ count.
 
 5. Read step 1's report's FSL version; build a scratch copy whose
    `filament-spec-language` package version is `9.9.9` and run step 1 there.
-6. Through `xtask::qualify::run`, repeat step 1 with a replacement
+6. Through `fsl_qualification::qualify::run`, repeat step 1 with a replacement
    generated-unit count of 3 and a backend counting its `prepare` calls; run
    `cargo xtask qualify` with `--count 3`; inspect the values the `parity`
    part takes with no replacement.

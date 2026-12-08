@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use tempfile::TempDir;
-use xtask::qualify::{self, QualifyInputs};
+use fsl_qualification::qualify::{self, QualifyInputs};
 
 /// The capability the fixture keeps.
 pub const CAPABILITY: &str = "V1-BACK-025";

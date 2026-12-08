@@ -75,9 +75,9 @@ fn an_i11_fixture_without_its_isolated_caller_refuses_before_any_report() {
     assert!(
         matches!(
             error,
-            xtask::error::Error::QualificationHostRefusal {
-                cause: xtask::error::QualificationCause::MissingI11Caller,
-                locus: xtask::error::QualificationLocus::I11Caller,
+            fsl_qualification::error::Error::QualificationHostRefusal {
+                cause: fsl_qualification::error::QualificationCause::MissingI11Caller,
+                locus: fsl_qualification::error::QualificationLocus::I11Caller,
             }
         ),
         "schema, file and ordinary input refusals do not establish a missing-caller contract"
@@ -89,7 +89,7 @@ fn an_i11_fixture_without_its_isolated_caller_refuses_before_any_report() {
 fn native_caller_descriptor_is_not_selected_beside_a_genuine_function() {
     use filament_eval::ExecutionBackendChoice;
     use filament_exact::Cancel;
-    use fsl_conformance::{run_parity, BackendEntry, ParityInputs, ParityLimits};
+    use fsl_qualification::{run_parity, BackendEntry, ParityInputs, ParityLimits};
     use fsl_eval::execution::Interpreter;
 
     let mut fixture = Fixture::new(

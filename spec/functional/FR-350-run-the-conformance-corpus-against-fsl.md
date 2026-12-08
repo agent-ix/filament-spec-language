@@ -671,7 +671,7 @@ category vocabulary. It SHALL distinguish:
 - whole unsupported eligibility: a known unsupported root with no items or
   with only known unsupported items, after complete validation.
 
-The normal-build shared entry is `qualify::assess_native_outcome(value:
+The normal-build shared entry is `fsl_qualification::qualify::assess_native_outcome(value:
 &serde_json::Value)`. It returns the existing types
 `(Result<Result<fsl_replay::OutcomeDocumentRead, fsl_replay::OutcomeReadError>,
 fsl_foundation::canonical_json::CanonicalJsonError>,

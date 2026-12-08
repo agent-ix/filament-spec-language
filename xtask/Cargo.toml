@@ -18,10 +18,9 @@ filament-walk = { workspace = true }
 # and reads its inputs as FR-106 observation documents.
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-analyze = { path = "../fsl-analyze" }
-fsl-conformance = { path = "../fsl-conformance" }
+fsl-qualification = { path = "../fsl-qualification" }
 fsl-jit = { path = "../fsl-jit" }
 # FR-567-AC-5: the report names this package's own `CARGO_PKG_VERSION`.
-filament-spec-language = { path = ".." }
 fsl-cst = { path = "../fsl-cst" }
 logos = "0.16.1"
 fsl-route = { path = "../fsl-route" }
@@ -50,9 +49,12 @@ serde_json_canonicalizer = "0.3.2"
 tempfile = "3.27.0"
 
 fsl-model-intake = { path = "../fsl-model-intake" }
+[dev-dependencies]
+fsl-qualification = { path = "../fsl-qualification", features = ["test-support"] }
+
 [features]
 # FR-567: a test may replace the matrix cell set; the command line cannot.
-test-support = ["fsl-conformance/test-support"]
+test-support = ["fsl-qualification/test-support"]
 
 # Builds only with `test-support`, which bounds the generated parity units, so
 # the default-feature lanes skip it; the all-features lanes run it.

@@ -290,7 +290,7 @@ mod tests {
             unreadable_bytes: Vec::new(),
         };
         let schemas = super::super::Schemas::new(
-            &crate::published_fspec::directory("proposals/").path(),
+            &crate::test_support::published_files_dir("proposals/").path(),
             &serde_json::from_slice(
                 filament_specification::published_file(
                     "proposals/conformance-corpus-v1/fixtures/complete-v1.json",

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Helpers the row tests share.
 
-use fsl_conformance::{
+use fsl_qualification::{
     lifecycle_matrix, run_case, CaseOutcome, MatrixCase, MatrixCell, OutcomeKind, Report, Verb,
 };
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
