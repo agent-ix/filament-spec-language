@@ -6120,9 +6120,21 @@ fn tail_entry_value(
         return Ok(Some(tail::tail_accepts(
             DeadlineKind::Eventually,
             DeadlinePhase::Pending,
-            state.elapsed <= deadline,
-            *body,
-            maximise,
+            if state.elapsed <= deadline {
+                tail::WindowReachability::Reachable
+            } else {
+                tail::WindowReachability::Unreachable
+            },
+            if *body {
+                tail::BodyValue::Holds
+            } else {
+                tail::BodyValue::Fails
+            },
+            if maximise {
+                tail::Objective::Maximise
+            } else {
+                tail::Objective::Minimise
+            },
         )));
     }
     let (Watch::Bounded { predicates, .. }, Phase::Bounded(operator)) = (watch, &state.phase)
@@ -6138,9 +6150,21 @@ fn tail_entry_value(
     Ok(Some(tail::tail_accepts(
         operator.kind,
         operator.phase,
-        state.elapsed <= operator.upper,
-        body,
-        maximise,
+        if state.elapsed <= operator.upper {
+            tail::WindowReachability::Reachable
+        } else {
+            tail::WindowReachability::Unreachable
+        },
+        if body {
+            tail::BodyValue::Holds
+        } else {
+            tail::BodyValue::Fails
+        },
+        if maximise {
+            tail::Objective::Maximise
+        } else {
+            tail::Objective::Minimise
+        },
     )))
 }
 

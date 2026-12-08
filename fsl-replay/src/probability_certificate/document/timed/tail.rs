@@ -18,19 +18,19 @@ pub(super) fn tail_maximises(bound: &Bound) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum WindowReachability {
+pub(super) enum WindowReachability {
     Reachable,
     Unreachable,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum BodyValue {
+pub(super) enum BodyValue {
     Holds,
     Fails,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Objective {
+pub(super) enum Objective {
     Maximise,
     Minimise,
 }
