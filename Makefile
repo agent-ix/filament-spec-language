@@ -2,7 +2,7 @@
 # Long lanes outside `ci` and `CI_CHECKS`: `fuzz-deep-input` and `proofs` (the
 # Kani harnesses, which need `cargo kani` on PATH). Run them by hand or from a
 # scheduled job.
-.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals trace-ids function-size checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans proofs fuzz-deep-input fuzz-snapshot_json fuzz-grammar_generated fuzz-typed_expression fuzz-eval_checked test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
+.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals trace-ids function-size checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans proofs fuzz-deep-input fuzz-snapshot_json fuzz-grammar_generated fuzz-typed_expression fuzz-eval_checked test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle check-test-support-off
 
 # Fail when a tracked file is executable/binary content or exceeds
 # the size ceiling. See the script's own header for the detection method and
@@ -286,23 +286,18 @@ use-remote:
 # `-D warnings`, and check that the modules of each crate's own `tests/it`
 # not gated on the feature compile and pass without it.
 #
-# Ten workspace crates declare a `test-support` feature:
+# Twelve workspace crates declare a `test-support` feature. Each compiles
+# without it (`check-test-support-off`, below). Clippy lanes here:
 # - fsl-semantics and fsl-cst have the lint and test lanes below.
 # - fsl-conformance, fsl-package and fsl-replay have a lint lane on the library
-#   alone (`--lib`, `--no-deps` clean). fsl-conformance lists itself as a
-#   dev-dependency with the feature on, so only its library is built without
-#   it; fsl-package and fsl-replay would also admit an `--all-targets` lane and
-#   a test lane, which need an `--all-targets` clippy that is green and NFR-014
-#   empty-suite declarations read from a full suite run: QSL-4213.
-# - fsl-command, fsl-eval and fsl-jit have no lane: their library fails clippy
-#   `-D warnings` without the feature (fsl-command 12 errors, for example
-#   too_many_arguments; fsl-eval 19, for example `collect_clock_references` in
-#   clock_domain.rs, dead without it; fsl-jit 3, in kernel.rs and translate.rs):
-#   QSL-4213.
-# - fsl-analyze has no lane: its library, built without the feature, warns about
-#   imports used only under it (fsl-analyze/src/model_check/mod.rs, in an open
-#   PR): QSL-4213.
-# - xtask only forwards `fsl-conformance/test-support`.
+#   alone. fsl-conformance lists itself as a dev-dependency with the feature
+#   on, so only its library is built without it.
+# - fsl-command, fsl-eval, fsl-jit, fsl-analyze, fsl-forms, fsl-model-intake
+#   and xtask have no lane. `cargo clippy -p <crate> --lib --no-deps -- -D
+#   warnings` without the feature reports fsl-command 464 errors, fsl-eval 820,
+#   fsl-jit 16, fsl-analyze 1576, fsl-model-intake 15 and fsl-forms none,
+#   mostly `result_large_err` and `large_enum_variant`. Those lanes, and the
+#   `--all-targets` and test lanes of fsl-package and fsl-replay, are QSL-4445.
 # `filament-exact`'s own default-feature gate runs in its repository.
 # Explicit children keep feature-lane executables separate even on warm runs.
 # Every command receives its lane's directory; tooling outside these lanes
@@ -335,6 +330,23 @@ ci-default-features:
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-conformance --lib -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-package --lib -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-replay --lib -- -D warnings
+
+# NFR-144-AC-1: each crate that declares `test-support`, alone and with the
+# feature off. `--lib --bins` leaves dev-dependencies out, so a crate that
+# lists itself as one still builds without it. This is a compile check only.
+check-test-support-off:
+	cargo check --locked -p fsl-analyze --lib --bins
+	cargo check --locked -p fsl-command --lib --bins
+	cargo check --locked -p fsl-conformance --lib --bins
+	cargo check --locked -p fsl-cst --lib --bins
+	cargo check --locked -p fsl-eval --lib --bins
+	cargo check --locked -p fsl-forms --lib --bins
+	cargo check --locked -p fsl-jit --lib --bins
+	cargo check --locked -p fsl-model-intake --lib --bins
+	cargo check --locked -p fsl-package --lib --bins
+	cargo check --locked -p fsl-replay --lib --bins
+	cargo check --locked -p fsl-semantics --lib --bins
+	cargo check --locked -p xtask --lib --bins
 
 ci-all-features:
 	CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -520,7 +532,7 @@ fuzz-protocol_source:
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
 # retain their existing behavior; this ordering belongs to the aggregate gate.
-CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features test-deep-format test-deep-measurements ci-clean-build seam-probe string-edge route-lint limit-literals function-size checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
+CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features check-test-support-off test-deep-format test-deep-measurements ci-clean-build seam-probe string-edge route-lint limit-literals function-size checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
 CI_TARGETS := $(CI_CHECKS)
 # The public aggregate validates the native documents before the xtask wrapper
 # runs the focused conformance lanes.
