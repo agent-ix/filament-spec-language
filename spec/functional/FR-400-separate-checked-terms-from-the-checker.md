@@ -399,10 +399,14 @@ checker reads (refusals, normal forms, source regions, slot names, lowering
 metadata) stay in checker-side tables.
 
 **Body identity.** A `CheckedBody` SHALL carry a process-local identity: an
-allocation-backed token, not a counter, minted only by `construct` and passed
+allocation-backed token, not a counter, minted by `construct` and passed
 to the body's constructor, so that the checker can key its tables by it
-before it publishes the body. A clone keeps the token. The token is no part
-of a body's equality or `Debug` text and no part of any structural identity.
+before it publishes the body. Outside `construct`, only the `test-support`
+body fixtures mint one. A clone keeps the token. A table finds an entry by
+the token's lookup key, whose order differs between runs: no output SHALL
+follow that order. The token is
+no part of a body's equality or `Debug` text and no part of any structural
+identity.
 A fact keyed by body identity and `NodeId` SHALL NOT depend on a node's
 location, because bodies that share a token may be relocated differently.
 
@@ -449,8 +453,8 @@ node table before the move SHALL print the same text after it.
 | FR-400-AC-23 | No `filament-checked` item names `ModelRefusalCause`. | Test |
 | FR-400-AC-24 | A clone of a `CheckedBody` answers that its identity is the same token as its source's, and the two give equal lookup keys. | Test |
 | FR-400-AC-25 | Two bodies constructed from equal nodes with two separately minted identities compare equal and print equal `Debug` text, while their identities answer that they differ and give unequal lookup keys. | Test |
-| FR-400-AC-26 | With `construct` off, minting a body identity fails to compile, and no public item replaces the identity of a constructed body; the paired block that reads a body's identity compiles. | Test |
-| FR-400-AC-27 | The body identity token implements none of `PartialOrd`, `Ord` and `Hash`, and no public item returns an address or an integer from the token or from its lookup key. | Test |
+| FR-400-AC-26 | From a crate that does not enable `construct`, a call to `filament_checked::construct::body_identity` and a call to `BodyIdentity::mint` each fail to compile, and the paired block that reads `CheckedBody::identity` compiles. | Test |
+| FR-400-AC-27 | A generic bound of `PartialOrd`, of `Ord` and of `Hash` on `BodyIdentity` each fails to compile from another crate. | Test |
 | FR-400-AC-28 | A body and a relocated copy of it, constructed with one identity token and different node locations, give equal lookup keys, so a fact recorded under that key and a `NodeId` before relocation is read through either body. | Test |
 | FR-400-AC-29 | For every `NodeKind` variant, a checked node's child iterator taken from the front yields the children `try_for_each_child` visits, in that order, taken from the back yields them reversed, and reports their exact remaining count, including when the two ends are consumed alternately. Its allocation bound is NFR-141-AC-6. | Test |
 | FR-400-AC-30 | Over a body that holds a node unreachable from its root, the location traversal and the node traversal of a `CheckedBody` each visit every node once in index order with `len + 2` work calls of one unit (one before the iterator is taken, one before each advance); when any work call fails, the traversal returns that error and visits no further node. | Test |
@@ -480,7 +484,10 @@ node table before the move SHALL print the same text after it.
 | FR-400-AC-54 | A checked probabilistic claim returns its subject as the model alias and the domain package reference it was constructed with. | Test |
 | FR-400-AC-55 | A claim subject answers that it owns an operation, a workload or an alias and package pair exactly when both the alias and the package identity equal its own; the same alias on another package is not owned. | Test |
 | FR-400-AC-56 | A `Workload` returns the identity of the domain package its model alias is bound to, also when it carries no model declaration key. | Test |
-| FR-400-AC-57 | For a moved record that holds one `NodeKey` in several places, `Debug` output under the shared node table writes the key's segments once and each use as its table position, equals the `check` type's text for the same values, and over a chain of nested keys grows linearly with depth. | Test |
+| FR-400-AC-57 | With the `std` feature, a `CheckedProtocolBinderKey` named `x`, at level 0, with no introducing node and one key (package `pkg`, one text segment `k`, ordinal 1) as both its node and its semantic type, formatted through `node_table::scoped`, writes exactly `WithNodes { value: CheckedProtocolBinderKey { name: "x", level: 0, introducing: None, node: #0, semantic_type: #0 }, nodes: {#0: pkg:["k",]:1} }`, and its own `Debug` writes exactly `CheckedProtocolBinderKey { name: "x", level: 0, introducing: None, node: NodeKey(pkg:["k",]:1), semantic_type: NodeKey(pkg:["k",]:1) }`. | Test |
+| FR-400-AC-58 | The whole public API of `BodyIdentity` is `Clone`, `ptr_eq`, `lookup_key` and a `Debug` that writes exactly `BodyIdentity`; its field is private, so reading it from another crate fails to compile. | Test and Inspection |
+| FR-400-AC-59 | The whole public API of `BodyLookupKey` is `Clone`, `Copy`, `Eq`, `PartialEq`, `Ord`, `PartialOrd` and a `Debug` that writes exactly `BodyLookupKey`; its field is private, so reading it from another crate fails to compile. | Test and Inspection |
+| FR-400-AC-60 | From another crate, a write to the `identity` field of a `CheckedBody` fails to compile, and so does assigning a new token through the reference `CheckedBody::identity` returns. | Test |
 
 ## Dependencies
 
