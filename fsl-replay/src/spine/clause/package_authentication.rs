@@ -5,8 +5,7 @@
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::{
-    emit_checked_with_temporal_selections_and_cancel, CheckedPackage, Emission, EmitRefusal,
-    TemporalClockSelection, UseEmissionBudget,
+    emit_checked, CheckedPackage, Emission, EmitRefusal, TemporalClockSelection, UseEmissionBudget,
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 
@@ -68,7 +67,7 @@ pub enum PackagesStage {
     StrictRead,
 }
 
-/// Emit `package` with `selections` (`emit_checked_with_temporal_selections`)
+/// Emit `package` with `selections` (`emit_checked`)
 /// and read the bytes back strictly, under `domain_packages` and the
 /// dependency closure, as the clause run of a source does.
 ///
@@ -95,10 +94,21 @@ pub fn authenticate_emission(
         package
             .source_emission_operation(&mut owner)
             .and_then(|mut operation| {
-                operation.emit_with_temporal_selections_and_cancel(selections, cancel, emit)
+                operation.emit_checked(fsl_package::EmitRequest {
+                    limits: emit,
+                    temporal_selections: Some(selections),
+                    cancel: Some(cancel),
+                })
             })
     } else {
-        emit_checked_with_temporal_selections_and_cancel(package, selections, cancel, emit)
+        emit_checked(
+            package,
+            fsl_package::EmitRequest {
+                limits: emit,
+                temporal_selections: Some(selections),
+                cancel: Some(cancel),
+            },
+        )
     };
     let emission = emitted.map_err(|refusal| match refusal {
         EmitRefusal::Cancelled { cause } => AuthenticationFailure::Cancelled(cause),

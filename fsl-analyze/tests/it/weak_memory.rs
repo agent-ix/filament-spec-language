@@ -254,10 +254,13 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
         sb_protocol_obligation(&tso, &[])
     );
     let checked_value = |case: &Case| {
-        let emitted = fsl_package::emit_checked_with_temporal_selections_for_fixture(
+        let emitted = fsl_package::emit_checked_for_fixture(
             case.checked(),
-            case.temporal_clock_selections(),
-            fsl_package::EmitLimits::fixture(),
+            fsl_package::EmitRequest {
+                limits: fsl_package::EmitLimits::fixture(),
+                temporal_selections: Some(case.temporal_clock_selections()),
+                cancel: None,
+            },
         )
         .expect("the checked SB package emits");
         let value: Json =

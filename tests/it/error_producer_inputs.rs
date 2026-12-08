@@ -1976,7 +1976,7 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
     assert_eq!(refusal.code().category().exit_code(), 21);
     // FR-383/FR-503 and FR-105 all-or-nothing: the proper entry retains the
     // actual source defect while admitting no unit package.
-    let result = fsl_package::emit_checked_with_protocol_results(
+    let result = fsl_package::emit_checked_with_protocol_results_for_fixture(
         &package,
         fsl_package::EmitLimits::new(1_048_576),
     )

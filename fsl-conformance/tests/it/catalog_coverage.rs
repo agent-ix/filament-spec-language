@@ -795,7 +795,11 @@ fn try_compile_supplied_inspecting(
         let selections = request_clocks(supplies.clocks)
             .package_selections(&checked, &[&parsed])
             .map_err(|error| Refusal::new("admit", error))?;
-        source_operation.emit_with_temporal_selections(&selections, emit_limits())
+        source_operation.emit_checked(fsl_package::EmitRequest {
+            limits: emit_limits(),
+            temporal_selections: Some(&selections),
+            cancel: None,
+        })
     }
     .map_err(|error| Refusal::new("admit", error))?;
     let read = fsl_package::read_evaluation_emission(

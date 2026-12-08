@@ -109,9 +109,15 @@ pub(crate) fn with_routes<'c>(
             )
         })
         .collect::<Vec<_>>();
-    let emission =
-        fsl_package::emit_checked_with_temporal_selections(checked, &clocks, EmitLimits::fixture())
-            .expect("the checked protocol emits");
+    let emission = fsl_package::emit_checked(
+        checked,
+        fsl_package::EmitRequest {
+            limits: EmitLimits::fixture(),
+            temporal_selections: Some(&clocks),
+            cancel: None,
+        },
+    )
+    .expect("the checked protocol emits");
     let mut evidence = emission.evidence().clone();
     for (identity, document) in source.model.simulation.packages.iter() {
         evidence

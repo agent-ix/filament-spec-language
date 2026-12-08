@@ -85,15 +85,17 @@ fn settle_without_replay(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &Cancel,
 ) -> SettledModelCheckForTest {
-    SettledModelCheckForTest(fsl_replay::settle_model_check_with_source(
-        outcome,
-        limits,
-        request,
-        output_owner,
-        cancel,
-        |_, _output_owner| panic!("a proof replays nothing"),
+    SettledModelCheckForTest(
+        fsl_replay::settle_model_check_with_source(
+            outcome,
+            limits,
+            request,
+            output_owner,
+            cancel,
+            |_, _output_owner| panic!("a proof replays nothing"),
+        )
+        .expect("the fixture native construction succeeds"),
     )
-    .expect("the fixture native construction succeeds"))
 }
 
 /// A Counter subject over the counters `keys`, from one initial snapshot.
@@ -1657,11 +1659,13 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         polls.load(Ordering::Relaxed)
     };
     let emission = counted(&mut |cancel| {
-        fsl_package::emit_checked_with_temporal_selections_and_cancel(
+        fsl_package::emit_checked(
             &invariant.package,
-            &clock_selections,
-            cancel,
-            EmitLimits::fixture(),
+            fsl_package::EmitRequest {
+                limits: EmitLimits::fixture(),
+                temporal_selections: Some(&clock_selections),
+                cancel: Some(cancel),
+            },
         )
         .expect("emits with the fixture's selected temporal clock");
     });

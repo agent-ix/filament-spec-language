@@ -265,9 +265,20 @@ pub(super) fn emit_selected(
     if package.has_original_source_operation() {
         package
             .original_source_operation()?
-            .emit_with_temporal_selections(selections, limits)
+            .emit_checked(crate::EmitRequest {
+                limits,
+                temporal_selections: Some(selections),
+                cancel: None,
+            })
     } else {
-        crate::emit::emit_checked_with_temporal_selections(package, selections, limits)
+        crate::emit::emit_checked(
+            package,
+            crate::EmitRequest {
+                limits,
+                temporal_selections: Some(selections),
+                cancel: None,
+            },
+        )
     }
 }
 
@@ -278,7 +289,11 @@ fn emit_analysis(
     limits: EmitLimits,
 ) -> crate::AnalysisEmission {
     match package.original_source_operation() {
-        Ok(mut operation) => operation.emit_for_analysis(selections, limits),
+        Ok(mut operation) => operation.emit_for_analysis(crate::EmitRequest {
+            limits,
+            temporal_selections: Some(selections),
+            cancel: None,
+        }),
         Err(refusal) => crate::AnalysisEmission::Refused(refusal),
     }
 }
@@ -623,7 +638,11 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
     let refusal = package
         .original_source_operation()
         .and_then(|mut operation| {
-            operation.emit_checked_with_cancel(&cancel, crate::EmitLimits::fixture())
+            operation.emit_checked(crate::EmitRequest {
+                limits: crate::EmitLimits::fixture(),
+                temporal_selections: None,
+                cancel: Some(&cancel),
+            })
         })
         .expect_err("the cancelable default also refuses to invent a clock configuration");
     assert!(matches!(
@@ -795,11 +814,11 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     cancelled.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
         match cancelled_package.original_source_operation() {
-            Ok(mut operation) => operation.emit_for_analysis_with_cancel(
-                &[],
-                &cancelled,
-                crate::EmitLimits::fixture()
-            ),
+            Ok(mut operation) => operation.emit_for_analysis(crate::EmitRequest {
+                limits: crate::EmitLimits::fixture(),
+                temporal_selections: Some(&[]),
+                cancel: Some(&cancelled)
+            }),
             Err(refusal) => crate::AnalysisEmission::Refused(refusal),
         },
         crate::AnalysisEmission::Refused(crate::EmitRefusal::Cancelled {

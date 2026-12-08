@@ -122,10 +122,13 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &ReferenceBudget, &Cance
 
     let package_budget = allowance();
     let package_cancel = Cancel::new();
-    let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
+    let emission = fsl_package::emit_checked_for_fixture(
         compiled.checked(),
-        compiled.sources().temporal_selections(),
-        EmitLimits::fixture(),
+        fsl_package::EmitRequest {
+            limits: EmitLimits::fixture(),
+            temporal_selections: Some(compiled.sources().temporal_selections()),
+            cancel: None,
+        },
     )
     .expect("the same original source emits its package");
     let identities = emission

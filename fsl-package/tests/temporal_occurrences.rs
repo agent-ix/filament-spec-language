@@ -9,9 +9,8 @@ use filament_contract_model::ClockConfiguration;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
-    emit_checked, emit_checked_with_temporal_selections,
-    emit_dependency_with_temporal_selections_and_cancel, emit_linked_dependency, CheckedPackage,
-    EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
+    emit_checked, emit_dependency_with_temporal_selections_and_cancel, emit_linked_dependency,
+    CheckedPackage, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
@@ -155,9 +154,15 @@ fn emit(
     let checked = graph(source_text);
     let selections = selections(&checked, clocks);
     let package = CheckedPackage::link(checked);
-    let emission =
-        emit_checked_with_temporal_selections(&package, &selections, EmitLimits::new(1 << 32))
-            .unwrap_or_else(|refusal| panic!("the temporal package emits: {refusal:?}"));
+    let emission = emit_checked(
+        &package,
+        fsl_package::EmitRequest {
+            limits: EmitLimits::new(1 << 32),
+            temporal_selections: Some(&selections),
+            cancel: None,
+        },
+    )
+    .unwrap_or_else(|refusal| panic!("the temporal package emits: {refusal:?}"));
     emission
 }
 
@@ -223,9 +228,15 @@ fn temporal_step_intervals_emit_their_exact_operator_and_bounds() {
         } else {
             &[]
         };
-        let emission =
-            emit_checked_with_temporal_selections(&package, selected, EmitLimits::new(1 << 32))
-                .expect("the clause emits");
+        let emission = emit_checked(
+            &package,
+            fsl_package::EmitRequest {
+                limits: EmitLimits::new(1 << 32),
+                temporal_selections: Some(selected),
+                cancel: None,
+            },
+        )
+        .expect("the clause emits");
         let mut wire = document(&emission);
         fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
             .expect("every operand slot names its emitted node");
@@ -273,8 +284,15 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     let missing_graph = graph(&source);
     let missing_span = missing_graph.temporal_clauses()[0].clause().span();
     let missing = CheckedPackage::link(missing_graph);
-    let refusal = emit_checked_with_temporal_selections(&missing, &[], EmitLimits::new(1 << 32))
-        .expect_err("event-position profile requires a selection");
+    let refusal = emit_checked(
+        &missing,
+        fsl_package::EmitRequest {
+            limits: EmitLimits::new(1 << 32),
+            temporal_selections: Some(&[]),
+            cancel: None,
+        },
+    )
+    .expect_err("event-position profile requires a selection");
     assert!(matches!(
         &refusal,
         EmitRefusal::MissingTemporalClockSelection { span, .. } if *span == missing_span
@@ -294,9 +312,15 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     };
     let surplus_span = selection.declaration_span;
     let surplus = CheckedPackage::link(surplus_graph);
-    let refusal =
-        emit_checked_with_temporal_selections(&surplus, &[selection], EmitLimits::new(1 << 32))
-            .expect_err("a selection must name a checked occurrence");
+    let refusal = emit_checked(
+        &surplus,
+        fsl_package::EmitRequest {
+            limits: EmitLimits::new(1 << 32),
+            temporal_selections: Some(&[selection]),
+            cancel: None,
+        },
+    )
+    .expect_err("a selection must name a checked occurrence");
     assert!(matches!(
         &refusal,
         EmitRefusal::SurplusTemporalClockSelection { span, .. } if *span == surplus_span
@@ -313,9 +337,15 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     );
     let wrong_span = selection.declaration_span;
     let wrong = CheckedPackage::link(wrong_graph);
-    let refusal =
-        emit_checked_with_temporal_selections(&wrong, &[selection], EmitLimits::new(1 << 32))
-            .expect_err("the selected kind must agree with event-position");
+    let refusal = emit_checked(
+        &wrong,
+        fsl_package::EmitRequest {
+            limits: EmitLimits::new(1 << 32),
+            temporal_selections: Some(&[selection]),
+            cancel: None,
+        },
+    )
+    .expect_err("the selected kind must agree with event-position");
     assert!(matches!(
         &refusal,
         EmitRefusal::TemporalClockProfileMismatch { span, .. } if *span == wrong_span
@@ -386,9 +416,15 @@ temporal Window using t over (e: M::Tick) clock "events" on origin {
         .expect("S3 selects the model-owned timestamp unit");
     let selection = TemporalClockSelection::new(graph.source().clone(), span, clock);
     let package = CheckedPackage::link(graph);
-    let emission =
-        emit_checked_with_temporal_selections(&package, &[selection], EmitLimits::new(1 << 32))
-            .expect("the clocked package emits");
+    let emission = emit_checked(
+        &package,
+        fsl_package::EmitRequest {
+            limits: EmitLimits::new(1 << 32),
+            temporal_selections: Some(&[selection]),
+            cancel: None,
+        },
+    )
+    .expect("the clocked package emits");
     let wire = document(&emission);
     let unit_path = json!(["scalar_type", "unit", "ix://acme/rpc/unit/ms"]);
     let units: Vec<_> = wire["semantic_graph"]["nodes"]

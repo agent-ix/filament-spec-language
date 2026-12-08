@@ -110,49 +110,40 @@ impl<'a> SourceEmissionOperation<'a> {
         .map(|(_, nodes)| nodes)
     }
 
-    /// Emit under this operation's original cancellation identity.
+    /// Emit this operation's package under [`EmitRequest`]. Without a cancel
+    /// handle it emits under the operation's original cancellation identity;
+    /// with one, the caller must still supply that exact operation's cancel.
+    ///
+    /// Without clock selections a complete emission is remembered for the
+    /// package's importers; with them it is not. The operation never reads a
+    /// remembered emission, and has no implicit cache or reset.
     /// # Errors
-    /// Preserves source/metadata, output, cancellation and original budget refusals.
+    /// Preserves source/metadata, clock, output, cancellation and original
+    /// budget refusals; changing the operation context is refused.
     #[implements("FSpec-FR-322-AC-666")]
-    pub fn emit_checked(&mut self, limits: EmitLimits) -> Result<Emission, EmitRefusal> {
-        let cancel = self.budget().cancel();
-        self.emit_checked_with_cancel(&cancel, limits)
-    }
-
-    /// Emit while checking the caller still supplied this exact operation's cancel.
-    /// # Errors
-    /// Preserves original E4 refusals; changing the operation context is refused.
-    #[implements("FSpec-FR-322-AC-666")]
-    pub fn emit_checked_with_cancel(
+    pub fn emit_checked<'r>(
         &mut self,
-        cancel: &Cancel,
-        limits: EmitLimits,
+        request: impl Into<EmitRequest<'r>>,
     ) -> Result<Emission, EmitRefusal> {
-        let emission = self.emit_with_temporal_selections_and_cancel(&[], cancel, limits)?;
+        let EmitRequest {
+            limits,
+            temporal_selections,
+            cancel,
+        } = request.into();
+        let cancel = cancel.cloned().unwrap_or_else(|| self.budget().cancel());
+        if let Some(selections) = temporal_selections {
+            return self.emit_pass(selections, &cancel, limits);
+        }
+        let emission = self.emit_pass(&[], &cancel, limits)?;
         if emission.omitted.is_empty() {
             self.package.remember_emission(&emission);
         }
         Ok(emission)
     }
 
-    /// Emit explicit clock selections under this operation's cancellation owner.
-    /// # Errors
-    /// Preserves original E4 and clock-selection refusals.
-    #[implements("FSpec-FR-322-AC-666")]
-    pub fn emit_with_temporal_selections(
-        &mut self,
-        selections: &[TemporalClockSelection],
-        limits: EmitLimits,
-    ) -> Result<Emission, EmitRefusal> {
-        let cancel = self.budget().cancel();
-        self.emit_with_temporal_selections_and_cancel(selections, &cancel, limits)
-    }
-
-    /// Emit one pass of this explicit operation, without an implicit cache/reset.
-    /// # Errors
-    /// Preserves the complete original owner, clock and emission refusal.
+    /// One pass of this explicit operation under `selections`.
     #[implements("FSpec-FR-322-AC-662", "FSpec-FR-322-AC-663", "FSpec-FR-322-AC-666")]
-    pub fn emit_with_temporal_selections_and_cancel(
+    fn emit_pass(
         &mut self,
         selections: &[TemporalClockSelection],
         cancel: &Cancel,
@@ -181,13 +172,18 @@ impl<'a> SourceEmissionOperation<'a> {
     /// # Errors
     /// Preserves native region, budget and output refusals.
     #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
-    pub fn emit_package(
+    pub fn emit_package<'r>(
         &mut self,
         regions: impl Fn(&Location) -> Option<SourceRegion>,
-        limits: EmitLimits,
+        request: impl Into<EmitRequest<'r>>,
     ) -> Result<Emission, EmitRefusal> {
+        let EmitRequest {
+            limits,
+            temporal_selections,
+            cancel,
+        } = request.into();
         let package = self.package;
-        let cancel = self.budget().cancel();
+        let cancel = cancel.cloned().unwrap_or_else(|| self.budget().cancel());
         require_protocol_results_for_refusals(package)?;
         emit_package_nodes(
             package,
@@ -195,7 +191,7 @@ impl<'a> SourceEmissionOperation<'a> {
             |_| None,
             &cancel,
             &ir_decodes,
-            &[],
+            temporal_selections.unwrap_or_default(),
             limits,
             false,
             None,
@@ -239,43 +235,48 @@ impl<'a> SourceEmissionOperation<'a> {
 
     /// Emit an analysis pass, retaining a graph only for missing clock selections.
     /// Each continuation uses this same explicit owner's original ledger.
+    /// Absent selections are the empty table; an absent cancel handle is the
+    /// operation's own.
     #[implements("FR-621-AC-31", "FSpec-FR-322-AC-666")]
-    pub fn emit_for_analysis(
+    pub fn emit_for_analysis<'r>(
         &mut self,
-        selections: &[TemporalClockSelection],
-        limits: EmitLimits,
+        request: impl Into<EmitRequest<'r>>,
     ) -> crate::AnalysisEmission {
-        let cancel = self.budget().cancel();
-        self.emit_for_analysis_with_cancel(selections, &cancel, limits)
-    }
-
-    /// The analysis pass under an explicitly supplied original cancellation handle.
-    #[implements("FR-621-AC-31", "FSpec-FR-322-AC-666")]
-    pub fn emit_for_analysis_with_cancel(
-        &mut self,
-        selections: &[TemporalClockSelection],
-        cancel: &Cancel,
-        limits: EmitLimits,
-    ) -> crate::AnalysisEmission {
+        let EmitRequest {
+            limits,
+            temporal_selections,
+            cancel,
+        } = request.into();
+        let cancel = cancel.cloned().unwrap_or_else(|| self.budget().cancel());
         let package = self.package;
-        emit_checked_for_analysis_impl(package, selections, cancel, limits, Some(self.budget()))
+        emit_checked_for_analysis_impl(
+            package,
+            temporal_selections.unwrap_or_default(),
+            &cancel,
+            limits,
+            Some(self.budget()),
+        )
     }
 
     /// Emit protocol results within this explicit prepared source operation.
     /// # Errors
     /// Preserves original protocol, context, budget and emission refusals.
     #[implements("FR-869-AC-10", "FSpec-FR-322-AC-666")]
-    pub fn emit_protocol_results(
+    pub fn emit_protocol_results<'r>(
         &mut self,
-        selections: &[TemporalClockSelection],
-        cancel: &Cancel,
-        limits: EmitLimits,
+        request: impl Into<EmitRequest<'r>>,
     ) -> Result<ProtocolEmission<'a>, EmitRefusal> {
+        let EmitRequest {
+            limits,
+            temporal_selections,
+            cancel,
+        } = request.into();
+        let cancel = cancel.cloned().unwrap_or_else(|| self.budget().cancel());
         let package = self.package;
         emit_checked_protocol_results_impl(
             package,
-            selections,
-            cancel,
+            temporal_selections.unwrap_or_default(),
+            &cancel,
             limits,
             &mut NoopEmitProbe,
             Some(self.budget()),
@@ -292,7 +293,7 @@ impl<'a> SourceEmissionOperation<'a> {
         cancel: &Cancel,
         limits: EmitLimits,
     ) -> Result<Emission, EmitRefusal> {
-        let emission = self.emit_with_temporal_selections_and_cancel(selections, cancel, limits)?;
+        let emission = self.emit_pass(selections, cancel, limits)?;
         if emission.omitted.is_empty() {
             self.package.remember_emission(&emission);
         }
@@ -302,18 +303,22 @@ impl<'a> SourceEmissionOperation<'a> {
     /// Test observer over the same original protocol emission operation.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn emit_protocol_results_with_probe(
+    pub fn emit_protocol_results_with_probe<'r>(
         &mut self,
-        selections: &[TemporalClockSelection],
-        cancel: &Cancel,
-        limits: EmitLimits,
+        request: impl Into<EmitRequest<'r>>,
         probe: &mut dyn EmitProbe,
     ) -> Result<ProtocolEmission<'a>, EmitRefusal> {
+        let EmitRequest {
+            limits,
+            temporal_selections,
+            cancel,
+        } = request.into();
+        let cancel = cancel.cloned().unwrap_or_else(|| self.budget().cancel());
         let package = self.package;
         emit_checked_protocol_results_impl(
             package,
-            selections,
-            cancel,
+            temporal_selections.unwrap_or_default(),
+            &cancel,
             limits,
             probe,
             Some(self.budget()),

@@ -288,7 +288,11 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
         "equal causes do not establish owner identity"
     );
     assert!(matches!(
-        operation(&fixture).emit_checked_with_cancel(&foreign, crate::EmitLimits::fixture()),
+        operation(&fixture).emit_checked(crate::EmitRequest {
+            limits: crate::EmitLimits::fixture(),
+            temporal_selections: None,
+            cancel: Some(&foreign)
+        }),
         Err(crate::EmitRefusal::SourceUseContextChanged)
     ));
     let changed = crate::EmitLimits::fixture().with_use_location_limits(prefix.0, prefix.1);
@@ -302,12 +306,20 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
         "context refusals neither reset nor spend"
     );
     let first = operation(&fixture)
-        .emit_checked_with_cancel(&original.clone(), crate::EmitLimits::fixture())
+        .emit_checked(crate::EmitRequest {
+            limits: crate::EmitLimits::fixture(),
+            temporal_selections: None,
+            cancel: Some(&original.clone()),
+        })
         .unwrap();
     let after_first = owner.lock().unwrap().consumed();
     assert!(after_first.0 > prefix.0 && after_first.1 > prefix.1);
     let second = operation(&fixture)
-        .emit_checked_with_cancel(&original.clone(), crate::EmitLimits::fixture())
+        .emit_checked(crate::EmitRequest {
+            limits: crate::EmitLimits::fixture(),
+            temporal_selections: None,
+            cancel: Some(&original.clone()),
+        })
         .unwrap();
     let after_second = owner.lock().unwrap().consumed();
     assert_eq!(first.package().bytes(), second.package().bytes());
@@ -317,7 +329,11 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
     );
     original.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
-        operation(&fixture).emit_checked_with_cancel(&original, crate::EmitLimits::fixture()),
+        operation(&fixture).emit_checked(crate::EmitRequest {
+            limits: crate::EmitLimits::fixture(),
+            temporal_selections: None,
+            cancel: Some(&original)
+        }),
         Err(crate::EmitRefusal::Cancelled {
             cause: filament_exact::CancelCause::Requested
         })

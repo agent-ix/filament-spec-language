@@ -850,7 +850,7 @@ impl CheckedPackage {
     }
 
     /// The name the emitter used for this package, if it was
-    /// emitted through `emit_checked` or `emit_checked_with_cancel`, which
+    /// emitted through `emit_checked` without clock selections, which
     /// record the emission: the identity Contract IR's admission of those
     /// bytes declares. A package emitted only through `emit_package` has
     /// none.

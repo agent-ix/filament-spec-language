@@ -7903,7 +7903,11 @@ mod order_tests {
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+            .emit_checked(crate::EmitRequest {
+                limits: crate::EmitLimits::fixture(),
+                temporal_selections: Some(&selections),
+                cancel: None,
+            })
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
@@ -8086,7 +8090,11 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+            .emit_checked(crate::EmitRequest {
+                limits: crate::EmitLimits::fixture(),
+                temporal_selections: Some(&selections),
+                cancel: None,
+            })
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
@@ -8249,7 +8257,11 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit_with_temporal_selections(&clocks, crate::EmitLimits::fixture())
+            .emit_checked(crate::EmitRequest {
+                limits: crate::EmitLimits::fixture(),
+                temporal_selections: Some(&clocks),
+                cancel: None,
+            })
             .unwrap();
         let mut evidence = emission.evidence().clone();
         evidence

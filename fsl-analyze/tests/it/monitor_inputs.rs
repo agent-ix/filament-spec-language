@@ -1227,11 +1227,11 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     let emission = package
         .source_emission_operation(&mut owner)
         .expect("the prepared source owns its emission")
-        .emit_with_temporal_selections_and_cancel(
-            &world.window.selections,
-            &cancel,
-            SpineLimits::default().package.emit(),
-        )
+        .emit_checked(fsl_package::EmitRequest {
+            limits: SpineLimits::default().package.emit(),
+            temporal_selections: Some(&world.window.selections),
+            cancel: Some(&cancel),
+        })
         .expect("the selected model emits before testing invalid registries");
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("emitted package JSON");

@@ -86,7 +86,11 @@ fn with_routes<R>(
     let emission = package
         .original_source_operation()
         .and_then(|mut operation| {
-            operation.emit_with_temporal_selections(&selection, fsl_package::EmitLimits::fixture())
+            operation.emit_checked(fsl_package::EmitRequest {
+                limits: fsl_package::EmitLimits::fixture(),
+                temporal_selections: Some(&selection),
+                cancel: None,
+            })
         })
         .expect("the checked package emits");
     let no_domains =

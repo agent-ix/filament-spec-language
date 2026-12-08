@@ -326,10 +326,13 @@ pub(super) fn with_fixture_routes_and_unbound_subject_for(
         compiled.checked(),
     );
 
-    let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
+    let emission = fsl_package::emit_checked_for_fixture(
         compiled.checked(),
-        compiled.sources().temporal_selections(),
-        EmitLimits::fixture(),
+        fsl_package::EmitRequest {
+            limits: EmitLimits::fixture(),
+            temporal_selections: Some(compiled.sources().temporal_selections()),
+            cancel: None,
+        },
     )
     .expect("actual checked source emission");
     let identities = emission

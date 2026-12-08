@@ -2822,16 +2822,16 @@ fn package_with_temporal_selections_impl(
                 // owner under the caller's limits and cancellation, borrows the
                 // retained source captures, and pays its own traversal.
                 let mut operation = checked.package.source_emission_operation(&mut owner)?;
+                let request = pkg::EmitRequest {
+                    limits: limits.emit(),
+                    temporal_selections: Some(&own),
+                    cancel: Some(cancel),
+                };
                 #[cfg(feature = "test-support")]
                 if let Some(probe) = probe {
-                    return operation.emit_protocol_results_with_probe(
-                        &own,
-                        cancel,
-                        limits.emit(),
-                        probe,
-                    );
+                    return operation.emit_protocol_results_with_probe(request, probe);
                 }
-                operation.emit_protocol_results(&own, cancel, limits.emit())
+                operation.emit_protocol_results(request)
             })
             .map_err(emit_refusal)?;
             let results = merge_emission_results(

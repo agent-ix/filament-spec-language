@@ -3,7 +3,7 @@
 //! event-position clock row per trace.
 
 use filament_contract_model::ClockConfiguration;
-use fsl_package::{emit_checked_with_temporal_selections, TemporalClockSelection};
+use fsl_package::{emit_checked, TemporalClockSelection};
 use ix_trace_rs::trace;
 
 use crate::vault_world::World;
@@ -39,10 +39,13 @@ fn a_two_model_event_position_hyper_clause_emits_rows_per_trace() {
             selection
         })
         .collect();
-    let emitted = emit_checked_with_temporal_selections(
+    let emitted = emit_checked(
         world.package(),
-        &selections,
-        fsl_package::EmitLimits::fixture(),
+        fsl_package::EmitRequest {
+            limits: fsl_package::EmitLimits::fixture(),
+            temporal_selections: Some(&selections),
+            cancel: None,
+        },
     )
     .expect("the two-model hyper clause compiles");
     let occurrence = clause

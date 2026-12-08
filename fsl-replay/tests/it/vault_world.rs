@@ -818,8 +818,15 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
     // Equal content, another package and another domain-package input.
     let twin = World::build(&["v"], false, &declaration, &SECURE);
     let emit = fsl_package::EmitLimits::fixture();
-    let emission = fsl_package::emit_checked_with_temporal_selections(world.package(), &[], emit)
-        .expect("the package emits");
+    let emission = fsl_package::emit_checked(
+        world.package(),
+        fsl_package::EmitRequest {
+            limits: emit,
+            temporal_selections: Some(&[]),
+            cancel: None,
+        },
+    )
+    .expect("the package emits");
     let read = fsl_package::read_evaluation_package(
         world.package(),
         fsl_semantics::library::LibraryName::new(world.package().graph().package_name())

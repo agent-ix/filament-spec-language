@@ -575,10 +575,13 @@ impl World {
             document,
         );
         let temporal_clock_selections = self.temporal_clock_selections();
-        let emission = fsl_package::emit_checked_with_temporal_selections(
+        let emission = fsl_package::emit_checked(
             &self.package,
-            &temporal_clock_selections,
-            fsl_package::EmitLimits::fixture(),
+            fsl_package::EmitRequest {
+                limits: fsl_package::EmitLimits::fixture(),
+                temporal_selections: Some(&temporal_clock_selections),
+                cancel: None,
+            },
         )
         .unwrap_or_else(|error| panic!("the original checked graph package emits: {error:?}"));
         let wire = ReplayRequestWire {

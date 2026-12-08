@@ -523,10 +523,13 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
         )
         .unwrap()
         .into_value();
-        let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
+        let emission = fsl_package::emit_checked_for_fixture(
             checked.package(),
-            &selections,
-            fsl_package::EmitLimits::fixture(),
+            fsl_package::EmitRequest {
+                limits: fsl_package::EmitLimits::fixture(),
+                temporal_selections: Some(&selections),
+                cancel: None,
+            },
         )
         .unwrap();
         let read = fsl_package::read_evaluation_emission(

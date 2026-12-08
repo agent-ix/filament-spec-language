@@ -427,15 +427,22 @@ fn emit_checked_with_limits(
     }
 }
 
-fn emit_checked_with_protocol_results(
+fn protocol_results(
     package: &CheckedPackage,
 ) -> Result<ProtocolEmission<'_>, EmitRefusal> {
     if package.has_original_source_operation() {
         let mut operation = package.original_source_operation()?;
-        let cancel = operation.cancel();
-        operation.emit_protocol_results(&[], &cancel, ceiling())
+        operation.emit_protocol_results(ceiling())
     } else {
-        super::emit_checked_with_protocol_results(package, ceiling())
+        let cancel = super::source_emission_cancel(package, ceiling())?;
+        super::emit_checked_protocol_results_impl(
+            package,
+            &[],
+            &cancel,
+            ceiling(),
+            &mut super::NoopEmitProbe,
+            None,
+        )
     }
 }
 
@@ -2392,7 +2399,14 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
 fn a_cancelled_handle_stops_the_emitter_before_it_writes_a_node() {
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
-    match super::emit_checked_with_cancel(&package(vec![t_read_from_text()]), &cancel, ceiling()) {
+    match super::emit_checked(
+        &package(vec![t_read_from_text()]),
+        crate::EmitRequest {
+            limits: ceiling(),
+            temporal_selections: None,
+            cancel: Some(&cancel),
+        },
+    ) {
         Err(EmitRefusal::Cancelled { cause }) => {
             assert_eq!(cause, filament_exact::CancelCause::Deadline);
         }
@@ -4023,8 +4037,15 @@ fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
         }
         assert!(package.remembered_emission().is_none());
         let fresh = super::emit_checked(&package, ceiling()).expect("the fresh root emits");
-        let repeated = super::emit_checked_with_cancel(&package, &Cancel::new(), ceiling())
-            .expect("uncached emission keeps the same linked snapshots");
+        let repeated = super::emit_checked(
+            &package,
+            crate::EmitRequest {
+                limits: ceiling(),
+                temporal_selections: None,
+                cancel: Some(&Cancel::new()),
+            },
+        )
+        .expect("uncached emission keeps the same linked snapshots");
         assert_eq!(fresh.package().bytes(), repeated.package().bytes());
         assert_eq!(package.dependency_selections().len(), LINKS);
         assert!(matches!(

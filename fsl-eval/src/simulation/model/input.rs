@@ -5572,8 +5572,11 @@ mod tests {
         let fsl_package::AnalysisEmission::GraphOnly { graph, refusal } =
             fsl_package::emit_checked_for_analysis(
                 &checked,
-                &[],
-                fsl_package::EmitLimits::new(16_777_216),
+                fsl_package::EmitRequest {
+                    limits: fsl_package::EmitLimits::new(16_777_216),
+                    temporal_selections: Some(&[]),
+                    cancel: None,
+                },
             )
         else {
             panic!("only the unrelated temporal clock selection is unavailable")
