@@ -195,7 +195,7 @@ fn missing_source_refuses_analyze_and_declines_provider_items_before_any_engine(
 #[test]
 fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries() {
     let world = counter();
-    let provision = SourceProvision::single(world.package.graph().source(), &world.unit);
+    let provision = SourceProvision::single(world.package.graph().source(), &world.extra.unit);
     let request = AnalyzeRequest {
         binding: world.binding(&["c"]),
         provision,
@@ -271,7 +271,7 @@ fn the_unbounded_exact_member_retains_the_checker_owned_certificate() {
     let world = prob_world::World::new(&prob_world::link(LIKELY));
     let request = AnalyzeRequest {
         binding: world.binding(),
-        provision: world.provision.clone(),
+        provision: world.extra.provision.clone(),
         items: vec![exact(&world, ExactProbLimits::default())],
         certification: Default::default(),
         invocation: None,
@@ -338,7 +338,7 @@ fn the_one_state_exact_budget_returns_no_counterexample_or_certificate() {
     exact_limits.model.limits.max_states = 1;
     let request = AnalyzeRequest {
         binding: world.binding(),
-        provision: world.provision.clone(),
+        provision: world.extra.provision.clone(),
         items: vec![exact(&world, exact_limits)],
         certification: Default::default(),
         invocation: None,
@@ -370,12 +370,12 @@ fn the_one_state_exact_budget_returns_no_counterexample_or_certificate() {
 #[test]
 fn changed_source_bytes_never_promote_an_unreproduced_candidate_to_refuted() {
     let world = counter();
-    let changed = String::from_utf8(world.unit.clone())
+    let changed = String::from_utf8(world.extra.unit.clone())
         .expect("fixture UTF-8")
         .replace("c.value < 2", "c.value < 5");
     assert_ne!(
         changed.as_bytes(),
-        world.unit.as_slice(),
+        world.extra.unit.as_slice(),
         "the source mutation changes the bound"
     );
     let request = AnalyzeRequest {
@@ -642,7 +642,7 @@ fn a_contract_claim_reaches_the_existing_contract_arm() {
     let result = provider::run(
         &world.package,
         &world.binding(&["c"]),
-        &world.provision,
+        &world.extra.provision,
         &[plain(
             claim,
             Capability::OperationContract,
@@ -693,7 +693,7 @@ fn omitted_optional_statistical_settings_equal_the_explicit_defaults() {
         provider::run(
             &world.package,
             &world.binding(),
-            &world.provision,
+            &world.extra.provision,
             &[item],
             &engines,
             &limits,
@@ -752,7 +752,7 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
     let world = prob_world::World::new(&prob_world::link(&source));
     let request = AnalyzeRequest {
         binding: world.binding(),
-        provision: world.provision.clone(),
+        provision: world.extra.provision.clone(),
         items: vec![exact(&world, ExactProbLimits::default())],
         certification: Default::default(),
         invocation: None,
@@ -926,7 +926,7 @@ fn a_call_item_fault_is_settled_by_disposition() {
             selections: &[],
             package: &world.package,
             binding: world.binding(&["c"]),
-            provision: SourceProvision::single(world.package.graph().source(), &world.unit),
+            provision: SourceProvision::single(world.package.graph().source(), &world.extra.unit),
             items: resolved,
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),

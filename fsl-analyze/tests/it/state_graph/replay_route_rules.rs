@@ -209,9 +209,9 @@ fn request_proved_over(
     let mut wire = crate::model_settle_support::request(
         &world.package,
         &[],
-        &world.document,
-        world.snapshots.iter(),
-        &world.unit,
+        &world.documents.document,
+        world.documents.snapshots.iter(),
+        &world.extra.unit,
     );
     wire.replay_target = fsl_replay::RequestTargetWire::default();
     wire.invocation = None;

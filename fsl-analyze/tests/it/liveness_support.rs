@@ -18,6 +18,8 @@
 //! `example_units`. Not covered here: the `holds` atoms are read through the
 //! test's own [`Letters`]; the lasso's replay is FR-128's.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_exact::{Cancel, ScalarLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::model_subject::ModelInstance;
@@ -32,9 +34,7 @@ use fsl_replay::{
 use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::observation::DocumentRef;
 
-use crate::counter::{
-    clause_text, key, subject, unit_text, value, Documents, Letters, CONTRACT, UNLIMITED,
-};
+use crate::counter::{clause_text, key, subject, unit_text, value, Letters, CONTRACT, UNLIMITED};
 
 /// A Counter world with one declared clause.
 pub(crate) struct Fixture {
@@ -44,7 +44,7 @@ pub(crate) struct Fixture {
     /// Each clause's claim occurrence, as the package's graph lists it: what a
     /// certificate request names it by (FR-1051 "No producer objects").
     pub(crate) claims: Vec<filament_semantic_value::provenance::OccurrenceKey>,
-    pub(crate) documents: Documents,
+    pub(crate) documents: ModelDocuments,
     pub(crate) initial: Vec<DocumentRef>,
     pub(crate) keys: Vec<&'static str>,
     /// The native unit the package was checked from.
@@ -87,7 +87,7 @@ pub(crate) fn fixture_in_mode(
     );
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&package);
     let unit = unit_text(&(body.to_owned() + &clause_text("C", fairness, formula))).into_bytes();
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let initial = vec![documents.start("s0", starts)];
     let claims = claims_of(&package);
     Fixture {

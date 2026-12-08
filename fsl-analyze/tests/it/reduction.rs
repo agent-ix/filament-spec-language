@@ -545,7 +545,7 @@ fn a_full_class_admits_with_its_generators_and_one_instance() {
         [(counters(), swap("a", "b")), (counters(), cycle)]
     );
     let bindings = system
-        .instances(&world.clauses[0].over().1)
+        .instances(&world.extra.clauses[0].over().1)
         .expect("the clause has instances");
     let instances = instance_groups(Some(&bindings), &group);
     assert_eq!(instances.len(), 1);
@@ -578,7 +578,7 @@ fn an_orbit_is_bound_to_its_first_member_in_instance_order() {
     let declared = symmetry(&[&["a", "b", "c"]]);
     let group = admit(&system, &declared.symmetry).expect("the declaration admits");
     let mut bindings = system
-        .instances(&world.clauses[0].over().1)
+        .instances(&world.extra.clauses[0].over().1)
         .expect("the clause has instances");
     bindings.reverse();
     let instances = instance_groups(Some(&bindings), &group);
@@ -708,7 +708,7 @@ fn an_unclosed_initial_state_breaks_symmetry_and_a_finer_class_admits() {
     let group = admit(&system, &finer.symmetry).expect("the declaration admits");
     assert_eq!(group.classes, [class(&counters(), &["b", "c"])]);
     let bindings = system
-        .instances(&world.clauses[0].over().1)
+        .instances(&world.extra.clauses[0].over().1)
         .expect("the clause has instances");
     let instances: Vec<_> = instance_groups(Some(&bindings), &group)
         .into_iter()
@@ -1199,7 +1199,7 @@ fn undefined_absent_and_initially_false_constraints_and_bounds() {
         }
     ));
     let mut unbounded = count(&[infinite("always holds(x.v <= 3)")]);
-    unbounded.keys = None;
+    unbounded.extra.keys = None;
     assert!(matches!(
         unbounded.run(
             Some(0),
@@ -1951,7 +1951,7 @@ fn an_excluded_key_is_in_no_orbit() {
     let system = world.system();
     let declared = symmetry(&[&["a", "b"], &["c", "d"]]);
     let group = admit(&system, &declared.symmetry).expect("the declaration admits");
-    let over = world.clauses[0].over().1.clone();
+    let over = world.extra.clauses[0].over().1.clone();
     let bindings = system.instances(&over).expect("the clause has instances");
     let instances = instance_groups(Some(&bindings), &group);
     let [instance] = instances.as_slice() else {

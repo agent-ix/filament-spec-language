@@ -6,6 +6,7 @@
 //! driver's `analyze` verb; the driver's own rendering of unrouted verbs and
 //! text mode is tested in the driver repository.
 
+use crate::fill::CellStarts as _;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -868,7 +869,7 @@ fn protocol_liveness_follows_the_fairness_setting() {
             claim
         );
         let unit = crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &body);
-        let mut documents = crate::fill::Documents::new();
+        let mut documents = crate::fill::documents();
         documents.start("s0", &[("c", 0)]);
         let snapshots: Vec<Vec<u8>> = documents.snapshots.values().cloned().collect();
         let path = crate::analyze_cli_support::request_over(

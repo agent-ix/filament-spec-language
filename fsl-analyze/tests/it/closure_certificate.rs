@@ -16,6 +16,8 @@
 //! vector alone; the missing-state rejections are checked over the Counter
 //! and carry no AC-2 tag.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_exact::{Cancel, CancelCause, ObjectReference, ScalarLimits};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::checked_model_subject;
@@ -38,12 +40,10 @@ use fsl_replay::{
     TemporalCertificateCheck, TerminalValue, Translation, UndecidedCause,
 };
 use fsl_semantics::check::CheckedTemporalClause;
-use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
 use crate::counter::{
-    document, package_with_clauses, reference, subject, value, Documents, Letters, CONTRACT,
-    UNLIMITED, ZERO,
+    document, package_with_clauses, reference, subject, value, Letters, CONTRACT, UNLIMITED, ZERO,
 };
 use crate::fill::tcb_01_event_position_selection;
 
@@ -98,15 +98,15 @@ fn settle_without_replay(
     )
 }
 
-/// A Counter subject over the counters `keys`, from one initial snapshot.
-pub(crate) struct World {
+/// What this file holds next to the shared world.
+pub(crate) struct ClosureExtra {
     body: String,
-    package: CheckedPackage,
-    documents: Documents,
-    initial: Vec<DocumentRef>,
     keys: Vec<&'static str>,
     check_mode: CheckMode,
 }
+
+/// A Counter subject over the counters `keys`, from one initial snapshot.
+pub(crate) type World = crate::shared_world::World<ClosureExtra>;
 
 pub(crate) fn world(body: &str, start: &[(&'static str, i64)]) -> World {
     world_with_mode(body, start, CheckMode::Linked)
@@ -115,15 +115,17 @@ pub(crate) fn world(body: &str, start: &[(&'static str, i64)]) -> World {
 fn world_with_mode(body: &str, start: &[(&'static str, i64)], check_mode: CheckMode) -> World {
     let document = document(false);
     let package = crate::counter::package_with_mode(&document, body, check_mode);
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let initial = vec![documents.start("s0", start)];
     World {
-        body: body.to_owned(),
         package,
         documents,
         initial,
-        keys: start.iter().map(|(key, _)| *key).collect(),
-        check_mode,
+        extra: ClosureExtra {
+            body: body.to_owned(),
+            keys: start.iter().map(|(key, _)| *key).collect(),
+            check_mode,
+        },
     }
 }
 
@@ -141,9 +143,9 @@ impl World {
         let declared = [("C", "", formula)];
         let (package, mut clauses) = crate::counter::package_with_clauses_mode(
             &self.documents.document,
-            &self.body,
+            &self.extra.body,
             &declared,
-            self.check_mode,
+            self.extra.check_mode,
         );
         self.declared(package, clauses.remove(0), atom)
     }
@@ -184,7 +186,8 @@ impl World {
     }
 
     fn objects(&self) -> Vec<ObjectReference> {
-        self.keys
+        self.extra
+            .keys
             .iter()
             .map(|key| reference(&self.package, &self.documents, key))
             .collect()
@@ -226,7 +229,7 @@ impl World {
                 package,
                 &self.documents,
                 self.initial.clone(),
-                &self.keys,
+                &self.extra.keys,
                 meter,
             ))
             .expect("the subject names its package"),
@@ -241,7 +244,7 @@ impl World {
                 &self.package,
                 &self.documents,
                 self.initial.clone(),
-                &self.keys,
+                &self.extra.keys,
                 UNLIMITED,
             )
             .simulation,
@@ -270,7 +273,11 @@ impl World {
             }
             seen.push((
                 state_key,
-                self.keys.iter().map(|key| value(&state, key)).collect(),
+                self.extra
+                    .keys
+                    .iter()
+                    .map(|key| value(&state, key))
+                    .collect(),
             ));
             let expansion = system.successors(&state).expect("expands");
             queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
@@ -299,7 +306,7 @@ impl World {
                     package,
                     &self.documents,
                     self.initial.clone(),
-                    &self.keys,
+                    &self.extra.keys,
                     UNLIMITED,
                 ),
                 item,
@@ -341,7 +348,7 @@ impl Invariant {
                     &self.package,
                     &world.documents,
                     world.initial.clone(),
-                    &world.keys,
+                    &world.extra.keys,
                     UNLIMITED,
                 ),
                 item: self.item(),
@@ -869,7 +876,7 @@ fn the_checker_resolves_each_clause_s_identity_from_the_package() {
     let formula = "always holds(c.value <= 3)";
     let (package, clauses) = package_with_clauses(
         &world.documents.document,
-        &world.body,
+        &world.extra.body,
         &[("C", "", formula), ("D", "", formula)],
     );
     let [c, d] = clauses.as_slice() else {
@@ -905,7 +912,7 @@ fn the_checker_resolves_each_clause_s_identity_from_the_package() {
     let c = world.declared(package, c.clone(), |v| Some(v <= 3));
     let (package, _) = package_with_clauses(
         &world.documents.document,
-        &world.body,
+        &world.extra.body,
         &[("C", "", formula), ("D", "", formula)],
     );
     let d = world.declared(package, d.clone(), |v| Some(v <= 3));
@@ -946,7 +953,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     // producer objects"), and the request's package lists none there.
     let (other_package, mut others) = package_with_clauses(
         &world.documents.document,
-        &world.body,
+        &world.extra.body,
         &[("Other", "", "always holds(c.value <= 2)")],
     );
     let other = others.remove(0);
@@ -984,7 +991,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
                 &invariant.package,
                 &world.documents,
                 world.initial.clone(),
-                &world.keys,
+                &world.extra.keys,
                 UNLIMITED,
             ),
             item: foreign,
@@ -1301,7 +1308,7 @@ fn a_tp3_clause_is_monitored_only_under_a_stated_subject_kind() {
         &claim.package,
         &world.documents,
         world.initial.clone(),
-        &world.keys,
+        &world.extra.keys,
         UNLIMITED,
     );
     let system = world.system();
@@ -1353,7 +1360,7 @@ fn a_loop_proof_item_is_refused_over_a_model_subject() {
                     &world.package,
                     &world.documents,
                     world.initial.clone(),
-                    &world.keys,
+                    &world.extra.keys,
                     UNLIMITED,
                 ),
                 item,
@@ -2240,7 +2247,7 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -2420,7 +2427,7 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
                         .expect("native checked owner")
                     })
                     .collect(),
-                claim: (&world.clause)
+                claim: (&world.extra.clause)
                     .assembled_occurrence()
                     .expect("authored claim occurrence")
                     .clone(),
@@ -2480,7 +2487,7 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -2580,20 +2587,23 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
     );
     let subject = world.subject();
     let system = ModelSystem::new(subject.simulation.clone()).expect("subject");
-    let systems = vec![&system; world.clause.quantifiers().len()];
-    let letters =
-        CheckedHyperLetters::new(&world.package, &world.evaluator_clause, systems.clone())
-            .expect("letters");
-    let matcher = CheckedStepMatch::new(&world.package, &world.evaluator_clause);
+    let systems = vec![&system; world.extra.clause.quantifiers().len()];
+    let letters = CheckedHyperLetters::new(
+        &world.package,
+        &world.extra.evaluator_clause,
+        systems.clone(),
+    )
+    .expect("letters");
+    let matcher = CheckedStepMatch::new(&world.package, &world.extra.evaluator_clause);
     let cancel = Cancel::new();
     let instance = instance();
     let limits = ModelCheckLimits::default();
     let mut product = ProjectedProduct::new(ProjectedInputs {
         systems,
         instance: &instance,
-        body: world.evaluator_clause.formula(),
-        profile: world.evaluator_clause.profile(),
-        align_skip: world.evaluator_clause.align_skip(),
+        body: world.extra.evaluator_clause.formula(),
+        profile: world.extra.evaluator_clause.profile(),
+        align_skip: world.extra.evaluator_clause.align_skip(),
         letters: &letters,
         matcher: Some(&matcher),
         max_automaton_states: limits.max_automaton_states,
@@ -2644,7 +2654,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -2809,7 +2819,7 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&leaky.clause)
+            claim: (&leaky.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),

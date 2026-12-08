@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1392: the `monitor` row.
 
-use fsl_conformance::{OutcomeKind, Verb};
+use fsl_qualification::{OutcomeKind, Verb};
 use ix_trace_rs::trace;
 
 use crate::support::{diagnostic, outcome_of, written};

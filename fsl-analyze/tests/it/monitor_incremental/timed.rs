@@ -182,6 +182,7 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
     let sources = [source];
     let request = world.request();
     let (reference, snapshot) = world
+        .documents
         .snapshots
         .iter()
         .next()

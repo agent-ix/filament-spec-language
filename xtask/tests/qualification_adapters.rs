@@ -76,7 +76,12 @@ fn replay_with_packages(
     let packages =
         fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
             .expect("qualification replay package inputs admit");
-    fsl_replay::replay(request, &packages, limits, output_owner)
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
+        request,
+        &packages,
+        limits,
+        output_owner,
+    ))
 }
 
 fn replay_source_strict_refusal_parity(
@@ -142,12 +147,12 @@ fn replay_source_strict_success_parity(
     supply: fsl_replay::HandoffSupply<'_>,
 ) {
     let mut source_owner = fixture_output_owner();
-    let source = fsl_replay::replay(
+    let source = fsl_replay::replay(fsl_replay::ReplayJob::new(
         wire.clone(),
         packages,
         fsl_replay::ReplayLimits::default(),
         &mut source_owner,
-    )
+    ))
     .expect("source replay succeeds with an identical repeat");
     let mut strict_owner = fixture_output_owner();
     let strict = fsl_replay::replay(fsl_replay::ReplayJob {
@@ -222,7 +227,7 @@ fn native_outcome_assessment_retains_canonical_failure_and_categories() {
         "items": [{"category": "unsupported"}, {"category": "incomplete"}],
         "unsafe": 9_007_199_254_740_992_u64,
     });
-    let (document, root, items) = xtask::qualify::assess_native_outcome(&value);
+    let (document, root, items) = fsl_qualification::qualify::assess_native_outcome(&value);
     assert!(matches!(
         document,
         Err(CanonicalJsonError::UnsafeInteger { pointer, value })
@@ -245,7 +250,7 @@ fn native_outcome_assessment_retains_reader_failure_and_unknown_category() {
         "category": "unsupported",
         "items": [{"category": "unsupported"}, {"category": "unknown-category"}],
     });
-    let (document, root, items) = xtask::qualify::assess_native_outcome(&value);
+    let (document, root, items) = fsl_qualification::qualify::assess_native_outcome(&value);
     assert!(matches!(
         document,
         Ok(Err(fsl_replay::OutcomeReadError::Schema { .. }))
@@ -290,7 +295,8 @@ fn native_outcome_assessment_preserves_fifty_thousand_deep_oracle_on_a_bounded_s
                 .into_inner();
             let original = Deep::text_of(&oracle).expect("the complete oracle writes iteratively");
 
-            let (assessed, root, items) = xtask::qualify::assess_native_outcome(&oracle);
+            let (assessed, root, items) =
+                fsl_qualification::qualify::assess_native_outcome(&oracle);
             let read = assessed.expect("canonical encoding of an existing deep tree is bounded");
             assert!(
                 read.is_err(),
@@ -413,7 +419,7 @@ impl Fixture {
             .push(json!({"kind":kind,"path":path}));
     }
 
-    fn execute(&self, extra: &[&str]) -> xtask::qualification::Execution {
+    fn execute(&self, extra: &[&str]) -> fsl_qualification::qualification::Execution {
         self.write();
         let mut args = vec![
             OsString::from("--corpus"),
@@ -426,16 +432,16 @@ impl Fixture {
     fn execute_with_host(
         &self,
         extra: &[&str],
-        host: &dyn xtask::qualify::NativeAnalysis,
-    ) -> xtask::qualification::Execution {
+        host: &dyn fsl_qualification::qualify::NativeAnalysis,
+    ) -> fsl_qualification::qualification::Execution {
         self.write();
         let mut operands = vec![
             OsString::from("--corpus"),
             self.corpus.clone().into_os_string(),
         ];
         operands.extend(extra.iter().map(OsString::from));
-        xtask::qualify::execute_with_analysis(
-            &xtask::qualify::QualifyInputs {
+        fsl_qualification::qualify::execute_with_analysis(
+            &fsl_qualification::qualify::QualifyInputs {
                 fspec: self.fspec.clone(),
                 operands,
                 matrix: None,
@@ -480,11 +486,11 @@ struct MonitorHost {
     negotiations: Cell<usize>,
 }
 
-impl xtask::qualify::NativeAnalysis for MonitorHost {
+impl fsl_qualification::qualify::NativeAnalysis for MonitorHost {
     fn classify_expected(
         &self,
-        _subject: &xtask::qualification::Subject,
-        _expected: &xtask::qualification::Expected,
+        _subject: &fsl_qualification::qualification::Subject,
+        _expected: &fsl_qualification::qualification::Expected,
     ) -> Option<bool> {
         Some(false)
     }
@@ -523,8 +529,8 @@ impl xtask::qualify::NativeAnalysis for MonitorHost {
 fn qualify(
     fspec: &Path,
     operands: Vec<OsString>,
-) -> xtask::error::Result<xtask::qualification::Execution> {
-    xtask::qualify::execute(&xtask::qualify::QualifyInputs {
+) -> fsl_qualification::error::Result<fsl_qualification::qualification::Execution> {
+    fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
         fspec: fspec.to_path_buf(),
         operands,
         matrix: None,
@@ -533,7 +539,7 @@ fn qualify(
     })
 }
 
-fn report(execution: &xtask::qualification::Execution) -> Value {
+fn report(execution: &fsl_qualification::qualification::Execution) -> Value {
     serde_json::from_str(&execution.outcome.stdout).unwrap()
 }
 
@@ -674,7 +680,7 @@ fn run002_fixture(clause: &str) -> Fixture {
     fixture
 }
 
-fn run002_actual(execution: &xtask::qualification::Execution) -> Value {
+fn run002_actual(execution: &fsl_qualification::qualification::Execution) -> Value {
     execution
         .outputs
         .get("V1-TOOL-004-operation")
@@ -1908,12 +1914,12 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
     )
     .unwrap();
     let mut source_owner = fixture_output_owner();
-    let source = fsl_replay::replay(
+    let source = fsl_replay::replay(fsl_replay::ReplayJob::new(
         wrong_claim.clone(),
         &packages,
         fsl_replay::ReplayLimits::default(),
         &mut source_owner,
-    )
+    ))
     .unwrap_err();
     let mut strict_owner = fixture_output_owner();
     let strict = fsl_replay::replay(fsl_replay::ReplayJob {
@@ -3196,7 +3202,7 @@ fn native_analysis_without_host_refuses_before_vector_input_is_read() {
         }
         for result in [
             qualify(&fixture.fspec, operands.clone()),
-            xtask::qualification::execute_with_fspec(&fixture.fspec, &operands),
+            fsl_qualification::qualification::execute_with_fspec(&fixture.fspec, &operands),
         ] {
             let error = match result {
                 Err(error) => error,
@@ -3207,12 +3213,12 @@ fn native_analysis_without_host_refuses_before_vector_input_is_read() {
             };
             assert!(matches!(
                 error,
-                xtask::error::Error::QualificationHostRefusal {
-                    cause: xtask::error::QualificationCause::MissingAnalysisHost,
-                    locus: xtask::error::QualificationLocus::AnalysisHost,
+                fsl_qualification::error::Error::QualificationHostRefusal {
+                    cause: fsl_qualification::error::QualificationCause::MissingAnalysisHost,
+                    locus: fsl_qualification::error::QualificationLocus::AnalysisHost,
                 }
             ));
-            assert_eq!(error.code(), xtask::error::Code::Qualification);
+            assert_eq!(error.code(), fsl_qualification::error::Code::Qualification);
             assert_eq!(error.exit_code(), 2);
         }
     }
@@ -3529,7 +3535,7 @@ fn native_matching_refusal_envelope_uses_only_the_existing_parity_exception() {
         "inputs/run.json",
         &serde_json::to_vec(&request).unwrap(),
     );
-    let parity_passed = |execution: &xtask::qualification::Execution| {
+    let parity_passed = |execution: &fsl_qualification::qualification::Execution| {
         report(execution)["parts"]
             .as_array()
             .unwrap()

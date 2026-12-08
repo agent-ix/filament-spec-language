@@ -78,9 +78,9 @@ fn produce_with_candidate_limit(
     // Unit is an intentionally storage-free test point projection. The real
     // native point table/keys and all native H setup/driver still execute.
     let result = if source {
-        diagnostics.run_source_system(system, identity, session, &mut |_, _, _| Ok(()))
+        diagnostics.run_system(system, identity, session, &mut |_, _, _| Ok(()))
     } else {
-        diagnostics.run_package_system(system, identity, session, &mut |_, _, _| Ok(()))
+        diagnostics.run_system(system, identity, session, &mut |_, _, _| Ok(()))
     };
     assert_eq!(request.charges(), 0, "verdict authority is never polled");
     assert_eq!(request.tripped(), None);
@@ -380,16 +380,9 @@ fn actual_source_and_bare_reference_over_preserve_zero_candidate_incomplete() {
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
             let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
             let result = if system.protocol.is_some() {
-                diagnostics.run_source_system::<(), _>(system, identity, session, &mut |_, _, _| {
-                    Ok(())
-                })
+                diagnostics.run_system::<(), _>(system, identity, session, &mut |_, _, _| Ok(()))
             } else {
-                diagnostics.run_package_system::<(), _>(
-                    system,
-                    identity,
-                    session,
-                    &mut |_, _, _| Ok(()),
-                )
+                diagnostics.run_system::<(), _>(system, identity, session, &mut |_, _, _| Ok(()))
             };
             assert!(matches!(
                 original_budget(&result),
@@ -437,16 +430,13 @@ fn actual_source_and_bare_factory_empty_stored_over_needs_no_context_or_allowanc
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
             let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
             let result = if system.protocol.is_some() {
-                diagnostics.run_source_system::<(), _>(system, identity, session, &mut |_, _, _| {
+                diagnostics.run_system::<(), _>(system, identity, session, &mut |_, _, _| {
                     panic!("empty OVER prepares no point")
                 })
             } else {
-                diagnostics.run_package_system::<(), _>(
-                    system,
-                    identity,
-                    session,
-                    &mut |_, _, _| panic!("empty OVER prepares no point"),
-                )
+                diagnostics.run_system::<(), _>(system, identity, session, &mut |_, _, _| {
+                    panic!("empty OVER prepares no point")
+                })
             };
             complete(result);
             assert_eq!(
@@ -495,7 +485,7 @@ fn actual_two_route_frontier_prepares_one_original_output_loan_before_h() {
                     Ok(17u8)
                 };
                 let (result, token) = if source {
-                    diagnostics.run_source_system_with_output(
+                    diagnostics.run_system_with_output(
                         system,
                         identity,
                         session,
@@ -503,7 +493,7 @@ fn actual_two_route_frontier_prepares_one_original_output_loan_before_h() {
                         &mut prepare,
                     )
                 } else {
-                    diagnostics.run_package_system_with_output(
+                    diagnostics.run_system_with_output(
                         system,
                         identity,
                         session,
@@ -568,7 +558,7 @@ fn original_reference_over_cancellation_precedes_output_loan() {
                     panic!("cancellation before output takes no shared output loan");
                 };
             let (result, token) = if source {
-                diagnostics.run_source_system_with_output(
+                diagnostics.run_system_with_output(
                     system,
                     identity,
                     session,
@@ -576,7 +566,7 @@ fn original_reference_over_cancellation_precedes_output_loan() {
                     &mut prepare,
                 )
             } else {
-                diagnostics.run_package_system_with_output(
+                diagnostics.run_system_with_output(
                     system,
                     identity,
                     session,

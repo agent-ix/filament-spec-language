@@ -2,6 +2,7 @@
 //! Borrowed roots over the existing multi-population model fixture.
 
 use super::*;
+use crate::fill::CellStarts as _;
 use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
 };
@@ -95,8 +96,13 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &ReferenceBudget, &Cance
     let path = request_over(
         &ws,
         &unit_text_in(PACKAGE, ""),
-        &world.document,
-        &world.snapshots.values().cloned().collect::<Vec<_>>(),
+        &world.documents.document,
+        &world
+            .documents
+            .snapshots
+            .values()
+            .cloned()
+            .collect::<Vec<_>>(),
         json!({"items":[]}),
     );
     let request: Json = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -104,7 +110,7 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &ReferenceBudget, &Cance
     let compiled =
         fsl_command::checked_handoff::compile(&ws.path(crate::analyze_cli_support::HANDOFF))
             .expect("the existing public compiler handoff admits the original model");
-    world.packages = compiled.packages().clone();
+    world.documents.packages = compiled.packages().clone();
     let selected = universes(&[("lamps", &["shared"]), ("switches", &["shared"])]);
     let source_budget = allowance();
     let source_cancel = Cancel::new();
@@ -148,7 +154,7 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &ReferenceBudget, &Cance
         .unwrap();
     let input = PackageModelInput::of_with_native_budget(
         &bare,
-        &world.packages,
+        &world.documents.packages,
         ModelNormalizationLimits::default(),
         &mut package_budget.0.lock().unwrap(),
     )
@@ -184,7 +190,7 @@ fn held(system: &ModelSystem<'_>, population: &str, object_type: &str) -> Object
 
 fn foreign_root() -> ObjectReference {
     let package = crate::fill::package("");
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     let initial = documents.start("foreign-root", &[("shared", 0)]);
     let model = ModelSystem::new(
         crate::fill::model_subject(&package, &documents, vec![initial], &["shared"]).simulation,

@@ -5,7 +5,7 @@ use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
 };
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::check::{composition_components, CompositionGraphRefusal};
+use fsl_semantics::check::{strongly_connected_components, CompositionGraphRefusal};
 
 /// An authenticated edge between declared guarantees, in rely-then-depends order.
 pub(super) struct CompositionEdge<'a> {
@@ -97,7 +97,7 @@ pub(super) fn composition_cycle_rows(
         provision.work(1, Some(edge_index))?;
         row.push(edge.to);
     }
-    let components = composition_components(&successors, provision.budget)?;
+    let components = strongly_connected_components(&successors, provision.budget)?;
     let mut cycles: Vec<CompositionCycleRows> = Vec::new();
     for component in &components {
         provision.work(1, None)?;

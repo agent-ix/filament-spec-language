@@ -818,7 +818,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
         crate::zone_search::TIMED,
         "temporal TimedWindow using tt over (c: M::Call) clock \"model-time\" on origin { eventually[1 ms,2 ms] holds(c.phase = 2) }\n",
     );
-    let domain = fsl_model_intake::package_input([world.document.as_slice()])
+    let domain = fsl_model_intake::package_input([world.documents.document.as_slice()])
         .expect("the timed domain admits");
     let emission = fsl_package::emit(
         &world.package,

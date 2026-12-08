@@ -800,10 +800,16 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
 
     // The same package analyzed over the claim settles no item.
     let workspace = Workspace::new("clock-claim-package-route");
-    let unit = String::from_utf8(world.unit.clone()).expect("a UTF-8 unit");
-    let snapshots: Vec<Vec<u8>> = world.snapshots.values().cloned().collect();
+    let unit = String::from_utf8(world.extra.unit.clone()).expect("a UTF-8 unit");
+    let snapshots: Vec<Vec<u8>> = world.documents.snapshots.values().cloned().collect();
     let items = serde_json::json!({"items": [{"claim": "E"}]});
-    let request = request_over(&workspace, &unit, &world.document, &snapshots, items);
+    let request = request_over(
+        &workspace,
+        &unit,
+        &world.documents.document,
+        &snapshots,
+        items,
+    );
     let written = std::fs::read(&request).expect("the request reads");
     let written: serde_json::Value = serde_json::from_slice(&written).expect("JSON");
     let (members, _) = package_selection(&workspace, &written["request"]);
@@ -1234,11 +1240,17 @@ fn nothing_names_a_clock_reading_claim_outside_its_package() {
     );
 
     let workspace = Workspace::new("clock-claim-outside-package");
-    let unit = String::from_utf8(world.unit.clone()).expect("a UTF-8 unit");
-    let snapshots: Vec<Vec<u8>> = world.snapshots.values().cloned().collect();
+    let unit = String::from_utf8(world.extra.unit.clone()).expect("a UTF-8 unit");
+    let snapshots: Vec<Vec<u8>> = world.documents.snapshots.values().cloned().collect();
     let run = |claim: &str| {
         let items = serde_json::json!({"items": [{"claim": claim}]});
-        let request = request_over(&workspace, &unit, &world.document, &snapshots, items);
+        let request = request_over(
+            &workspace,
+            &unit,
+            &world.documents.document,
+            &snapshots,
+            items,
+        );
         analyze(&request).document()
     };
     let refused = run("N1");

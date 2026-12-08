@@ -31,6 +31,7 @@ use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value as Json};
 
+use super::analyze::deadline::with_deadline;
 use super::overrides::{effective_limits, stated_emit, RequestLimits, RunRoute};
 use super::plan_request::{
     self, OutcomeHeader, PlanObjective, PlanRequest, PlanRequestRefusal, RenderedPlan,
@@ -961,31 +962,6 @@ fn plan_failure(error: PlanSearchError) -> RunCause {
             _ => "search-failed",
         },
         reason: error.to_string(),
-    }
-}
-
-/// Run `work` with `cancel` cancelled for its deadline once `remaining`
-/// elapses.
-fn with_deadline<T>(cancel: &Cancel, remaining: Option<Duration>, work: impl FnOnce() -> T) -> T {
-    match remaining {
-        None => work(),
-        Some(wait) if wait.is_zero() => {
-            cancel.cancel(filament_exact::CancelCause::Deadline);
-            work()
-        }
-        Some(wait) => std::thread::scope(|scope| {
-            let (done, finished) = std::sync::mpsc::channel::<()>();
-            let timer = cancel.clone();
-            scope.spawn(move || {
-                if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = finished.recv_timeout(wait)
-                {
-                    timer.cancel(filament_exact::CancelCause::Deadline);
-                }
-            });
-            let value = work();
-            let _ = done.send(());
-            value
-        }),
     }
 }
 

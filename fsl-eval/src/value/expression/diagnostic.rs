@@ -2,6 +2,7 @@
 //! Preserve original native data before the Boolean/value adapters.
 
 mod points;
+pub(crate) use points::Owner as PreparedDiagnosticPointOwner;
 pub use points::PreparedDiagnosticPoints;
 pub(crate) use points::PreparedDiagnosticSelection;
 

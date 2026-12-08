@@ -25,8 +25,9 @@ use super::super::producer::{Producers, Site};
 use super::super::source::Source;
 use super::super::values::{BaselineRoots, ValueConstructionStop};
 use super::{
-    field_setup_slot, prepare_program_source_points, prepare_wire_points, visit_program_rows,
-    LoadBufferingDiagnostics, PreparedDataRoots, PreparedFieldProducts, SetupStop,
+    field_setup_slot, point_fault, prepare_program_source_points, prepare_wire_points,
+    visit_program_rows, LoadBufferingDiagnostics, PreparedDataRoots, PreparedFieldProducts,
+    SetupStop,
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::{BoundedDomain, DiagnosticValueBuild, ModelEvaluator, ModelSystem};
@@ -132,17 +133,15 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         Ok((completion, at))
     }
 
-    /// Consume the actual Source ProtocolSystem from its original finalizer.
-    /// H executes here through its real Native/entry/driver; `project` ONLY
-    /// prepares the original result format's point column before the frontier.
-    /// No subject/world/model/observation is rebuilt and no H execution
-    /// callback substitutes for the native producer.
+    /// Consume the original source or package system through its route's native
+    /// products and the shared diagnostic setup. `project` prepares only the
+    /// result format's point column before the frontier.
     #[allow(
         clippy::result_large_err,
         reason = "Move the exact original completion and point back on refusal without allocation after a stop"
     )]
     #[implements("FR-226-AC-13")]
-    pub(super) fn run_source_system<Where, M: MemoryModel>(
+    pub(super) fn run_system<Where, M: MemoryModel>(
         &self,
         system: ProtocolSystem<'_, M>,
         identity: IdentityLimits,
@@ -153,7 +152,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             &DiagnosticBudget,
         ) -> Result<Where, DiagnosticProjectionError>,
     ) -> Production<Where> {
-        self.run_source_system_using(
+        self.run_system_using(
             system,
             identity,
             session,
@@ -174,7 +173,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         reason = "Move original completion and output token after a stop without allocating"
     )]
     #[implements("FR-226-AC-13", "FR-226-AC-15")]
-    pub(super) fn run_source_system_with_output<Where, M: MemoryModel, Output>(
+    pub(super) fn run_system_with_output<Where, M: MemoryModel, Output>(
         &self,
         system: ProtocolSystem<'_, M>,
         identity: IdentityLimits,
@@ -189,13 +188,8 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         ) -> Result<Output, fsl_foundation::budget::BudgetStop>,
     ) -> (Production<Where>, Option<Output>) {
         let mut output = None;
-        let result = self.run_source_system_using(
-            system,
-            identity,
-            session,
-            project,
-            (prepare, &mut output),
-        );
+        let result =
+            self.run_system_using(system, identity, session, project, (prepare, &mut output));
         (result, output)
     }
 
@@ -204,7 +198,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         reason = "The original production preserves native stopped records by move"
     )]
     #[implements("FR-226-AC-13")]
-    fn run_source_system_using<Where, M: MemoryModel, Output>(
+    fn run_system_using<Where, M: MemoryModel, Output>(
         &self,
         mut system: ProtocolSystem<'_, M>,
         identity: IdentityLimits,
@@ -219,11 +213,12 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             &mut Option<Output>,
         ),
     ) -> Production<Where> {
-        let Some(_) = system.protocol else {
-            return Err(before(source_invariant(
-                "the-source-factory-receives-the-original-source-system",
+        let source = system.protocol.is_some();
+        if !source && system.package_program.is_none() {
+            return Err(before(point_fault(
+                "the-package-factory-receives-its-original-package-system",
             )));
-        };
+        }
         // These two actual original owners prove an empty relation independently
         // of O. Do not construct a diagnostic model, point, meter or baseline.
         if !entry::has_endpoints(&system.program) || system.over_values.len() == 0 {
@@ -242,25 +237,40 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                 session,
             ) {
                 Err(original) => Err(before(original)),
-                Ok(()) => Err(before(source_invariant(
-                    "the-original-failed-o-cache-is-moved-by-its-native-owner",
-                ))),
+                Ok(()) => Err(before(if source {
+                    source_invariant("the-original-failed-o-cache-is-moved-by-its-native-owner")
+                } else {
+                    point_fault("the-original-failed-o-cache-is-moved-by-its-native-owner")
+                })),
             };
         }
         let (model, field_products) = self
             .prepare_native_factory_model(system.model, &mut producers, session)
             .map_err(before)?;
         system.model = model;
-        self.run_source_inputs_using(
-            FactoryInputs::system(&system),
-            &field_products,
-            &mut producers,
-            identity,
-            session,
-            project,
-            output,
-            |data, universes, producers| data.universes(universes, producers),
-        )
+        if source {
+            self.run_source_inputs_using(
+                FactoryInputs::system(&system),
+                &field_products,
+                &mut producers,
+                identity,
+                session,
+                project,
+                output,
+                |data, universes, producers| data.universes(universes, producers),
+            )
+        } else {
+            self.run_package_inputs_using(
+                FactoryInputs::system(&system),
+                &field_products,
+                &mut producers,
+                identity,
+                session,
+                project,
+                output,
+                |data, universes, producers| data.universes(universes, producers),
+            )
+        }
     }
     /// Execute the same actual factory core while its constructor owner stays
     /// alive in the caller. The view only borrows already-produced inputs.

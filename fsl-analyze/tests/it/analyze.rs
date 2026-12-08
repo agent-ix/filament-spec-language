@@ -14,6 +14,7 @@
 //! result by hand); its settlement from a replay result that reproduces the
 //! undefined value is.
 
+use crate::counter::CounterStarts as _;
 use filament_exact::{Cancel, CancelCause, Undefined};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::{
@@ -292,7 +293,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
         "",
         filament_semantic_value::checking::CheckMode::Linked,
     );
-    let mut documents = crate::counter::Documents::new(document);
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
     let initial = documents.start("binding", &[("c", 0)]);
     let subject = crate::counter::subject(
         &package,
@@ -943,7 +944,7 @@ fn run_provider(
     fsl_analyze::provider::run(
         &world.package,
         &world.binding(),
-        &world.provision,
+        &world.extra.provision,
         items,
         &Engines::fsl().expect("they register"),
         limits,
@@ -1030,7 +1031,7 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
         &world.package,
         &AnalyzeRequest {
             binding: world.binding(),
-            provision: world.provision.clone(),
+            provision: world.extra.provision.clone(),
             items: vec![routed_service_item(&world)],
             certification: Default::default(),
             invocation: None,
@@ -1046,7 +1047,7 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
     let served = fsl_analyze::provider::run(
         &world.package,
         &world.binding(),
-        &world.provision,
+        &world.extra.provision,
         &[routed_service_item(&world)],
         &engines,
         &limits,
@@ -1106,7 +1107,7 @@ fn provider_entry_settles_an_incomplete_binding_per_item() {
     let records = fsl_analyze::provider::run(
         &world.package,
         &binding,
-        &world.provision,
+        &world.extra.provision,
         &[routed_service_item(&world)],
         &Engines::fsl().expect("they register"),
         &limits,
@@ -1169,7 +1170,7 @@ fn provider_entry_refuses_undeclared_population_before_running_items_in_input_or
     let records = fsl_analyze::provider::run(
         &world.package,
         &binding,
-        &world.provision,
+        &world.extra.provision,
         &[second, first],
         &Engines::fsl().expect("they register"),
         &AnalyzeLimits {
@@ -1223,7 +1224,7 @@ fn provider_entry_settles_a_zero_millisecond_deadline_as_incomplete() {
     let records = fsl_analyze::provider::run(
         &world.package,
         &world.binding(),
-        &world.provision,
+        &world.extra.provision,
         &[routed_service_item(&world)],
         &Engines::fsl().expect("they register"),
         &AnalyzeLimits {
@@ -1468,7 +1469,7 @@ fn analyze_joins_required_items_to_the_aggregate() {
             &world.package,
             &AnalyzeRequest {
                 binding: world.binding(),
-                provision: world.provision.clone(),
+                provision: world.extra.provision.clone(),
                 items,
                 certification: Default::default(),
                 invocation: None,

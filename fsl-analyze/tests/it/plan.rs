@@ -92,7 +92,7 @@ fn inputs<'a>(world: &'a World, plan: &VerificationPlan) -> PlanInputs<'a> {
             .iter()
             .map(|step| (step.name.clone(), world.binding(&["c"])))
             .collect(),
-        provision: world.provision.clone(),
+        provision: world.extra.provision.clone(),
         seed: Some(7),
         max_trace_length: None,
         max_value_bits: None,
@@ -1080,7 +1080,7 @@ fn probability_methods_keep_their_evidence_and_only_statistical_consumes_seed() 
             .iter()
             .map(|node| (node.name.clone(), world.binding()))
             .collect(),
-        provision: world.provision.clone(),
+        provision: world.extra.provision.clone(),
         seed: Some(7),
         max_trace_length: None,
         max_value_bits: None,

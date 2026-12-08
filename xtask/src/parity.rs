@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::Outcome;
 use filament_eval::ExecutionBackendChoice;
 use filament_exact::Cancel;
-use fsl_conformance::{run_parity, BackendEntry, ParityInputs, ParityLimits, ParityRefusal};
+use fsl_qualification::{run_parity, BackendEntry, ParityInputs, ParityLimits, ParityRefusal};
 
 const USAGE: &str = "usage: cargo xtask parity [--corpus <dir>]";
 
@@ -40,12 +40,12 @@ pub fn run_with_corpus(corpus: &Path) -> Result<Outcome> {
 }
 
 /// Return the typed parity report for a corpus directory.
-pub fn report_with_corpus(corpus: &Path) -> Result<fsl_conformance::ParityReport> {
+pub fn report_with_corpus(corpus: &Path) -> Result<fsl_qualification::ParityReport> {
     report_with_inputs(&ParityInputs::new(corpus))
 }
 
 /// Compare the linked backends over `inputs`.
-pub(crate) fn report_with_inputs(inputs: &ParityInputs) -> Result<fsl_conformance::ParityReport> {
+pub(crate) fn report_with_inputs(inputs: &ParityInputs) -> Result<fsl_qualification::ParityReport> {
     let backends: [BackendEntry<'_>; 1] = [(
         ExecutionBackendChoice::Jit,
         &fsl_jit::Jit,

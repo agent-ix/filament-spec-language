@@ -9,7 +9,7 @@ use filament_contract_model::{
 };
 use filament_exact::{Origin, Role};
 use fsl_analyze::monitor_root::{PlanAuthorityRefusal, PlanAuthorityValidationCaps};
-use fsl_conformance::runtime_authority::{
+use fsl_qualification::runtime_authority::{
     admit_plan_authority, PlanAuthorityQualificationError, ProgressInput,
 };
 use fsl_replay::MonitorSubject;
@@ -302,7 +302,7 @@ fn qualified_query(
     filament_observation::authority::query::Evaluation,
     filament_observation::authority::Error,
 > {
-    fsl_conformance::runtime_authority::evaluate_query(
+    fsl_qualification::runtime_authority::evaluate_query(
         lineage.document().bytes(),
         lineage.head(),
         &[],
@@ -437,7 +437,7 @@ fn lineage_mutation_and_query_limits_keep_the_exact_owner_errors() {
         authority::Limits::owner_max(),
     )
     .unwrap_err();
-    let actual = fsl_conformance::runtime_authority::evaluate_query(
+    let actual = fsl_qualification::runtime_authority::evaluate_query(
         &changed,
         lineage.head(),
         &[],

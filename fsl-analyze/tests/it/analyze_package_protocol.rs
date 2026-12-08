@@ -2,6 +2,7 @@
 //! FR-940-AC-6: protocol litmus and memory-model items settle equally from a
 //! source-checked package and its admitted handoff bytes.
 
+use crate::fill::CellStarts as _;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -190,7 +191,7 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
     let compiled =
         fsl_command::checked_handoff::compile(&ws.path(crate::analyze_cli_support::HANDOFF))
             .expect("the role fixture compiles");
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.packages = compiled.packages().clone();
     let cells: &[&str] = if snapshot.is_some() {
         &["c"]
@@ -596,7 +597,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     let directory = ws.path(crate::analyze_cli_support::HANDOFF);
     let compiled =
         fsl_command::checked_handoff::compile(&directory).expect("the workflow compiles");
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.packages = compiled.packages().clone();
     let initial = documents.start("s0", &[("c", 0), ("d", 0)]);
     let mut subject =
@@ -2089,7 +2090,7 @@ fn finite_channel_model() -> Value {
 }
 
 fn channel_snapshots(cells: &[(&str, i64)]) -> Vec<Vec<u8>> {
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("s0", cells);
     documents.snapshots.into_values().collect()
 }
@@ -2399,7 +2400,7 @@ fn with_capacity_subjects(
         fsl_eval::model_subject::ProtocolSubject<'_>,
         fsl_eval::model_subject::ProtocolSubject<'_>,
         &fsl_package::CheckedPackage,
-        &crate::fill::Documents,
+        &crate::shared_world::ModelDocuments,
     ),
 ) {
     use fsl_eval::simulation::model::PackageModelInput;
@@ -2408,7 +2409,7 @@ fn with_capacity_subjects(
     let compiled =
         fsl_command::checked_handoff::compile(&ws.path(crate::analyze_cli_support::HANDOFF))
             .expect("the capacity fixture compiles");
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.packages = compiled.packages().clone();
     let initial = documents.start("s0", &[("c", 0)]);
     let mut source =
@@ -3671,7 +3672,7 @@ fn parallel_request(ws: &Workspace, run: &str) -> std::path::PathBuf {
         crate::fill::protocol("Flow", "role a on M::Cell;", run, "d")
     );
     let unit = crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &body);
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("s0", &[("c", 0)]);
     let snapshots: Vec<Vec<u8>> = documents.snapshots.values().cloned().collect();
     // Both roles and every attempted operation use the Cell/Level closure.
@@ -3866,7 +3867,7 @@ fn terminal_request_over(
         crate::fill::contracts("false")
     );
     let unit = crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &body);
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("s0", &[("c", 0)]);
     let snapshots: Vec<Vec<u8>> = documents.snapshots.values().cloned().collect();
     // Select the terminal fixture's domain closure; the shared Fill corpus also

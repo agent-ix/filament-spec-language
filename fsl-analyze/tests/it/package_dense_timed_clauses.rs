@@ -354,8 +354,13 @@ fn package_timed_clause_selects_en6_and_settles_complete_controls() {
         let path = request_over(
             &ws,
             &unit(formula),
-            &world.document,
-            &world.snapshots.values().cloned().collect::<Vec<_>>(),
+            &world.documents.document,
+            &world
+                .documents
+                .snapshots
+                .values()
+                .cloned()
+                .collect::<Vec<_>>(),
             json!({"items": [{"claim": "Claim", "kind": "temporal-satisfaction"}]}),
         );
         let source = analyze(&path);
@@ -417,8 +422,13 @@ fn dense_timed_clauses_preserve_whole_result_and_exit_without_source() {
         let path = request_over(
             &ws,
             &unit(formula),
-            &world.document,
-            &world.snapshots.values().cloned().collect::<Vec<_>>(),
+            &world.documents.document,
+            &world
+                .documents
+                .snapshots
+                .values()
+                .cloned()
+                .collect::<Vec<_>>(),
             json!({"items": [{"claim": "Claim", "kind": "temporal-satisfaction"}]}),
         );
         let source = analyze(&path);
@@ -528,8 +538,13 @@ fn punctual_model_time_clause_preserves_public_locus_from_bytes() {
     let path = request_over(
         &ws,
         &unit(formula),
-        &world.document,
-        &world.snapshots.values().cloned().collect::<Vec<_>>(),
+        &world.documents.document,
+        &world
+            .documents
+            .snapshots
+            .values()
+            .cloned()
+            .collect::<Vec<_>>(),
         json!({"items": [{"claim": "Claim", "kind": "temporal-satisfaction"}]}),
     );
     let source = analyze(&path);

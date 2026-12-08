@@ -83,7 +83,7 @@ fn settle_at_depth(
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -401,7 +401,7 @@ impl<'w> Oracle<'w> {
             seams: &self.seams,
             states: positions.iter().map(|node| node.state.clone()).collect(),
         };
-        let evaluator_clause = self.world.clause.evaluator_view();
+        let evaluator_clause = self.world.extra.clause.evaluator_view();
         let outcome = evaluate_tuple(
             &evaluator_clause,
             &[component],
@@ -912,7 +912,7 @@ fn a_loop_that_takes_the_fair_operation_is_a_witness() {
 #[test]
 fn a_horizon_of_one_leaves_the_states_at_depth_one_open() {
     let mut world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
-    world.max_depth = Some(1);
+    world.extra.max_depth = Some(1);
     let result = single(&world, unsampled());
     assert!(
         matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Completed, open } if open == [OpenCause::MaxDepth].into())
@@ -920,7 +920,7 @@ fn a_horizon_of_one_leaves_the_states_at_depth_one_open() {
     // The horizon is a method parameter: it counts no limit.
     assert_eq!(result.stats.depth, 1);
     // Depth 2 reaches the loop `step(1)` of the stem `step(1)` at depth 1.
-    world.max_depth = Some(2);
+    world.extra.max_depth = Some(2);
     let result = single(&world, unsampled());
     assert_eq!(
         witnessed_or_unchecked(&result.outcome).len(),
@@ -1056,7 +1056,7 @@ fn a_witnessed_outcome_needs_a_completed_run_with_no_open_node() {
         result.outcome,
         ExistentialOutcome::Witnessed { .. }
     ));
-    world.max_depth = Some(2);
+    world.extra.max_depth = Some(2);
     let result = single(&world, ModelCheckLimits::default());
     let ExistentialOutcome::WitnessedUnchecked { lassos, end, open } = &result.outcome else {
         panic!("expected WitnessedUnchecked, got {:?}", result.outcome);
@@ -1806,7 +1806,7 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                             .expect("native checked owner")
                         })
                         .collect(),
-                    claim: (&world.clause)
+                    claim: (&world.extra.clause)
                         .assembled_occurrence()
                         .expect("authored claim occurrence")
                         .clone(),
@@ -2003,7 +2003,7 @@ fn with_product<T>(world: &World, read: impl FnOnce(&HyperProduct<'_, '_>) -> T)
     let seams = world.seams();
     let cancel = Cancel::new();
     let instance = instance();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let mut product = HyperProduct::new(HyperInputs {
         systems: vec![&system],
         instance: &instance,
@@ -2123,7 +2123,7 @@ fn settlement_ac_3_fairness_changes_refuted_to_proved() {
 fn settlement_ac_4_horizon_is_bound_reached_and_open_loop_is_refused() {
     let limits = unsampled();
     let mut world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
-    world.max_depth = Some(1);
+    world.extra.max_depth = Some(1);
     let run = single(&world, limits);
     assert!(matches!(run.outcome, ExistentialOutcome::NoDecision { .. }));
     let settled = settle_at_depth(&world, run, limits, Some(1));
@@ -2213,7 +2213,7 @@ fn settlement_ac_5_undefined_refutes_and_proved_needs_a_complete_product() {
         settle_instance(&world, run, limits).record.label,
         ResultLabel::Proved
     );
-    world.max_depth = Some(2);
+    world.extra.max_depth = Some(2);
     let run = single(&world, limits);
     let settled = settle_at_depth(&world, run, limits, Some(2));
     assert_ne!(settled.record.label, ResultLabel::Proved);

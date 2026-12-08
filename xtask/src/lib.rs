@@ -11,6 +11,7 @@
 //! modules backing their own `#[cfg(test)]` suites.
 #![forbid(unsafe_code)]
 
+pub mod backend_agreement;
 pub mod canonical_types;
 pub mod checked_input;
 pub mod clean_clone;
@@ -30,13 +31,12 @@ pub mod parity;
 pub mod pin_check;
 pub mod proofs;
 pub mod published_fspec;
-pub mod qualification;
-pub use qualification::backend_agreement;
-pub mod qualify;
 pub mod refinement;
 pub mod release;
 pub mod route_lint;
 pub mod seam_probe;
+mod size_baseline;
+pub mod size_ratchet;
 pub mod string_edge;
 pub mod test_suites;
 pub mod trace_ids;

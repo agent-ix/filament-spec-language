@@ -63,11 +63,11 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
     }
 }
 
-impl xtask::qualify::NativeAnalysis for Host {
+impl fsl_qualification::qualify::NativeAnalysis for Host {
     fn classify_expected(
         &self,
-        _subject: &xtask::qualification::Subject,
-        _expected: &xtask::qualification::Expected,
+        _subject: &fsl_qualification::qualification::Subject,
+        _expected: &fsl_qualification::qualification::Expected,
     ) -> Option<bool> {
         Some(false)
     }
@@ -107,8 +107,8 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
         operands.push("--capability".into());
         operands.push((*capability).into());
     }
-    let execution = xtask::qualify::execute_with_analysis(
-        &xtask::qualify::QualifyInputs {
+    let execution = fsl_qualification::qualify::execute_with_analysis(
+        &fsl_qualification::qualify::QualifyInputs {
             fspec: fspec.to_path_buf(),
             operands,
             #[cfg(feature = "test-support")]
@@ -151,9 +151,13 @@ fn a_missing_published_refusal_vector_reports_its_gap() {
     remove_vector(corpus.path(), "V1-TOOL-010-refusal-generate-empty-items");
     let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
     let capability = row(&report, "V1-TOOL-010");
-    assert_eq!(capability["gaps"], serde_json::json!([
-        {"capability":"V1-TOOL-010", "class":"refusal", "code":"missing-required-vector"}
-    ]), "{report}");
+    assert_eq!(
+        capability["gaps"],
+        serde_json::json!([
+            {"capability":"V1-TOOL-010", "class":"refusal", "code":"missing-required-vector"}
+        ]),
+        "{report}"
+    );
     assert_eq!(capability["outcome"], "failed", "{report}");
 }
 
@@ -161,10 +165,8 @@ fn a_missing_published_refusal_vector_reports_its_gap() {
 #[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-336-AC-18")]
 fn an_authored_vector_that_is_not_executed_is_not_a_missing_class() {
     let (fspec, corpus) = published_corpus();
-    let mut value: Value = serde_json::from_slice(
-        &fs::read(corpus.path().join("complete-v1.json")).unwrap(),
-    )
-    .unwrap();
+    let mut value: Value =
+        serde_json::from_slice(&fs::read(corpus.path().join("complete-v1.json")).unwrap()).unwrap();
     let mut refusal = value["vectors"]
         .as_array()
         .unwrap()
@@ -215,8 +217,8 @@ fn a_primary_row_with_no_vectors_reports_both_class_gaps() {
 fn text_output_prints_the_gap() {
     let (fspec, corpus) = published_corpus();
     remove_vector(corpus.path(), "V1-SRC-001-positive");
-    let execution = xtask::qualify::execute_with_analysis(
-        &xtask::qualify::QualifyInputs {
+    let execution = fsl_qualification::qualify::execute_with_analysis(
+        &fsl_qualification::qualify::QualifyInputs {
             fspec: fspec.path().to_path_buf(),
             operands: vec![
                 "--corpus".into(),

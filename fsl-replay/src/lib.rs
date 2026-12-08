@@ -44,6 +44,10 @@
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/world.rs"]
+mod shared_world;
+
+#[cfg(test)]
 pub(crate) mod test_support;
 
 #[cfg(all(not(test), feature = "test-support"))]

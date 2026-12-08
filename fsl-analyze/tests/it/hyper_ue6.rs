@@ -95,7 +95,7 @@ fn single_in(
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -224,7 +224,7 @@ fn hyper(
 ) -> Result<(HyperOutcome, String), ModelCheckRefusal> {
     let world = World::new_with_kernel_function(GUARDED, false, starts, declaration, QUOTIENT);
     let outcome = world.run(ModelCheckLimits::default(), &Cancel::new())?;
-    let subjects = (0..world.clause.aliases().len())
+    let subjects = (0..world.extra.clause.aliases().len())
         .map(|_| world.subject())
         .collect::<Vec<_>>();
     let certificate = ProductClosureRequest {
@@ -236,7 +236,7 @@ fn hyper(
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -507,7 +507,7 @@ fn settled(world: &World) -> (HyperOutcome, String) {
     let outcome = world
         .run(ModelCheckLimits::default(), &Cancel::new())
         .expect("not refused");
-    let subjects = (0..world.clause.aliases().len())
+    let subjects = (0..world.extra.clause.aliases().len())
         .map(|_| world.subject())
         .collect::<Vec<_>>();
     let certificate = ProductClosureRequest {
@@ -519,7 +519,7 @@ fn settled(world: &World) -> (HyperOutcome, String) {
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -824,7 +824,7 @@ fn first_read(a_inputs: &[i64], b_inputs: &[i64]) -> (ClosedLocus, u64) {
     let b = walk(systems[1], b_inputs);
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -889,7 +889,7 @@ fn partner_search(partners_first: bool) -> (usize, u64) {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1036,7 +1036,7 @@ fn partner_search_with_incomplete(incomplete_first: bool) -> (usize, u64) {
     let matcher = IncompleteOnZero(world.seams());
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1139,7 +1139,7 @@ fn partner_search_refused_before_undefined(refused_first: bool) -> String {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1199,7 +1199,7 @@ fn a_refused_match_does_not_hide_a_body_atom_undefined_at_an_earlier_position() 
     let matcher = IncompleteOnZero(world.seams());
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1281,7 +1281,7 @@ fn two_stopped_partners(late_first: bool) -> String {
     let matcher = RefusedAtEveryOne(world.seams());
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1371,7 +1371,7 @@ fn body_stop_before_later_undefined(stopped_first: bool) -> String {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1454,7 +1454,7 @@ fn a_body_meter_stop_ranks_before_an_undefined_match_at_joint_1() {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,

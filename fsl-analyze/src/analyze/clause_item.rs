@@ -2262,6 +2262,7 @@ fn named(name: &str) -> Result<QualifiedName, ClauseItemRefusal> {
 
 #[cfg(test)]
 mod tests {
+    use crate::counter::CounterStarts as _;
     use fsl_foundation::Code;
     use fsl_replay::{InconclusiveCause, TerminalValue};
     use ix_trace_rs::trace;
@@ -2283,7 +2284,7 @@ mod tests {
             crate::counter::CONTRACT,
             CheckMode::Linked,
         );
-        let mut documents = crate::counter::Documents::new(document);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("owned-identity", &[("a", 0)])];
         let subject = crate::counter::subject(
             &package,

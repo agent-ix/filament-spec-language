@@ -1857,7 +1857,7 @@ fn an_undefined_reading_only_on_a_time_locked_branch_leaves_the_claim_proved() {
 fn digital_clocks_pass_an_undefined_time_locked_initial_state() {
     let world = partial_world("always holds(mod_defined(c.phase))");
     let locked = snapshot_at("locked", 2);
-    let mut snapshots = world.snapshots.clone();
+    let mut snapshots = world.documents.snapshots.clone();
     snapshots.insert(
         fsl_semantics::model::observation::document_reference(&locked)
             .expect("a document names itself"),
@@ -2083,7 +2083,7 @@ fn a_zone_certificate_over_no_instance_is_refused() {
     let empty = snapshot.to_string().into_bytes();
     let reference = fsl_semantics::model::observation::document_reference(&empty)
         .expect("a document names itself");
-    let mut snapshots = world.snapshots.clone();
+    let mut snapshots = world.documents.snapshots.clone();
     snapshots.insert(reference, empty);
     let mut request = world.request();
     request.snapshots = &snapshots;

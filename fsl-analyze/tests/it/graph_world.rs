@@ -24,16 +24,16 @@ use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, PopulationUniverse,
 };
-use fsl_foundation::{BackendId, SourceIdentity};
+use fsl_foundation::BackendId;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     GraphEvidence, GraphEvidenceEnvelope, GraphReplayResult, ModelCheckLimits, ModelPath,
     ModelTraceSubject, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource,
     RequestTargetWire, StateEnvironment, WitnessPath, WitnessSource,
 };
-use fsl_semantics::check::{CheckedStateGraphClaim, PackageDeclarations};
+use fsl_semantics::check::CheckedStateGraphClaim;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{
     declared_type_universe_for, DocumentRef, ObservationLimits,
 };
@@ -41,6 +41,7 @@ use fsl_semantics::value::{admit_integer_division, DefinitionRole};
 use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;
+use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 
 /// An integer field `name`: `Int[low, high]`, or the unbounded native
 /// `Integer` for `None`.
@@ -214,17 +215,15 @@ impl Model {
 /// One object of a snapshot: its key and its `(field, value)` pairs.
 pub(crate) type Object<'a> = (&'a str, &'a [(&'a str, i64)]);
 
+/// What this file holds next to the shared world.
+pub(crate) struct GraphExtra {
+    pub(crate) model: Model,
+    source: Vec<u8>,
+}
+
 /// A checked world: the model, its package with `body`'s contract and
 /// claims, and the provisioned documents and initial snapshots.
-pub(crate) struct World {
-    pub(crate) model: Model,
-    pub(crate) package: CheckedPackage,
-    document: Vec<u8>,
-    source: Vec<u8>,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
-    snapshots: fsl_semantics::model::observation::DocumentProvision,
-    pub(crate) initial: Vec<DocumentRef>,
-}
+pub(crate) type World = crate::shared_world::World<GraphExtra>;
 
 impl World {
     /// The world of `model` with `body` after the unit header, and one
@@ -260,7 +259,6 @@ impl World {
         starts: &[&[Object<'_>]],
         mode: CheckMode,
     ) -> Self {
-        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = model.document();
         let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
         let text = format!(
@@ -269,31 +267,16 @@ impl World {
              model {} = \"{}\";\n{body}",
             model.alias, model.package
         );
-        let parsed = fsl_cst::parse(
-            &qsl3309_parser_context,
-            SourceIdentity::new("agent-ix", "graph"),
-            "graph.native",
-            text.as_bytes(),
-            fsl_cst::Limits::default(),
-        )
-        .expect("S1 parses the unit");
-        assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-        let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-        let models = admit_unit(
-            &built.selections().models,
+        let mut declarations = shared_world::declarations(
+            &text,
+            &UnitSource {
+                authority: "agent-ix",
+                identity: "graph",
+                path: "graph.native",
+            },
+            "package",
             &packages,
-            ModelNormalizationLimits::default(),
-        )
-        .expect("the model selection admits")
-        .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
-        })
-        .expect("the operation clauses parse");
-        let mut declarations = PackageDeclarations::assemble(
-            parsed.source().reference().clone(),
-            "package".to_owned(),
-            built,
-            models,
+            OperationClauses::Parsed,
             Vec::new(),
         )
         .expect("the unit assembles");
@@ -314,13 +297,17 @@ impl World {
             .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
         let package = CheckedPackage::link(graph);
         let mut world = Self {
-            model,
             package,
-            document,
-            source: text.into_bytes(),
-            packages,
-            snapshots: BTreeMap::new(),
+            documents: ModelDocuments {
+                document,
+                packages,
+                snapshots: BTreeMap::new(),
+            },
             initial: Vec::new(),
+            extra: GraphExtra {
+                model,
+                source: text.into_bytes(),
+            },
         };
         world.initial = starts
             .iter()
@@ -331,7 +318,7 @@ impl World {
     }
 
     fn start(&mut self, name: &str, objects: &[Object<'_>]) -> DocumentRef {
-        let object_type = self.model.ident(self.model.object);
+        let object_type = self.extra.model.ident(self.extra.model.object);
         let objects: Vec<Json> = objects
             .iter()
             .map(|(key, fields)| {
@@ -344,36 +331,21 @@ impl World {
                 json!({"key": key, "type": object_type, "fields": fields})
             })
             .collect();
-        let header = json!({"identity": self.model.package});
-        let document = json!({
-            "format": "filament.state.snapshot/v1",
-            "identity": {"authority": "test", "identity": name},
-            "observation": "current", "model": header,
-            "anchor": {"kind": "initialization", "name": "start"},
-            "populations": [{"population": self.model.ident(self.model.population),
-                "complete": true, "objects": objects}],
-        });
-        let bytes = document.to_string().into_bytes();
-        self.snapshots.insert(
-            fsl_semantics::model::observation::document_reference(&bytes)
-                .expect("a document names itself"),
-            bytes,
-        );
-        DocumentRef {
-            authority: "test".to_owned(),
-            identity: name.to_owned(),
-        }
+        let population = json!({"population": self.extra.model.ident(self.extra.model.population),
+            "complete": true, "objects": objects});
+        self.documents
+            .write(name, &self.extra.model.package, vec![population])
     }
 
     /// The binding `analyze` takes over this world's subject, with the
     /// universe `keys` of its population.
     pub(crate) fn binding(&self, keys: &[&str]) -> fsl_analyze::analyze::SubjectBinding<'_> {
         fsl_analyze::analyze::SubjectBinding {
-            packages: &self.packages,
-            snapshots: &self.snapshots,
+            packages: &self.documents.packages,
+            snapshots: &self.documents.snapshots,
             initial: self.initial.clone(),
             universes: vec![PopulationUniverse {
-                population: self.model.key(self.model.population),
+                population: self.extra.model.key(self.extra.model.population),
                 keys: keys.iter().map(|key| (*key).to_owned()).collect(),
             }],
         }
@@ -385,12 +357,12 @@ impl World {
             simulation: ModelSimulationRequest {
                 emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
-                packages: &self.packages,
+                packages: &self.documents.packages,
                 normalization: ModelNormalizationLimits::default(),
-                snapshots: &self.snapshots,
+                snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),
                 universes: vec![PopulationUniverse {
-                    population: self.model.key(self.model.population),
+                    population: self.extra.model.key(self.extra.model.population),
                     keys: keys.iter().map(|key| (*key).to_owned()).collect(),
                 }],
                 observation: ObservationLimits::default(),
@@ -404,26 +376,29 @@ impl World {
     }
 
     pub(crate) fn packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
-        &self.packages
+        &self.documents.packages
     }
 
     /// The original unit bytes keyed by the package graph's declared source.
     pub(crate) fn source_provision(&self) -> fsl_analyze::analyze::SourceProvision {
-        fsl_analyze::analyze::SourceProvision::single(self.package.graph().source(), &self.source)
+        fsl_analyze::analyze::SourceProvision::single(
+            self.package.graph().source(),
+            &self.extra.source,
+        )
     }
 
     pub(crate) fn source_bytes(&self) -> &[u8] {
-        &self.source
+        &self.extra.source
     }
 
     pub(crate) fn document_bytes(&self) -> &[u8] {
-        &self.document
+        &self.documents.document
     }
 
     pub(crate) fn snapshot_bytes(
         &self,
     ) -> impl Iterator<Item = (&fsl_semantics::model::observation::DocumentRef, &Vec<u8>)> {
-        self.snapshots.iter()
+        self.documents.snapshots.iter()
     }
 
     pub(crate) fn model_trace_subject(&self, keys: &[&str]) -> fsl_replay::ModelTraceSubject {
@@ -431,7 +406,7 @@ impl World {
             timed: None,
             initial: self.initial.clone(),
             universes: vec![PopulationUniverse {
-                population: self.model.key(self.model.population),
+                population: self.extra.model.key(self.extra.model.population),
                 keys: keys.iter().map(|key| (*key).to_owned()).collect(),
             }],
             expansion: ExpansionLimits {
@@ -542,7 +517,7 @@ impl World {
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let original_source = self.package.graph().source();
         let source_bytes = fsl_analyze::analyze::copy_replay_documents(
-            std::iter::once(self.source.as_slice()),
+            std::iter::once(self.extra.source.as_slice()),
             output_owner,
         )?
         .into_iter()
@@ -554,8 +529,8 @@ impl World {
             source_bytes,
         )];
         let documents = fsl_analyze::analyze::copy_replay_documents(
-            std::iter::once(self.document.as_slice())
-                .chain(self.snapshots.values().map(Vec::as_slice)),
+            std::iter::once(self.documents.document.as_slice())
+                .chain(self.documents.snapshots.values().map(Vec::as_slice)),
             output_owner,
         )?;
         let obligation = crate::fixture_ids::obligation_identity();
@@ -612,7 +587,7 @@ impl World {
             timed: None,
             initial: self.initial.clone(),
             universes: vec![PopulationUniverse {
-                population: self.model.key(self.model.population),
+                population: self.extra.model.key(self.extra.model.population),
                 keys: keys.iter().map(|key| (*key).to_owned()).collect(),
             }],
             expansion: ExpansionLimits {
@@ -642,9 +617,9 @@ impl World {
     pub(crate) fn reference(&self, key: &str) -> ObjectReference {
         let (effective, universe) = declared_type_universe_for(
             self.package.graph().model_selections(),
-            &self.packages,
+            &self.documents.packages,
             ModelNormalizationLimits::default(),
-            &self.model.key(self.model.object),
+            &self.extra.model.key(self.extra.model.object),
         )
         .expect("the universe derives")
         .expect("the type is declared");
@@ -692,10 +667,14 @@ impl World {
 
     /// The value of `field` of the object `key` at `state`.
     pub(crate) fn value(&self, state: &ModelSimState, key: &str, field: &str) -> i64 {
-        match state.state().populations[&self.model.key(self.model.population)][key]
+        match state.state().populations[&self.extra.model.key(self.extra.model.population)][key]
             .fields
-            .get(&self.model.key(&format!("{}/{field}", self.model.object)))
-        {
+            .get(
+                &self
+                    .extra
+                    .model
+                    .key(&format!("{}/{field}", self.extra.model.object)),
+            ) {
             Some(Value::Integer(value)) => value.to_string().parse().expect("a small value"),
             other => panic!("{key}.{field} is not an integer: {other:?}"),
         }

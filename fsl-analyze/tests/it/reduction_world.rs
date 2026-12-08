@@ -31,19 +31,20 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    replay_model_trace_with_temporal_selections, settle_model_check, EnvelopeSource,
-    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement, ModelTraceSubject,
-    QualifiedName, ReplayLimits, ReplayRequestWire, ReplaySource, StateEnvironment,
-    TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
+    settle_model_check, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
+    ModelTraceSettlement, ModelTraceSubject, QualifiedName, ReplayLimits, ReplayRequestWire,
+    ReplaySource, StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope,
+    WitnessPacket,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
+use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;
+use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 
 const PACKAGE: &str = "test/sym";
 /// The infinite-trace profile alias every unit declares.
@@ -192,21 +193,19 @@ pub(crate) struct Clause<'c> {
     pub(crate) formula: &'c str,
 }
 
-/// A checked unit over a `test/sym` package, with its snapshot provision,
-/// its initial states and its universe.
-pub(crate) struct World {
-    pub(crate) package: CheckedPackage,
+/// What this file holds next to the shared world.
+pub(crate) struct ReductionExtra {
     pub(crate) clauses: Vec<CheckedTemporalClause>,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
-    snapshots: fsl_semantics::model::observation::DocumentProvision,
-    pub(crate) initial: Vec<DocumentRef>,
     /// The universe of `counters`; `None` gives the subject no universe.
     pub(crate) keys: Option<Vec<String>>,
     /// The subject's evaluation meter.
     pub(crate) meter: ScalarLimits,
-    document: Vec<u8>,
     text: String,
 }
+
+/// A checked unit over a `test/sym` package, with its snapshot provision,
+/// its initial states and its universe.
+pub(crate) type World = crate::shared_world::World<ReductionExtra>;
 
 impl World {
     /// The unit over `shape`'s package with `body` (contracts and state
@@ -239,7 +238,6 @@ impl World {
         keys: &[&str],
         mode: CheckMode,
     ) -> Self {
-        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = document(shape);
         let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
         let has_undefined_mod = clauses
@@ -282,31 +280,16 @@ impl World {
              model M = \"{PACKAGE}\";\n\
              function Noop using v(): Boolean pure {{ true }}\n{body}{function}{declared}"
         );
-        let parsed = fsl_cst::parse(
-            &qsl3309_parser_context,
-            SourceIdentity::new("agent-ix", "reduction"),
-            "reduction.native",
-            text.as_bytes(),
-            fsl_cst::Limits::default(),
-        )
-        .expect("S1 parses the unit");
-        assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-        let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-        let models = admit_unit(
-            &built.selections().models,
+        let graph = shared_world::declarations(
+            &text,
+            &UnitSource {
+                authority: "agent-ix",
+                identity: "reduction",
+                path: "reduction.native",
+            },
+            "package",
             &packages,
-            ModelNormalizationLimits::default(),
-        )
-        .expect("the model selection admits")
-        .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
-        })
-        .expect("the operation clauses parse");
-        let graph = PackageDeclarations::assemble(
-            parsed.source().reference().clone(),
-            "package".to_owned(),
-            built,
-            models,
+            OperationClauses::Parsed,
             Vec::new(),
         )
         .expect("the unit assembles")
@@ -324,14 +307,18 @@ impl World {
         assert_eq!(checked.len(), clauses.len(), "{declared}");
         let mut world = Self {
             package: CheckedPackage::link(graph),
-            clauses: checked,
-            packages,
-            snapshots: BTreeMap::new(),
+            documents: ModelDocuments {
+                document,
+                packages,
+                snapshots: BTreeMap::new(),
+            },
             initial: Vec::new(),
-            keys: Some(keys.iter().map(|key| (*key).to_owned()).collect()),
-            meter: UNLIMITED,
-            document,
-            text,
+            extra: ReductionExtra {
+                clauses: checked,
+                keys: Some(keys.iter().map(|key| (*key).to_owned()).collect()),
+                meter: UNLIMITED,
+                text,
+            },
         };
         for (index, objects) in starts.iter().enumerate() {
             let start = world.snapshot(&format!("s{index}"), objects);
@@ -355,12 +342,12 @@ impl World {
             source: ClauseRunSource::Program {
                 identity: SourceIdentity::new("agent-ix", "reduction"),
                 path: "reduction.native".to_owned(),
-                bytes: self.text.as_bytes().to_vec(),
+                bytes: self.extra.text.as_bytes().to_vec(),
             },
             package_name: "package".to_owned(),
-            packages: self.packages.clone(),
+            packages: self.documents.packages.clone(),
             dependencies: Default::default(),
-            snapshots: self.snapshots.clone(),
+            snapshots: self.documents.snapshots.clone(),
             invocations: BTreeMap::new(),
             selection: ClauseRunSelection::Clause(ClauseSelection {
                 name: name.to_owned(),
@@ -378,7 +365,7 @@ impl World {
             }),
             limits: SpineLimits::default(),
             observation_limits: ObservationLimits::default(),
-            accounting: self.meter,
+            accounting: self.extra.meter,
         })
         .expect("the clause run reports")
     }
@@ -388,25 +375,9 @@ impl World {
             .iter()
             .map(|(key, fields)| json!({"key": key, "type": ident("Counter"), "fields": fields}))
             .collect();
-        let header = json!({"identity": PACKAGE});
-        let document = json!({
-            "format": "filament.state.snapshot/v1",
-            "identity": {"authority": "test", "identity": name},
-            "observation": "current", "model": header,
-            "anchor": {"kind": "initialization", "name": "start"},
-            "populations": [{"population": ident("counters"), "complete": true,
-                "objects": objects}],
-        });
-        let bytes = document.to_string().into_bytes();
-        self.snapshots.insert(
-            fsl_semantics::model::observation::document_reference(&bytes)
-                .expect("a document names itself"),
-            bytes,
-        );
-        DocumentRef {
-            authority: "test".to_owned(),
-            identity: name.to_owned(),
-        }
+        let population =
+            json!({"population": ident("counters"), "complete": true, "objects": objects});
+        self.documents.write(name, PACKAGE, vec![population])
     }
 
     /// The subject: the initial states and the universe, if any.
@@ -415,11 +386,12 @@ impl World {
             simulation: ModelSimulationRequest {
                 emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
-                packages: &self.packages,
+                packages: &self.documents.packages,
                 normalization: ModelNormalizationLimits::default(),
-                snapshots: &self.snapshots,
+                snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),
                 universes: self
+                    .extra
                     .keys
                     .iter()
                     .map(|keys| PopulationUniverse {
@@ -431,7 +403,7 @@ impl World {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: self.meter,
+                meter: self.extra.meter,
             },
             proof_bounds: Vec::new(),
         }
@@ -441,7 +413,7 @@ impl World {
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
         let nodes = translate(
-            &self.clauses[index].evaluator_view(),
+            &self.extra.clauses[index].evaluator_view(),
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )
@@ -466,7 +438,14 @@ impl World {
         max_depth: Option<usize>,
         limits: ModelCheckLimits,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-        self.run_with_meter(clause, atoms, reductions, max_depth, limits, self.meter)
+        self.run_with_meter(
+            clause,
+            atoms,
+            reductions,
+            max_depth,
+            limits,
+            self.extra.meter,
+        )
     }
 
     /// The run with a caller supplied scalar evaluation meter.
@@ -482,7 +461,7 @@ impl World {
         let letters = clause.map(|index| Letters::new(self, index, atoms));
         let item = match (clause, &letters) {
             (Some(index), Some(letters)) => ModelCheckItem::Clause {
-                clause: &self.clauses[index],
+                clause: &self.extra.clauses[index],
                 letters,
             },
             _ => ModelCheckItem::DeadlockFreedom,
@@ -519,7 +498,7 @@ impl World {
         max_depth: Option<usize>,
     ) -> fsl_analyze::analyze::AnalyzeRecord {
         let letters = Letters::new(self, clause_index, atoms);
-        let clause = &self.clauses[clause_index];
+        let clause = &self.extra.clauses[clause_index];
         let request_item = ModelCheckItem::Clause {
             clause,
             letters: &letters,
@@ -790,9 +769,9 @@ impl World {
         ReplayUnit {
             checked: &self.package,
             temporal_clock_selections: crate::fill::tcb_01_event_position_selection(&self.package),
-            text: self.text.as_bytes(),
-            document: &self.document,
-            snapshots: &self.snapshots,
+            text: self.extra.text.as_bytes(),
+            document: &self.documents.document,
+            snapshots: &self.documents.snapshots,
         }
     }
 
@@ -801,6 +780,7 @@ impl World {
             timed: None,
             initial: self.initial.clone(),
             universes: self
+                .extra
                 .keys
                 .iter()
                 .map(|keys| PopulationUniverse {
@@ -839,13 +819,13 @@ impl World {
                 &self.subject(),
                 &[],
                 &ModelCheckItem::Clause {
-                    clause: &self.clauses[clause],
+                    clause: &self.extra.clauses[clause],
                     letters: &letters,
                 },
                 Some(
                     &fsl_analyze::model_check::ModelCheckRequest::clause_claim(
                         &self.subject(),
-                        &self.clauses[clause],
+                        &self.extra.clauses[clause],
                     )
                     .expect("the package lists the clause"),
                 ),
@@ -962,7 +942,7 @@ impl Letters {
     /// The letters of clause `index` of `world`, its atoms read by `atoms`
     /// and their footprints derived from the checked conditions.
     fn new(world: &World, index: usize, atoms: Vec<Atom>) -> Self {
-        let clause = &world.clauses[index];
+        let clause = &world.extra.clauses[index];
         let holds = translate(
             &clause.evaluator_view(),
             1 << 20,
