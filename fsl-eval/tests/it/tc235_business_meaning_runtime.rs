@@ -1728,7 +1728,7 @@ fn tc235_m16_run3_a_clause_set_reports_one_result_for_a_false_precondition() {
                     )) => value,
                     ref other => panic!("expected a completed Boolean, got {other:?}"),
                 };
-                (entry.name.to_string(), truth)
+                (entry.name.render_double_colon(), truth)
             })
             .collect();
         (entries, evaluation.outcome)

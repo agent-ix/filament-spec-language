@@ -1031,7 +1031,7 @@ impl ExecutionBackend for Translator {
             let fault =
                 |invariant| PrepareFailure::Fault(InternalFault::new("translator", invariant));
             let identity = graph
-                .function_identity(&function.to_string())
+                .function_identity(&function.render_double_colon())
                 .ok_or_else(|| fault("the-entry-is-declared"))?;
             let state = graph
                 .function_by_identity(identity)

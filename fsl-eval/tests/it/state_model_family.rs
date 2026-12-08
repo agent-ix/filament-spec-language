@@ -955,7 +955,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         together
             .results
             .iter()
-            .map(|entry| entry.name.to_string())
+            .map(|entry| entry.name.render_double_colon())
             .collect::<Vec<_>>(),
         ["F"]
     );
@@ -1193,7 +1193,7 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
             combination
                 .results
                 .last()
-                .map(|entry| entry.name.to_string()),
+                .map(|entry| entry.name.render_double_colon()),
             Some("ZIncomplete".to_owned())
         );
         assert!(matches!(

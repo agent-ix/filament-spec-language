@@ -143,7 +143,7 @@ fn entries(evaluation: &ClauseSetEvaluation) -> Vec<(String, Option<bool>)> {
                 FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => Some(*value),
                 _ => None,
             };
-            (entry.name.to_string(), completed)
+            (entry.name.render_double_colon(), completed)
         })
         .collect()
 }

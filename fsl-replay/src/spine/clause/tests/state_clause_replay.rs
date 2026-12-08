@@ -717,7 +717,7 @@ fn a_clause_naming_no_state_clause_refuses_missing_name() {
         let refusal = replay(case).unwrap_err();
         assert!(
             matches!(&refusal, ReplayRefusal::UnknownClause { clause, .. }
-                if clause.to_string() == missing),
+                if clause.render_dotted() == missing),
             "{refusal:?}"
         );
         assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);

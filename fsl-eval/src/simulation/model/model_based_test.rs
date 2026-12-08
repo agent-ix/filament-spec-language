@@ -4410,7 +4410,7 @@ fn build_partition_trace(
             }
             Expanded::Stopped(_) => {
                 return Err(ModelBasedTestError::ClauseUndetermined {
-                    clause: clause.to_string(),
+                    clause: clause.render_double_colon(),
                     outcome: "a partition trace stopped before its final state".to_owned(),
                 });
             }
