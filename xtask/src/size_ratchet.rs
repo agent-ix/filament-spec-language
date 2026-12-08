@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Workspace-wide function and source-file size ratchets (QSL-4399).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -111,14 +111,19 @@ fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>> {
                 manifest_path.display()
             ),
         })?;
-    let excludes: BTreeSet<&str> = value
+    let excludes: Vec<glob::Pattern> = value
         .get("workspace")
         .and_then(|workspace| workspace.get("exclude"))
         .and_then(toml::Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(toml::Value::as_str)
-        .collect();
+        .map(|pattern| {
+            glob::Pattern::new(pattern).map_err(|error| Error::FunctionSizeFound {
+                summary: format!("size-ratchet: invalid workspace exclude {pattern:?}: {error}"),
+            })
+        })
+        .collect::<Result<_>>()?;
     let mut roots = Vec::new();
     for member in members {
         let member = member.as_str().ok_or_else(|| Error::FunctionSizeFound {
@@ -127,13 +132,46 @@ fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>> {
                 manifest_path.display()
             ),
         })?;
-        if member.contains('*') || member.contains('?') || member.contains('[') {
-            return Err(Error::FunctionSizeFound {
-                summary: format!("size-ratchet: glob workspace member {member:?} is not supported"),
-            });
+        let pattern_path = workspace_root.join(member);
+        let pattern = pattern_path
+            .to_str()
+            .ok_or_else(|| Error::FunctionSizeFound {
+                summary: format!(
+                    "size-ratchet: workspace member path is not valid UTF-8: {}",
+                    pattern_path.display()
+                ),
+            })?;
+        let mut matched = false;
+        for result in glob::glob(pattern).map_err(|error| Error::FunctionSizeFound {
+            summary: format!("size-ratchet: invalid workspace member {member:?}: {error}"),
+        })? {
+            let root = result.map_err(|error| Error::FunctionSizeFound {
+                summary: format!(
+                    "size-ratchet: cannot expand workspace member {member:?}: {error}"
+                ),
+            })?;
+            if !root.join("Cargo.toml").is_file() {
+                continue;
+            }
+            let relative = root.strip_prefix(workspace_root).unwrap_or(&root);
+            let relative = if relative.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                relative
+            };
+            if excludes
+                .iter()
+                .any(|exclude| exclude.matches_path(relative))
+            {
+                continue;
+            }
+            roots.push(root);
+            matched = true;
         }
-        if !excludes.contains(member) {
-            roots.push(workspace_root.join(member));
+        if !matched {
+            return Err(Error::FunctionSizeFound {
+                summary: format!("size-ratchet: workspace member {member:?} matched no package"),
+            });
         }
     }
     roots.sort();
@@ -238,24 +276,24 @@ mod tests {
 
     #[trace("QSL-4399")]
     #[test]
-    fn every_workspace_member_is_scanned() {
+    fn workspace_member_globs_are_expanded() {
         let (directory, _) = workspace();
         fs::write(
             directory.path().join("Cargo.toml"),
-            "[workspace]\nmembers = [\"sample\", \"other\"]\n",
+            "[workspace]\nmembers = [\"crates/*\"]\n",
         )
         .expect("workspace manifest");
-        let source = directory.path().join("other/src");
+        let source = directory.path().join("crates/other/src");
         fs::create_dir_all(&source).expect("second member source directory");
         fs::write(
-            directory.path().join("other/Cargo.toml"),
+            directory.path().join("crates/other/Cargo.toml"),
             "[package]\nname = \"other\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .expect("second member manifest");
         fs::write(source.join("lib.rs"), function_source(301)).expect("source");
         let (text, origin, active) = baseline(&[], &[]);
         let error = check(directory.path(), &text, origin, active).expect_err("second member");
-        assert!(error.to_string().contains("other/src/lib.rs"));
+        assert!(error.to_string().contains("crates/other/src/lib.rs"));
     }
 
     #[trace("QSL-4399")]
