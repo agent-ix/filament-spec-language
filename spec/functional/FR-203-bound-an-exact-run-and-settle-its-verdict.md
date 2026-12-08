@@ -147,11 +147,28 @@ weighted run's step weights and the subsystem witness base.
   the states takes them up again. The fair-minimum pass also debits one unit
   for each candidate component it examines and, for a check of each of
   several obligations against each of the candidate's states, one for each
-  (obligation, state) pair. Model expansion, canonical-key encoding, the
-  strongly connected component analysis that several passes share and exact
+  (obligation, state) pair. Model expansion, canonical-key encoding and exact
   arithmetic SHALL be charged by the rules of their owners; an edge found by
-  expanding a state adds no unit here. Entering a pass and reserving storage
-  cost no work, and a value a pass does not derive costs nothing.
+  expanding a state adds no unit here. The strongly connected component
+  analysis that several passes share is charged by the next rule. Entering a
+  pass and reserving storage cost no work, and a value a pass does not derive
+  costs nothing.
+- **Component analysis.** Each metered caller of the shared strongly
+  connected component analysis, in these passes and in EN-5's end-component
+  refinement and policy bottom-component passes, SHALL debit one
+  `work_units` unit, before the work, per decomposition over `V` member
+  states and `E` edges between members, for: each root considered and each
+  depth-first stack step of the first pass (`2V + E`); each member taken up
+  and each edge read while the reverse edges are built (`V + E`); each root
+  considered, each state taken from the stack and each reverse edge read in
+  the second pass (`2V + E`); and each member placed in its component (`V`).
+  That is `6V + 3E` units. The caller SHALL poll cancellation at each unit
+  and SHALL stop at the first unit that is unpaid or cancelled. The
+  end-component refinement and policy bottom-component passes SHALL also
+  debit one unit for each edge leaving the members, before the analysis
+  starts. This rule does not cover the elapsed-region source walk, whose
+  charges FR-204-AC-45 governs, or a caller that holds no work meter, which
+  debits nothing.
 - **Storage.** Before such a pass retains a document row or a copy of a
   canonical key in its result, EN-5 SHALL charge the key bytes plus the
   inline size of the entry against `certificate_check.max_working_bytes`.
@@ -404,6 +421,7 @@ weighted run's step weights and the subsystem witness base.
 | FR-203-AC-38 | Each certificate-production pass of "Certificate-production charges" debits one `work_units` unit for each state, work-queue entry or row it takes up, each stored edge it follows and each fair-minimum candidate and (obligation, state) pair it checks, and none for entering the pass. Over a hand-written graph whose count `N` is derived from that rule, the pass completes with `accounting.work_units = N` and stops with the work refusal with `N - 1`. | Test |
 | FR-203-AC-39 | Each such pass charges `certificate_check.max_working_bytes` for each key copy and document row it retains in its result and nothing for a value it does not retain. Over a hand-written graph whose byte total `S` is derived from that rule, the pass completes under a bound of `S` and stops with `Incomplete(LimitReached{CertificateMaxWorkingBytes, S - 1, certificate_check.max_working_bytes})` under `S - 1`. | Test |
 | FR-203-AC-40 | For an origin-activated bounded `always[0,h] holds(P)` claim with `probability >= theta` in FR-202's bounded path-set subset, a replayed path set with pairwise disjoint rejecting-path masses `3/50` and `141/2500` refutes `theta = 9/10` even when `exact_prob.max_states = 8` prevents completion of a horizon-1,000 product; the replayed aggregate is at least `291/2500 > 1/10`, while neither path alone exceeds `1/10`. A one-step case with only one rejecting path of mass `1/20` and total satisfaction probability `19/20` settles proved, never refuted. If `accounting.work_units = 0` prevents establishing and replaying the sufficient path set, the long-horizon case settles incomplete with `LimitReached{work_units, 0, accounting.work_units}`, no truth value and no counterexample. | Test |
+| FR-203-AC-41 | A metered caller of the shared component analysis of "Certificate-production charges" that decomposes `V` member states with `E` edges between members completes after exactly `6V + 3E` units of the analysis and stops with the work refusal when only `6V + 3E - 1` are granted. Cancelled after `k` paid units, for each `k` in `0`, `2V + E`, `3V + 2E`, `5V + 3E` and `6V + 3E - 1`, it returns the caller's cancelled result carrying the installed cause, with exactly `k` units paid. | Test |
 
 ## Dependencies
 
