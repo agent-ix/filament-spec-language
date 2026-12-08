@@ -60,8 +60,11 @@ fn write(directory: &Path, request: &Value) -> PathBuf {
 }
 
 fn run(path: &Path) -> command::RunResult {
-    command::run(path, &crate::negotiation::Fr290)
-        .unwrap_or_else(|error| panic!("{}", error.value().expect("error document")))
+    command::run(&fsl_command::command::RunRequest::new(
+        path,
+        &crate::negotiation::Fr290,
+    ))
+    .unwrap_or_else(|error| panic!("{}", error.value().expect("error document")))
 }
 
 #[cfg(feature = "filament-extraction")]
@@ -311,10 +314,10 @@ fn an_absent_extracted_selection_and_a_formal_fence_never_become_native_truth() 
     std::fs::write(directory.path().join("spec.md"), &original).unwrap();
     let mut missing = request();
     missing["request"]["program"]["clauses"][0]["clause"] = json!("absent");
-    let error = command::run(
+    let error = command::run(&fsl_command::command::RunRequest::new(
         &write(directory.path(), &missing),
         &crate::negotiation::Fr290,
-    )
+    ))
     .expect_err("selection fails before absent model and observation files are read");
     assert!(matches!(
         &error.cause,
@@ -445,7 +448,11 @@ fn native_run_intake_accepts_exact_byte_limits_and_returns_incomplete_above_them
         request_bytes: bytes.len(),
         dependent_bytes: text.len(),
     };
-    let result = command::run_with_limits(&path, exact, &crate::negotiation::Fr290).unwrap();
+    let result = command::run(&fsl_command::command::RunRequest {
+        limits: exact,
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .unwrap();
     assert_eq!(result.exit_code, 0, "{}", result.value);
     for (setting, option, limits, bound) in [
         (
@@ -467,8 +474,11 @@ fn native_run_intake_accepts_exact_byte_limits_and_returns_incomplete_above_them
             text.len() - 1,
         ),
     ] {
-        let error = command::run_with_limits(&path, limits, &crate::negotiation::Fr290)
-            .expect_err("one byte above the configured limit stops intake");
+        let error = command::run(&fsl_command::command::RunRequest {
+            limits,
+            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        })
+        .expect_err("one byte above the configured limit stops intake");
         assert_eq!(error.category().exit_code(), 22);
         let outcome: Value = serde_json::from_slice(
             &error

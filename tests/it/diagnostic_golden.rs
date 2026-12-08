@@ -385,7 +385,8 @@ fn refused_compile_fixture(name: &str) -> Value {
         serde_json::to_vec(&request).expect("encode request"),
     )
     .expect("write compile request");
-    fsl_command::command::compile(&request_path)
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&request_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
         .expect_err("the diagnostic source refuses")
         .value()
         .expect("the refusal has a structured envelope")

@@ -12,8 +12,10 @@ fn corpus() -> PathBuf {
 }
 
 fn emitted(stem: &str) -> Value {
-    let compiled = command::compile_outcome(&corpus().join(format!("{stem}.request.json")))
-        .unwrap_or_else(|error| panic!("{stem} must compile: {error}"));
+    let compiled = command::compile(&fsl_command::command::CompileRequest::new(
+        &corpus().join(format!("{stem}.request.json")),
+    ))
+    .unwrap_or_else(|error| panic!("{stem} must compile: {error}"));
     let mut package: Value =
         serde_json::from_slice(compiled.package_bytes()).expect("the emitted package is JSON");
     // FSpec FR-322: a node-held id names each operand by a slot of its holder's
@@ -72,7 +74,7 @@ fn an_empty_align_skip_reaches_s3_and_refuses_at_the_list() {
     let request = corpus().join("projection-empty-skip.request.json");
     let source = std::fs::read_to_string(corpus().join("projection-empty-skip.native"))
         .expect("the authored program");
-    let error = match command::compile_outcome(&request) {
+    let error = match command::compile(&fsl_command::command::CompileRequest::new(&request)) {
         Ok(_) => panic!("S3 refuses the empty align-skip list"),
         Err(error) => error,
     };

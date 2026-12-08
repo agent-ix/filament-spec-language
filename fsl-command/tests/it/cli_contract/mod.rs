@@ -4,8 +4,8 @@
 //! The `fsl` binary is built in filament-driver, which owns argv, `--help`,
 //! `--format` and the process streams. This repository owns the typed
 //! command surface the driver dispatches each verb to: `fsl_command::command`
-//! (`compile_outcome_with_overrides`, `run_with_limits_and_overrides`,
-//! `analyze_with_providers`, `monitor` and `run_with_overrides` for export),
+//! (`command::compile`, `command::run`,
+//! `analyze_with_providers`, `monitor` and `command::run` for export),
 //! the FR-255 settings operation behind `--limit`, and the FR-286/FR-644
 //! machine documents. These tests call those entries exactly as the driver
 //! does and assert the outcome the driver writes: the exit code of the
@@ -187,16 +187,23 @@ pub(crate) fn assert_summary_schema(value: &Value) {
 }
 
 /// `fsl compile <request>`: the driver's entry
-/// `compile_outcome_with_overrides`, or with `limits` (the `--limit`
-/// request and dependent byte ceilings) `compile_outcome_with_limits_and_overrides`.
+/// `command::compile`, or with `limits` (the `--limit`
+/// request and dependent byte ceilings) with those ceilings set.
 pub(crate) fn compile(
     path: &Path,
     limits: Option<RunLimits>,
     overrides: &RequestOverrides<'_>,
 ) -> Outcome {
     let result = match limits {
-        None => command::compile_outcome_with_overrides(path, overrides),
-        Some(limits) => command::compile_outcome_with_limits_and_overrides(path, limits, overrides),
+        None => command::compile(&fsl_command::command::CompileRequest {
+            overrides: *overrides,
+            ..fsl_command::command::CompileRequest::new(path)
+        }),
+        Some(limits) => command::compile(&fsl_command::command::CompileRequest {
+            limits: Some(limits),
+            overrides: *overrides,
+            ..fsl_command::command::CompileRequest::new(path)
+        }),
     };
     match result {
         Ok(outcome) => {
@@ -208,15 +215,14 @@ pub(crate) fn compile(
     }
 }
 
-/// `fsl run <request>` through `run_with_limits_and_overrides`: the run's
+/// `fsl run <request>` through `command::run`: the run's
 /// outcome document when it has one, else its native result document.
 pub(crate) fn run(path: &Path, limits: RunLimits, overrides: &RequestOverrides<'_>) -> Outcome {
-    match command::run_with_limits_and_overrides(
-        path,
+    match command::run(&fsl_command::command::RunRequest {
         limits,
-        overrides,
-        &crate::negotiation::Fr290,
-    ) {
+        overrides: *overrides,
+        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => match &result.outcome {
             Some(document) => Outcome::from_document(document, result.exit_code),
             None => Outcome::from_value(result.value.as_value(), result.exit_code),
@@ -257,10 +263,13 @@ pub(crate) fn analyze(path: &Path) -> Outcome {
     )
 }
 
-/// `fsl export <request>` through `run_with_overrides` with `--output` and
+/// `fsl export <request>` through `command::run` with `--output` and
 /// `--limit` as request overrides: the export's outcome document.
 pub(crate) fn export(path: &Path, overrides: &RequestOverrides<'_>) -> Outcome {
-    match command::run_with_overrides(path, overrides, &crate::negotiation::Fr290) {
+    match command::run(&fsl_command::command::RunRequest {
+        overrides: *overrides,
+        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => {
             let document = result
                 .outcome

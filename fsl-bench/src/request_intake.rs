@@ -183,8 +183,11 @@ impl RequestIntake {
         let overrides = RequestOverrides::default();
         let exit = match verb {
             Verb::Compile => {
-                match command::compile_outcome_with_limits_and_overrides(&path, limits, &overrides)
-                {
+                match command::compile(&fsl_command::command::CompileRequest {
+                    limits: Some(limits),
+                    overrides,
+                    ..fsl_command::command::CompileRequest::new(&path)
+                }) {
                     Ok(outcome) => {
                         outcome
                             .document()
@@ -196,7 +199,11 @@ impl RequestIntake {
                 }
             }
             Verb::Run => run_exit(
-                command::run_with_limits_and_overrides(&path, limits, &overrides, &SingleCandidate),
+                command::run(&fsl_command::command::RunRequest {
+                    limits,
+                    overrides,
+                    ..fsl_command::command::RunRequest::new(&path, &SingleCandidate)
+                }),
                 verb.operation(),
             ),
             Verb::Analyze => run_exit(
@@ -214,12 +221,12 @@ impl RequestIntake {
                 verb.operation(),
             ),
             Verb::Export | Verb::Evidence => run_exit(
-                command::export_with_limits_and_overrides(
-                    &path,
-                    verb.selection().expect("export selection"),
-                    limits,
-                    &overrides,
-                ),
+                command::run(&fsl_command::command::RunRequest {
+                    export: Some(verb.selection().expect("export selection")),
+                    limits: limits,
+                    overrides: overrides,
+                    ..fsl_command::command::RunRequest::new(&path, &SingleCandidate)
+                }),
                 verb.operation(),
             ),
             Verb::Monitor => monitor(&path, limits),

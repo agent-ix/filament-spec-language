@@ -48,12 +48,15 @@ pub(super) fn execute(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execut
         accounting: (!accounting.is_empty()).then_some(&accounting),
         ..RequestOverrides::default()
     };
-    let outcome = match command::export_with_limits_and_overrides(
-        &directory.path().join(&file.path),
-        ExportSelection::Ordinary,
-        RunLimits::default(),
-        &overrides,
-    ) {
+    let outcome = match command::run(&fsl_command::command::RunRequest {
+        export: Some(ExportSelection::Ordinary),
+        limits: RunLimits::default(),
+        overrides: overrides,
+        ..fsl_command::command::RunRequest::new(
+            &directory.path().join(&file.path),
+            &super::native_run::NoAnalysis(std::cell::Cell::new(false)),
+        )
+    }) {
         Ok(result) => result
             .outcome
             .ok_or_else(|| Failure::decode("", "export route returned no lifecycle outcome"))?,

@@ -431,9 +431,11 @@ fn clause_run_command_uses_explicit_current_self_and_anchor() {
         )
         .expect("the report is JSON");
         assert_eq!(value["witness"], reported["witness"]);
-        let driver =
-            fsl_command::command::run(&path.join("request.json"), &crate::negotiation::Fr290)
-                .unwrap();
+        let driver = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            &path.join("request.json"),
+            &crate::negotiation::Fr290,
+        ))
+        .unwrap();
         assert_eq!(output.stdout, format!("{}\n", driver.value).into_bytes());
         assert_eq!(driver.exit_code, exit as u8);
     }

@@ -82,12 +82,11 @@ fn batch_with_empty_second_population(
         "records":"records.jsonl"}});
     let file = path.join("monitor.json");
     std::fs::write(&file, serde_json::to_vec(&request).unwrap()).unwrap();
-    command::run_with_limits_and_overrides(
-        &file,
-        command::RunLimits::default(),
-        &command::RequestOverrides::default(),
-        &crate::negotiation::Fr290,
-    )
+    command::run(&fsl_command::command::RunRequest {
+        limits: command::RunLimits::default(),
+        overrides: command::RequestOverrides::default(),
+        ..fsl_command::command::RunRequest::new(&file, &crate::negotiation::Fr290)
+    })
     .expect("the batch run completes")
     .value
     .as_value()
@@ -283,12 +282,11 @@ fn sample_batch(values: &[u8]) -> Vec<Value> {
         "clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"},"records":"records.jsonl"}});
     let file = path.join("monitor.json");
     std::fs::write(&file, serde_json::to_vec(&request).unwrap()).unwrap();
-    let document = command::run_with_limits_and_overrides(
-        &file,
-        command::RunLimits::default(),
-        &command::RequestOverrides::default(),
-        &crate::negotiation::Fr290,
-    )
+    let document = command::run(&fsl_command::command::RunRequest {
+        limits: command::RunLimits::default(),
+        overrides: command::RequestOverrides::default(),
+        ..fsl_command::command::RunRequest::new(&file, &crate::negotiation::Fr290)
+    })
     .expect("the batch run completes")
     .value
     .as_value()
@@ -304,8 +302,14 @@ fn sample_batch(values: &[u8]) -> Vec<Value> {
 fn a_sample_admission_refusal_event_sits_at_its_own_position() {
     let events = sample_batch(&[2, 99]);
     let refusal = events.iter().find(|e| e["category"] == "refusal").unwrap();
-    assert_eq!((&refusal["record"], &refusal["position"]), (&json!(1), &json!(1)));
+    assert_eq!(
+        (&refusal["record"], &refusal["position"]),
+        (&json!(1), &json!(1))
+    );
     let events = sample_batch(&[99, 2]);
     let refusal = events.iter().find(|e| e["category"] == "refusal").unwrap();
-    assert_eq!((&refusal["record"], &refusal["position"]), (&json!(0), &json!(0)));
+    assert_eq!(
+        (&refusal["record"], &refusal["position"]),
+        (&json!(0), &json!(0))
+    );
 }

@@ -67,8 +67,13 @@ fn document(document: &OutcomeDocument) -> Value {
 fn compilation_retains_the_actual_core_document_and_the_existing_artifact() {
     let directory = tempfile::tempdir().unwrap();
     let path = compile_request(directory.path(), PROGRAM);
-    let actual = command::compile_outcome(&path).unwrap();
-    assert_eq!(actual.package_bytes(), command::compile(&path).unwrap());
+    let actual = command::compile(&fsl_command::command::CompileRequest::new(&path)).unwrap();
+    assert_eq!(
+        actual.package_bytes(),
+        command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .unwrap()
+    );
 
     let identity = SourceIdentity::new("offered issuer", "offered:unit");
     let limits = SpineLimits::default();
@@ -123,7 +128,11 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
     ] {
         let directory = tempfile::tempdir().unwrap();
         let path = run_request(directory.path(), work_units);
-        let native = command::run(&path, &crate::negotiation::Fr290).unwrap();
+        let native = command::run(&fsl_command::command::RunRequest::new(
+            &path,
+            &crate::negotiation::Fr290,
+        ))
+        .unwrap();
         assert_eq!(native.sources().len(), 3);
         assert!(
             native
@@ -134,7 +143,11 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
                     && source.text().as_bytes() == PROGRAM)
         );
         let PreparedRun::Function(prepared) =
-            command::prepare_run(&path, RunLimits::default()).unwrap()
+            command::prepare_run(&fsl_command::command::RunRequest {
+                limits: RunLimits::default(),
+                ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            })
+            .unwrap()
         else {
             panic!("a function selection remains a function");
         };
@@ -236,9 +249,11 @@ fn prepared_function_input_retains_the_request_integer_division_law() {
                 {"parameter":"a", "value":{"type":"integer","value":"-7"}}, {"parameter":"b", "value":{"type":"integer","value":"3"}}]}
         }}),
     );
-    let PreparedRun::Function(prepared) =
-        command::prepare_run(&path, RunLimits::default()).unwrap()
-    else {
+    let PreparedRun::Function(prepared) = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .unwrap() else {
         panic!("a function selection remains a function");
     };
 
@@ -256,9 +271,11 @@ fn prepared_function_input_retains_the_request_integer_division_law() {
 #[trace("TC-771", "FR-287-AC-11")]
 fn intake_failures_have_their_original_codes_and_no_invented_stage() {
     let directory = tempfile::tempdir().unwrap();
-    let missing = command::compile_outcome(&directory.path().join("missing.json"))
-        .err()
-        .expect("a missing request refuses");
+    let missing = command::compile(&fsl_command::command::CompileRequest::new(
+        &directory.path().join("missing.json"),
+    ))
+    .err()
+    .expect("a missing request refuses");
     let missing = document(&missing.outcome_document(Operation::Package));
     assert_eq!(missing["last_stage"], Value::Null);
     assert_eq!(missing["diagnostics"][0]["code"], "io-error");
@@ -266,9 +283,12 @@ fn intake_failures_have_their_original_codes_and_no_invented_stage() {
 
     let path = directory.path().join("invalid.json");
     std::fs::write(&path, b"{not-json").unwrap();
-    let malformed = command::prepare_run(&path, RunLimits::default())
-        .err()
-        .expect("malformed JSON refuses");
+    let malformed = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .err()
+    .expect("malformed JSON refuses");
     let malformed = document(&malformed.outcome_document(Operation::Execute));
     assert_eq!(malformed["last_stage"], Value::Null);
     assert_eq!(malformed["diagnostics"][0]["code"], "invalid-request");
@@ -300,7 +320,7 @@ fn stage_refusals_preserve_the_reached_stage_and_available_location() {
     ] {
         let directory = tempfile::tempdir().unwrap();
         let path = compile_request(directory.path(), format!("{HEADER}{body}").as_bytes());
-        let error = command::compile_outcome(&path)
+        let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
             .err()
             .expect("the stage refuses");
         let native = error.artifact_value().unwrap();
@@ -380,7 +400,7 @@ fn source_intake_retains_both_native_and_canonical_projections_of_one_failure() 
         request["request"]["program"]["source"]["authority"] = json!(authority);
         request["request"]["program"]["source"]["identity"] = json!(identity);
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-        let error = command::compile_outcome(&path)
+        let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
             .err()
             .expect("source intake refuses");
         let outcome = document(&error.outcome_document(Operation::Package));
@@ -434,33 +454,35 @@ fn preparation_does_not_compile_the_source_and_retains_caller_byte_limits() {
         b"not a native program",
     )
     .unwrap();
-    let PreparedRun::Function(prepared) =
-        command::prepare_run(&path, RunLimits::default()).unwrap()
-    else {
+    let PreparedRun::Function(prepared) = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .unwrap() else {
         panic!("the request still selects a function");
     };
     assert_eq!(prepared.into_input().source.text(), "not a native program");
     let request_bytes = std::fs::read(&path).unwrap().len();
-    let error = command::prepare_run(
-        &path,
-        RunLimits {
+    let error = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: RunLimits {
             request_bytes: request_bytes - 1,
             ..RunLimits::default()
         },
-    )
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .err()
     .expect("the caller's request ceiling is used");
     assert!(
         matches!(error.cause, command::RunCause::Limit(command::LimitKind::RequestBytes { maximum })
         if maximum == request_bytes - 1)
     );
-    let error = command::prepare_run(
-        &path,
-        RunLimits {
+    let error = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: RunLimits {
             dependent_bytes: 2,
             ..RunLimits::default()
         },
-    )
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .err()
     .expect("the caller's dependent ceiling is used");
     assert!(matches!(
@@ -553,9 +575,12 @@ fn clause_preparation_failure_retains_all_admitted_sources() {
         }
     });
     let path = write_request(directory.path(), "clause.json", request);
-    let error = command::prepare_run(&path, RunLimits::default())
-        .err()
-        .expect("the missing observation refuses after source admission");
+    let error = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .err()
+    .expect("the missing observation refuses after source admission");
     let paths = error
         .sources()
         .as_slice()
@@ -595,14 +620,14 @@ fn observation_override_conflict_refuses_before_observation_read() {
         fsl_foundation::Setting::ObservationInputBytes,
         1_048_576,
     )]);
-    let error = command::prepare_run_with_overrides(
-        &path,
-        RunLimits::default(),
-        &command::RequestOverrides {
+    let error = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        overrides: command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-    )
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .err()
     .expect("the duplicate setting refuses before reading the missing observation");
     let envelope = error.value().expect("refusal envelope");
@@ -657,19 +682,22 @@ fn observation_override_matches_the_in_request_limit() {
     };
     let member = write_request(directory.path(), "member.json", request(true));
     let bare = write_request(directory.path(), "bare.json", request(false));
-    let expected = command::run(&member, &crate::negotiation::Fr290).unwrap();
+    let expected = command::run(&fsl_command::command::RunRequest::new(
+        &member,
+        &crate::negotiation::Fr290,
+    ))
+    .unwrap();
     let limits = std::collections::BTreeMap::from([(
         fsl_foundation::Setting::ObservationInputBytes,
         maximum as u64,
     )]);
-    let actual = command::run_with_overrides(
-        &bare,
-        &command::RequestOverrides {
+    let actual = command::run(&fsl_command::command::RunRequest {
+        overrides: command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        &crate::negotiation::Fr290,
-    )
+        ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
+    })
     .unwrap();
     assert_eq!(actual.value.as_value(), expected.value.as_value());
     assert_eq!(actual.exit_code, expected.exit_code);
@@ -721,14 +749,13 @@ fn extracted_clause_observation_override_conflict_refuses_before_observation_rea
         fsl_foundation::Setting::ObservationInputBytes,
         1_048_576,
     )]);
-    let error = command::run_with_overrides(
-        &path,
-        &command::RequestOverrides {
+    let error = command::run(&fsl_command::command::RunRequest {
+        overrides: command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        &crate::negotiation::Fr290,
-    )
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .unwrap_err();
     let envelope = error.value().expect("refusal envelope");
     assert_eq!(envelope["stage"], "request", "{envelope}");
@@ -770,7 +797,11 @@ fn run_error_exposes_admitted_sources_for_text_rendering() {
 fn a_function_run_document_carries_no_axes() {
     let directory = tempfile::tempdir().unwrap();
     let path = run_request(directory.path(), 100_000);
-    let native = command::run(&path, &crate::negotiation::Fr290).unwrap();
+    let native = command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .unwrap();
     let document = native.value.as_value();
     assert_eq!(document["format"], "spine-run-result/1", "{document}");
     assert!(document.get("axes").is_none(), "{document}");
@@ -788,9 +819,11 @@ fn run_document(function: &str, arguments: Value) -> OutcomeDocument {
         "models":[], "program":{"source":source()},
         "call":{"function":function, "arguments":arguments}}}),
     );
-    let PreparedRun::Function(prepared) =
-        command::prepare_run(&path, RunLimits::default()).unwrap()
-    else {
+    let PreparedRun::Function(prepared) = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .unwrap() else {
         panic!("a function selection remains a function");
     };
     let input = prepared.into_input();
@@ -856,7 +889,7 @@ fn command_outcome_documents_include_category_and_last_stage() {
         directory.path(),
         format!("{HEADER}function f using v(): Int[0, 9] pure {{ true }}\n").as_bytes(),
     );
-    let error = command::compile_outcome(&path)
+    let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
         .err()
         .expect("the stage refuses");
     assert_members(

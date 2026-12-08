@@ -296,11 +296,10 @@ pub(super) fn run_selected_typed(
     }});
     let request_path = path.join("request.json");
     std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
-    command::run_with_limits(
-        &request_path,
-        RunLimits::default(),
-        &crate::negotiation::Fr290,
-    )
+    command::run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(&request_path, &crate::negotiation::Fr290)
+    })
 }
 
 fn result(output: &Output) -> Value {

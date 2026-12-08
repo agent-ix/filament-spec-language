@@ -65,7 +65,10 @@ fn setup(directory: &Path) {
 }
 
 fn run(path: &Path) -> (u8, Value) {
-    match command::run(path, &crate::negotiation::Fr290) {
+    match command::run(&fsl_command::command::RunRequest::new(
+        path,
+        &crate::negotiation::Fr290,
+    )) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     }
@@ -79,8 +82,11 @@ fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
 
     let violation_request = base_request(json!({"lasso":{"prefix":[], "loop":["s0", "s1"]}}));
     let violation_path = write_request(directory.path(), "violation.json", &violation_request);
-    let violation_result = command::run(&violation_path, &crate::negotiation::Fr290)
-        .expect("the violation request runs through the command");
+    let violation_result = command::run(&fsl_command::command::RunRequest::new(
+        &violation_path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("the violation request runs through the command");
     let exit = violation_result.exit_code;
     let violation = violation_result.value.as_value().clone();
     assert_eq!(exit, 10, "{violation}");
@@ -143,11 +149,14 @@ fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
         .expect("the in-process clause request runs");
     let in_process = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
         .expect("the in-process report writes as native-run-result/2");
-    let command_bytes = command::run(&success_path, &crate::negotiation::Fr290)
-        .expect("the same request runs through the command")
-        .value
-        .to_bytes()
-        .expect("the command result has canonical bytes");
+    let command_bytes = command::run(&fsl_command::command::RunRequest::new(
+        &success_path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("the same request runs through the command")
+    .value
+    .to_bytes()
+    .expect("the command result has canonical bytes");
     assert_eq!(
         command_bytes, in_process,
         "the command and in-process reports are byte-identical"

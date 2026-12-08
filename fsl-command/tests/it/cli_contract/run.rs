@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2471: `fsl run <request>` at the command surface the driver calls
-//! (`run_with_limits_and_overrides`): a completed call,
+//! (`command::run`): a completed call,
 //! an indeterminate finite-window clause, refusals, an exhausted budget, the
 //! `--clocks`, `--limit`, `--request-bytes` and `--dependent-bytes` inputs,
 //! and odd request and source input.
@@ -46,15 +46,14 @@ fn plain(path: &std::path::Path) -> Outcome {
 fn with_provider_context(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> Outcome {
     let cancel = filament_exact::Cancel::new();
     let options = fsl_analyze::provider::ProviderOptions::default();
-    match fsl_command::command::run_with_providers_and_limits_and_overrides(
-        path,
-        RunLimits::default(),
-        overrides,
-        &crate::negotiation::Fr290,
-        Vec::new(),
-        &options,
-        &cancel,
-    ) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        overrides: *overrides,
+        providers: Vec::new(),
+        options: options,
+        cancel: Some(&cancel),
+        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => match &result.outcome {
             Some(document) => Outcome::from_document(document, result.exit_code),
             None => Outcome::from_value(result.value.as_value(), result.exit_code),
@@ -557,12 +556,13 @@ fn canonical_run_package_reference_roundtrip_uses_retained_snapshot_owners() {
     compile["output"] = json!({"package":"package.json"});
     compile["handoff"] = json!({"directory":"handoff","package_name":"canonical-world",
         "native_join":{"work_units":1_000_000,"storage":16_777_216}});
-    fsl_command::command::compile(&case.json(
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&case.json(
         "compile.json",
         &json!({
             "format":"native-compile/1","request":compile
         }),
-    ))
+    )))
+    .map(|outcome| outcome.package_bytes().to_vec())
     .expect("the genuine checked package and its identity witnesses are emitted");
     let body = job["request"].as_object_mut().unwrap();
     body.remove("call");
@@ -600,12 +600,11 @@ fn canonical_run_package_reference_roundtrip_uses_retained_snapshot_owners() {
 #[test]
 fn review_fix_deep_completed_values_use_actual_depth_policy() {
     fn deep_result(path: &std::path::Path) -> Value {
-        let result = fsl_command::command::run_with_limits_and_overrides(
-            path,
-            RunLimits::default(),
-            &RequestOverrides::default(),
-            &crate::negotiation::Fr290,
-        )
+        let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+            limits: RunLimits::default(),
+            overrides: RequestOverrides::default(),
+            ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+        })
         .expect("deep call completes");
         assert_eq!(result.exit_code, 0);
         let bytes = result.outcome.expect("call outcome").to_bytes().unwrap();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-960 to FR-964 (TC-2700, TC-2701, TC-2703, TC-2704): a run call names
-//! the backends of its requirement items, `run_with_providers` and plain
+//! the backends of its requirement items, `command::run` and plain
 //! `command::run` settle them, and the run outcome reports them.
 
 use std::path::{Path, PathBuf};
@@ -83,7 +83,9 @@ fn compile_handoff_unit(directory: &Path, unit: &str) -> Vec<u8> {
     }});
     let path = directory.join("compile.json");
     std::fs::write(&path, request.to_string()).unwrap();
-    command::compile(&path).expect("the requirement package emits")
+    command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the requirement package emits")
 }
 
 fn entries(document: &Value) -> Vec<Value> {
@@ -118,8 +120,11 @@ fn assert_execute_document_valid(document: &Value) {
 #[test]
 fn run_requirement_items_carry_strict_read_accounting() {
     let directory = tempfile::tempdir().unwrap();
-    let result =
-        command::run(&sq(directory.path(), Some(json!({}))), &Fr290).expect("the run completes");
+    let result = command::run(&fsl_command::command::RunRequest::new(
+        &sq(directory.path(), Some(json!({}))),
+        &Fr290,
+    ))
+    .expect("the run completes");
     let (_, outcome) = documents(&result);
     let items = outcome["items"].as_array().expect("requirement items");
     assert_eq!(items.len(), 3, "{outcome}");
@@ -157,8 +162,11 @@ fn run_requirement_items_carry_strict_read_accounting() {
 fn a_run_call_names_the_backend_of_its_requirement_items() {
     let directory = tempfile::tempdir().unwrap();
     // Settlement asked for, no backend named: three items on value-checker.
-    let result =
-        command::run(&sq(directory.path(), Some(json!({}))), &Fr290).expect("the run completes");
+    let result = command::run(&fsl_command::command::RunRequest::new(
+        &sq(directory.path(), Some(json!({}))),
+        &Fr290,
+    ))
+    .expect("the run completes");
     let (value, outcome) = documents(&result);
     assert_eq!(
         value["outcome"],
@@ -192,10 +200,10 @@ fn a_run_call_names_the_backend_of_its_requirement_items() {
 
     // The call-level backend names value-checker for every item.
     let named = documents(
-        &command::run(
+        &command::run(&fsl_command::command::RunRequest::new(
             &sq(directory.path(), Some(json!({"backend": "value-checker"}))),
             &Fr290,
-        )
+        ))
         .unwrap(),
     )
     .0;
@@ -205,10 +213,10 @@ fn a_run_call_names_the_backend_of_its_requirement_items() {
 
     // An unregistered backend settles each item unknown-backend; a per-item
     // entry naming value-checker settles its item there.
-    let absent = command::run(&sq(
+    let absent = command::run(&fsl_command::command::RunRequest::new(&sq(
         directory.path(),
         Some(json!({"backend": "fsl.absent", "items": [{"claim": first_claim, "backend": "value-checker"}]})),
-    ), &Fr290)
+    ), &Fr290))
     .unwrap();
     assert_eq!(absent.exit_code, 20, "category refusal");
     let absent_items = entries(&documents(&absent).0);
@@ -231,13 +239,13 @@ fn a_run_call_names_the_backend_of_its_requirement_items() {
 
     // An unpublished option refuses each item and leaves the value.
     let option = documents(
-        &command::run(
+        &command::run(&fsl_command::command::RunRequest::new(
             &sq(
                 directory.path(),
                 Some(json!({"backend": "value-checker", "options": {"unknown": "1"}})),
             ),
             &Fr290,
-        )
+        ))
         .unwrap(),
     )
     .0;
@@ -253,7 +261,11 @@ fn a_run_call_names_the_backend_of_its_requirement_items() {
     }
 
     // Without `requirements`, no member and no items.
-    let plain = command::run(&write(directory.path(), "seven", json!([]), None), &Fr290).unwrap();
+    let plain = command::run(&fsl_command::command::RunRequest::new(
+        &write(directory.path(), "seven", json!([]), None),
+        &Fr290,
+    ))
+    .unwrap();
     let (value, outcome) = documents(&plain);
     assert!(
         value.get("requirements").is_none() && value.get("registry").is_none(),
@@ -284,8 +296,11 @@ fn malformed_requirements_refuse_before_the_call() {
             "/call/requirements/items/1",
         ),
     ] {
-        let error = command::run(&sq(directory.path(), Some(requirements.clone())), &Fr290)
-            .expect_err("a malformed member refuses");
+        let error = command::run(&fsl_command::command::RunRequest::new(
+            &sq(directory.path(), Some(requirements.clone())),
+            &Fr290,
+        ))
+        .expect_err("a malformed member refuses");
         let envelope = error.value().expect("refusal envelope");
         assert_eq!(envelope["stage"], "request", "{requirements}: {envelope}");
         assert!(
@@ -294,10 +309,10 @@ fn malformed_requirements_refuse_before_the_call() {
         );
         assert_eq!(error.category().exit_code(), 20);
     }
-    let error = command::run(
+    let error = command::run(&fsl_command::command::RunRequest::new(
         &sq(directory.path(), Some(json!({"items": [{"claim": claim}]}))),
         &Fr290,
-    )
+    ))
     .expect_err("a claim of no item of the call refuses");
     let envelope = error.value().expect("refusal envelope");
     assert_eq!(envelope["stage"], "call", "{envelope}");
@@ -320,7 +335,8 @@ fn plain_run_settles_with_the_linked_engines_only() {
         json!([{"parameter": "n", "value": {"type":"integer","value":"4"}}]),
         Some(json!({"backend": PROVIDER})),
     );
-    let result = command::run(&request, &Fr290).expect("the run completes");
+    let result = command::run(&fsl_command::command::RunRequest::new(&request, &Fr290))
+        .expect("the run completes");
     let (value, _) = documents(&result);
     assert_eq!(
         value["outcome"],
@@ -334,7 +350,7 @@ fn plain_run_settles_with_the_linked_engines_only() {
     }
 }
 
-/// What `run_with_providers` returned and what its recording provider saw.
+/// What `command::run` returned and what its recording provider saw.
 struct ProviderRun {
     document: Value,
     settle_calls: usize,
@@ -443,16 +459,15 @@ fn package_scalar_requirement_records_equal_the_source_run() {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let execute = |path: &Path| {
             if provider {
-                command::run_with_providers(
-                    path,
-                    &Fr290,
-                    vec![recording_provider(&seen, ProviderVerdict::Proved)],
-                    &fsl_analyze::provider::ProviderOptions::default(),
-                    &filament_exact::Cancel::new(),
-                )
+                command::run(&fsl_command::command::RunRequest {
+                    providers: vec![recording_provider(&seen, ProviderVerdict::Proved)],
+                    options: fsl_analyze::provider::ProviderOptions::default(),
+                    cancel: Some(&filament_exact::Cancel::new()),
+                    ..fsl_command::command::RunRequest::new(path, &Fr290)
+                })
                 .unwrap()
             } else {
-                command::run(path, &Fr290).unwrap()
+                command::run(&fsl_command::command::RunRequest::new(path, &Fr290)).unwrap()
             }
         };
         let source_run = execute(&path);
@@ -470,7 +485,9 @@ fn package_scalar_requirement_records_equal_the_source_run() {
         }});
         let compile_path = directory.path().join("compile.json");
         std::fs::write(&compile_path, compile.to_string()).unwrap();
-        command::compile(&compile_path).unwrap();
+        command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .unwrap();
         let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         request["request"]
             .as_object_mut()
@@ -536,13 +553,12 @@ fn package_scalar_requirement_records_equal_the_source_run() {
     let mut options = fsl_analyze::provider::ProviderOptions::default();
     options.provider_limits.deadline_ms = 250;
     let execute = |path: &Path| {
-        command::run_with_providers(
-            path,
-            &Fr290,
-            vec![recording_provider(&seen, ProviderVerdict::Proved)],
-            &options,
-            &filament_exact::Cancel::new(),
-        )
+        command::run(&fsl_command::command::RunRequest {
+            providers: vec![recording_provider(&seen, ProviderVerdict::Proved)],
+            options: options,
+            cancel: Some(&filament_exact::Cancel::new()),
+            ..fsl_command::command::RunRequest::new(path, &Fr290)
+        })
         .unwrap()
     };
     let source_run = execute(&path);
@@ -569,7 +585,9 @@ fn package_scalar_requirement_records_equal_the_source_run() {
     }});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, compile.to_string()).unwrap();
-    command::compile(&compile_path).unwrap();
+    command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .unwrap();
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     request["request"]
         .as_object_mut()
@@ -607,7 +625,7 @@ fn package_scalar_requirement_records_equal_the_source_run() {
 fn package_scalar_held_claims_and_bad_calls_preserve_admission() {
     let directory = tempfile::tempdir().unwrap();
     let path = sq(directory.path(), Some(json!({})));
-    let baseline = command::run(&path, &Fr290).unwrap();
+    let baseline = command::run(&fsl_command::command::RunRequest::new(&path, &Fr290)).unwrap();
     let held = entries(&documents(&baseline).0)[0]["request"]["claim"].clone();
     let bytes = compile_handoff(directory.path());
     let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(&bytes).unwrap();
@@ -619,18 +637,17 @@ fn package_scalar_held_claims_and_bad_calls_preserve_admission() {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let run = |path: &Path| {
             if provider {
-                command::run_with_providers(
-                    path,
-                    &Fr290,
-                    vec![recording_provider(
+                command::run(&fsl_command::command::RunRequest {
+                    providers: vec![recording_provider(
                         &seen,
                         fsl_analyze::provider::ProviderVerdict::Proved,
                     )],
-                    &fsl_analyze::provider::ProviderOptions::default(),
-                    &filament_exact::Cancel::new(),
-                )
+                    options: fsl_analyze::provider::ProviderOptions::default(),
+                    cancel: Some(&filament_exact::Cancel::new()),
+                    ..fsl_command::command::RunRequest::new(path, &Fr290)
+                })
             } else {
-                command::run(path, &Fr290)
+                command::run(&fsl_command::command::RunRequest::new(path, &Fr290))
             }
         };
         let mut request = original.clone();
@@ -741,16 +758,15 @@ fn package_scalar_records_preserve_provider_parity_and_admission() {
     );
     let seen = Arc::new(Mutex::new(Seen::default()));
     let run = |path: &Path| {
-        command::run_with_providers(
-            path,
-            &Fr290,
-            vec![recording_provider(
+        command::run(&fsl_command::command::RunRequest {
+            providers: vec![recording_provider(
                 &seen,
                 fsl_analyze::provider::ProviderVerdict::Proved,
             )],
-            &fsl_analyze::provider::ProviderOptions::default(),
-            &filament_exact::Cancel::new(),
-        )
+            options: fsl_analyze::provider::ProviderOptions::default(),
+            cancel: Some(&filament_exact::Cancel::new()),
+            ..fsl_command::command::RunRequest::new(path, &Fr290)
+        })
     };
     let source_run = run(&path).expect("the source settles its scalar records");
     let source_seen = std::mem::take(&mut *seen.lock().unwrap());
@@ -829,16 +845,15 @@ fn package_scalar_records_preserve_provider_parity_and_admission() {
     ] {
         request["request"]["call"] = call;
         let run = |path: &Path| {
-            command::run_with_providers(
-                path,
-                &Fr290,
-                vec![recording_provider(
+            command::run(&fsl_command::command::RunRequest {
+                providers: vec![recording_provider(
                     &seen,
                     fsl_analyze::provider::ProviderVerdict::Proved,
                 )],
-                &fsl_analyze::provider::ProviderOptions::default(),
-                &filament_exact::Cancel::new(),
-            )
+                options: fsl_analyze::provider::ProviderOptions::default(),
+                cancel: Some(&filament_exact::Cancel::new()),
+                ..fsl_command::command::RunRequest::new(path, &Fr290)
+            })
         };
         let mut source_request = request.clone();
         source_request["request"]
@@ -908,7 +923,7 @@ fn package_call_union_parameter_requirement_items_match_the_source() {
         }});
         std::fs::write(directory.path().join("unit.native"), UNIT).unwrap();
         std::fs::write(&path, probe_request.to_string()).unwrap();
-        let probe = command::run(&path, &Fr290)
+        let probe = command::run(&fsl_command::command::RunRequest::new(&path, &Fr290))
             .expect("source union value establishes its canonical argument form");
         let (probe_value, _) = documents(&probe);
         canonical_arguments.push(probe_value["outcome"]["value"].clone());
@@ -923,16 +938,10 @@ fn package_call_union_parameter_requirement_items_match_the_source() {
         std::fs::write(directory.path().join("unit.native"), UNIT).unwrap();
         std::fs::write(&path, source_request.to_string()).unwrap();
         let source_seen = Arc::new(Mutex::new(Seen::default()));
-        let source_run = command::run_with_providers(
-            &path,
-            &Fr290,
-            vec![recording_provider(
+        let source_run = command::run(&fsl_command::command::RunRequest { providers: vec![recording_provider(
                 &source_seen,
                 fsl_analyze::provider::ProviderVerdict::Proved,
-            )],
-            &fsl_analyze::provider::ProviderOptions::default(),
-            &filament_exact::Cancel::new(),
-        )
+            )], options: fsl_analyze::provider::ProviderOptions::default(), cancel: Some(&filament_exact::Cancel::new()), ..fsl_command::command::RunRequest::new(&path, &Fr290) })
         .unwrap_or_else(|error| panic!("source call with argument {argument} settles the union parameter's requirement: {error}"));
         let source_arguments = source_request["request"]["call"]["arguments"].clone();
         let mut package_request = source_request;
@@ -948,16 +957,15 @@ fn package_call_union_parameter_requirement_items_match_the_source() {
         std::fs::write(&path, package_request.to_string()).unwrap();
         std::fs::remove_file(directory.path().join("unit.native")).unwrap();
         let package_seen = Arc::new(Mutex::new(Seen::default()));
-        let package_run = command::run_with_providers(
-            &path,
-            &Fr290,
-            vec![recording_provider(
+        let package_run = command::run(&fsl_command::command::RunRequest {
+            providers: vec![recording_provider(
                 &package_seen,
                 fsl_analyze::provider::ProviderVerdict::Proved,
             )],
-            &fsl_analyze::provider::ProviderOptions::default(),
-            &filament_exact::Cancel::new(),
-        )
+            options: fsl_analyze::provider::ProviderOptions::default(),
+            cancel: Some(&filament_exact::Cancel::new()),
+            ..fsl_command::command::RunRequest::new(&path, &Fr290)
+        })
         .expect("package call settles the union parameter's requirement");
         let (source_value, source_outcome) = documents(&source_run);
         let (package_value, package_outcome) = documents(&package_run);
@@ -1035,7 +1043,7 @@ impl fsl_analyze::analyze::document::Negotiate for Counting {
     }
 }
 
-/// `fsl_command::command::run_with_providers(request, negotiate, providers,
+/// `fsl_command::command::run` over (request, negotiate, providers,
 /// options, cancel)` (FR-961) with a counting negotiator and the recording
 /// provider set up as `scenario` says. The document is the run's
 /// `spine-run-result/1` document, or its refusal envelope.
@@ -1098,11 +1106,15 @@ fn run_with_providers(request: &Path, scenario: Scenario) -> Option<ProviderRun>
     let negotiate = Counting {
         negotiations: AtomicUsize::new(0),
     };
-    let document =
-        match command::run_with_providers(request, &negotiate, providers, &options, &cancel) {
-            Ok(result) => documents(&result).0,
-            Err(error) => error.value().expect("refusal envelope"),
-        };
+    let document = match command::run(&fsl_command::command::RunRequest {
+        providers: providers,
+        options: options,
+        cancel: Some(&cancel),
+        ..fsl_command::command::RunRequest::new(request, &negotiate)
+    }) {
+        Ok(result) => documents(&result).0,
+        Err(error) => error.value().expect("refusal envelope"),
+    };
     let seen = seen.lock().expect("the record lock");
     Some(ProviderRun {
         document,
@@ -1271,18 +1283,17 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     let seen = Arc::new(Mutex::new(Seen::default()));
     let options = fsl_analyze::provider::ProviderOptions::default();
     let cancel = filament_exact::Cancel::new();
-    let result = command::run_with_providers_and_limits_and_overrides(
-        &request,
+    let result = command::run(&fsl_command::command::RunRequest {
         limits,
-        &overrides,
-        &Fr290,
-        vec![recording_provider(
+        overrides,
+        providers: vec![recording_provider(
             &seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        &options,
-        &cancel,
-    )
+        options: options,
+        cancel: Some(&cancel),
+        ..fsl_command::command::RunRequest::new(&request, &Fr290)
+    })
     .expect("the exact request and dependent-file ceilings admit the provider run");
     assert_eq!(
         documents(&result).0["outcome"]["value"],
@@ -1294,18 +1305,17 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
         request_bytes: request_bytes - 1,
         dependent_bytes,
     };
-    let error = command::run_with_providers_and_limits_and_overrides(
-        &request,
-        below_request_size,
-        &overrides,
-        &Fr290,
-        vec![recording_provider(
+    let error = command::run(&fsl_command::command::RunRequest {
+        limits: below_request_size,
+        overrides,
+        providers: vec![recording_provider(
             &seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        &options,
-        &cancel,
-    )
+        options: options,
+        cancel: Some(&cancel),
+        ..fsl_command::command::RunRequest::new(&request, &Fr290)
+    })
     .expect_err("the provider run enforces the caller's request byte ceiling");
     assert!(error.to_string().contains("request_bytes"), "{error}");
     assert_eq!(
@@ -1318,18 +1328,17 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
         request_bytes,
         dependent_bytes: dependent_bytes - 1,
     };
-    let error = command::run_with_providers_and_limits_and_overrides(
-        &request,
-        below_dependent_size,
-        &overrides,
-        &Fr290,
-        vec![recording_provider(
+    let error = command::run(&fsl_command::command::RunRequest {
+        limits: below_dependent_size,
+        overrides,
+        providers: vec![recording_provider(
             &seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        &options,
-        &cancel,
-    )
+        options: options,
+        cancel: Some(&cancel),
+        ..fsl_command::command::RunRequest::new(&request, &Fr290)
+    })
     .expect_err("the provider run enforces the caller's dependent-file byte ceiling");
     assert!(matches!(
         error.cause,
@@ -1350,18 +1359,17 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
         clocks: Some(&unused_clock),
         ..command::RequestOverrides::default()
     };
-    let error = command::run_with_providers_and_limits_and_overrides(
-        &request,
+    let error = command::run(&fsl_command::command::RunRequest {
         limits,
-        &clock_override,
-        &Fr290,
-        vec![recording_provider(
+        overrides: clock_override,
+        providers: vec![recording_provider(
             &seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        &options,
-        &cancel,
-    )
+        options: options,
+        cancel: Some(&cancel),
+        ..fsl_command::command::RunRequest::new(&request, &Fr290)
+    })
     .expect_err("the non-default clock override is applied to the provider run");
     assert!(
         error
@@ -1398,8 +1406,12 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
     };
     let limits = command::RunLimits::default();
 
-    let plain_error = command::run_with_limits_and_overrides(&request, limits, &overrides, &Fr290)
-        .expect_err("the caller's S1 node limit prevents compilation");
+    let plain_error = command::run(&fsl_command::command::RunRequest {
+        limits,
+        overrides,
+        ..fsl_command::command::RunRequest::new(&request, &Fr290)
+    })
+    .expect_err("the caller's S1 node limit prevents compilation");
 
     let seen = Arc::new(Mutex::new(Seen::default()));
     let negotiate = Counting {
@@ -1407,18 +1419,17 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
     };
     let options = fsl_analyze::provider::ProviderOptions::default();
     let cancel = filament_exact::Cancel::new();
-    let provider_error = command::run_with_providers_and_limits_and_overrides(
-        &request,
+    let provider_error = command::run(&fsl_command::command::RunRequest {
         limits,
-        &overrides,
-        &negotiate,
-        vec![recording_provider(
+        overrides,
+        providers: vec![recording_provider(
             &seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        &options,
-        &cancel,
-    )
+        options: options,
+        cancel: Some(&cancel),
+        ..fsl_command::command::RunRequest::new(&request, &negotiate)
+    })
     .expect_err("the provider-backed run applies the caller's S1 node limit");
 
     assert_eq!(
@@ -1453,32 +1464,30 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
         ..command::RequestOverrides::default()
     };
     let default_seen = Arc::new(Mutex::new(Seen::default()));
-    let default_result = command::run_with_providers_and_limits_and_overrides(
-        &request,
+    let default_result = command::run(&fsl_command::command::RunRequest {
         limits,
-        &default_overrides,
-        &Fr290,
-        vec![recording_provider(
+        overrides: default_overrides,
+        providers: vec![recording_provider(
             &default_seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        &options,
-        &cancel,
-    )
+        options: options,
+        cancel: Some(&cancel),
+        ..fsl_command::command::RunRequest::new(&request, &Fr290)
+    })
     .expect("the provider run with default caller limits settles its items");
     let (default_document, default_outcome) = documents(&default_result);
 
     let ac1_seen = Arc::new(Mutex::new(Seen::default()));
-    let ac1_result = command::run_with_providers(
-        &request,
-        &Fr290,
-        vec![recording_provider(
+    let ac1_result = command::run(&fsl_command::command::RunRequest {
+        providers: vec![recording_provider(
             &ac1_seen,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    )
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(&request, &Fr290)
+    })
     .expect("FR-961-AC-1 result");
     let (ac1_document, ac1_outcome) = documents(&ac1_result);
     assert_eq!(
@@ -1704,7 +1713,11 @@ fn a_published_option_reaches_the_provider_and_an_unpublished_one_settles() {
 /// The claims a result wrote for the items of `sq`, in the document-held form
 /// FSL FR-621 gives (operands as `{"node": i}` segments).
 fn held_claims(directory: &Path) -> Vec<Value> {
-    let result = command::run(&sq(directory, Some(json!({}))), &Fr290).expect("the run completes");
+    let result = command::run(&fsl_command::command::RunRequest::new(
+        &sq(directory, Some(json!({}))),
+        &Fr290,
+    ))
+    .expect("the run completes");
     let claims: Vec<Value> = entries(&documents(&result).0)
         .iter()
         .map(|item| item["request"]["claim"].clone())
@@ -1736,7 +1749,9 @@ fn structural(directory: &Path, held: &Value) -> Value {
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
     )
     .unwrap();
-    command::compile(&path).expect("the unit compiles");
+    command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the unit compiles");
     let bytes = std::fs::read(directory.join("handoff/checked-package.json")).unwrap();
     let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(&bytes).unwrap();
     let mut claim = held.clone();
@@ -1754,14 +1769,21 @@ fn structural(directory: &Path, held: &Value) -> Value {
 
 /// Run `sq` with `requirements` and return its item entries.
 fn settled(directory: &Path, requirements: Value) -> Vec<Value> {
-    let result = command::run(&sq(directory, Some(requirements)), &Fr290).unwrap();
+    let result = command::run(&fsl_command::command::RunRequest::new(
+        &sq(directory, Some(requirements)),
+        &Fr290,
+    ))
+    .unwrap();
     entries(&documents(&result).0)
 }
 
 /// The refusal envelope of `sq` run with `requirements`.
 fn refusal(directory: &Path, requirements: Value) -> (Value, u8) {
-    let error =
-        command::run(&sq(directory, Some(requirements)), &Fr290).expect_err("the request refuses");
+    let error = command::run(&fsl_command::command::RunRequest::new(
+        &sq(directory, Some(requirements)),
+        &Fr290,
+    ))
+    .expect_err("the request refuses");
     (
         error.value().expect("refusal envelope").clone(),
         error.category().exit_code(),
@@ -1784,8 +1806,8 @@ fn an_unused_temporal_declaration_keeps_run_requirements_and_held_selection() {
     request["request"]["clocks"] =
         json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
     std::fs::write(&path, request.to_string()).unwrap();
-    let selected =
-        command::run(&path, &Fr290).expect("the explicit clock permits complete emission");
+    let selected = command::run(&fsl_command::command::RunRequest::new(&path, &Fr290))
+        .expect("the explicit clock permits complete emission");
     let expected = entries(&documents(&selected).0);
     assert!(!expected.is_empty());
     assert!(expected
@@ -1793,13 +1815,14 @@ fn an_unused_temporal_declaration_keeps_run_requirements_and_held_selection() {
         .all(|item| item["record"]["result"] == "proved"));
     request["request"].as_object_mut().unwrap().remove("clocks");
     std::fs::write(&path, request.to_string()).unwrap();
-    let independent =
-        command::run(&path, &Fr290).expect("unused declaration does not refuse requirements");
+    let independent = command::run(&fsl_command::command::RunRequest::new(&path, &Fr290))
+        .expect("unused declaration does not refuse requirements");
     assert_eq!(entries(&documents(&independent).0), expected);
     request["request"]["call"]["requirements"] = json!({"items": [{
         "claim": expected[0]["request"]["claim"], "backend": "value-checker"}]});
     std::fs::write(&path, request.to_string()).unwrap();
-    let held = command::run(&path, &Fr290).expect("held selection uses the original full graph");
+    let held = command::run(&fsl_command::command::RunRequest::new(&path, &Fr290))
+        .expect("held selection uses the original full graph");
     let actual = entries(&documents(&held).0);
     assert_eq!(
         actual[0]["request"]["claim"],
@@ -1815,8 +1838,8 @@ fn an_unused_temporal_declaration_keeps_run_requirements_and_held_selection() {
         .unwrap();
     request["request"]["items"] = json!({"selections": [{"call": call}, {"call": call}]});
     std::fs::write(&path, request.to_string()).unwrap();
-    let batch =
-        command::run(&path, &Fr290).expect("shared compilation retains configured selections");
+    let batch = command::run(&fsl_command::command::RunRequest::new(&path, &Fr290))
+        .expect("shared compilation retains configured selections");
     let batch = documents(&batch).0;
     let items = batch["items"].as_array().expect("batch items");
     assert_eq!(items.len(), 2, "{batch}");
@@ -2000,13 +2023,15 @@ fn a_program_call_settles_over_its_read_back_and_a_graph_only_one_over_the_sourc
 
     let path = unused_temporal_request(directory.path(), true);
     let before = reads();
-    let complete = command::run(&path, &Fr290).expect("a complete emission settles");
+    let complete = command::run(&fsl_command::command::RunRequest::new(&path, &Fr290))
+        .expect("a complete emission settles");
     let complete_reads = reads() - before;
     let expected = entries(&documents(&complete).0);
 
     let path = unused_temporal_request(directory.path(), false);
     let before = reads();
-    let graph_only = command::run(&path, &Fr290).expect("a graph-only emission settles");
+    let graph_only = command::run(&fsl_command::command::RunRequest::new(&path, &Fr290))
+        .expect("a graph-only emission settles");
     let graph_only_reads = reads() - before;
 
     assert_eq!(
@@ -2033,8 +2058,11 @@ fn a_refused_emission_stops_a_program_call_with_its_original_code_and_no_items()
         limits: Some(&bounds),
         ..Default::default()
     };
-    let error = command::run_with_overrides(&path, &overrides, &Fr290)
-        .expect_err("a one-byte emission bound refuses");
+    let error = command::run(&fsl_command::command::RunRequest {
+        overrides,
+        ..fsl_command::command::RunRequest::new(&path, &Fr290)
+    })
+    .expect_err("a one-byte emission bound refuses");
     let envelope = error.value().expect("a refusal envelope").clone();
     assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
     assert!(

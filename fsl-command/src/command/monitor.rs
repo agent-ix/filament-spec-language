@@ -1224,7 +1224,7 @@ fn file_lines(intake: &mut super::Intake<'_>, path: Option<&str>) -> Result<Vec<
 /// no additional engines to the selected starting registry.
 pub struct MonitorProviders<'a> {
     /// The caller's negotiator, the one `analyze_with_providers` and
-    /// `run_with_providers` take (FR-961).
+    /// `command::run` take (FR-961).
     pub negotiate: &'a dyn Negotiate,
     /// The driver's started process providers, each its `Process`
     /// descriptor and transport.

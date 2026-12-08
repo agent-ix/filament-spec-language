@@ -971,11 +971,14 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
 
         println!("{BEGIN}");
         eprintln!("{BEGIN}");
-        let compiled = fsl_command::command::compile(&directory.path().join("compile.json"));
-        let ran = fsl_command::command::run(
+        let compiled = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+            &directory.path().join("compile.json"),
+        ))
+        .map(|outcome| outcome.package_bytes().to_vec());
+        let ran = fsl_command::command::run(&fsl_command::command::RunRequest::new(
             &directory.path().join("request.json"),
             &crate::negotiation::Fr290,
-        );
+        ));
         println!("{END}");
         eprintln!("{END}");
 
@@ -1531,9 +1534,12 @@ fn native_run_live_occurrence_limit_default_and_zero_are_accepted() {
     );
     selected["evaluation"] = json!({"live_occurrences": 0});
     spine_run_request(directory.path(), RECURSION.as_bytes(), selected);
-    let prepared = fsl_command::command::prepare_run(
-        &directory.path().join("request.json"),
-        fsl_command::command::RunLimits::default(),
-    );
+    let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+        limits: fsl_command::command::RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(
+            &directory.path().join("request.json"),
+            &crate::negotiation::Fr290,
+        )
+    });
     assert!(prepared.is_ok());
 }

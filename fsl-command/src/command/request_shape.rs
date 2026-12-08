@@ -21,7 +21,7 @@ use super::{CompleteRunSelection, ExportSelection, Result, RunCause};
 pub(super) enum Family {
     /// `run` and its variants.
     Run,
-    /// `prepare_run`, `prepare_run_with_overrides`, `read_clause_run_request`.
+    /// `prepare_run`, `read_clause_run_request`.
     RunReader,
     /// `compile` and its variants.
     Compile,
@@ -33,7 +33,7 @@ pub(super) enum Family {
     Generate,
     /// `monitor`.
     Monitor,
-    /// `export_with_limits_and_overrides`, with its selection.
+    /// `run` of an export request, with its selection.
     Export(ExportSelection),
 }
 
@@ -1138,6 +1138,22 @@ mod tests {
         assert!(!is_missing_member(&wrong));
     }
 
+    /// An export consults no negotiator.
+    struct Unconsulted;
+
+    impl fsl_analyze::analyze::document::Negotiate for Unconsulted {
+        fn negotiate(
+            &self,
+            _item: &fsl_analyze::analyze::ClaimItem,
+            _candidates: &fsl_route::CandidateOutcome,
+        ) -> (
+            fsl_route::routing::Disposition,
+            Option<fsl_analyze::analyze::Diagnostic>,
+        ) {
+            panic!("an export negotiates no item")
+        }
+    }
+
     /// The public evidence example must bind against the package re-derived
     /// from the source and model it names before reaching FR-1022's pending
     /// capability result.
@@ -1196,12 +1212,12 @@ mod tests {
                 .all(|name| std::env::var_os(name).is_none()),
             "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
         );
-        let result = super::super::export_with_limits_and_overrides(
-            &path,
-            ExportSelection::Evidence,
-            RunLimits::default(),
-            &RequestOverrides::default(),
-        )
+        let result = super::super::run(&crate::command::RunRequest {
+            export: Some(ExportSelection::Evidence),
+            limits: RunLimits::default(),
+            overrides: RequestOverrides::default(),
+            ..crate::command::RunRequest::new(&path, &Unconsulted)
+        })
         .unwrap();
         // FR-1022 (QSL-4108): after binding, an absent tool settles the typed
         // `tool-unavailable` evidence result, which names the re-derived package.

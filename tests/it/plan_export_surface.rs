@@ -69,7 +69,10 @@ fn run(unit: &str, with_model: bool, member: (&str, Value)) -> (u8, Value) {
 fn write_request(directory: &Path, request: &Value) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(&path, serde_json::to_vec(request).unwrap()).unwrap();
-    match fsl_command::command::run(&path, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    )) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
@@ -269,9 +272,9 @@ fn finite_parameter_refusals(model: &Value, label: &str) -> Vec<(Value, Value, O
         let path = directory.path().join("request.json");
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let failure = if running {
-            fsl_command::command::run(&path, &crate::negotiation::Fr290).map(|_| ()).unwrap_err()
+            fsl_command::command::run(&fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)).map(|_| ()).unwrap_err()
         } else {
-            fsl_command::command::compile_outcome(&path).map(|_| ()).unwrap_err()
+            fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path)).map(|_| ()).unwrap_err()
         };
         assert_eq!(failure.category().exit_code(),21,"{failure}");
         let native = failure.value().unwrap();
@@ -910,7 +913,10 @@ fn the_six_reference_planning_examples_plan_as_specified() {
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
         std::fs::copy(&envelope, &request).unwrap();
-        let (exit, value) = match fsl_command::command::run(&request, &crate::negotiation::Fr290) {
+        let (exit, value) = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            &request,
+            &crate::negotiation::Fr290,
+        )) {
             Ok(result) => (
                 result.exit_code,
                 serde_json::from_str::<Value>(&result.value.to_string()).unwrap(),
@@ -1245,7 +1251,10 @@ fn run_path(
     path: &Path,
     overrides: &fsl_command::command::RequestOverrides<'_>,
 ) -> (u8, Value, Option<fsl_replay::OutcomeDocument>) {
-    match fsl_command::command::run_with_overrides(path, overrides, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides: *overrides,
+        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
@@ -1446,11 +1455,10 @@ fn an_export_writes_its_target_file_from_the_member_or_the_override() {
         "{value}"
     );
     // The same path again: refused by path before any stage, bytes unchanged.
-    let error = fsl_command::command::run_with_overrides(
-        &path,
-        &RequestOverrides::default(),
-        &crate::negotiation::Fr290,
-    )
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides: RequestOverrides::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .expect_err("an existing path refuses");
     assert_eq!(error.category().exit_code(), 20);
     let value = error.value().unwrap();
@@ -1784,14 +1792,14 @@ const TANK: &str = "language \"ix:native\" edition \"1-draft\";\n\
      type Lengths = Int[0, 1];\n";
 
 /// The reference hybrid provider (FR-1019) to register beside
-/// `Engines::fsl()` through `run_with_providers` (FR-1021: the engine set is
+/// `Engines::fsl()` through `command::run` (FR-1021: the engine set is
 /// a library parameter, never a request member).
 fn reference_hybrid_providers() -> Vec<fsl_analyze::analyze::Engine> {
     vec![fsl_analyze::analyze::Engine::hybrid_reference()
         .expect("the reference hybrid provider is registered")]
 }
 
-/// Runs `unit` with the `synthesis` member through `run_with_providers`
+/// Runs `unit` with the `synthesis` member through `command::run`
 /// with `providers` registered beside `Engines::fsl()`.
 fn run_with_providers(
     unit: &str,
@@ -1805,13 +1813,12 @@ fn run_with_providers(
         "models": [], "program": {"source": source("unit.native")}, "synthesis": synthesis}});
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run_with_providers(
-        &path,
-        &crate::negotiation::Fr290,
-        providers,
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    ) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest {
+        providers: providers,
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
@@ -1868,8 +1875,11 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
             serde_json::to_vec(&request).expect("request JSON"),
         )
         .expect("request file");
-        let error = fsl_command::command::run(&request_path, &crate::negotiation::Fr290)
-            .expect_err("form admission refuses before any engine");
+        let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            &request_path,
+            &crate::negotiation::Fr290,
+        ))
+        .expect_err("form admission refuses before any engine");
         assert_eq!(error.category().exit_code(), 20);
         let bytes = error
             .outcome_document(fsl_replay::Operation::Execute)
@@ -2152,7 +2162,9 @@ fn fixture_request(
 }
 
 fn run_plan_path(path: &Path) -> (u8, Value) {
-    run_result(fsl_command::command::run(path, &crate::negotiation::Fr290))
+    run_result(fsl_command::command::run(
+        &fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290),
+    ))
 }
 
 fn run_result(
@@ -2262,12 +2274,13 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
     );
 
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
-    let (_, value) = run_result(fsl_command::command::run_with_plan_fault(
-        &path,
-        &crate::negotiation::Fr290,
-        &PlanFault::DropSuccessor {
-            entry: 0,
-            successor: 1,
+    let (_, value) = run_result(fsl_command::command::run(
+        &fsl_command::command::RunRequest {
+            plan_fault: Some(&PlanFault::DropSuccessor {
+                entry: 0,
+                successor: 1,
+            }),
+            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
         },
     ));
     let outcome = &value["synthesis"];
@@ -2283,12 +2296,13 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
         &counter_goal("Reach.final.value = 21"),
         json!({}),
     );
-    let (exit, value) = run_result(fsl_command::command::run_with_plan_fault(
-        &path,
-        &crate::negotiation::Fr290,
-        &PlanFault::DropSuccessor {
-            entry: 0,
-            successor: 0,
+    let (exit, value) = run_result(fsl_command::command::run(
+        &fsl_command::command::RunRequest {
+            plan_fault: Some(&PlanFault::DropSuccessor {
+                entry: 0,
+                successor: 0,
+            }),
+            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
         },
     ));
     let outcome = &value["synthesis"];
@@ -2305,10 +2319,11 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-6")]
 fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
-    let (exit, value) = run_result(fsl_command::command::run_with_plan_fault(
-        &path,
-        &crate::negotiation::Fr290,
-        &PlanFault::ReportPlan(vec!["double".to_owned(); 5]),
+    let (exit, value) = run_result(fsl_command::command::run(
+        &fsl_command::command::RunRequest {
+            plan_fault: Some(&PlanFault::ReportPlan(vec!["double".to_owned(); 5])),
+            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        },
     ));
     assert_eq!(exit, 30, "{value}");
     names(&value, "double");
@@ -2785,7 +2800,10 @@ fn transfer_run_declaring(
     let path = directory.path().join("request.json");
     let request = json!({"format": "native-run/1", "request": request});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run_with_overrides(&path, overrides, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides: *overrides,
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
@@ -5216,8 +5234,10 @@ fn float32_and_float64_operation_argument_slots_admit() {
         }});
         let request_path = directory.path().join("compile.json");
         std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
-        let compiled = fsl_command::command::compile_outcome(&request_path)
-            .unwrap_or_else(|error| panic!("{width}: {}", error.value().unwrap()));
+        let compiled = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+            &request_path,
+        ))
+        .unwrap_or_else(|error| panic!("{width}: {}", error.value().unwrap()));
         let package: Value = serde_json::from_slice(compiled.package_bytes()).unwrap();
         let parameter = package["semantic_graph"]["nodes"]
             .as_array()

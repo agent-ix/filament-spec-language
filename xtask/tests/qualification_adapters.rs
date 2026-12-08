@@ -507,15 +507,14 @@ impl xtask::qualify::NativeAnalysis for MonitorHost {
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
         self.calls.set(self.calls.get() + 1);
-        fsl_command::command::run_with_providers_and_limits_and_overrides(
-            path,
+        fsl_command::command::run(&fsl_command::command::RunRequest {
             limits,
-            overrides,
-            &RejectItems(&self.negotiations),
-            Vec::new(),
-            &fsl_analyze::provider::ProviderOptions::default(),
-            cancel,
-        )
+            overrides: *overrides,
+            providers: Vec::new(),
+            options: fsl_analyze::provider::ProviderOptions::default(),
+            cancel: Some(cancel),
+            ..fsl_command::command::RunRequest::new(path, &RejectItems(&self.negotiations))
+        })
     }
 }
 

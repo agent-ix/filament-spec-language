@@ -31,9 +31,11 @@ fn incomplete_refinement_rows_identify_the_missing_member() {
         ("refinement-missing-object", "Counter"),
         ("refinement-unknown-abstract-operation", "absent"),
     ] {
-        let error = command::compile_outcome(&corpus().join(format!("{stem}.request.json")))
-            .err()
-            .expect("incomplete refinement coverage is refused");
+        let error = command::compile(&fsl_command::command::CompileRequest::new(
+            &corpus().join(format!("{stem}.request.json")),
+        ))
+        .err()
+        .expect("incomplete refinement coverage is refused");
         let message = error.to_string();
         assert!(message.contains(member), "{stem}: {message}");
         messages.push(message);
@@ -132,20 +134,22 @@ fn no_counter_trace_can_stay_zero() {
 
 #[test]
 fn a_missing_population_row_names_its_population() {
-    let error =
-        command::compile_outcome(&corpus().join("refinement-missing-population.request.json"))
-            .err()
-            .expect("a missing population row refuses");
+    let error = command::compile(&fsl_command::command::CompileRequest::new(
+        &corpus().join("refinement-missing-population.request.json"),
+    ))
+    .err()
+    .expect("a missing population row refuses");
     assert!(error.to_string().contains("counters"), "{error}");
 }
 
 #[test]
 #[trace("FR-612-AC-1")]
 fn indexed_reads_outside_hyper_keep_the_defined_boundary_cause() {
-    let error =
-        command::compile_outcome(&corpus().join("pending/hyper-plain-temporal-at.request.json"))
-            .err()
-            .expect("the hyper-only expression refuses");
+    let error = command::compile(&fsl_command::command::CompileRequest::new(
+        &corpus().join("pending/hyper-plain-temporal-at.request.json"),
+    ))
+    .err()
+    .expect("the hyper-only expression refuses");
     let value = error.artifact_value().expect("the refusal encodes");
     assert_eq!(error.category().exit_code(), 21, "{value}");
     assert_eq!(value["code"], "unsupported_construct", "{value}");
@@ -262,7 +266,9 @@ fn refinement_package_matches_source_without_source(item_kind: &str) {
     }});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, serde_json::to_vec(&compile).unwrap()).unwrap();
-    command::compile(&compile_path).expect("the actual refinement emits its handoff");
+    command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the actual refinement emits its handoff");
     std::fs::remove_file(&source_path).unwrap();
     let handoff_sources = directory.path().join("handoff/sources");
     if handoff_sources.exists() {

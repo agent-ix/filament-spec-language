@@ -293,7 +293,7 @@ fn compile_native_request(
 ) -> Result<Execution, Failure> {
     let directory = listed_request_directory(inputs, request_file, request_bytes, &[])?;
     let request_path = directory.path().join(&request_file.path);
-    match fsl_command::command::compile_outcome(&request_path) {
+    match fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&request_path)) {
         Ok(outcome) => {
             let bytes = outcome.package_bytes();
             let actual = serde_json::from_slice(bytes)

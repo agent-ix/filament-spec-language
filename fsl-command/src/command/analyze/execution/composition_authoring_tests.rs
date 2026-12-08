@@ -100,7 +100,7 @@ fn composition_paths(
         serde_json::to_vec(&json!({"format":"native-compile/1", "request":compile})).unwrap(),
     )
     .unwrap();
-    command::compile_outcome(&compile_path)
+    command::compile(&crate::command::CompileRequest::new(&compile_path))
         .expect("genuine native compilation retains the actual original package name");
     let selected = request["request"].as_object_mut().unwrap();
     for name in ["program", "libraries", "refinement_internals"] {

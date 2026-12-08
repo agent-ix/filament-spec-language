@@ -1210,9 +1210,10 @@ fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
     }
     let compile = json!({"format": "native-compile/1", "request": {
         "models": request["request"]["models"], "program": request["request"]["program"]}});
-    let compile = fsl_command::command::compile(
+    let compile = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
         &ws.write("compile-missing.json", compile.to_string().as_bytes()),
-    )
+    ))
+    .map(|outcome| outcome.package_bytes().to_vec())
     .expect_err("ordinary compile still requires the configured clock");
     assert_eq!(
         compile.value().expect("refusal")["details"]["cause"],

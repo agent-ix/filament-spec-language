@@ -498,8 +498,11 @@ fn exact_definition_inputs_reach_bundle_refusal_producers() {
 fn public_compile_intake_inputs_reach_io_json_and_wire_codes() {
     use fsl_command::command;
     let directory = tempfile::tempdir().expect("owned temporary input directory");
-    let missing =
-        command::compile(&directory.path().join("absent-job.json")).expect_err("missing real file");
+    let missing = command::compile(&fsl_command::command::CompileRequest::new(
+        &directory.path().join("absent-job.json"),
+    ))
+    .map(|outcome| outcome.package_bytes().to_vec())
+    .expect_err("missing real file");
     assert_eq!(missing.cause.code(), CompleteCode::IoError);
     assert!(DOCUMENTATION.contains("| io-error |"));
     for (name, bytes, code) in [
@@ -512,7 +515,9 @@ fn public_compile_intake_inputs_reach_io_json_and_wire_codes() {
     ] {
         let path = directory.path().join(name);
         std::fs::write(&path, bytes).expect("original request bytes");
-        let refusal = command::compile(&path).expect_err("invalid public request");
+        let refusal = command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .expect_err("invalid public request");
         assert_eq!(refusal.cause.code(), code, "{refusal:?}");
         assert!(DOCUMENTATION.contains(&format!("| {} |", code.as_str())));
     }
@@ -531,7 +536,10 @@ fn compile_text(text: &str) -> Result<Vec<u8>, Box<fsl_command::command::RunErro
         serde_json::to_vec(&request).expect("request encodes"),
     )
     .expect("original request");
-    fsl_command::command::compile(&directory.path().join("job.json"))
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+        &directory.path().join("job.json"),
+    ))
+    .map(|outcome| outcome.package_bytes().to_vec())
 }
 
 #[test]
@@ -1172,8 +1180,9 @@ fn original_extraction_requests_reach_combination_refusal_producers() {
         serde_json::to_vec(&compile).expect("compile encodes"),
     )
     .expect("own input");
-    let refusal =
-        fsl_command::command::compile(&path).expect_err("extraction requires a clause run");
+    let refusal = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect_err("extraction requires a clause run");
     assert_eq!(refusal.cause.code(), CompleteCode::ExtractionRequiresRun);
     assert!(
         !directory.path().join("original.md").exists(),
@@ -1665,8 +1674,9 @@ fn an_unknown_request_capability_keeps_the_required_feature_classification() {
         serde_json::to_vec(&request).expect("original request encodes"),
     )
     .expect("own input");
-    let refusal =
-        fsl_command::command::compile(&path).expect_err("unknown closed-inventory capability");
+    let refusal = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect_err("unknown closed-inventory capability");
     assert_eq!(
         refusal.cause.code(),
         CompleteCode::UnknownRequiredFeature,
@@ -1703,7 +1713,10 @@ fn an_unknown_request_capability_keeps_the_required_feature_classification() {
         serde_json::to_vec(&inventory).expect("inventory request encodes"),
     )
     .expect("own input");
-    if let Err(refusal) = fsl_command::command::compile(&inventory_path) {
+    if let Err(refusal) =
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&inventory_path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+    {
         assert_ne!(
             refusal.cause.code(),
             CompleteCode::UnknownRequiredFeature,

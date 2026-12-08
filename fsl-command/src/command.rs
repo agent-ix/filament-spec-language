@@ -3071,92 +3071,6 @@ pub fn package_admissions() -> usize {
     package_run::admission_count()
 }
 
-/// Read a native-run/1 job and execute it locally with fresh, bounded stage
-/// state. A call carrying `requirements` settles its items with the linked
-/// engines alone, each negotiated by `negotiate` (FR-961 "plain
-/// `command::run` settles with the linked engines").
-pub fn run(
-    path: &Path,
-    negotiate: &dyn Negotiate,
-) -> std::result::Result<RunResult, Box<RunError>> {
-    run_with_limits(path, RunLimits::default(), negotiate)
-}
-
-/// Run with request members supplied beside the request file (FR-640).
-pub fn run_with_overrides(
-    path: &Path,
-    overrides: &RequestOverrides<'_>,
-    negotiate: &dyn Negotiate,
-) -> std::result::Result<RunResult, Box<RunError>> {
-    run_with_limits_and_overrides(path, RunLimits::default(), overrides, negotiate)
-}
-
-/// Run with the caller's explicit request and dependent-file byte ceilings.
-pub fn run_with_limits(
-    path: &Path,
-    limits: RunLimits,
-    negotiate: &dyn Negotiate,
-) -> std::result::Result<RunResult, Box<RunError>> {
-    run_with_limits_and_overrides(path, limits, &RequestOverrides::default(), negotiate)
-}
-
-/// Run with explicit byte ceilings and request members supplied beside the
-/// request file (FR-640): [`run_with_providers`] with no provider, the
-/// default [`ProviderOptions`] and a handle that is never cancelled.
-/// Function calls use FR-181's canonical argument and completed-value forms.
-/// Verification plans and independent selections run through their existing
-/// coordinators, preserving their dispositions and aggregate exit category.
-/// Drivers dispatch the run verb here rather than through function-only
-/// preparation and execution.
-pub fn run_with_limits_and_overrides(
-    path: &Path,
-    limits: RunLimits,
-    overrides: &RequestOverrides<'_>,
-    negotiate: &dyn Negotiate,
-) -> std::result::Result<RunResult, Box<RunError>> {
-    run_configured(
-        path,
-        limits,
-        overrides,
-        Settlement {
-            negotiate,
-            providers: Vec::new(),
-            options: &ProviderOptions::default(),
-            cancel: &filament_exact::Cancel::new(),
-            execution_backend: None,
-            execution_backends: None,
-            #[cfg(feature = "test-support")]
-            plan_fault: None,
-        },
-    )
-}
-
-/// Run a `native-run/1` plan search with a test-only fault applied to its
-/// certificate or reported plan. The request and its wire format are
-/// unchanged; production builds do not expose this adapter.
-#[cfg(feature = "test-support")]
-#[implements("FR-755-AC-2", "FR-755-AC-4")]
-pub fn run_with_plan_fault(
-    path: &Path,
-    negotiate: &dyn Negotiate,
-    fault: &fsl_analyze::plan_search::PlanFault,
-) -> std::result::Result<RunResult, Box<RunError>> {
-    run_configured(
-        path,
-        RunLimits::default(),
-        &RequestOverrides::default(),
-        Settlement {
-            negotiate,
-            providers: Vec::new(),
-            options: &ProviderOptions::default(),
-            cancel: &filament_exact::Cancel::new(),
-            execution_backend: None,
-            execution_backends: None,
-            plan_fault: Some(fault),
-        },
-    )
-}
-
 /// The request member an explicit export invocation requires.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportSelection {
@@ -3166,139 +3080,130 @@ pub enum ExportSelection {
     Evidence,
 }
 
-/// Read an authored export request exactly once under the caller's byte
-/// ceilings, require its explicit selection, and execute those admitted
-/// bytes. Relative dependent paths use the request operand's parent.
-///
-/// Raw duplicate names and a non-closed envelope refuse before selection or
-/// dependent file reads. Every admitted selection returns a lifecycle
-/// outcome. Evidence settlement remains an unsupported capability.
-pub fn export_with_limits_and_overrides(
-    path: &Path,
-    selection: ExportSelection,
-    limits: RunLimits,
-    overrides: &RequestOverrides<'_>,
-) -> std::result::Result<RunResult, Box<RunError>> {
-    with_checked_request(
-        path,
-        limits.request_bytes,
-        |bytes| export::check_selected(bytes, selection),
-        |directory, bytes| {
-            export::run_selected_bytes(directory, bytes, selection, limits, overrides)
-        },
-    )
+/// A caller-selected execution backend and the implementations supplied to it.
+#[derive(Clone, Copy)]
+pub struct RunExecution<'a> {
+    /// Backend selected for the checked call.
+    pub backend: fsl_replay::ExecutionBackendChoice,
+    /// Implementations available to the selected backend.
+    pub implementations: &'a fsl_eval::execution::SuppliedBackends<'a>,
 }
 
-/// FSL's run-side provider entry (FR-961): run the call the native-run/1
-/// request at `path` names as FR-100 does and, when the call carries
-/// `requirements` (FR-960), settle its requirement items against
-/// the starting registry selected by `options.engine_set` (FR-964) with
-/// `providers` registered beside it. The default starts with `Engines::fsl()`.
-/// Each item is negotiated by `negotiate` before a provider is called, and
-/// every provider request carries `options`' limits. `cancel` governs
-/// the settlement: once it fires no further request is sent and every
-/// unsettled item settles `incomplete`. The call's own evaluation is the
-/// same with and without `requirements`, `providers` and `options`.
+/// One `native-run/1` job: the request file, what the caller supplies beside
+/// it, and how its requirement items are settled (FR-961).
+pub struct RunRequest<'a> {
+    /// The request file. Relative dependent paths use its parent.
+    pub path: &'a Path,
+    /// The request and dependent-file byte ceilings.
+    pub limits: RunLimits,
+    /// Request members supplied beside the request file (FR-640).
+    pub overrides: RequestOverrides<'a>,
+    /// Negotiates each requirement item before a provider is called.
+    /// [`prepare_run`] and an export consult no negotiator.
+    pub negotiate: &'a dyn Negotiate,
+    /// Providers registered beside the starting registry.
+    pub providers: Vec<fsl_analyze::analyze::Engine>,
+    /// The starting registry and the limits every provider request carries.
+    pub options: ProviderOptions,
+    /// Governs the settlement: once it fires no further request is sent and
+    /// every unsettled item settles `incomplete`. `None` never cancels.
+    pub cancel: Option<&'a filament_exact::Cancel>,
+    /// A caller-selected execution backend. The choice is written to the
+    /// checked call, and only that backend is made available to the spine; an
+    /// unsupported entry remains a typed refusal.
+    pub execution: Option<RunExecution<'a>>,
+    /// Require this export selection and execute the export in place of the
+    /// run. An export reads `path`, `limits` and `overrides` alone.
+    pub export: Option<ExportSelection>,
+    /// A test-only fault applied to a plan search's certificate or reported
+    /// plan. The request and its wire format are unchanged.
+    #[cfg(feature = "test-support")]
+    pub plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
+}
+
+impl<'a> RunRequest<'a> {
+    /// The run of the request at `path` with the default byte ceilings and
+    /// provider options, no override or provider, and no cancel handle.
+    pub fn new(path: &'a Path, negotiate: &'a dyn Negotiate) -> Self {
+        Self {
+            path,
+            limits: RunLimits::default(),
+            overrides: RequestOverrides::default(),
+            negotiate,
+            providers: Vec::new(),
+            options: ProviderOptions::default(),
+            cancel: None,
+            execution: None,
+            export: None,
+            #[cfg(feature = "test-support")]
+            plan_fault: None,
+        }
+    }
+}
+
+/// Read a native-run/1 job and execute it locally with fresh, bounded stage
+/// state, the one run entry (FR-961). A call carrying `requirements` (FR-960)
+/// settles its items against the starting registry selected by
+/// `options.engine_set` (FR-964) with `providers` registered beside it; the
+/// default starts with `Engines::fsl()`. Each item is negotiated by
+/// `negotiate` before a provider is called, and every provider request carries
+/// `options`' limits. The call's own evaluation is the same with and without
+/// `requirements`, `providers` and `options`.
+///
+/// Function calls use FR-181's canonical argument and completed-value forms.
+/// Verification plans and independent selections run through their existing
+/// coordinators, preserving their dispositions and aggregate exit category.
+/// Drivers dispatch the run verb here rather than through function-only
+/// preparation and execution.
+///
+/// With `export`, the authored export request is read exactly once under the
+/// byte ceilings and its explicit selection required. Raw duplicate names and
+/// a non-closed envelope refuse before selection or dependent file reads.
+/// Every admitted selection returns a lifecycle outcome. Evidence settlement
+/// remains an unsupported capability.
 ///
 /// # Errors
 ///
-/// As [`run`]; and `invalid-request` naming `providers` when a provider
-/// repeats a registered `BackendId`, before any stage runs.
-pub fn run_with_providers(
-    path: &Path,
-    negotiate: &dyn Negotiate,
-    providers: Vec<fsl_analyze::analyze::Engine>,
-    options: &ProviderOptions,
-    cancel: &filament_exact::Cancel,
-) -> std::result::Result<RunResult, Box<RunError>> {
-    run_with_providers_and_limits_and_overrides(
-        path,
-        RunLimits::default(),
-        &RequestOverrides::default(),
-        negotiate,
-        providers,
-        options,
-        cancel,
-    )
-}
-
-/// Run with providers, caller-selected request/dependent byte ceilings, and
-/// request members supplied beside the request file (FR-312, FR-640).
-/// This is the provider-backed counterpart of
-/// [`run_with_limits_and_overrides`].
-pub fn run_with_providers_and_limits_and_overrides(
-    path: &Path,
-    limits: RunLimits,
-    overrides: &RequestOverrides<'_>,
-    negotiate: &dyn Negotiate,
-    providers: Vec<fsl_analyze::analyze::Engine>,
-    options: &ProviderOptions,
-    cancel: &filament_exact::Cancel,
-) -> std::result::Result<RunResult, Box<RunError>> {
-    run_configured(
-        path,
-        limits,
-        overrides,
-        Settlement {
-            negotiate,
-            providers,
-            options,
-            cancel,
-            execution_backend: None,
-            execution_backends: None,
-            #[cfg(feature = "test-support")]
-            plan_fault: None,
-        },
-    )
-}
-
-/// Options for a run that uses a caller-selected execution backend.
-pub struct ExecutionBackendRunOptions<'a> {
-    /// Provider negotiation function for this run.
-    pub negotiate: &'a dyn Negotiate,
-    /// Additional providers registered alongside the built-in engines.
-    pub providers: Vec<fsl_analyze::analyze::Engine>,
-    /// Limits and options passed to each provider request.
-    pub options: &'a ProviderOptions,
-    /// Backend selected for the checked call.
-    pub execution_backend: fsl_replay::ExecutionBackendChoice,
-    /// Implementations available to the selected backend.
-    pub execution_backends: &'a fsl_eval::execution::SuppliedBackends<'a>,
-    /// Cancellation shared with the run's settlement.
-    pub cancel: &'a filament_exact::Cancel,
-}
-
-/// Run with a caller-selected execution backend and its supplied implementation.
-/// The choice is written to the checked call, and only that backend is made
-/// available to the spine. An unsupported entry remains a typed refusal.
+/// The located command refusal; `invalid-request` naming `providers` when a
+/// provider repeats a registered `BackendId`, before any stage runs.
 #[implements("FR-296-AC-4")]
-pub fn run_with_execution_backend_and_providers_and_limits_and_overrides(
-    path: &Path,
-    limits: RunLimits,
-    overrides: &RequestOverrides<'_>,
-    run: ExecutionBackendRunOptions<'_>,
-) -> std::result::Result<RunResult, Box<RunError>> {
-    let ExecutionBackendRunOptions {
+pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunError>> {
+    let RunRequest {
+        path,
+        limits,
+        ref overrides,
         negotiate,
-        providers,
-        options,
-        execution_backend,
-        execution_backends,
+        ref providers,
+        ref options,
         cancel,
-    } = run;
+        execution,
+        export,
+        #[cfg(feature = "test-support")]
+        plan_fault,
+    } = *request;
+    if let Some(selection) = export {
+        return with_checked_request(
+            path,
+            limits.request_bytes,
+            |bytes| export::check_selected(bytes, selection),
+            |directory, bytes| {
+                export::run_selected_bytes(directory, bytes, selection, limits, overrides)
+            },
+        );
+    }
     run_configured(
         path,
         limits,
         overrides,
         Settlement {
             negotiate,
-            providers,
+            providers: providers.clone(),
             options,
-            cancel,
-            execution_backend: Some(execution_backend),
-            execution_backends: Some(execution_backends),
+            cancel: &cancel.cloned().unwrap_or_default(),
+            execution_backend: execution.map(|execution| execution.backend),
+            execution_backends: execution.map(|execution| execution.implementations),
             #[cfg(feature = "test-support")]
-            plan_fault: None,
+            plan_fault,
         },
     )
 }
@@ -3426,7 +3331,7 @@ fn run_configured(
         engines: &engines,
         cancel,
     };
-    let prepared = prepare_run_with_overrides(path, limits, overrides)?;
+    let prepared = prepare_selected(path, limits, overrides)?;
     let sources = prepared.admitted_sources();
     execute_prepared(prepared, &settle, execution_backend, execution_backends)
         .map_err(|cause| Box::new(RunError::new(cause, sources)))
@@ -4209,17 +4114,14 @@ fn inspect_handoff_position(
     }
 }
 
-/// Read and validate a request and its selected files without executing it.
-pub fn prepare_run(
-    path: &Path,
-    limits: RunLimits,
-) -> std::result::Result<PreparedRun, Box<RunError>> {
-    prepare_run_with_overrides(path, limits, &RequestOverrides::default())
+/// Read and validate a request, with the members `request` supplies beside the
+/// request file, and its selected files without executing it (FR-640). Only
+/// `path`, `limits` and `overrides` are read.
+pub fn prepare_run(request: &RunRequest<'_>) -> std::result::Result<PreparedRun, Box<RunError>> {
+    prepare_selected(request.path, request.limits, &request.overrides)
 }
 
-/// Read and validate a request, with members supplied beside the request
-/// file, and its selected files without executing it (FR-640).
-pub fn prepare_run_with_overrides(
+fn prepare_selected(
     path: &Path,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
@@ -4537,75 +4439,50 @@ fn extraction_record(
     Ok((record, map.clone()))
 }
 
-/// Compile a `1-draft` source-only job through the spine (FR-027).
-/// Failures expose no partial artifact.
-pub fn compile(path: &Path) -> std::result::Result<Vec<u8>, Box<RunError>> {
-    compile_outcome(path).map(|outcome| outcome.artifact.bytes().to_vec())
+/// One compile job: the request file and what the caller supplies beside it.
+pub struct CompileRequest<'a> {
+    /// The request file. Relative dependent paths use its parent.
+    pub path: &'a Path,
+    /// The caller's request and dependent-file byte ceilings (FR-869);
+    /// `None` uses the defaults.
+    pub limits: Option<RunLimits>,
+    /// Request members supplied beside the request file, including stage
+    /// limits (FR-640, FR-869).
+    pub overrides: RequestOverrides<'a>,
+    /// A test observer passed through the complete emit route.
+    #[cfg(feature = "test-support")]
+    pub probe: Option<&'a std::cell::RefCell<dyn fsl_package::test_support::EmitProbe + 'a>>,
 }
 
-/// Compile once, retaining the actual core outcome document and package bytes.
-pub fn compile_outcome(path: &Path) -> std::result::Result<CompileOutcome, Box<RunError>> {
+impl<'a> CompileRequest<'a> {
+    /// The compile of the request at `path` with nothing supplied beside it.
+    pub fn new(path: &'a Path) -> Self {
+        Self {
+            path,
+            limits: None,
+            overrides: RequestOverrides::default(),
+            #[cfg(feature = "test-support")]
+            probe: None,
+        }
+    }
+}
+
+/// Compile a `1-draft` source-only job through the spine once (FR-027),
+/// retaining the actual core outcome document and package bytes. Failures
+/// expose no partial artifact.
+pub fn compile(request: &CompileRequest<'_>) -> std::result::Result<CompileOutcome, Box<RunError>> {
+    #[cfg(feature = "test-support")]
+    let mut probe = request.probe.map(std::cell::RefCell::borrow_mut);
     compile_outcome_inner(
-        path,
-        RunLimits::default(),
-        &RequestOverrides::default(),
-        false,
+        request.path,
+        request.limits.unwrap_or_default(),
+        &request.overrides,
+        request.limits.is_some(),
         #[cfg(feature = "test-support")]
-        None,
+        probe
+            .as_mut()
+            .map(|probe| &mut **probe as &mut dyn fsl_package::test_support::EmitProbe),
     )
-}
-
-/// Compile, taking request members supplied beside the request file (FR-640).
-pub fn compile_with_overrides(
-    path: &Path,
-    overrides: &RequestOverrides<'_>,
-) -> std::result::Result<Vec<u8>, Box<RunError>> {
-    compile_outcome_with_overrides(path, overrides).map(|outcome| outcome.artifact.bytes().to_vec())
-}
-
-/// Compile once, taking request members supplied beside the request file
-/// (FR-640), retaining the core outcome document and package bytes.
-pub fn compile_outcome_with_overrides(
-    path: &Path,
-    overrides: &RequestOverrides<'_>,
-) -> std::result::Result<CompileOutcome, Box<RunError>> {
-    compile_outcome_inner(
-        path,
-        RunLimits::default(),
-        overrides,
-        false,
-        #[cfg(feature = "test-support")]
-        None,
-    )
-}
-
-/// Compile with caller-configured request/dependent byte ceilings and request
-/// overrides, including stage limits (FR-869).
-pub fn compile_outcome_with_limits_and_overrides(
-    path: &Path,
-    run_limits: RunLimits,
-    overrides: &RequestOverrides<'_>,
-) -> std::result::Result<CompileOutcome, Box<RunError>> {
-    compile_outcome_inner(
-        path,
-        run_limits,
-        overrides,
-        true,
-        #[cfg(feature = "test-support")]
-        None,
-    )
-}
-
-/// Compile with an explicit test observer passed through the complete emit route.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn compile_outcome_with_probe(
-    path: &Path,
-    run_limits: RunLimits,
-    overrides: &RequestOverrides<'_>,
-    probe: &mut dyn fsl_package::test_support::EmitProbe,
-) -> std::result::Result<CompileOutcome, Box<RunError>> {
-    compile_outcome_inner(path, run_limits, overrides, true, Some(probe))
 }
 
 #[implements("FR-660-AC-3")]
@@ -6891,8 +6768,7 @@ pub struct PreparedLowering {
 /// envelope used by the command API.
 ///
 /// Request and dependent-file limits are enforced while constructing the
-/// `PreparedLowering` through [`prepare_run`] or
-/// [`prepare_run_with_overrides`]. This function executes only that admitted
+/// `PreparedLowering` through [`prepare_run`].
 /// value.
 pub fn execute_tl_lowering(
     prepared: PreparedLowering,
@@ -6905,8 +6781,7 @@ pub fn execute_tl_lowering(
 /// envelope used by the command API.
 ///
 /// Request and dependent-file limits are enforced while constructing the
-/// `PreparedPackageRun` through [`prepare_run`] or
-/// [`prepare_run_with_overrides`]; this function executes only that admitted
+/// `PreparedPackageRun` through [`prepare_run`].
 /// package.
 pub fn execute_package_run(
     prepared: PreparedPackageRun,

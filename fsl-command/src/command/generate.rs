@@ -3776,7 +3776,9 @@ mod tests {
         }});
         let compile_path = directory.join("compile.json");
         std::fs::write(&compile_path, compile_request.to_string()).expect("compile request");
-        super::super::compile(&compile_path).expect("the strict package fixture emits");
+        super::super::compile(&crate::command::CompileRequest::new(&compile_path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .expect("the strict package fixture emits");
         let request_path = directory.join("generate.json");
         std::fs::write(&request_path, PACKAGE_REQUEST).expect("generate request");
         request_path

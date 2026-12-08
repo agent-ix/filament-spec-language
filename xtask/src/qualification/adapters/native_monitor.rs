@@ -381,15 +381,14 @@ mod tests {
             cancel: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
             self.0.set(self.0.get() + 1);
-            fsl_command::command::run_with_providers_and_limits_and_overrides(
-                path,
+            fsl_command::command::run(&fsl_command::command::RunRequest {
                 limits,
-                overrides,
-                &RefuseItems,
-                Vec::new(),
-                &fsl_analyze::provider::ProviderOptions::default(),
-                cancel,
-            )
+                overrides: *overrides,
+                providers: Vec::new(),
+                options: fsl_analyze::provider::ProviderOptions::default(),
+                cancel: Some(cancel),
+                ..fsl_command::command::RunRequest::new(path, &RefuseItems)
+            })
         }
     }
 

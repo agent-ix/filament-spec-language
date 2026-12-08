@@ -161,7 +161,10 @@ pub(crate) fn package_selection_named_with_mode(
     }
     let compile = json!({"format": "native-compile/1", "request": compiled});
     let compile_path = ws.write("compile.json", compile.to_string().as_bytes());
-    let package = fsl_command::command::compile(&compile_path).expect("the program compiles");
+    let package =
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .expect("the program compiles");
     let written = std::fs::read(ws.path(&format!("{HANDOFF}/checked-package.json")))
         .expect("the handoff holds its package");
     assert_eq!(written, package, "the handoff holds the compiled package");
