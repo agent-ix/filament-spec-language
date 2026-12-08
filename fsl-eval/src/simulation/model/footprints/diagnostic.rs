@@ -5,7 +5,6 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -18,12 +17,9 @@ use ix_trace_rs::implements;
 
 use super::super::domain::values::Values;
 use super::super::walk::{prepare_diagnostic_metadata, DiagnosticValueConstructor};
-use super::super::{
-    Application, BodyReads, ModelKeyError, ModelKeyExpansionError, OperationRef, ReferenceBinding,
-};
+use super::super::{Application, BodyReads, ModelKeyError, OperationRef, ReferenceBinding};
 use super::{
-    DiagnosticFootprintError, Footprint, FootprintBuildError, FootprintError, Location,
-    ModelSystem, SymbolicLocation,
+    DiagnosticFootprintError, Footprint, FootprintBuildError, FootprintError, Location, ModelSystem,
 };
 
 enum OperationFootprintRoute<'a> {
