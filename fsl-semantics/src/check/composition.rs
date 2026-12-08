@@ -1273,6 +1273,15 @@ pub fn composition_components(
     successors: &[Vec<usize>],
     budget: &mut NativeJoinBudget,
 ) -> Result<Vec<Vec<usize>>, CompositionGraphRefusal> {
+    strongly_connected_components(successors, budget)
+}
+
+/// Return strongly connected components in Tarjan completion order, using
+/// the caller's cumulative native work and storage allowance.
+pub fn strongly_connected_components(
+    successors: &[Vec<usize>],
+    budget: &mut NativeJoinBudget,
+) -> Result<Vec<Vec<usize>>, CompositionGraphRefusal> {
     composition_components_core(
         successors,
         &mut CompositionProvision {
@@ -1313,157 +1322,48 @@ impl CompositionProvision<'_> {
         }
         Ok(())
     }
-
-    fn room<T>(
-        &mut self,
-        list: &mut Vec<T>,
-        additional: usize,
-        row: Option<usize>,
-    ) -> Result<(), CompositionGraphRefusal> {
-        let needed = list.len() as u128 + additional as u128;
-        if needed > list.capacity() as u128 {
-            let target = needed.max(list.capacity().saturating_mul(2) as u128);
-            self.charge(NativeJoinChargeKind::Storage, target, row)?;
-            if self.budget.is_some() {
-                // The charge above refuses arithmetic overflow under any u64 ledger.
-                list.try_reserve_exact(usize::try_from(target).unwrap_or(usize::MAX) - list.len())?;
-            } else {
-                list.reserve(additional);
-            }
-        }
-        Ok(())
-    }
 }
 
+#[implements("FR-1044-AC-6")]
 fn composition_components_core(
     successors: &[Vec<usize>],
     provision: &mut CompositionProvision<'_>,
 ) -> Result<Vec<Vec<usize>>, CompositionGraphRefusal> {
-    let count = successors.len();
-    provision.charge(NativeJoinChargeKind::Work, count as u128, None)?;
-    provision.charge(NativeJoinChargeKind::Storage, 5, None)?;
-    let mut index: Vec<Option<usize>> = Vec::new();
-    provision.room(&mut index, count, None)?;
-    index.resize(count, None);
-    let mut low: Vec<usize> = Vec::new();
-    provision.room(&mut low, count, None)?;
-    low.resize(count, 0);
-    let mut on_stack: Vec<bool> = Vec::new();
-    provision.room(&mut on_stack, count, None)?;
-    on_stack.resize(count, false);
-    let mut stack: Vec<usize> = Vec::new();
-    let mut next_index = 0usize;
-    let mut components: Vec<Vec<usize>> = Vec::new();
-    for root in 0..count {
-        provision.charge(NativeJoinChargeKind::Work, 1, Some(root))?;
-        if index.get(root).copied().flatten().is_some() {
-            continue;
+    use crate::check::scc::Error;
+    crate::check::scc::components(successors, provision).map_err(|error| match error {
+        Error::Meter(refusal) => refusal,
+        Error::InvalidSuccessor { row, index, len } => {
+            CompositionGraphRefusal::IndexOutOfRange { row, index, len }
         }
-        provision.charge(NativeJoinChargeKind::Storage, 1, Some(root))?;
-        let mut work: Vec<(usize, usize)> = Vec::new();
-        provision.room(&mut work, 1, Some(root))?;
-        work.push((root, 0));
-        let visit = |node: usize,
-                     next_index: &mut usize,
-                     index: &mut Vec<Option<usize>>,
-                     low: &mut Vec<usize>,
-                     on_stack: &mut Vec<bool>,
-                     stack: &mut Vec<usize>| {
-            if let (Some(i), Some(l), Some(s)) = (
-                index.get_mut(node),
-                low.get_mut(node),
-                on_stack.get_mut(node),
-            ) {
-                *i = Some(*next_index);
-                *l = *next_index;
-                *s = true;
-            }
-            *next_index += 1;
-            stack.push(node);
+        Error::Allocation(error) => CompositionGraphRefusal::Allocation(error),
+    })
+}
+
+impl crate::check::scc::Meter for CompositionProvision<'_> {
+    type Error = CompositionGraphRefusal;
+
+    fn charge(
+        &mut self,
+        kind: crate::check::scc::ChargeKind,
+        amount: u128,
+        row: Option<usize>,
+    ) -> Result<(), Self::Error> {
+        if matches!(
+            kind,
+            crate::check::scc::ChargeKind::WorkRootVisit | crate::check::scc::ChargeKind::WorkEdge
+        ) {
+            return Ok(());
+        }
+        let kind = match kind {
+            crate::check::scc::ChargeKind::WorkAdmission
+            | crate::check::scc::ChargeKind::WorkRootLoop
+            | crate::check::scc::ChargeKind::WorkTraversal
+            | crate::check::scc::ChargeKind::WorkStack
+            | crate::check::scc::ChargeKind::WorkOutput => NativeJoinChargeKind::Work,
+            crate::check::scc::ChargeKind::Storage => NativeJoinChargeKind::Storage,
         };
-        provision.room(&mut stack, 1, Some(root))?;
-        visit(
-            root,
-            &mut next_index,
-            &mut index,
-            &mut low,
-            &mut on_stack,
-            &mut stack,
-        );
-        while let Some(&(node, edge)) = work.last() {
-            provision.charge(NativeJoinChargeKind::Work, 1, Some(node))?;
-            let next = successors
-                .get(node)
-                .and_then(|list| list.get(edge))
-                .copied();
-            if let Some(next) = next {
-                if next >= count {
-                    return Err(CompositionGraphRefusal::IndexOutOfRange {
-                        row: node,
-                        index: next,
-                        len: count,
-                    });
-                }
-                if let Some(top) = work.last_mut() {
-                    top.1 += 1;
-                }
-                match index.get(next).copied().flatten() {
-                    None => {
-                        provision.room(&mut stack, 1, Some(next))?;
-                        provision.room(&mut work, 1, Some(next))?;
-                        visit(
-                            next,
-                            &mut next_index,
-                            &mut index,
-                            &mut low,
-                            &mut on_stack,
-                            &mut stack,
-                        );
-                        work.push((next, 0));
-                    }
-                    Some(reached) if on_stack.get(next).copied().unwrap_or(false) => {
-                        if let Some(l) = low.get_mut(node) {
-                            *l = (*l).min(reached);
-                        }
-                    }
-                    Some(_) => {}
-                }
-                continue;
-            }
-            work.pop();
-            let node_low = low.get(node).copied().unwrap_or(0);
-            if let Some(&(parent, _)) = work.last() {
-                if let Some(l) = low.get_mut(parent) {
-                    *l = (*l).min(node_low);
-                }
-            }
-            if index.get(node).copied().flatten() == Some(node_low) {
-                provision.charge(NativeJoinChargeKind::Storage, 1, Some(node))?;
-                let mut component = Vec::new();
-                while let Some(&member) = stack.last() {
-                    provision.charge(NativeJoinChargeKind::Work, 1, Some(member))?;
-                    provision.room(&mut component, 1, Some(member))?;
-                    stack.pop();
-                    if let Some(s) = on_stack.get_mut(member) {
-                        *s = false;
-                    }
-                    component.push(member);
-                    if member == node {
-                        break;
-                    }
-                }
-                provision.charge(
-                    NativeJoinChargeKind::Work,
-                    component.len() as u128,
-                    Some(node),
-                )?;
-                component.sort_unstable();
-                provision.room(&mut components, 1, Some(node))?;
-                components.push(component);
-            }
-        }
+        CompositionProvision::charge(self, kind, amount, row)
     }
-    Ok(components)
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
