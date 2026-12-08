@@ -160,3 +160,22 @@ fn byte_validation_refusal_retains_all_fcd_diagnostics_and_fr154_cause() {
         refusal.detail
     );
 }
+
+/// The shared validator's vocabulary has no exact Rational value type; intake
+/// sets aside only the members FSL adds, and still refuses any other keyword.
+#[trace("FR-505-AC-1")]
+#[test]
+fn rational_value_types_pass_the_adapter_and_other_keywords_do_not() {
+    let bytes = include_bytes!("../../../examples/checked-handoff/model.semantic-ir.json");
+    package_input([bytes.as_slice()]).expect("the Rational value types are admitted");
+
+    let text = std::str::from_utf8(bytes).expect("the fixture is UTF-8");
+    let foreign = text.replace(
+        "\"keyword\": \"maxDenominator\"",
+        "\"keyword\": \"maxQuotient\"",
+    );
+    assert_ne!(foreign, text, "the fixture holds the edited keyword");
+    let refusal = package_input([foreign.as_bytes()]).expect_err("an unknown keyword");
+    assert_eq!(refusal.code, Code::InvalidModelBinding);
+    assert!(refusal.detail.contains("maxQuotient"), "{}", refusal.detail);
+}
