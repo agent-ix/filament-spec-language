@@ -694,7 +694,10 @@ fn lowering_record(
     // FR-931-AC-8: the native side is the FR-527 target plus its fragment;
     // the TL side is read from the lowered formula alone, by its profile and
     // the direction of its temporal nodes.
-    let native = classification(classified.identity(), fragment_of(past));
+    let native = classification(
+        classified.identity(),
+        fragment_of(past == TlDirectionPresence::Present),
+    );
     let (lowered_profile, lowered_past) = tl.classification();
     let lowered_profile = mapping
         .lowered_correspondence
