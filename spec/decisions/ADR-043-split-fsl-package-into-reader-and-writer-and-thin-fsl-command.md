@@ -67,16 +67,45 @@ filament-driver, filament-contract-codegen, filament-contract-ir,
 filament-eval, filament-protocol and agent-ix code search found none. They are
 kept only by FR-513-AC-16 and AC-17.
 
-The independent certificate checker (ADR-039 rank 2) reads packages, but one
-path re-emits: `fsl-replay/src/certificate/zone_certificate.rs:1304` calls
-`fsl_package::emit_checked` to get the abstract package of a refinement, and
-`certificate/closure.rs:124` names `TemporalClockSelection`, an emitter input.
+The independent certificate checker (ADR-039 rank 2) emits and reads back on
+its source route. Every FR-1051 checker-code file was searched (the Checker
+code row, including the `model_check/replay/**` files ADR-040 D-4 moves to
+the certificate crate, the checker items in producer files, and
+`tools/fsl-probability-check`). Production sites that call the writer or the
+emit-then-read round trip:
+
+| Site | Call |
+| --- | --- |
+| `certificate/zone_certificate.rs:1304` | `fsl_package::emit_checked` of a refinement's abstract package; `:786` holds the result in `ZoneCertificateRefusal::Package(Box<EmitRefusal>)` |
+| `certificate/automaton/subject_context/reading.rs:64` | `emit_owned_for_analysis` on the source route of `over_for_run` |
+| `certificate/automaton/subject_context/reading.rs:92` | `read_import_view` over that emission |
+| `model_check/replay/identity.rs:38` | `emit_checked_for_analysis_with_cancel` (in `emit_owned_for_analysis`) |
+| `model_check/replay/identity.rs:40` to `:43` | `UseEmissionBudget`, `CheckedPackage::source_emission_operation(..).emit_for_analysis` |
+| `model_check/replay/identity.rs:231` and `:244` | `read_back`: `emit_owned_for_analysis`, then `read_import_view`; reached from `confirms_state_graph` and `confirms_hyper` (`model_check/graph_replay.rs:161`, `:177`) |
+
+Checker code also names writer-side types without calling the writer:
+`TemporalClockSelection` (`certificate/closure.rs:124`,
+`model_check/graph_replay.rs:67` and `:107`, six signatures in
+`model_check/replay.rs`), `EmitLimits` (`certificate/subject.rs:68`,
+`probability_certificate/subject.rs:57`) and `EmittedPackage`
+(`zone_certificate.rs:278`). The other hits (`refinement/package.rs:765`,
+`model_check/hyper_replay/letters.rs:460`,
+`refinement/failure/protocol_fixture.rs:149`) are test code. No hit in
+`hybrid_replay`, `refinement` production code, `contract_check`,
+`smt/independent_query`, `timed/explore.rs` or `tools/fsl-probability-check`.
+
+FR-1051 B-1 trusts `fsl_package` as a whole crate, so today the checker may
+call the emitter.
 
 Users of `fsl_package` (files with production references): fsl-replay 115,
 fsl-analyze 70, fsl-eval 67, fsl-command 32; outside the workspace
-filament-integration 32, filament-contract-codegen 37, filament-driver 21,
-filament-protocol (10 production files, unpinned `branch = "main"`), and Contract IR's
-producer conformance tests (3).
+filament-integration 32, filament-contract-codegen 37, filament-driver 21 and
+filament-protocol (10 production files, unpinned `branch = "main"`). Contract
+IR's producer conformance lane (`tests/conformance_fsl_exact_producer/`)
+builds a helper crate that names `fsl-package` and declares no Cargo
+dependency on it; Contract IR's declared FSL edge is
+`tests/conformance_fsl_ir1384/Cargo.toml` (`fsl-analyze`, `fsl-replay`,
+`fsl-semantics`, `fsl-foundation`, `branch = "main"`).
 
 ### fsl-command
 
@@ -98,15 +127,17 @@ By owner, the production lines are:
 | Output rendering | 2,200 | `command/output*` |
 | Caller limits and overrides | 1,100 | `command/{limits,overrides}.rs` |
 | TLA+ and Lean export backend | 15,100 | `command/export*` |
-| Plan search engines | 4,600 | `command/{synthesis,plan_synthesis,hybrid_plan_synthesis}.rs` |
-| Temporal-logic lowering | 2,100 | `command/tl*` |
+| Value and plan synthesis | 4,600 | `command/{synthesis,plan_synthesis,hybrid_plan_synthesis}.rs` |
+| Temporal-logic lowering | 2,100 | `command/tl.rs`, `command/tl/` |
 | Flow-report intake | 1,300 | `command/flow.rs` |
 | Refinement transfer route | 1,100 | `command/transfer.rs` |
 | Replay request reader | 1,100 | `replay_request.rs` |
 | Package-input producer | 800 | `emit_checked_v2.rs` |
 
-`lib.rs:50` and `:58` depend on `fsl-inspect`, which the ADR-011 command
-row forbids.
+`lib.rs:50` names `fsl_inspect::CATALOG_PAIRS` (FR-286) and `:58`
+`render_sources`; the ADR-011 command row ratifies this `fsl-inspect` edge
+(QSL-4180). `filament-mltl` is a normal dependency with no `filament_mltl`
+path in `fsl-command/src`.
 
 ## Decision
 
@@ -116,23 +147,48 @@ A crate refers only to crates of lower rank.
 
 | Rank | Crate | Holds | Production lines (estimate) |
 | --- | --- | --- | --- |
-| 0 | `fsl-package-base` | The S4 `CheckedPackage` value and its accessors; the records both sides exchange: the `Emission` record and its row types, `EmissionIdentity`, `SourceObjectMemberFacts`, `SourceObjectOperationFacts`, the timed-model value types, `TemporalClockSelection`; the limit types `EmitLimits`, `V2ReadLimits`, `NativeJoinLimits`; `ObligationIdentity` and its wire form; `native_row`, `number`, `term_scan`; the wire-spelling helpers until ADR-044 moves them to Contract IR | 2,700 today, about 5,000 after the moves |
-| 1 | `fsl-package-read` | The I2 reader and admission (`checked_v2` minus the round trip, `package_admission`), the package-route views (`bare*`, `checked_views`, `protocol_view`, `reader_protocol_projection`, `analysis_view`, `evaluation_view`, `composition_*`, `refinement_view`, `occurrence_source`, `protocol_*`), `equality_file`, `source_model_read`, `reference_catalog`, the read half of `verification_plan` | about 53,000 |
-| 2 | `fsl-package-write` | The emitter (`emit.rs`, `emit/`), `analysis_emission`, `source_supply`, the emission methods of `CheckedPackage` (`link_with`, `source_emission_operation`), the emit half of `verification_plan`, and the round trip (`read_import_view`, `read_evaluation_package`, `read_evaluation_emission`, `ClosureReader`, `supply_closure`) | about 28,500 |
+| 0 | `fsl-package-base` | The S4 `CheckedPackage` value and its accessors; the records both sides exchange: the `Emission` record and its row types, `EmissionIdentity`, `AnalysisEmission` and `EmissionGraph`, the refusal records `EmitRefusal` and `V2ReadRefusal`, `SourceObjectMemberFacts`, `SourceObjectOperationFacts`, the timed-model value types, `TemporalClockSelection`; the new `PackageProvision` and `ClosureProvision` (below); the limit types `EmitLimits`, `V2ReadLimits`, `NativeJoinLimits`; `ObligationIdentity` and its wire form; `native_row`, `number`, `term_scan` | 2,700 today, about 6,000 after the moves |
+| 1 | `fsl-package-read` | The I2 reader and admission (`checked_v2`, `package_admission`), the byte-only round-trip reads (`read_import_view`, `read_evaluation_emission`, `supply_closure`, `AdmittedPackages`), the package-route views (`bare*`, `checked_views`, `protocol_view`, `reader_protocol_projection`, `analysis_view`, `evaluation_view`, `composition_*`, `refinement_view`, `occurrence_source`, `protocol_*`), `equality_file`, `source_model_read`, `reference_catalog`, the read half of `verification_plan` | about 53,500 |
+| 2 | `fsl-package-write` | The emitter (`emit.rs`, `emit/`), the emitting half of `analysis_emission`, `source_supply`, the emission methods of `CheckedPackage` (`link_with`, `source_emission_operation`), the emit half of `verification_plan`, `read_evaluation_package` (emit, then read), and `provide_closure`, which emits the closure libraries a root did not link | about 28,000 |
 | top | `fsl-package` | The facade: re-exports only | under 100 |
 
 The one remaining dependency between the writer and the reader points from
-the writer to the reader: the round trip and `emit_monitor_plan_over` read
-bytes the writer has just written. The reader never names the writer.
+the writer to the reader: `read_evaluation_package` and
+`emit_monitor_plan_over` read bytes the writer has just written. The reader
+never names the writer.
+
+`read_import_view` and the other round-trip reads go to the reader, not the
+writer, because the checker must reach them. Today `ClosureReader`
+(`checked_v2.rs:1816`) emits any closure library its root did not link
+(`:1838`). That emission is split off: the writer's `provide_closure` returns a
+`ClosureProvision` (the emission record of each closure library), and the
+reader's `read_import_view` takes the root emission and that provision and
+emits nothing. Its `EmitLimits` parameter goes; its read limits stay.
 
 `AdmittedPackageRead` stays in the reader. It holds the `Emission` record from
 the base, not the writer's process types, so `analysis_view`,
-`evaluation_view` and `reference_catalog` keep reading it. Only the writer
-constructs it.
+`evaluation_view` and `reference_catalog` keep reading it.
 
 All three crates depend on `fsl-semantics` and `filament-contract-model` as
-layer 4 does today. `fsl-package-base` keeps the `no_std` build of today's
-crate; the reader and writer require `std`.
+layer 4 does today. `filament-contract-model` stays behind the `std` feature,
+so the `no_std` build of `fsl-package-base` covers only `CheckedPackage` and
+the other types that do not name the wire; the emission records, refusal
+records, provisions and wire limits are `std`-only, as they are today. The
+reader and writer require `std`.
+
+### FR-1051 classes
+
+| Crate | Class | Row |
+| --- | --- | --- |
+| `fsl-package-base` | trusted base | B-1, whole crate (`fsl_package_base`) |
+| `fsl-package-read` | trusted base | B-1, whole crate (`fsl_package_read`) |
+| `fsl-package-write` | producer | the producer-crate row; checker code may not name it |
+| `fsl-package` (facade) | producer | leaves B-1, because it re-exports the writer; checker code names the two trusted crates instead |
+
+The B-1 row and the "Trusted-base crates" and "Producer code" rows of FR-1051
+change in each extraction pull request that creates the crate, with the
+`trusted_base/data.rs` entry, as ADR-040, ADR-041 and ADR-042 do for theirs.
+`arch-lint trusted-base` already fails on a workspace crate in no class.
 
 ### Criteria for placing an item
 
@@ -153,16 +209,58 @@ ADR-039's four criteria apply unchanged. In addition:
 
 The rank-2 crate of ADR-039 (`fsl-replay-certificate-check`) depends on
 `fsl-package-read` and `fsl-package-base`, never on `fsl-package-write` or the
-facade. Before that crate is extracted (QSL-4425), the re-emission at
-`zone_certificate.rs:1304` is removed. Today the certified refinement item
-carries the abstract package in process (`abstract_package: &CheckedPackage`,
-`zone_certificate.rs:622`) and the checker emits it to compare with the
-certificate's `EmittedPackage` (`:278`). Instead, the caller that builds the
-item, which already depends on the writer, emits the abstract package under
-the same limits and passes the `EmittedPackage`; the checker compares bytes.
-The value compared does not change; which crate runs the emitter does. The
-item type is owned by the replay lane, so this cut is agreed on QSL-4425
-before that extraction.
+facade. Every site in the Context table is cut before the writer is extracted:
+
+1. **The builder supplies the bytes.** The producer code that builds a check
+   request or certified item, which already depends on the writer, emits the
+   package under the same temporal clock selections, `Cancel` and
+   `EmitLimits` the checker uses today and passes the result:
+   - for the source route of `over_for_run` and of `confirms_state_graph` /
+     `confirms_hyper`, a `PackageProvision`: the `AnalysisEmission` value
+     (`Complete` emission record, `GraphOnly` graph, or `Refused` refusal
+     record) and the `ClosureProvision` of its dependencies.
+     `SubjectPackage::Source` and the `read_back` inputs carry it in place of
+     `EmitLimits`;
+   - for a zone refinement, the abstract package's `EmittedPackage`, or the
+     `EmitRefusal` the emitter gave, in the certified item in place of
+     `abstract_package: &CheckedPackage` (`zone_certificate.rs:622`).
+
+   `emit_owned_for_analysis` leaves checker code.
+2. **The checker reads with base and read only.** It calls the reader's
+   `read_import_view` over the provision and matches the `AnalysisEmission`
+   arms exactly as `identity.rs:231` to `:240` and `reading.rs:64` to `:87`
+   do now. The same arms give the same `ClauseRootRefusal::Cancelled` and
+   `ClauseRootRefusal::Package` values, and `ZoneCertificateRefusal::Package`
+   keeps its `EmitRefusal`, so verdicts, codes and causes do not change.
+3. **The bytes are admitted evidence under FR-1051.** "No producer objects"
+   already admits "the checked package or byte provision". The FR-1051 change
+   names `PackageProvision`, `ClosureProvision` and `EmittedPackage` as byte
+   provisions. They carry canonical bytes, `CheckedPackageEvidence`, the
+   emission's rows and the emitter's refusal record. They are plain data with
+   no behaviour, and the checker admits the bytes through Contract IR's strict
+   reader before it uses them, as it does today.
+4. **The provision is bound to the package judged.** Today the checker emits
+   its own package, so the binding holds by construction. After the cut the
+   checker compares the provision's package name and artifact identity
+   (`Emission::artifact_identity`) with its own checked package and source,
+   and refuses a mismatch. No current path reaches that refusal.
+
+To agree on QSL-4425 before the rank-2 extraction:
+
+- which call sites build the provision; these are the callers of the checker
+  entries that reach the five sites;
+- the FR-1051 wording for the three provision types;
+- the `GraphOnly` arm. `EmissionGraph` is a data record (a `WireGraph` and
+  identity rows) that only converts result identities. The strict reader
+  does not admit it, so FR-1051 must name it as allowed plain data, or the
+  builder must refuse instead of passing it;
+- the binding check and the cause of its refusal;
+- removing the `EmitLimits` fields from the checker subjects
+  (`certificate/subject.rs:68`, `probability_certificate/subject.rs:57`) once
+  they are unused.
+
+`TemporalClockSelection` stays in checker signatures: it is a base type, the
+checker's own subject binding.
 
 ### The v1 and v2 names
 
@@ -172,8 +270,8 @@ before that extraction.
 - The module `checked_v2` becomes `read` in `fsl-package-read`, and its
   submodules keep their names. The `v2` named the only wire version FSL reads.
 - Public type names that carry `V2` (`V2ReadLimits`, `V2ReadRefusal`,
-  `CheckedPackageV2` from Contract IR) keep them here. Renaming public names
-  belongs to QSL-4380, not to this split.
+  `CheckedPackageV2` from Contract IR) keep them. This record proposes no
+  rename of public names, and none is scheduled.
 
 ### Entry points to fold (scope of QSL-4390)
 
@@ -206,6 +304,14 @@ and `compile_outcome_with_probe` into `compile(&CompileRequest)`;
 `export_with_limits_and_overrides` becomes a `RunRequest` member. Callers to
 change are in filament-driver (17 files) and xtask (35 files).
 
+Callers of the emit fold outside the workspace: filament-integration,
+filament-contract-codegen and Contract IR's producer conformance lane.
+filament-contract-codegen pins FSL at `b60f2eba5c`, so the fold needs a
+codegen pin move. On codegen main `6bdb1b07` I found one call, to
+`emit_checked_with_temporal_selections`, in test code
+(`src/routed/contract_package_tests.rs:3867`); the independent review counted
+9 `emit_checked` calls, which that search did not reproduce.
+
 ### fsl-command keeps the edge
 
 `fsl-command` is the edge of the FSL toolchain: it decodes request files,
@@ -220,55 +326,90 @@ request decoding and outcome rendering. It keeps:
   caller-limit object. The engine limit types stay with their engines
   (QSL-4418).
 
-Moves out, to the owner named:
+Per module, decided from what each module names (text search of production
+code). An adapter that names analysis document, engine or settlement types
+goes to `fsl-analyze` at ADR-040's adapter rank A3; a module that only drives
+the command's own pipeline is orchestration and stays.
 
-| Part | Lines | New owner |
-| --- | --- | --- |
-| TLA+ and Lean export | 15,100 | new crate `fsl-export`, at the rank of the analysis engines (A) |
-| Plan search engines | 4,600 | the planning engine home named by QSL-4384 |
-| Refinement transfer route | 1,100 | the engine home named by QSL-4384 |
-| Temporal-logic lowering, with `tl-syntax`, `tl-mltl` and `filament-mltl` | 2,100 | the temporal owner named by QSL-4382 and QSL-4384 |
-| Flow-report intake | 1,300 | `fsl-model-intake` |
-| Replay request reader | 1,100 | stays the one replay decoder, in `request`; the `fsl-replay` copies are deleted by QSL-4427 |
-| `unique_json` | 300 | `fsl-foundation`, the one strict JSON intake for every crate and xtask |
-| `render_sources` and the `fsl-inspect` dependency | under 100 | filament-driver, which renders for its CLI |
-| `emit_checked_v2` | 800 | renamed `package_inputs`; its producer CLI shim stays a thin caller of `compile` |
+| Module | Lines | Evidence | Home |
+| --- | --- | --- | --- |
+| `command/export*` | 15,100 | names `fsl_analyze::analyze`, `fsl_replay`, `fsl_package`, `fsl_eval`, `olean_export` and runs sandboxed tools | new crate `fsl-export`, a producer crate (FR-1051) at the command layer: above `fsl-analyze` (A3), which it calls, and below `fsl-command`, which calls it |
+| `command/synthesis.rs` | 1,611 | FR-754 value synthesis. It runs each candidate through the command's own pipeline (`package_run::admit`, `settle`, `output`, `plan_request`) and names no engine, analyze or settlement type | stays (orchestration) |
+| `command/plan_synthesis.rs` | 1,120 | admits a `ModelSystem` (`fsl_eval::simulation::model`), calls `fsl_analyze::plan_search::search` (6) and `fsl_analyze::analyze` (2) | `fsl-analyze` (A3), as the plan adapter; decoding the `plan_request` member and rendering stay in `fsl-command` |
+| `command/hybrid_plan_synthesis.rs` | 1,851 | derives hybrid models and admits candidates (`admit_compiled_candidate`, `provider_validates_final_mode_candidate`), calls `fsl_analyze::plan_search` (4); 12 references to `plan_request` and the `settle` glue | the derivation and candidate admission go to `fsl-analyze` (A3) with the plan adapter; request reading and settlement glue stay |
+| `command/transfer.rs` | 1,079 | names `fsl_analyze::analyze::document` (4) and replay settlement (`fsl_replay::planner::settle_transfer`), decides premises (`step_for_step_fact`, `fairness_implies`) | `fsl-analyze` (A3), as the transfer adapter |
+| `command/tl.rs` | 1,832 | lowers a native clause to `tl-syntax` and cross-evaluates with `tl-mltl` and `fsl_eval::temporal`; the only TL-crate edges in FSL | `fsl-analyze` (A3), as the TL-lowering adapter, with `tl-syntax` and `tl-mltl` |
+| `command/tl/package_observed.rs` | 311 | 17 references to `crate::command`; runs spine valuations | stays (orchestration) |
+| `command/flow.rs` | 1,318 | facts-to-model lowering (`validate_report` to `rule_tuples`) names no analyze type; `analyze_flow_report` and `run_generated` run the generated source through `native-analyze/1` | the lowering goes to `fsl-model-intake`; the run stays |
+| `replay_request.rs` | 1,090 | the replay request decoder | stays, the one replay decoder; QSL-4427 deletes the `fsl-replay` copies |
+| `unique_json.rs` | 293 | no workspace dependency; xtask calls it from 34 files | `fsl-foundation`, the one strict JSON intake |
+| `emit_checked_v2.rs` | 805 | compile inputs used by `checked_handoff` and `command.rs`, and a CLI shim | stays, renamed `package_inputs` |
 
-After the moves `fsl-command` holds about 35,000 production lines and drops
-`fsl-inspect`, `olean-export`, `tl-syntax`, `tl-mltl` and `filament-mltl`
-from its normal dependencies.
+The adapters add about 6,000 lines to `fsl-analyze`, whose A3 total ADR-040
+estimates at 94,800; the result stays near ADR-039's 100,000-line target and
+is re-measured in the move.
+
+The `fsl-inspect` edge stays: ADR-011 ratifies it for `CATALOG_PAIRS` and
+`render_sources`, and moving both out would only move the same edge to
+another crate.
+
+After the moves `fsl-command` holds about 38,000 production lines and drops
+`olean-export`, `tl-syntax`, `tl-mltl` and the unused `filament-mltl` from its
+normal dependencies.
 
 ### Order of extraction pull requests
 
-Each step is one pull request in filament-spec-language with its guard.
+Across the refinement records the order is: QSL-4377, QSL-4412, the
+fsl-semantics cuts (QSL-4438, ADR-041), then the fsl-eval kernel cuts
+(QSL-4439, ADR-042). The fsl-package inversions (QSL-4441) do not depend on
+those, but follow ADR-039's stop rule: a cut that needs a file another open
+pull request changes waits for that pull request. For example,
+`fsl-package/src/protocol_occurrence.rs` is also edited by ADR-045 wave 2.
 
-1. Package-split map and guard: `spec/architecture/package-split.toml` maps
-   every top-level module of `fsl-package` to its planned crate, and the
-   ADR-039 split tool counts references across the planned boundaries with a
-   ratchet at 49. No code moves.
-2. Inversions in place: move the shared records into a `base` module, the
-   round trip and the emission methods of `CheckedPackage` into the writer
-   modules, split `verification_plan`; the ratchet reaches 0. Delete
-   `protocol_artifact_v1` and `_v2` and retire FR-513-AC-16 and AC-17.
-3. Extract `fsl-package-base`, then `fsl-package-read`, then
-   `fsl-package-write`, one pull request each, with their `layering.toml` rows
-   and a root-surface file for the facade. Consumers do not change.
-4. Entry-point folding in QSL-4390.
-5. `fsl-command`: move `unique_json` and `render_sources`, then
-   `fsl-export`, then the engine and intake moves once QSL-4384 and QSL-4382
-   name the homes.
-6. Consumers that only read move from the facade to `fsl-package-read`
+Each step is one pull request with its guard, in filament-spec-language
+unless named.
+
+1. Package-split map and guard (QSL-4441):
+   `spec/architecture/package-split.toml` maps every top-level module of
+   `fsl-package` to its planned crate, and `arch-lint crate-split
+   spec/architecture/package-split.toml` (QSL-4435) counts references across
+   the planned boundaries, with a ratchet at 49. No code moves.
+2. ADR-044's Contract IR step (QSL-4444): Contract IR makes the body-walk
+   accessor public and adds `as_wire`/`from_wire` on `CheckedOccurrenceRole`,
+   releases, and FSL moves its pin. Then ADR-044's FSL step switches the
+   readers to the accessor and deletes `wire_form.rs`, so `wire_form.rs` never
+   moves into a new crate.
+3. Inversions in place (QSL-4441): move the shared records into a `base`
+   module, the emitting half of the round trip and the emission methods of
+   `CheckedPackage` into the writer modules, split `ClosureReader` into
+   `provide_closure` and the byte-only `read_import_view`, split
+   `verification_plan`; the ratchet reaches 0. Delete `protocol_artifact_v1`
+   and `_v2` and retire FR-513-AC-16 and AC-17. This step comes after step 2
+   because one counted reference, `reader_protocol_projection.rs:4033` to
+   `emit::body_locations::is_walk_node`, only goes to 0 when the reader calls
+   Contract IR's accessor (criterion 2).
+4. Checker cut (QSL-4425, agreed there): the builders supply the provisions,
+   and checker code stops naming the writer.
+5. Extract `fsl-package-base`, then `fsl-package-read`, then
+   `fsl-package-write` (QSL-4442), one pull request each, with their
+   `layering.toml` rows, FR-1051 class rows and a root-surface file for the
+   facade. Consumers do not change. The writer extraction comes after step 4.
+6. Entry-point folding in QSL-4390, with the codegen pin move.
+7. `fsl-command` (QSL-4443): `unique_json`, then `fsl-export`, then the
+   adapter moves to `fsl-analyze` after its own ADR-040 extraction, then the
+   flow lowering.
+8. Consumers that only read move from the facade to `fsl-package-read`
    (QSL-4428), the checker first.
 
 ### Guards
 
 | Boundary | Guard |
 | --- | --- |
-| Reader does not name writer | Cargo: `fsl-package-read` has no dependency on `fsl-package-write`. Before extraction: the `package-split.toml` ratchet in arch-lint, which only falls |
-| Checker reads without the writer | `layering.toml` row for `fsl-replay-certificate-check` lists `fsl-package-read` and `fsl-package-base` and not `fsl-package-write` or `fsl-package`; `arch-lint layering` refuses the edge |
+| Reader does not name writer | Cargo: `fsl-package-read` has no dependency on `fsl-package-write`. Before extraction: `arch-lint crate-split spec/architecture/package-split.toml` (QSL-4435), whose ratchet only falls |
+| Checker reads without the writer | `layering.toml` row for `fsl-replay-certificate-check` lists `fsl-package-read` and `fsl-package-base` and not `fsl-package-write` or `fsl-package`; `arch-lint layering` refuses the edge. FR-1051 classes the writer and the facade producer, so `arch-lint trusted-base` refuses a checker reference to them |
 | Facade adds nothing | `fsl-package/src/lib.rs` holds only `pub use` lines; `package-root-surface.txt` lists every public path and does not change during the split |
 | One emit entry point | the public-surface ratchet (QSL-4430) counts public `emit*` functions in `fsl-package-write`; the count only falls, to 3 |
-| fsl-command stays the edge | its `layering.toml` row drops `fsl-inspect`, `olean-export` and the TL crates as the moves land; the size ratchet (QSL-4399) holds `command.rs` and the crate total at their new values |
+| fsl-command stays the edge | its `layering.toml` row drops `olean-export`, `filament-mltl` and the TL crates as the moves land; the size ratchet (QSL-4399) holds `command.rs` and the crate total at their new values |
 | One strict JSON reader | an arch-lint rule refuses `serde_json::from_slice` on request files outside `fsl_foundation::unique_json` |
 
 ## Consequences
@@ -279,15 +420,24 @@ Each step is one pull request in filament-spec-language with its guard.
   paths through the facade until QSL-4428 moves them.
 - Every wire fact that both sides compute has a reader copy in Contract IR and
   a producer copy in the writer, and nowhere else (ADR-044).
-- `fsl-command` loses about 25,000 lines and five external dependencies.
+- The checker's source route takes the emitted bytes from its caller and no
+  longer runs the emitter; FR-1051 names the provisions as evidence.
+- `fsl-command` loses about 22,000 lines and four external dependencies.
 
 ## Alternatives Considered
 
 - Two crates, reader and writer, with the shared records in the reader.
   Rejected: the writer would then depend on the reader for its own output type,
   and the checker would still pull in a crate the writer is designed around.
-- Put the round trip (`read_evaluation_package` and the others) in the reader.
-  Rejected: it calls the emitter, so the reader would depend on the writer.
+- Put the whole round trip, emission included, in the reader. Rejected: the
+  reader would then depend on the writer. Only the byte-only reads go to the
+  reader.
+- Keep the checker's re-emission and leave the writer in the checker's
+  trusted base. Rejected: the checker would then depend on the producer crate
+  it checks.
+- Move the adapters (plan, transfer, TL lowering) to engine crates.
+  Rejected: they name analysis documents and settlement types, which ADR-040
+  bars from engine crates.
 - Move `AdmittedPackageRead` to the writer. Rejected: three reader views name
   it; holding the `Emission` record from the base keeps them in the reader.
 - Share `is_walk_node` and the other walk rules between the emitter and the
