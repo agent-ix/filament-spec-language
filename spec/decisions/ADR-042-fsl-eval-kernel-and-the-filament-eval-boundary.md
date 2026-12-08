@@ -16,7 +16,8 @@ relationships:
 
 Proposed, 2026-12-08. Refines the layer-5 row of ADR-011 section 6.1. Fits
 ADR-040 (Proposed: engine homes), which keeps stepping and exploration in
-`fsl_eval::simulation`, and ADR-041 (Proposed: the `fsl-semantics` split).
+`fsl_eval::simulation` and key encoding in `fsl-eval-kernel` (D-1 as
+amended), and ADR-041 (Proposed: the `fsl-semantics` split).
 Changes no verdict, code, cause, canonical byte or work accounting.
 
 ## Context
@@ -58,7 +59,7 @@ transitive picture is smaller. Each of these modules reaches model-bound
 code through `simulation`:
 
 - `automaton` names `simulation::model::encode::Enc` (the canonical
-  encoding tree) in 8 files, `PlaceConstraint` in 2, `EncodingRefusal` and
+  encoding tree) in 9 files, `PlaceConstraint` in 2, `EncodingRefusal` and
   `NotSimulated` once each. Only 9 of its 21 files (1,210 code lines) name
   nothing of FSL.
 - `hyper` steps `ModelSystem`, `ModelSimState` and `StateKey` (31 refs in
@@ -88,14 +89,30 @@ crate in the trusted base as a whole crate.
 | Module | Class | Decision |
 | --- | --- | --- |
 | `automaton` | Source-free kernel after cuts K-1 to K-4 | Moves to `fsl-eval-kernel` |
-| `fairness` | Source-free kernel | Moves to `fsl-eval-kernel`. QSL-4385 decides whether its `scc` joins the one producer SCC kernel |
+| `fairness` | Source-free kernel | Moves to `fsl-eval-kernel`, with its `scc` (see "Fairness SCC" below) |
 | `probabilistic` with `policy_budget.rs` | Source-free kernel after K-5 | Moves to `fsl-eval-kernel` (`policy_budget` names only `automaton`; `simulation` keeps using it from below) |
-| `simulation` | Model-bound (stepping, keys, model and protocol systems) | Stays. Its search core (`explore`, `choice`, `discovery`, `trace`, `bounds`, `reduction`, `order`, `frontier`, `sample`) is source-free but stays, as ADR-040 D-1 decides; it moves only as `key.rs` and the encoding tree in K-1 and K-2 |
+| `simulation` | Model-bound (stepping, model and protocol systems) | Stays. Stepping and exploration stay in `fsl_eval::simulation`, as ADR-040 D-1 decides, including its source-free search core (`explore`, `choice`, `discovery`, `trace`, `bounds`, `reduction`, `order`, `frontier`, `sample`). State keys and the canonical encoding tree are defined in `fsl-eval-kernel`, reached through `fsl_eval::simulation` (K-1, K-2) |
 | `temporal` | Mixed: model-bound and package-bound today | Stays. Stage 2 candidate (D-6) |
 | `hyper` | Model-bound | Stays |
 | `smt` | Model-bound | Stays; its 272 free lines are not split off for size |
 | `value` | Checker-bound: the S6a std reference adapter that implements `filament-eval`'s `CheckedClosure` | Stays. QSL-4412 repoints it from `fsl_semantics::source` to `filament_checked` |
 | `execution`, `model_subject`, `fault`, `semantic_incomplete` | Model-bound or entry | Stay |
+
+#### Fairness SCC
+
+`fsl_eval::fairness::scc` (205 lines; `components`, `is_live`,
+`live_components`, `Component`) is producer code and not in the trusted
+base. FR-1051 B-12 admits only the fairness data types (`Constraint`,
+`Obligation`, `Strength`, `FairnessError`, `Edge`, `EdgeLabel`, `Identity`,
+`Vertex`, `LassoFairness`, `LoopStep`) and the C-2 constructors
+`Vertex::new`, `Identity::new` and `LoopStep::new`, and says checker code
+owns component traversal and fair-cycle refinement. The checker has its own
+SCC in `fsl-replay/src/certificate/scc.rs`, which imports only those data
+types; `fsl_eval::fairness::analyze` appears there only in a test. The
+producer SCC's one caller is `fairness::refine`, so it moves with
+`fairness` to `fsl-eval-kernel` and stays a separate copy there. It does not
+join the producer SCC kernel of QSL-4385: that kernel's home is
+`fsl-engine-kernel` (ADR-040), which `fsl-eval-kernel` cannot depend on.
 
 ### D-2 The kernel crate
 
@@ -144,7 +161,7 @@ fsl-analyze, fsl-replay (engines, checkers), filament-driver, codegen
 | Cut | What | Decision |
 | --- | --- | --- |
 | K-1 | `automaton` names `Enc` | Move the encoding tree down (D-2). The model value encoders stay in `fsl-eval` and produce `Enc` values |
-| K-2 | `automaton/key.rs` and `temporal` name `EncodingRefusal`; `key.rs` has one function taking `&mut dyn ModelKeyBudget` and returning `ModelKeyError` | Move `key.rs` down; that one function becomes a function in `simulation::model`, where its budget and error live |
+| K-2 | `automaton/key.rs` and `temporal` name `EncodingRefusal`; `key.rs` has one function taking `&mut dyn ModelKeyBudget` and returning `ModelKeyError`: `StateKey::from_canonical_bytes_with_budget` (`simulation/key.rs:204`) | Move `key.rs` down; that one function becomes a free function in `simulation::model`, where its budget and error live, built on the kernel's public constructor `StateKey::from_canonical_bytes` and one new public read, the `Layout` of the private `StateKeyStorage` that the function charges. Its two callers change path: `fsl-eval/src/simulation/protocol.rs:5009` and `fsl-replay/src/shared_wire/state.rs:141` (a B-12 module). The function keeps its body, its work and reservation charges and their order |
 | K-3 | `automaton/{timed_claim, timed_window}` name `PlaceConstraint` | Move `PlaceConstraint` and `ClockOp` down. The mapping from the checker's `ClockOp` (`evaluator_clock_op`) stays in `simulation::model::timed` |
 | K-4 | `automaton/key.rs` and `timed_window.rs` name `fsl_semantics::source::{temporal_property_form, TemporalClauseNode, TimedPropertyForm, ProtocolNodeId}`; `automaton/policy.rs` wraps `simulation::NotSimulated` | After QSL-4412, read the temporal clause from `filament_checked` (`CheckedTemporalClause`, `CheckedTemporalClauseNode`; `ProtocolNodeId` is among the 158 names). If QSL-4412 leaves `TimedPropertyForm` or `temporal_property_form` in FSL, the port is `TemporalClauseForm`: a trait in the kernel with the one reading the automaton needs, implemented by an FSL adapter in `fsl-eval`. `PolicyStateError::Instances` takes a kernel-owned payload; `fsl-eval` converts `NotSimulated` into it (`NotSimulated` names `fsl_semantics::family::classify_extent_at` and stays) |
 | K-5 | `probabilistic/key.rs` names `ModelKeyError`, `ModelRestoreBudget`, `encode_reference` | Port `ProbabilisticKeyBudget`: a trait in the kernel for the reservation and the reference text; `simulation::model` implements it. Errors keep their variants and order |
@@ -191,12 +208,26 @@ imports the same B-9 data types from their new defining crate. In the PR
 that moves them:
 
 - FR-1051's trusted-base crates row adds `fsl-eval-kernel`;
-- rows B-5 (state keys) and B-9 (automaton data types) name the kernel
-  crate's paths for the moved items; the item list in `arch-lint
-  trusted-base` data changes with them;
-- no function of the kernel joins the trusted base. `trusted-base` fails a
-  checker file that names a kernel function, as it fails one that names an
-  `fsl_eval::automaton` function today.
+- every row that names a moved item names the kernel crate's defining
+  path, and the item list in `arch-lint trusted-base` data changes with it:
+  - B-5: state keys (`StateKey`, `EncodingRefusal`, key maps and sets) are
+    defined in `fsl-eval-kernel`, reached through `fsl_eval::simulation`;
+  - B-9: the position automaton data, the 20 native automaton state items
+    listed under "Native automaton state data", and the discriminator
+    `AUTOMATON_STATE_KEY_V1`;
+  - B-10: the value type `fsl_eval::probabilistic::MonitorVerdict` of the
+    locked-run mapping (the mapping `LOCKED_RUN_TERMINAL` stays in
+    `fsl_eval::simulation::model`, B-6);
+  - B-12: the 10 `fsl_eval::fairness` and 14 `fsl_eval::probabilistic`
+    native interface items, and the C-2 constructors
+    `fairness::graph::Vertex::new`, `fairness::graph::Identity::new` and
+    `fairness::lasso::LoopStep::new`;
+- the trusted set does not grow. The functions it already admits move with
+  their types, unchanged: `Vertex::new`, `Identity::new`, `LoopStep::new`
+  (B-12), and `Letter::from_bits`, `Letter::bits` and `Atom::index` (B-9).
+  No other kernel function is admitted; `trusted-base` fails a checker file
+  that names one, as it fails one that names an `fsl_eval::automaton`
+  function today.
 
 ### D-6 Stage 2: the temporal monitor core
 
@@ -210,27 +241,38 @@ resolved references.
 
 ### D-7 Order of pull requests
 
+Order across the split records (the same text is in ADR-041):
+QSL-4377, then QSL-4412, then the fsl-semantics cuts (QSL-4438), then the
+fsl-eval kernel cuts (QSL-4439), because both edit
+`fsl-eval/src/simulation/model*`. The population typed-identifier PR
+(ADR-045) lands after QSL-4438. The fsl-package inversions (QSL-4441,
+ADR-043) are independent but follow the ADR-039 stop rule: a cut that
+needs a file another open PR changes waits.
+
+Within this record:
+
 1. QSL-4412 merges first: K-4 and `value` depend on where the checked
    temporal clause types live.
-2. Guard and cuts, one PR in FSL: `spec/architecture/eval-split.toml` for
-   `arch-lint crate-split` (the generalised ADR-039 tool, as in ADR-040 and
-   ADR-041), ratchet at the measured count, then K-1 to K-5 inside
-   `fsl-eval`. The ratchet ends at zero.
-3. Extraction, one PR: create `fsl-eval-kernel`, `git mv` the files, the
-   re-exports in `fsl-eval`, its `layering.toml` row, its qualified-core
-   entry, and the FR-1051 rows and trusted-base data of D-5. Path edits
-   only. This PR and ADR-041's extraction PR touch disjoint crates and
-   may land in either order.
-4. Stage 2 (D-6), if the census supports it.
+2. QSL-4438 (ADR-041's cuts) merges next. Its C-6 and C-8 caller edits are
+   in `fsl-eval/src/simulation/model/input.rs` and `simulation/model.rs`,
+   which K-1, K-2, K-3 and K-5 also edit.
+3. Guard and cuts, one PR (QSL-4439): `spec/architecture/eval-split.toml`
+   for `arch-lint crate-split`, ratchet at the measured count, then K-1 to
+   K-5 inside `fsl-eval`. The ratchet ends at zero.
+4. Extraction, one PR (QSL-4417): create `fsl-eval-kernel`, `git mv` the
+   files, the re-exports in `fsl-eval`, its `layering.toml` row, its
+   qualified-core entry, and the FR-1051 rows and trusted-base data of D-5.
+   Path edits only.
+5. Stage 2 (D-6), if the census supports it.
 
 ### D-8 Guards
 
 | Boundary | Guard | Lands |
 | --- | --- | --- |
-| Kernel names no model, package or checker code, before extraction | `arch-lint crate-split` over `eval-split.toml`, ratchet only falls | PR 2 |
-| The same, after extraction | Cargo, and a `layering.toml` row for `fsl-eval-kernel` with an exact normal list (D-2) | PR 3 |
-| Producer and checker share no kernel function | `arch-lint trusted-base` with the D-5 rows and item data | PR 3 |
-| No hidden `fsl-eval` path survives as a second definition | `fsl-eval` re-exports only; `#![deny(unused_crate_dependencies)]` in the kernel | PR 3 |
+| Kernel names no model, package or checker code, before extraction | `arch-lint crate-split spec/architecture/eval-split.toml` (the tool is owned by QSL-4435), ratchet only falls | QSL-4439 |
+| The same, after extraction | Cargo, and a `layering.toml` row for `fsl-eval-kernel` with an exact normal list (D-2) | QSL-4417 |
+| Producer and checker share no kernel function beyond those already admitted | `arch-lint trusted-base` with the D-5 rows and item data | QSL-4417 |
+| No hidden `fsl-eval` path survives as a second definition | `fsl-eval` re-exports only; `#![deny(unused_crate_dependencies)]` in the kernel | QSL-4417 |
 | Evaluator reads checked graph data only from `filament-checked` | FB-14 / T12-H, extended by QSL-4412 to follow re-exports | QSL-4412 |
 | `filament-eval` stays a `no_std` FB-05 leaf | Its existing `build-no-std` target and `deny.toml`; no change in this record | already in place |
 
@@ -252,6 +294,9 @@ resolved references.
   `simulation` uses are counted.
 - A new `std` crate in the `filament-eval` repository now. Rejected for now
   (D-4 items 3 and 4); it is the target once its two conditions hold.
+- Fold `fairness::scc` into the producer SCC kernel of QSL-4385.
+  Rejected: that kernel lives in `fsl-engine-kernel` (ADR-040), which
+  `fsl-eval-kernel` cannot depend on.
 - Move the `simulation` search core into the kernel as well. Rejected:
   ADR-040 D-1 keeps stepping and exploration in `fsl_eval::simulation`
   (FR-1051 B-5 to B-7), its `TransitionSystem` names `ProtocolRefusal` and
