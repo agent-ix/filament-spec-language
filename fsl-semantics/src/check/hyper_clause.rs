@@ -59,6 +59,7 @@ use crate::model::operation::OperationLookup;
 use crate::model::state::StateModel;
 
 pub(crate) mod emission;
+mod evaluator_view;
 pub(crate) mod lowering;
 
 pub use crate::evaluator::decodable_argument;
@@ -742,6 +743,7 @@ impl CheckedHyperClause {
             .map(|parameter| {
                 filament_checked::construct::hyper_object_parameter(
                     parameter.name.clone(),
+                    parameter.alias.as_str().to_owned(),
                     parameter.object.clone(),
                 )
             })
@@ -886,6 +888,8 @@ impl CheckedHyperClause {
                 .collect(),
             parameters.clone(),
             prefix,
+            self.identity.mu_universal.clone(),
+            self.identity.mu_existential.clone(),
             self.identity.align_skip.iter().map(operation).collect(),
             self.identity.body.clone(),
             package_predicates(&self.package_mu_universal),
@@ -1555,39 +1559,6 @@ impl OperationContractClaim {
 }
 
 impl CheckedModelRelation {
-    /// Project the relation's source-free body and identity for evaluators.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::hyper::CheckedModelRelation {
-        let executions = self
-            .executions
-            .iter()
-            .map(|(alias, operation)| {
-                filament_checked::construct::relation_execution(
-                    alias.clone(),
-                    filament_checked::model::operation::OperationKey {
-                        declaring: operation.declaring.clone(),
-                        operation: operation.operation.clone(),
-                    },
-                )
-            })
-            .collect();
-        filament_checked::construct::checked_model_relation(
-            self.name.clone(),
-            executions,
-            self.aliases.clone(),
-            self.typed_body.evaluator_view().clone(),
-            self.body_parameters.clone(),
-            self.claim.evaluator_view(),
-            self.identity.clone(),
-            self.occurrence.as_ref().map(|occurrence| {
-                filament_semantic_value::provenance::OccurrenceKey::new(
-                    occurrence.node().clone(),
-                    occurrence.origin().clone(),
-                )
-            }),
-        )
-    }
-
     /// The declared relation name.
     pub fn name(&self) -> &str {
         &self.name

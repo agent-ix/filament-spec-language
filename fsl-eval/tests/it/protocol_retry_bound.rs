@@ -630,10 +630,10 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     let target_granularity = filament_semantic_value::fairness::FairnessGranularity::Whole;
     let valid_targets = [
         CheckedProtocolTarget::AttemptNode {
-            node: filament_checked::construct::protocol_node_id(attempt.0),
+            node: filament_checked::model::protocol::ProtocolNodeId::new(attempt.0),
         },
         CheckedProtocolTarget::Branch {
-            parallel: filament_checked::construct::protocol_node_id(parallel.0),
+            parallel: filament_checked::model::protocol::ProtocolNodeId::new(parallel.0),
             branch: "left".to_owned(),
         },
         CheckedProtocolTarget::CompensationTemplate { index: 0 },
@@ -658,7 +658,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
         "package route preserves typed target identities and authored properties"
     );
 
-    let absent = filament_checked::construct::protocol_node_id(usize::MAX);
+    let absent = filament_checked::model::protocol::ProtocolNodeId::new(usize::MAX);
     assert!(
         fixture
             .package

@@ -247,6 +247,9 @@ fn clause(formula: CheckedFormula) -> CheckedTemporalClause {
         Vec::new(),
         construct::temporal_claim(BTreeMap::new(), false, Vec::new(), BTreeSet::new(), false),
         CaptureSite::Never,
+        Default::default(),
+        None,
+        false,
     )
 }
 

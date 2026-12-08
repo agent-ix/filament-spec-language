@@ -749,8 +749,11 @@ impl CheckedBody {
                 )
             })
             .collect();
-        filament_checked::construct::checked_body(nodes)
-            .expect("a checked body contains its root node")
+        filament_checked::construct::checked_body(
+            filament_checked::construct::body_identity(),
+            nodes,
+        )
+        .expect("a checked body contains its root node")
     }
 
     /// Whether a node of the body reads the local slot `slot`: for a slot

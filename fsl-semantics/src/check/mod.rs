@@ -666,7 +666,7 @@ pub use protocol_clause::{
 pub fn checked_protocol_node_id(
     node: ProtocolNodeId,
 ) -> filament_checked::model::protocol::ProtocolNodeId {
-    filament_checked::construct::protocol_node_id(node.0)
+    filament_checked::model::protocol::ProtocolNodeId::new(node.0)
 }
 
 pub use protocol_controls::{CheckedChannel, CheckedOrdering};
@@ -2138,16 +2138,6 @@ impl CheckedExpression {
     /// The checked expression's whole node arena.
     pub fn body(&self) -> &ir::CheckedBody {
         &self.root
-    }
-
-    /// Source-free expression projection used by evaluator consumers.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::expression::CheckedExpression {
-        filament_checked::construct::checked_expression(
-            self.parameters.clone(),
-            self.root.evaluator_view().clone(),
-            self.slots,
-        )
     }
 
     /// The evaluation slot count evaluation allocates.

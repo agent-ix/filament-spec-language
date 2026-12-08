@@ -1576,6 +1576,9 @@ mod walk_tests {
             Vec::new(),
             construct::temporal_claim(BTreeMap::new(), false, Vec::new(), BTreeSet::new(), false),
             CaptureSite::Never,
+            Default::default(),
+            None,
+            false,
         );
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         ClauseStream::open(&clause, &mut meter)
