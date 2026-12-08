@@ -17,10 +17,10 @@
 use filament_exact::{Cancel, CancelCause, Undefined};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::{
-    analyze as analyze_request, analyze_items, model_item, Aggregate, AggregateGap, AnalyzeItem,
-    AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, ClaimItem, DeadlineSupply, DispositionKind,
-    Engine, Engines, ItemForm, ItemOptions, NegotiatedItem, Payload, ProbabilisticItem,
-    ProbabilisticLimits, Settlement,
+    analyze as analyze_request, analyze_items, model_item, Aggregate, AggregateGap,
+    AnalysisSettlement, AnalyzeItem, AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, ClaimItem,
+    DeadlineSupply, DispositionKind, Engine, Engines, ItemForm, ItemOptions, NegotiatedItem,
+    Payload, ProbabilisticItem, ProbabilisticLimits,
 };
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::UndefinedCause;
@@ -256,7 +256,8 @@ fn three_items_give_three_records_the_first_unsupported_naming_its_kind() {
         records.iter().map(|r| r.request_index).collect::<Vec<_>>(),
         [index(0), index(1), index(2)]
     );
-    let Settlement::Disposed(unsupported) = &records[0].settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(unsupported) = &records[0].settlement
+    else {
         panic!("expected a disposition: {:?}", records[0].settlement);
     };
     assert_eq!(unsupported.kind, DispositionKind::Unsupported);
@@ -565,9 +566,9 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
     let world = world("", &[("c", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let limits = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 1,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
         ..ModelCheckLimits::default()
     };

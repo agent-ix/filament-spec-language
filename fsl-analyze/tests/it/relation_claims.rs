@@ -147,7 +147,7 @@ fn state_budget_exhaustion_does_not_settle_holds() {
     let (package, relation, document) = package_and_relation(Vault::Secure, DETERMINISTIC);
     let (packages, snapshots, initial) = initial_world(&document);
     let limits = ModelCheckLimits {
-        limits: Limits::default().with_max_states(1),
+        limits: ExplorationLimits::default().with_max_states(1),
         ..ModelCheckLimits::default()
     };
     let outcome = check_model_relation(

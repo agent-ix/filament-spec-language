@@ -4,7 +4,7 @@
 use filament_exact::{Cancel, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
+    analyze_items, exact_probabilistic_item, AnalysisSettlement, DispositionKind, Engines,
 };
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
@@ -136,7 +136,7 @@ fn exact_item<'a>(
     .expect("the explicit analysis request admits its output")
     .remove(0);
     let verdict = match &record.settlement {
-        Settlement::Disposed(disposed) => match disposed.kind {
+        fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) => match disposed.kind {
             DispositionKind::RequiresBound => Verdict::Declined("requires-bound".to_owned()),
             DispositionKind::Unsupported => disposed.diagnostic.as_ref().map_or_else(
                 || Verdict::Broken(format!("{disposed:?}")),
@@ -144,7 +144,7 @@ fn exact_item<'a>(
             ),
             DispositionKind::InvalidRequest => Verdict::Broken(format!("{disposed:?}")),
         },
-        Settlement::Terminal(terminal) => match terminal.value() {
+        fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) => match terminal.value() {
             TerminalValue::Proved {
                 basis: ProofBasis::ExactValue { value, .. },
                 ..

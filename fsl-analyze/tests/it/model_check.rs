@@ -1611,7 +1611,7 @@ fn a_cancelled_handle_stops_a_tp1_clause_run_rather_than_refusing() {
 
 /// Verifies the limits half of FR-126-AC-8, not all of it:
 /// `ModelCheckLimits::default()` is FR-101's
-/// `Limits::default()` (10,000,000 states, 100,000,000 transitions) and
+/// `ExplorationLimits::default()` (10,000,000 states, 100,000,000 transitions) and
 /// 1,048,576 automaton states; `max_automaton_states` 1 stops a run at the
 /// monitor's second state, naming the limit.
 #[trace("TC-536")]

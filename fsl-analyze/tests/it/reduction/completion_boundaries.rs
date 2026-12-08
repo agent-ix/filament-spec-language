@@ -23,9 +23,9 @@ fn the_twentieth_stored_state_completes_the_constrained_cube() {
     // Eight expanding 0/1 triples and twelve triples with exactly one 2.
     for maximum in [1, 8, 19, 20, 21] {
         let limits = ModelCheckLimits {
-            limits: Limits {
+            limits: ExplorationLimits {
                 max_states: maximum,
-                ..Limits::default()
+                ..ExplorationLimits::default()
             },
             ..ModelCheckLimits::default()
         };
@@ -93,9 +93,9 @@ fn an_initial_boundary_never_becomes_a_deadlock_or_a_safety_stutter() {
                 constraint("Started"),
                 None,
                 ModelCheckLimits {
-                    limits: Limits {
+                    limits: ExplorationLimits {
                         max_states: 1,
-                        ..Limits::default()
+                        ..ExplorationLimits::default()
                     },
                     ..ModelCheckLimits::default()
                 },
@@ -128,9 +128,9 @@ fn a_liveness_initial_boundary_never_gains_a_stutter_lasso() {
             constraint("Started"),
             None,
             ModelCheckLimits {
-                limits: Limits {
+                limits: ExplorationLimits {
                     max_states: 3,
-                    ..Limits::default()
+                    ..ExplorationLimits::default()
                 },
                 ..ModelCheckLimits::default()
             },
@@ -158,9 +158,9 @@ fn a_liveness_initial_boundary_never_gains_a_stutter_lasso() {
             constraint("Started"),
             None,
             ModelCheckLimits {
-                limits: Limits {
+                limits: ExplorationLimits {
                     max_states: 1,
-                    ..Limits::default()
+                    ..ExplorationLimits::default()
                 },
                 ..ModelCheckLimits::default()
             },

@@ -766,7 +766,7 @@ fn the_first_refuted_instance_ends_the_search_whatever_its_depth() {
     assert_eq!(states, 174);
     let world = both((1, 1), (1, 0), &["k1", "k2"]);
     let budget = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 174,
             max_transitions: usize::MAX,
         },

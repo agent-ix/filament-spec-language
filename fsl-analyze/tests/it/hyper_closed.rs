@@ -345,7 +345,7 @@ fn a_match_conjunct_over_two_traces_still_holds_after_a_third_has_ended() {
     );
 }
 
-/// FR-176 "Limits": a state budget the closed enumeration passes stops the
+/// FR-176 "ExplorationLimits": a state budget the closed enumeration passes stops the
 /// run `ResourceExhausted`, never a verdict; a cancelled run stops
 /// `Cancelled` for both the HP-2 and the HP-3 search.
 #[trace("TC-2243", "FR-173-AC-6")]

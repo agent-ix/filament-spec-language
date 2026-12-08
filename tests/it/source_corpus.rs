@@ -2139,7 +2139,7 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
             ),
             _ => (
                 RouteDisposition::Unsupported,
-                Some(Diagnostic {
+                Some(DispositionDiagnostic {
                     code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     payload: Payload::Kind(item.kind),
                 }),

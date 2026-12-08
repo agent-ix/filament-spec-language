@@ -79,7 +79,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
     product.start().expect("the initial states read");
     let explored = fsl_analyze::model_check::retain(
         &product,
-        Limits {
+        ExplorationLimits {
             max_states: usize::MAX,
             max_transitions: usize::MAX,
         },

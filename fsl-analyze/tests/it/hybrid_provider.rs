@@ -20,8 +20,8 @@ use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     CauseCodecError, DecidingElement, DisagreementCause, ExpressionSite, HybridTraceDisagreement,
-    InconclusiveCause, SeparatingWitnessRecord, TermLocus, TerminalRecord, TerminalValue,
-    UnavailabilityCause, Verdict, WitnessFailure,
+    InconclusiveCause, ReplayResultVerdict, SeparatingWitnessRecord, TermLocus, TerminalRecord,
+    TerminalValue, UnavailabilityCause, WitnessFailure,
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::{Capability, ModeIndex, PackageDeclarations, VariableIndex};
@@ -114,7 +114,7 @@ impl World {
     }
 
     /// `SlowEnough`'s hybrid item with `candidates` and `disposition`.
-    fn item(&self, candidates: Vec<Candidate>, disposition: Disposition) -> NegotiatedItem {
+    fn item(&self, candidates: Vec<Candidate>, disposition: RouteDisposition) -> NegotiatedItem {
         self.item_at(0, candidates, disposition)
     }
 
@@ -124,7 +124,7 @@ impl World {
         &self,
         position: usize,
         candidates: Vec<Candidate>,
-        disposition: Disposition,
+        disposition: RouteDisposition,
     ) -> NegotiatedItem {
         let site = &self.package.graph().hybrid_claim_sites()[position];
         NegotiatedItem {
@@ -481,8 +481,8 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
         &not_exact,
     );
 
-    let success = Verdict::from_category(Category::Success);
-    let violation = Verdict::from_category(Category::Violation);
+    let success = ReplayResultVerdict::from_category(Category::Success);
+    let violation = ReplayResultVerdict::from_category(Category::Violation);
     let claim_site = &world.package.graph().hybrid_claim_sites()[1];
     let witness = SeparatingWitnessRecord {
         quantifier: Some(OccurrenceKey::new(

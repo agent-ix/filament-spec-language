@@ -1404,7 +1404,7 @@ impl World {
         product.start().expect("the initial states read");
         let exploration = retain(
             &product,
-            Limits {
+            ExplorationLimits {
                 max_states: usize::MAX,
                 max_transitions: usize::MAX,
             },
@@ -1486,7 +1486,7 @@ impl World {
         product.start().expect("the initial states read");
         let exploration = retain(
             &product,
-            Limits {
+            ExplorationLimits {
                 max_states: usize::MAX,
                 max_transitions: usize::MAX,
             },

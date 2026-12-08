@@ -810,7 +810,7 @@ fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
             world,
             claim,
             ModelCheckLimits {
-                limits: Limits::default().with_max_states(1),
+                limits: ExplorationLimits::default().with_max_states(1),
                 ..ModelCheckLimits::default()
             },
         );
@@ -834,7 +834,7 @@ fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
 fn a_state_budget_of_one_settles_incomplete() {
     let world = World::new(&prob_world::link(CLAIMS));
     let limits = ModelCheckLimits {
-        limits: Limits::default().with_max_states(1),
+        limits: ExplorationLimits::default().with_max_states(1),
         ..ModelCheckLimits::default()
     };
     let record = settle(&world, "Likely", limits);

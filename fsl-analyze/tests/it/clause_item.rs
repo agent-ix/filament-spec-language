@@ -414,9 +414,9 @@ fn the_same_clause_under_one_state_settles_incomplete_naming_the_state_budget() 
     let record = run(
         &world(),
         ClauseLimits {
-            limits: Limits {
+            limits: ExplorationLimits {
                 max_states: 1,
-                ..Limits::default()
+                ..ExplorationLimits::default()
             },
             ..ClauseLimits::default()
         },

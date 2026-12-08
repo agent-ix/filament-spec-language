@@ -939,9 +939,7 @@ fn compare_unit(
             return Err(ParityRefusal::Cancelled);
         }
         for (selection, reason) in prepared.unsupported() {
-            let entry = selection
-                .name()
-                .map_or_else(|| "<expression>".to_owned(), ToString::to_string);
+            let entry = unsupported_entry_label(selection);
             report.unsupported.push(UnsupportedRecord {
                 unit: unit.id.clone(),
                 entry: entry.clone(),
@@ -1186,6 +1184,14 @@ fn compare_unit(
         }
     }
     Ok(())
+}
+
+#[implements("FR-563-AC-5")]
+fn unsupported_entry_label(selection: &EntrySelection) -> String {
+    selection.name().map_or_else(
+        || "<expression>".to_owned(),
+        |name| name.render_double_colon(),
+    )
 }
 
 fn call(
@@ -2340,6 +2346,17 @@ mod generator_tests {
     enum KernelMutation {
         TypedCause,
         Location,
+    }
+
+    /// TC-1387 FR-563-AC-5: unsupported report entries keep the source `::` spelling.
+    #[trace("TC-1387", "FR-563-AC-5")]
+    #[test]
+    fn unsupported_entry_labels_keep_double_colon_spelling() {
+        let selection = EntrySelection::function(
+            QualifiedName::parse("Domain::entry").expect("qualified entry name"),
+        );
+
+        assert_eq!(unsupported_entry_label(&selection), "Domain::entry");
     }
 
     #[derive(Clone, Copy)]

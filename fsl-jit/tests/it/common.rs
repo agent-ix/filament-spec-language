@@ -158,9 +158,10 @@ pub fn unsupported_names(prepared: &impl PreparedEntries) -> Vec<String> {
         .unsupported()
         .iter()
         .map(|(selection, _)| {
-            selection
-                .name()
-                .map_or_else(|| "<expression>".to_owned(), ToString::to_string)
+            selection.name().map_or_else(
+                || "<expression>".to_owned(),
+                |name| name.render_double_colon(),
+            )
         })
         .collect()
 }

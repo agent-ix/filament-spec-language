@@ -640,9 +640,9 @@ fn the_second_phase_stops_at_the_transition_budget() {
     };
     let used = usize::try_from(stats.product_edges).expect("a count");
     let limits = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_transitions: used,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
         ..ModelCheckLimits::default()
     };

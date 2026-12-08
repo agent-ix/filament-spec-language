@@ -20,7 +20,7 @@ use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_analyze::analyze::{analyze_items, hyper_form_item, DispositionKind, Engines, Settlement};
+use fsl_analyze::analyze::{analyze_items, hyper_form_item, DispositionKind, Engines};
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::bound::DomainKind;
@@ -820,7 +820,7 @@ fn routed_hp4_hyper_item_settles_unsupported_requested_capability() {
     let [result] = results.as_slice() else {
         panic!("one analysis result");
     };
-    let Settlement::Disposed(disposed) = &result.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &result.settlement else {
         panic!("HP-4 has a disposition, not an engine record");
     };
     assert_eq!(result.request_index, RequestIndex::new(0));

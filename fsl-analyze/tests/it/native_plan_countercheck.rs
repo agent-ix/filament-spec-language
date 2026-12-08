@@ -8,7 +8,8 @@ use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{
-    AnalyzeLimits, ClaimItem, DeadlineSupply, Diagnostic, Engines, SourceProvision, SubjectBinding,
+    AnalyzeLimits, ClaimItem, DeadlineSupply, DispositionDiagnostic, Engines, SourceProvision,
+    SubjectBinding,
 };
 use fsl_analyze::plan::{execute_plan, PlanInputs, PlanRefusal, PlanResult, PlanStatus};
 use fsl_foundation::diagnostic::StageFailure;
@@ -103,7 +104,7 @@ impl Negotiate for SingleCandidate {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (Disposition, Option<Diagnostic>) {
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         self.calls.borrow_mut().push(item.request_index.get());
         match candidates {
             CandidateOutcome::Candidates(set) => match set.candidates() {

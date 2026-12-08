@@ -344,7 +344,7 @@ fn unknown_delivery_loop_stops_at_the_fr126_state_limit() {
     let unit = contracts("self.v = 0") + &protocol("Pipeline", &members, run, "d");
     let case = Case::new(&unit, &[0]);
     let limits = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 64,
             max_transitions: 4096,
         },

@@ -45,7 +45,7 @@ fn replay_on(
     world: &World,
     payload: &TemporalCounterexample,
     derived: bool,
-    exploration: &Limits,
+    exploration: &ExplorationLimits,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     replay_with_hints(world, payload, derived, exploration).map(|(settlement, _)| settlement)
 }
@@ -55,7 +55,7 @@ fn replay_with_hints(
     world: &World,
     payload: &TemporalCounterexample,
     derived: bool,
-    exploration: &Limits,
+    exploration: &ExplorationLimits,
 ) -> Result<(ModelTraceSettlement, Vec<StrongFairnessHint>), ReplayRefusal> {
     let node = &world.package.graph().temporal_clauses()[0];
     let request = world.request();
@@ -88,7 +88,7 @@ pub(crate) fn replay(
         payload.kind,
         CounterexampleKind::Deadlock | CounterexampleKind::TimeLock
     );
-    replay_on(world, payload, derived, &Limits::default())
+    replay_on(world, payload, derived, &ExplorationLimits::default())
 }
 
 pub(crate) fn reproduced(settlement: &ModelTraceSettlement) -> bool {
@@ -350,7 +350,7 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
             &fsl_replay::ModelTraceSubject {
                 timed: Some(fsl_replay::TimedReplay {
                     model: "M".to_owned(),
-                    exploration: Limits::default(),
+                    exploration: ExplorationLimits::default(),
                     max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
                     digital: false,
                 }),
@@ -420,8 +420,13 @@ fn time_lock(world: &World) -> TemporalCounterexample {
 #[test]
 fn a_local_time_lock_reproduces_and_a_live_one_does_not() {
     let locked = strict("> 3");
-    let settlement =
-        replay_on(&locked, &time_lock(&locked), true, &Limits::default()).expect("replays");
+    let settlement = replay_on(
+        &locked,
+        &time_lock(&locked),
+        true,
+        &ExplorationLimits::default(),
+    )
+    .expect("replays");
     assert_reproduced(
         &(settlement),
         &(ModelTraceSettlement::Reproduced {
@@ -430,8 +435,13 @@ fn a_local_time_lock_reproduces_and_a_live_one_does_not() {
         }),
     );
     let live = strict(">= 3");
-    let settlement =
-        replay_on(&live, &time_lock(&live), true, &Limits::default()).expect("replays");
+    let settlement = replay_on(
+        &live,
+        &time_lock(&live),
+        true,
+        &ExplorationLimits::default(),
+    )
+    .expect("replays");
     assert!(parity(&settlement), "{settlement:?}");
 }
 
@@ -508,10 +518,11 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
         trace_position: None,
     };
     let half = stalled(&world, exact(1, 2));
-    let settlement = replay_on(&world, &half, true, &Limits::default()).expect("replays");
+    let settlement =
+        replay_on(&world, &half, true, &ExplorationLimits::default()).expect("replays");
     assert_reproduced(&settlement, &reproduced_lock);
     assert_reproduced(
-        &replay_on(&world, &half, true, &Limits::default()).expect("replays"),
+        &replay_on(&world, &half, true, &ExplorationLimits::default()).expect("replays"),
         &settlement,
     );
 
@@ -520,7 +531,7 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
         &resetting,
         &stalled(&resetting, exact(1, 2)),
         true,
-        &Limits::default(),
+        &ExplorationLimits::default(),
     )
     .expect("replays");
     assert!(parity(&settlement), "{settlement:?}");
@@ -542,17 +553,17 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
         "{record:?}"
     );
 
-    let one = Limits {
+    let one = ExplorationLimits {
         max_states: 1,
-        ..Limits::default()
+        ..ExplorationLimits::default()
     };
     assert_reproduced(
         &replay_on(&world, &half, true, &one).expect("replays"),
         &reproduced_lock,
     );
-    let none = Limits {
+    let none = ExplorationLimits {
         max_transitions: 0,
-        ..Limits::default()
+        ..ExplorationLimits::default()
     };
     let settlement = replay_on(&world, &half, true, &none).expect("replays");
     assert!(
@@ -582,7 +593,7 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
 
     let at_bound = stalled(&world, exact(1, 1));
     assert_reproduced(
-        &replay_on(&world, &at_bound, true, &Limits::default()).expect("replays"),
+        &replay_on(&world, &at_bound, true, &ExplorationLimits::default()).expect("replays"),
         &reproduced_lock,
     );
 
@@ -600,7 +611,9 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
         &mut output_admission,
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
-        |payload, _output_owner| replay_on(&world, payload, true, &Limits::default()).map(replayed),
+        |payload, _output_owner| {
+            replay_on(&world, payload, true, &ExplorationLimits::default()).map(replayed)
+        },
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -662,7 +675,7 @@ fn a_violation_on_time_locked_behaviour_does_not_reproduce() {
                 &world,
                 &counterexample,
                 false,
-                &Limits {
+                &ExplorationLimits {
                     max_states: 1,
                     max_transitions: 100,
                 },
@@ -985,7 +998,7 @@ fn a_timed_refutation_settles_through_its_replay() {
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
         |payload, _output_owner| {
-            replay_on(&locked, payload, true, &Limits::default()).map(replayed)
+            replay_on(&locked, payload, true, &ExplorationLimits::default()).map(replayed)
         },
     )
     .expect("the fixture native construction succeeds");
@@ -1248,8 +1261,13 @@ fn idle_tail(world: &World) -> TemporalCounterexample {
 #[test]
 fn strong_fairness_reads_the_whole_idle_tail() {
     let free = late_retry("");
-    let (settlement, hints) =
-        replay_with_hints(&free, &idle_tail(&free), false, &Limits::default()).expect("replays");
+    let (settlement, hints) = replay_with_hints(
+        &free,
+        &idle_tail(&free),
+        false,
+        &ExplorationLimits::default(),
+    )
+    .expect("replays");
     assert!(reproduced(&settlement), "{settlement:?}");
     let [hint] = hints.as_slice() else {
         panic!("one hint: {hints:?}");
@@ -1443,14 +1461,24 @@ fn malformed_timed_counterexamples_are_refused() {
         }),
         ..time_lock(&locked)
     };
-    let (cause, _) = refusal(replay_on(&locked, &looped, true, &Limits::default()));
+    let (cause, _) = refusal(replay_on(
+        &locked,
+        &looped,
+        true,
+        &ExplorationLimits::default(),
+    ));
     assert_eq!(cause, ModelTraceRefusal::TimeLockLasso);
     let undelayed = TemporalCounterexample {
         final_delay: None,
         closure_stutters: Vec::new(),
         ..time_lock(&locked)
     };
-    let (cause, _) = refusal(replay_on(&locked, &undelayed, true, &Limits::default()));
+    let (cause, _) = refusal(replay_on(
+        &locked,
+        &undelayed,
+        true,
+        &ExplorationLimits::default(),
+    ));
     assert_eq!(cause, ModelTraceRefusal::MissingDelay { step: None });
 
     // `go` after 2 records the state it reaches, which `Locked` forbids.
@@ -1677,7 +1705,7 @@ fn reproduced_time_lock(world: &World) -> TemporalCounterexample {
     let counterexample = violated(time_lock_item(world));
     assert_eq!(counterexample.kind, CounterexampleKind::TimeLock);
     assert_reproduced(
-        &(replay_on(world, &counterexample, true, &Limits::default()).expect("replays")),
+        &(replay_on(world, &counterexample, true, &ExplorationLimits::default()).expect("replays")),
         &(ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None,

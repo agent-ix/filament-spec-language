@@ -636,7 +636,7 @@ fn a_refuted_protocol_clause_carries_its_spelled_counterexample() {
 /// claim, `analyze` would refuse it `inapplicable-kind`.
 #[test]
 fn a_protocol_clause_item_is_settled_by_en1_not_refused() {
-    use fsl_analyze::analyze::{analyze_items, protocol_item, Engines, Settlement};
+    use fsl_analyze::analyze::{analyze_items, protocol_item, Engines};
     use fsl_foundation::RequestIndex;
 
     let case = repaired_fill("eventually[0,2] holds(k.v >= 2)");
@@ -658,7 +658,10 @@ fn a_protocol_clause_item_is_settled_by_en1_not_refused() {
     .expect("the explicit analysis request admits its output")
     .remove(0);
     assert!(
-        matches!(record.settlement, Settlement::Terminal(_)),
+        matches!(
+            record.settlement,
+            fsl_analyze::analyze::AnalysisSettlement::Terminal(_)
+        ),
         "{:?}",
         record.settlement
     );

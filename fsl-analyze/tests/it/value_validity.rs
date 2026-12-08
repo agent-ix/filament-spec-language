@@ -26,7 +26,6 @@ use filament_semantic_value::location::{
 };
 use fsl_analyze::analyze::{
     analyze_items, value_item, AnalyzeItem, AnalyzeRecord, DispositionKind, Engine, Engines,
-    Settlement,
 };
 use fsl_analyze::provider::{provider_item, ExternalProvider, ProviderRequest, ProviderVerdict};
 use fsl_analyze::value_check::{manifest, ValueRequest};
@@ -1419,7 +1418,7 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
     let (record, mut _record_output_owner) = run(&package, &key, "subject", None);
-    let Settlement::Disposed(disposed) = &record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
         panic!("a disposition, not {:?}", record.settlement)
     };
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
@@ -1518,7 +1517,8 @@ fn the_production_registry_holds_the_arm_and_an_absent_provider_is_refused() {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let Settlement::Disposed(disposed) = &records[0].settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &records[0].settlement
+    else {
         panic!("a disposition")
     };
     assert_eq!(disposed.kind, DispositionKind::InvalidRequest);
@@ -1628,7 +1628,8 @@ fn negotiated_refusals_run_no_arm() {
             &mut output_admission,
         )
         .expect("the explicit analysis request admits its output");
-        let Settlement::Disposed(disposed) = &records[0].settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &records[0].settlement
+        else {
             panic!()
         };
         assert_eq!(disposed.kind, kind);
@@ -1776,7 +1777,8 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let Settlement::Disposed(disposed) = &records[0].settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &records[0].settlement
+    else {
         panic!("a requires-bound disposition is settled without evaluating a value arm");
     };
     assert_eq!(disposed.kind, DispositionKind::RequiresBound);
@@ -1997,7 +1999,8 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     };
     for candidate in [at.to_vec(), vec![integer(7), integer(2)]] {
         let (record, mut _record_output_owner) = reported(candidate.clone());
-        let Settlement::Disposed(disposed) = &record.settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement
+        else {
             panic!("{candidate:?}: a disposition, not {:?}", record.settlement)
         };
         assert_eq!(disposed.kind, DispositionKind::Unsupported, "{candidate:?}");
@@ -2010,7 +2013,7 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     // With only the bounded arm in the lock the obligation is never settled
     // `proved` or `refuted`.
     let (record, mut _record_output_owner) = run(&violated, &key, "q", None);
-    let Settlement::Disposed(disposed) = &record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
         panic!("a disposition, not {:?}", record.settlement)
     };
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
@@ -2206,7 +2209,7 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    let Settlement::Disposed(disposed) = &record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
         panic!("expected a disposition: {:?}", record.settlement);
     };
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
@@ -2481,7 +2484,8 @@ fn registering_a_provider_leaves_the_bounded_arms_unbounded_item_requires_bound(
     let settled = |engines: &Engines| {
         let (record, mut _record_output_owner) =
             run_in(engines, &package, &key, "q", Ask::search());
-        let Settlement::Disposed(disposed) = &record.settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement
+        else {
             panic!("a disposition, not {:?}", record.settlement)
         };
         assert!(record.value_check.is_none());

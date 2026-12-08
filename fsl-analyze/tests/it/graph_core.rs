@@ -14,8 +14,8 @@ use fsl_analyze::model_check::{
 };
 use fsl_analyze::model_check::{RetainedTransitionSystem, StateRebuildError};
 use fsl_eval::simulation::{
-    Expansion, ExpansionStop, Footprint, Limit, Limits, Location, OfferedReductions, Outcome,
-    TransitionSystem,
+    Expansion, ExpansionStop, ExplorationLimits, Footprint, Limit, Location, OfferedReductions,
+    Outcome, TransitionSystem,
 };
 use ix_trace_rs::trace;
 
@@ -134,7 +134,7 @@ impl RetainedTransitionSystem for Model {
 fn run(model: &Model) -> Graph {
     let result = retain(
         model,
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
         || false,
@@ -348,7 +348,7 @@ fn canonical_order_is_independent_of_port_inventory_order() {
 #[test]
 fn inclusive_caps_complete_exact_graphs_and_preserve_partial_edges() {
     let model = Model::new(&[0], &[(0, "next", 1), (1, "back", 0), (1, "self", 1)]);
-    let limits = Limits {
+    let limits = ExplorationLimits {
         max_states: 2,
         max_transitions: 3,
     };
@@ -397,7 +397,7 @@ fn horizon_retains_closing_edges_from_states_below_the_bound() {
     let model = Model::new(&[0], &[(0, "next", 1), (1, "back", 0), (1, "next", 2)]);
     let result = retain(
         &model,
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         Some(2),
         || false,
@@ -417,7 +417,7 @@ fn horizon_retains_closing_edges_from_states_below_the_bound() {
     assert!(!result.graph.states()[2].expanded);
     let zero = retain(
         &model,
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         Some(0),
         || false,
@@ -437,7 +437,7 @@ fn initial_caps_and_empty_initial_set_are_explicit() {
     for cap in [0, 2] {
         let result = retain(
             &model,
-            Limits::default().with_max_states(cap),
+            ExplorationLimits::default().with_max_states(cap),
             IdentityLimits::default(),
             None,
             || false,
@@ -450,7 +450,7 @@ fn initial_caps_and_empty_initial_set_are_explicit() {
     }
     let empty = retain(
         &Model::new(&[], &[]),
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
         || false,
@@ -470,7 +470,7 @@ fn cancellation_and_model_stops_preserve_frontier_and_findings() {
     model.stop = Some(1);
     let stopped = retain(
         &model,
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
         || false,
@@ -495,7 +495,7 @@ fn cancellation_and_model_stops_preserve_frontier_and_findings() {
     assert!(stopped.graph.states()[1].findings.is_empty());
     let cancelled = retain(
         &model,
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
         || true,
@@ -619,7 +619,7 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
     let product = Product::infinite(&model, &property);
     let result = retain(
         &product,
-        Limits {
+        ExplorationLimits {
             max_states: 15,
             max_transitions: 39,
         },
@@ -721,7 +721,7 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
         result,
         retain(
             &product,
-            Limits::default(),
+            ExplorationLimits::default(),
             IdentityLimits::default(),
             None,
             || false
@@ -736,7 +736,7 @@ fn bounded_terminal_closes_while_infinite_terminal_advances_property() {
     let property = Property { stop: false };
     let bounded = retain(
         &Product::bounded(&model, &property),
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
         || false,
@@ -760,7 +760,7 @@ fn bounded_terminal_closes_while_infinite_terminal_advances_property() {
     let infinite_product = Product::infinite(&model, &property);
     let infinite = retain(
         &infinite_product,
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
         || false,
@@ -834,7 +834,7 @@ fn property_stops_propagate_without_retaining_a_partial_product_expansion() {
     let property = Property { stop: true };
     let result = retain(
         &Product::infinite(&model, &property),
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
         || false,
@@ -857,7 +857,7 @@ fn canonical_encoding_failures_are_typed_errors() {
     let model = Model::new(&[0], &[(0, "identity-too-large", 1)]);
     let error = retain(
         &model,
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default().with_input_bytes(2),
         None,
         || false,
@@ -870,7 +870,7 @@ fn canonical_encoding_failures_are_typed_errors() {
     let invalid = Model::new(&[usize::MAX], &[]);
     assert!(retain(
         &invalid,
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
         || false
@@ -983,7 +983,7 @@ fn model_step_anchors_reach_the_property_component_even_at_the_same_model_state(
     let product = Product::infinite(&model, &property);
     let graph = retain(
         &product,
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
         || false,

@@ -105,7 +105,7 @@ fn served(world: &World, items: &[NegotiatedItem], cancel: &Cancel) -> Vec<Termi
 fn one_state() -> ExactProbLimits {
     ExactProbLimits {
         model: ModelCheckLimits {
-            limits: Limits::default().with_max_states(1),
+            limits: ExplorationLimits::default().with_max_states(1),
             ..ModelCheckLimits::default()
         },
         ..ExactProbLimits::default()

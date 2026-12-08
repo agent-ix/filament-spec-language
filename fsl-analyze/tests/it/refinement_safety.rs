@@ -172,9 +172,9 @@ fn a_wrong_initial_state_and_a_changing_stutter_are_refuted() {
 fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
     let world = World::new(&cas_refines_counter());
     let few = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 5,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
         ..ModelCheckLimits::default()
     };

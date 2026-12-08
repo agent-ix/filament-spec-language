@@ -7,8 +7,8 @@ use filament_exact::{Cancel, Integer, Meter, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
-    analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, DeadlineSupply, Diagnostic, Engines,
-    ItemCounterexample, ItemForm, ItemOptions, NegotiatedItem, Payload, ProbabilisticItem,
+    analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, DeadlineSupply, DispositionDiagnostic,
+    Engines, ItemCounterexample, ItemForm, ItemOptions, NegotiatedItem, Payload, ProbabilisticItem,
     ProbabilisticLimits, SourceProvision, SubjectBinding, TemporalItem,
 };
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
@@ -680,7 +680,7 @@ impl Subject {
                 negotiated.item.candidates.clear();
                 negotiated.item.backend = None;
                 negotiated.disposition = RouteDisposition::Unsupported;
-                negotiated.diagnostic = Some(Diagnostic {
+                negotiated.diagnostic = Some(DispositionDiagnostic {
                     code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     payload: Payload::Kind(Capability::TemporalSatisfaction),
                 });

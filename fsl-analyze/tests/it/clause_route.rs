@@ -169,9 +169,9 @@ fn analyze_routes_an_authored_clause_to_en1_and_settles_refuted_with_replay() {
 fn analyze_settles_an_authored_clause_under_one_state_incomplete() {
     let world = world(model_world::counter());
     let run = ClauseLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 1,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
         ..ClauseLimits::default()
     };

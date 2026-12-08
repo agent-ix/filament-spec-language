@@ -19,14 +19,15 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    capacity_value, explore_protocol, Access, BlockedThread, CapacityRefusal, Chosen, Disposition,
+    capacity_value, explore_protocol, Access, BlockedThread, CapacityRefusal, Chosen,
     FootprintStep, GatedStep, MemoryBranch, MemoryModel, MemoryStep, ProtocolFairness,
-    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, ReachRefusal, ReadChoice,
-    RestKind, RestPoint, Sc, ScComponent, SendOutcome, SharedCell, StepKind, ThreadPath,
-    UnboundCapacity, WaitCause, Written,
+    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolThreadDisposition, ProtocolTransition,
+    ReachRefusal, ReadChoice, RestKind, RestPoint, Sc, ScComponent, SendOutcome, SharedCell,
+    StepKind, ThreadPath, UnboundCapacity, WaitCause, Written,
 };
 use fsl_eval::simulation::{
-    Footprint, Limit, Limits, Location, NotSimulated, Outcome, SubjectSystem, TransitionSystem,
+    ExplorationLimits, Footprint, Limit, Location, NotSimulated, Outcome, SubjectSystem,
+    TransitionSystem,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, TemporalClockSelection};
@@ -388,8 +389,8 @@ fn fill_blocked() -> Vec<BlockedThread> {
 
 /// FR-101's exploration of `system`: its state and transition counts.
 fn explored(system: &ProtocolSystem<'_, Sc>) -> (usize, usize) {
-    let exploration =
-        explore_protocol(system, 1 << 20, Limits::default(), || false).expect("explores");
+    let exploration = explore_protocol(system, 1 << 20, ExplorationLimits::default(), || false)
+        .expect("explores");
     let Outcome::Exhaustive(stats) = exploration.outcome else {
         panic!("{:?}", exploration.outcome);
     };
@@ -1209,7 +1210,7 @@ pub(crate) fn touch(node: &str) -> String {
 fn at_join(
     system: &ProtocolSystem<'_, Sc>,
     reached: &[Reached],
-    wanted: &[(&str, Disposition)],
+    wanted: &[(&str, ProtocolThreadDisposition)],
 ) -> usize {
     reached
         .iter()
@@ -1246,7 +1247,7 @@ fn join_step(reached: &[Reached], at: usize) -> Option<usize> {
 #[trace("TC-651", "FR-206-AC-3")]
 #[test]
 fn a_join_policy_decides_when_its_join_is_enabled() {
-    use Disposition::{Completed, Running};
+    use ProtocolThreadDisposition::{Completed, Running};
     let branches = [("a", touch("TA")), ("b", touch("TB")), ("c", touch("TC"))];
     let first = [("a", Completed), ("b", Running), ("c", Running)];
     for (outstanding, survive) in [("cancel", false), ("continue", true)] {
@@ -1305,7 +1306,7 @@ fn predicate_case(function: &str, run: &str) -> Case {
 #[trace("TC-651", "FR-206-AC-3", "FR-206-AC-11")]
 #[test]
 fn a_predicate_join_is_enabled_where_its_function_holds() {
-    use Disposition::{Completed, Running};
+    use ProtocolThreadDisposition::{Completed, Running};
     let branches = [("a", touch("TA")), ("b", touch("TB")), ("c", touch("TC"))];
 
     let only_a = "function f using v(a: Boolean, b: Boolean, c: Boolean): Boolean pure { a }";
@@ -1372,7 +1373,7 @@ fn a_predicate_join_is_enabled_where_its_function_holds() {
 #[trace("TC-651", "FR-206-AC-11")]
 #[test]
 fn a_predicate_join_binds_labels_in_ascending_byte_order() {
-    use Disposition::{Completed, Running};
+    use ProtocolThreadDisposition::{Completed, Running};
     let branches = [("b", touch("TB")), ("a", touch("TA"))];
     let function = "function f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }";
     let run = parallel(&branches, "join predicate(f) [b, b, a] outstanding cancel");
@@ -1398,7 +1399,7 @@ fn a_predicate_join_binds_labels_in_ascending_byte_order() {
 #[trace("TC-651")]
 #[test]
 fn an_undefined_or_exhausted_predicate_is_never_read_as_false() {
-    use Disposition::Completed;
+    use ProtocolThreadDisposition::Completed;
     let branches = [("a", touch("TA")), ("b", touch("TB"))];
     let run = parallel(&branches, "join predicate(f) [a] outstanding cancel");
 
@@ -1488,14 +1489,19 @@ fn finish_waits_for_every_other_thread_of_its_instance() {
             .threads(&state.state)
             .expect("threads")
             .iter()
-            .any(|thread| thread.path == branch("b") && thread.disposition == Disposition::Running)
+            .any(|thread| {
+                thread.path == branch("b")
+                    && thread.disposition == ProtocolThreadDisposition::Running
+            })
     };
     let others_running = |state: &Reached| {
         system
             .threads(&state.state)
             .expect("threads")
             .iter()
-            .any(|thread| thread.path != root() && thread.disposition == Disposition::Running)
+            .any(|thread| {
+                thread.path != root() && thread.disposition == ProtocolThreadDisposition::Running
+            })
     };
     let finish = |state: &Reached| {
         state
@@ -3370,7 +3376,7 @@ fn a_cancelled_branch_takes_the_threads_it_forked_with_it() {
 #[trace("TC-651", "FR-206-AC-9")]
 #[test]
 fn an_outer_join_cancels_a_branch_resting_at_an_inner_join_and_its_running_branches() {
-    use Disposition::{Completed, Running};
+    use ProtocolThreadDisposition::{Completed, Running};
     let inner = format!(
         "sequence Seq {{ parallel Inner {{ branch x {} branch y {} }} \
          join any [x, y] outstanding continue; {} }}",

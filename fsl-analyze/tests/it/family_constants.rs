@@ -119,7 +119,7 @@ fn a_time_lock_past_a_quantifier_family_constant_reproduces() {
         &subject,
         &fsl_replay::TimedReplay {
             model: "M".to_owned(),
-            exploration: Limits::default(),
+            exploration: ExplorationLimits::default(),
             max_clocks,
             digital: false,
         },
