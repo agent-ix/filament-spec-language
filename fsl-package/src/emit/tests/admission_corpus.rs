@@ -34,6 +34,7 @@ use fsl_foundation::diagnostic::{StageFailure, Staged};
 /// `examples/config-version/spine.rs` writes its spine files from.
 #[path = "../../../../examples/config-version/spine_unit.rs"]
 pub(super) mod config_version_unit;
+mod fr400_parity;
 
 /// An emit fixture the corpus emits. Each reuses an emit-test fixture or
 /// helper; [`FORMS_UNIT`], [`CYCLIC_EQUALITY`] and the systems-interface
@@ -50,8 +51,7 @@ enum Fixture {
     DeclaredTypes,
     /// TC-435: `tests/fixtures/spine-compile.native`.
     SpineCompile,
-    /// TC-442: `tests/fixtures/spine-model.native` against its domain
-    /// package.
+    /// TC-442: `tests/fixtures/spine-model.native` against its domain package.
     SpineModel,
     /// TC-442's spine-model unit with a `Population<M::Gadget>[3]`
     /// parameter, the form FR-093-AC-8 lowers (source text spells no

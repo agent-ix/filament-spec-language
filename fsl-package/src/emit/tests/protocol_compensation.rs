@@ -52,7 +52,7 @@ fn unit_text(declarations: &str, guard: &str, retry: &str) -> String {
 
 /// [`unit_text`] checked and emitted, with the check's refusals when it has
 /// any.
-fn emitted_unit(
+pub(super) fn emitted_unit(
     declarations: &str,
     guard: &str,
     retry: &str,
