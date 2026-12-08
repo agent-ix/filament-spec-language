@@ -386,7 +386,7 @@ mod tests {
     /// the one definition lives in the `filament-semantic-value` repository, so
     /// a definition here is a second copy. A canonical type
     /// (`/// filament:canonical`) is held to one definition by
-    /// `cargo xtask canonical-types`.
+    /// `arch-lint canonical-types`.
     fn assert_not_defined_in_fsl(name: &str, locations: &[Definition]) {
         assert!(
             locations.is_empty(),
@@ -402,7 +402,7 @@ mod tests {
     /// the layer-SV leaf `filament-semantic-value` and are defined in no scanned
     /// tree ([`assert_not_defined_in_fsl`]).
     /// `SemanticCheckRefusal` and `FslCheckedGraph` are canonical types, which
-    /// `cargo xtask canonical-types` holds to one definition.
+    /// `arch-lint canonical-types` holds to one definition.
     ///
     /// **Updated.** The S3 output is FslCheckedGraph, which owns the checking methods.
     /// CheckedPackage is the separate S4 type owned by fsl-package, so it is
@@ -465,7 +465,7 @@ mod tests {
     /// `check`, none under `value::expression` (see
     /// [`assert_defined_exactly_once_under_check`] for why this is scoped
     /// rather than crate-wide). `SemanticCheckRefusal` is a canonical type, which
-    /// `cargo xtask canonical-types` holds to one definition.
+    /// `arch-lint canonical-types` holds to one definition.
     #[trace("TC-173", "FR-068-AC-4")]
     #[test]
     fn check_cause_types_are_defined_exactly_once_under_check() {
@@ -516,7 +516,7 @@ mod tests {
     /// each defined in no scanned tree, since they live in
     /// `filament-semantic-value`; neither `check` nor `value::expression`
     /// defines them. The call-admission refusal `InputRefusal` is a
-    /// canonical type, which `cargo xtask canonical-types` holds to one
+    /// canonical type, which `arch-lint canonical-types` holds to one
     /// definition.
     #[trace("TC-173", "FR-068-AC-4")]
     #[test]

@@ -105,7 +105,7 @@ function-size:
 # stage entry takes a pre-check representation, or a stage crate calls a
 # pre-check stage function.
 checked-input:
-	cargo run --package xtask -- checked-input
+	cargo run --locked -p arch-lint -- checked-input --fsl .
 
 # NFR-017: prove the documented build works without host Cargo caches or patches.
 # Run this and the release targets below with TMPDIR outside $HOME; the gate
@@ -124,7 +124,7 @@ tag-release:
 # QSL-608 (FR-272): every `/// filament:canonical` type has one definition across
 # the workspace's dependency graph. Part of `ci:`.
 canonical-types:
-	cargo run --locked --package xtask -- canonical-types
+	cargo run --locked -p arch-lint -- canonical-types --fsl .
 
 # FR-340/FR-344 (ADR-017 RF-2): fails when a superseding revision in the real
 # corpus does not admit a case its prior revision admitted, or when the gate

@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Workspace `xtask`: `cargo xtask seam-probe`, `cargo xtask string-edge`,
-//! `cargo xtask checked-input` and `cargo xtask test-suites`, the gates
+//! Workspace `xtask`: `cargo xtask seam-probe`, `cargo xtask test-suites`, the gates
 //! `make ci` runs standalone (the `Makefile` targets of the same names), and
-//! `cargo xtask canonical-types`, run on demand, and the local `conformance`
+//! the local `conformance`
 //! vector gate.
 //! `refinement` holds the refinement gates (`cargo xtask refinement versioning`
 //! and `cargo xtask refinement layering`).
-//! `definition_scan` and `typestate_scan` back the source-check tests retained
-//! in this developer-tool crate.
+//! Source policy checks live in `tools/arch-lint`.
 #![forbid(unsafe_code)]
 
-pub mod canonical_types;
-pub mod checked_input;
 pub mod clean_clone;
 pub mod conformance;
 pub mod consumer_facades;
 pub mod definition_scan;
 pub mod error;
-pub mod evaluator_imports;
 pub mod examples_check;
 pub mod facade_tests;
 pub mod feature_scope;
@@ -33,7 +28,6 @@ pub mod refinement;
 pub mod release;
 pub mod seam_probe;
 pub mod test_suites;
-pub mod typestate_scan;
 
 /// Test helpers shared by the unit tests.
 #[cfg(test)]

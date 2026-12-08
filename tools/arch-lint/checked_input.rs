@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-270 (ADR-032 CK-1 to CK-5): `cargo xtask checked-input`, the gate that
+//! FR-270 (ADR-032 CK-1 to CK-5): `arch-lint checked-input`, the gate that
 //! keeps execution, routing and replay stage entries on checked inputs.
 //!
 //! **Stage entries (CK-1).** Every `pub` function and every `pub` method of
@@ -66,15 +66,15 @@ use std::ops::ControlFlow;
 use std::path::Path;
 use std::rc::Rc;
 
-use arch_lint::walk::UseLeafKind;
+use crate::walk::UseLeafKind;
 use ix_trace_rs::implements;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::definition_scan::has_cfg_test;
-use crate::error::{Error, Result};
+use crate::error::{Code, Error, Result};
 use crate::typestate_scan::{shipped_files, S3_CONSTRUCTOR, S3_ENTRY_NAMES};
+use crate::walk::has_cfg_test;
 
 /// The pre-check crates (ADR-011 layers I3, 1 and 2): source directory and
 /// the crate name as a path spells it.
@@ -544,7 +544,7 @@ impl UseTable {
     #[ix_trace_rs::string_edge]
     #[implements("FR-356-AC-10")]
     fn add(&mut self, tree: &syn::UseTree) {
-        for leaf in arch_lint::walk::use_leaves(tree) {
+        for leaf in crate::walk::use_leaves(tree) {
             let mut path: Vec<String> = leaf.prefix.iter().map(ToString::to_string).collect();
             match leaf.kind {
                 UseLeafKind::Name(name) => {
@@ -1238,9 +1238,16 @@ impl<'ast> Visit<'ast> for AliasCollector<'ast> {
     }
 }
 
-/// `cargo xtask checked-input`: every finding, or a one-line summary.
+/// `arch-lint checked-input --fsl <workspace>`: every finding, or a one-line summary.
+#[implements("FR-270-AC-4")]
 pub fn run(root: &Path) -> Result<String> {
-    let findings = scan(root)?;
+    let findings = scan(root).map_err(|error| {
+        if error.code == Code::SourceParse {
+            Error::new(Code::CheckedInput, error.to_string())
+        } else {
+            error
+        }
+    })?;
     if findings.is_empty() {
         return Ok(
             "checked-input: no stage entry takes, and no stage crate rebuilds, a pre-check \
@@ -1248,13 +1255,14 @@ pub fn run(root: &Path) -> Result<String> {
                 .to_owned(),
         );
     }
-    Err(Error::CheckedInputFound {
-        summary: findings
+    Err(Error::new(
+        Code::CheckedInput,
+        findings
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("\n"),
-    })
+    ))
 }
 
 #[cfg(test)]
@@ -1269,7 +1277,8 @@ mod tests {
     fn workspace_root() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("xtask has a parent directory")
+            .and_then(Path::parent)
+            .expect("arch-lint has a workspace root parent")
             .to_path_buf()
     }
 
@@ -1735,9 +1744,8 @@ mod tests {
     fn tc_745_the_workspace_passes_and_a_plant_fails_the_command() {
         assert_eq!(scan(&workspace_root()).expect("scan runs"), vec![]);
         let copy = planted_copy(&[(EVAL_PLANT, "pub fn plant(e: &fsl_forms::Expression) {}\n")]);
-        let error = run(copy.path()).expect_err("the planted signature fails the gate");
-        assert_eq!(error.code(), crate::error::Code::CheckedInput);
-        assert_eq!(error.exit_code(), 1);
+        let error = run(copy.path()).expect_err("the planted signature must fail the gate");
+        assert_eq!(error.code, Code::CheckedInput);
         assert!(error
             .to_string()
             .contains("fsl-eval/src/plant.rs:1: signature"));

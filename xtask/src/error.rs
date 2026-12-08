@@ -64,12 +64,6 @@ pub enum Code {
     /// FR-068 TC-172/TC-176's resolved import-graph scan
     /// (`xtask::import_graph`) could not parse a source file.
     ImportGraph,
-    /// FR-270: `cargo xtask checked-input` found a stage entry that takes,
-    /// or a stage crate function that rebuilds, a pre-check representation.
-    CheckedInput,
-    /// FR-272: `cargo xtask canonical-types` found a misplaced or duplicate
-    /// tag, a second definition, a re-export or a copy of a canonical type.
-    CanonicalTypes,
     /// `cargo metadata` could not be run or read.
     Metadata,
     /// The local FSpec conformance gate failed.
@@ -102,11 +96,7 @@ impl Code {
             Self::Usage => "usage",
             Self::Io => "io",
             Self::SeamProbe => "seam-probe",
-            Self::StringEdge => "string-edge",
-            Self::StringEdgeScan => "string-edge-scan",
             Self::ImportGraph => "import-graph",
-            Self::CheckedInput => "checked-input",
-            Self::CanonicalTypes => "canonical-types",
             Self::Metadata => "metadata",
             Self::Conformance => "conformance",
             Self::ConsumerFacades => "consumer-facades",
@@ -311,17 +301,9 @@ pub enum Error {
         /// not report.
         expected_but_missing: String,
     },
-    /// The `string-edge` scan found one or more un-marked, un-allow-listed
-    /// string comparisons or matches; `summary` lists them.
-    #[error("{summary}")]
-    StringEdgeFound {
-        /// The findings, formatted for display.
-        summary: String,
-    },
-    /// The `fsl-string-edge` scanner could not complete: a request, rule,
-    /// read or parse failure. Never a clean result.
+    /// A shared source guard could not scan its configured Rust sources.
     #[error(transparent)]
-    StringEdgeScan(#[from] fsl_string_edge::Error),
+    ArchLintScan(#[from] arch_lint::error::Error),
     /// A source file could not be parsed as Rust source by
     /// `xtask::import_graph`'s resolver (TC-172/TC-176).
     #[error("import-graph: cannot parse {path} as Rust source: {source}")]
@@ -331,52 +313,6 @@ pub enum Error {
         /// The underlying parse failure.
         #[source]
         source: syn::Error,
-    },
-    /// `xtask::checked_input` found one or more `signature` or
-    /// `reconstruction` violations; `summary` lists them.
-    #[error("{summary}")]
-    CheckedInputFound {
-        /// The findings, one per line.
-        summary: String,
-    },
-    /// `cargo metadata` could not be spawned.
-    #[error("canonical-types: cannot spawn cargo metadata: {source}")]
-    CanonicalTypesSpawn {
-        /// The underlying spawn failure.
-        #[source]
-        source: io::Error,
-    },
-    /// `cargo metadata` exited non-zero.
-    #[error("canonical-types: cargo metadata failed. stderr:\n{stderr}")]
-    CanonicalTypesCargoMetadata {
-        /// Its captured stderr.
-        stderr: String,
-    },
-    /// `cargo metadata`'s output is not JSON.
-    #[error("canonical-types: cargo metadata output is not JSON: {source}")]
-    CanonicalTypesMetadataJson {
-        /// The underlying parse failure.
-        #[source]
-        source: serde_json::Error,
-    },
-    /// `cargo metadata`'s output lacks a member the scan reads.
-    #[error("canonical-types: cargo metadata output has no {what}")]
-    CanonicalTypesMetadata {
-        /// The missing member.
-        what: &'static str,
-    },
-    /// FR-272-AC-9: the file that owns a wire type does not resolve to exactly
-    /// one scanned file, so the wire rules cannot be applied.
-    #[error("canonical-types: the owner of `{owner}` (module `{module}` of crate `{krate}`) resolves to {found} scanned files, not one")]
-    CanonicalTypesWireOwner {
-        /// The wire type whose owner file is sought.
-        owner: String,
-        /// The crate the type's path names.
-        krate: String,
-        /// The module path inside the crate.
-        module: String,
-        /// How many scanned files the path resolves to.
-        found: usize,
     },
     /// FR-761: an input file could not be read.
     #[error("consumer-facades: cannot read {path}: {source}")]
@@ -423,13 +359,6 @@ pub enum Error {
     /// FR-911/FR-912 facade-test input, parse, or inventory error.
     #[error("facade-tests: {0}")]
     FacadeTestsRefusal(String),
-    /// `xtask::canonical_types` found one or more violations; `summary`
-    /// lists them.
-    #[error("{summary}")]
-    CanonicalTypesFound {
-        /// The findings, one per line.
-        summary: String,
-    },
     /// `cargo xtask test-suites` named a lane `make ci` does not define.
     #[error("test-suites: unknown lane {lane:?}; the lanes are: {known}")]
     TestSuitesUnknownLane {
@@ -568,16 +497,12 @@ impl Error {
             | Self::SeamProbeNormalBuildHasE0004 { .. }
             | Self::SeamProbeBuildUnexpectedlySucceeded { .. }
             | Self::SeamProbeMismatch { .. } => Code::SeamProbe,
-            Self::StringEdgeFound { .. } => Code::StringEdge,
-            Self::StringEdgeScan(_) => Code::StringEdgeScan,
+            Self::ArchLintScan(error) => match error.code {
+                arch_lint::error::Code::Io => Code::Io,
+                arch_lint::error::Code::SourceParse => Code::ImportGraph,
+                _ => Code::Metadata,
+            },
             Self::ImportGraphParse { .. } => Code::ImportGraph,
-            Self::CheckedInputFound { .. } => Code::CheckedInput,
-            Self::CanonicalTypesFound { .. } => Code::CanonicalTypes,
-            Self::CanonicalTypesSpawn { .. }
-            | Self::CanonicalTypesCargoMetadata { .. }
-            | Self::CanonicalTypesMetadataJson { .. }
-            | Self::CanonicalTypesMetadata { .. }
-            | Self::CanonicalTypesWireOwner { .. } => Code::Metadata,
             Self::ConsumerFacadesRead { .. }
             | Self::ConsumerFacadesInventoryMissing(_)
             | Self::ConsumerFacadesJson { .. }
@@ -632,16 +557,13 @@ impl Error {
         }
         match self.code() {
             Code::SeamProbe
-            | Code::StringEdge
             | Code::ImportGraph
-            | Code::CheckedInput
-            | Code::CanonicalTypes
             | Code::Conformance
             | Code::TestSuites
             | Code::MergeGateRecipe
             | Code::Proofs
             | Code::ExamplesCheck => 1,
-            Code::Usage | Code::Io | Code::Metadata | Code::StringEdgeScan => 2,
+            Code::Usage | Code::Io | Code::Metadata => 2,
             Code::ConsumerFacades => 2,
             Code::FacadeTests => 2,
             Code::Qualification => 2,

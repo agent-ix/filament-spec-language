@@ -51,6 +51,9 @@ fn usage() -> Error {
          arch-lint limit-literals --fsl <path>\n\
          arch-lint string-edge --fsl <path>\n\
          arch-lint import-graph --fsl <path>\n\
+         arch-lint evaluator-imports --fsl <path>\n\
+         arch-lint checked-input --fsl <path>\n\
+         arch-lint canonical-types --fsl <path>\n\
          arch-lint guards --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
          arch-lint replay-split --fsl <path> [--print-surface]",
     )
@@ -395,6 +398,35 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 }
             })
         }
+        "evaluator-imports" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::evaluator_imports::run(&root)
+        }
+        "checked-input" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            match arch_lint::checked_input::run(&root) {
+                Ok(report) => Ok((report, true)),
+                Err(error) => Err(error),
+            }
+        }
+        "canonical-types" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::canonical_types::run(&root)
+                .map(|report| (report, true))
+                .map_err(|error| Error::new(error.code(), error.to_string()))
+        }
         "direction" => run_direction(args),
         "api-surface" => run_api_surface(args),
         "layering" => {
@@ -499,14 +531,6 @@ fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
             .into_iter()
             .map(str::to_owned)
             .collect(),
-        vec!["replay-split", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["recursion-scan", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
         vec!["size-ratchet", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
@@ -528,6 +552,10 @@ fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
             .map(str::to_owned)
             .collect(),
         vec!["import-graph", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["evaluator-imports", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
             .collect(),
