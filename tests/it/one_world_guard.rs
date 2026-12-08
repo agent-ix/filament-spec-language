@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! QSL-4189: the test helpers that must not be redefined per file.
+//! NFR-144-AC-3: the test helpers that must not be redefined per file.
 //!
 //! A `struct World` is the checked package a test runs over, and
 //! `fn replace_source(` swaps a probability request's source and re-binds its
@@ -7,47 +7,29 @@
 //! point must be followed by hand in every copy. This test walks the whole
 //! workspace and fails when a new `struct World` appears that this file does
 //! not list with its reason, when a listed one is gone (so the list cannot go
-//! stale), and when `fn replace_source(` is not defined exactly once.
+//! stale), and when `fn replace_source(` is not defined exactly once. A
+//! `World` type alias must name a shared fixture, and the files that use the
+//! `fsl-analyze` fixture hold no snapshot or forms-building code of their own.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-/// The deferred reason shared by the Worlds of files in open pull requests.
-const OPEN_PR_4737: &str =
-    "file in open PR #4737; merged into the shared World by QSL-4213 once it lands";
-const OPEN_PR_4853: &str =
-    "file in open PR #4853; merged into the shared World by QSL-4213 once it lands";
-/// The deferred reason of the fsl-analyze Worlds with a different field set.
-const ANALYZE_SHAPES: &str =
-    "fsl-analyze core-shape World with its own extras, `#[path]`-shared across binaries; merge is QSL-4213";
-/// The reason of the Worlds built around `Documents`.
-const DOCUMENTS: &str =
-    "built around `Documents`, not ModelPackageInput/DocumentProvision; QSL-4213 decides";
+use ix_trace_rs::trace;
 
 /// Every file that defines `struct World`, with the reason it is not the
 /// shared `fsl-eval` World.
 const WORLDS: &[(&str, &str)] = &[
-    // The shared fsl-eval integration-test World.
+    // The shared fixtures.
     ("fsl-eval/tests/it/support/mod.rs", "the shared fsl-eval World"),
-    // Deferred: files in open PRs.
-    ("fsl-analyze/tests/it/closure_certificate.rs", OPEN_PR_4737),
-    ("fsl-analyze/tests/it/flag_world.rs", OPEN_PR_4737),
-    ("fsl-analyze/tests/it/hybrid_provider.rs", OPEN_PR_4737),
-    ("fsl-analyze/tests/it/hyper_world.rs", OPEN_PR_4737),
-    ("fsl-analyze/tests/it/timed_world.rs", OPEN_PR_4853),
-    ("fsl-package/src/emit/tests/composition.rs", OPEN_PR_4853),
-    // Deferred: fsl-analyze core shapes.
-    ("fsl-analyze/tests/it/graph_world.rs", ANALYZE_SHAPES),
-    ("fsl-analyze/tests/it/model_instances.rs", ANALYZE_SHAPES),
-    ("fsl-analyze/tests/it/model_world.rs", ANALYZE_SHAPES),
-    ("fsl-analyze/tests/it/prob_world.rs", ANALYZE_SHAPES),
-    ("fsl-analyze/tests/it/reduction_world.rs", ANALYZE_SHAPES),
-    ("fsl-analyze/tests/it/units.rs", ANALYZE_SHAPES),
-    ("fsl-analyze/tests/it/schedulability_routing.rs", ANALYZE_SHAPES),
-    ("fsl-analyze/tests/it/model_check.rs", DOCUMENTS),
-    ("fsl-analyze/tests/it/protocol_roles.rs", DOCUMENTS),
-    ("fsl-analyze/tests/it/monitor.rs", DOCUMENTS),
+    (
+        "fsl-analyze/tests/support/world.rs",
+        "the shared fsl-analyze World",
+    ),
+    (
+        "tests/support/composition_pair.rs",
+        "the shared Producer and Consumer pair: two compiled dependencies and no checked package of its own",
+    ),
     // A different shape on purpose.
     (
         "fsl-analyze/tests/it/monitor_inputs.rs",
@@ -109,11 +91,36 @@ const WORLDS: &[(&str, &str)] = &[
         "tests/support/refinement_cas.rs",
         "spec and CAS initial snapshots",
     ),
-    (
-        "tests/it/composition_planner.rs",
-        "a {producer, consumer} dependency pair, not a checked package; twin of fsl-package/src/emit/tests/composition.rs (open PR #4853), whose fixture it shares once that lands (QSL-4213)",
-    ),
 ];
+
+/// The files that use the `fsl-analyze` fixture: each compiles its units and
+/// writes its snapshots through it.
+const FIXTURE_USERS: &[&str] = &[
+    "fsl-analyze/tests/it/closure_certificate.rs",
+    "fsl-analyze/tests/it/counter.rs",
+    "fsl-analyze/tests/it/fill.rs",
+    "fsl-analyze/tests/it/flag_world.rs",
+    "fsl-analyze/tests/it/graph_world.rs",
+    "fsl-analyze/tests/it/hybrid_provider.rs",
+    "fsl-analyze/tests/it/hyper_world.rs",
+    "fsl-analyze/tests/it/litmus.rs",
+    "fsl-analyze/tests/it/model_check.rs",
+    "fsl-analyze/tests/it/model_instances.rs",
+    "fsl-analyze/tests/it/model_world.rs",
+    "fsl-analyze/tests/it/monitor.rs",
+    "fsl-analyze/tests/it/prob_world.rs",
+    "fsl-analyze/tests/it/protocol_roles.rs",
+    "fsl-analyze/tests/it/reduction_world.rs",
+    "fsl-analyze/tests/it/schedulability_routing.rs",
+    "fsl-analyze/tests/it/timed_world.rs",
+    "fsl-analyze/tests/it/units.rs",
+];
+
+/// What only the shared fixture may spell among [`FIXTURE_USERS`].
+const FIXTURE_ONLY: &[&str] = &["filament.state.snapshot/v1", "fsl_forms::build_unit("];
+
+/// The shared types a `World` alias may name.
+const SHARED_WORLDS: &[&str] = &["= crate::shared_world::World<", "= pair::World<"];
 
 /// This file, which spells the patterns it looks for.
 const OWN_PATH: &str = "tests/it/one_world_guard.rs";
@@ -125,9 +132,15 @@ struct Found {
     replace_source: Vec<String>,
     /// Every `fn replace*source*` or `fn swap*source*`, as `(name, file)`.
     swap_helpers: Vec<(String, String)>,
+    /// Files with a `World` alias naming no shared fixture.
+    stray_aliases: BTreeSet<String>,
+    /// Every Rust file walked.
+    files: BTreeSet<String>,
+    /// Each `(file, pattern)` of a fixture user spelling a [`FIXTURE_ONLY`].
+    copies: BTreeSet<(String, &'static str)>,
 }
 
-fn walk(root: &Path, dir: &Path, found: &mut Found) {
+fn walk(root: &Path, dir: &Path, found: &mut Found, users: &[&str]) {
     let mut entries: Vec<_> = fs::read_dir(dir)
         .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
         .map(|entry| entry.expect("a directory entry").path())
@@ -145,7 +158,7 @@ fn walk(root: &Path, dir: &Path, found: &mut Found) {
             if name.starts_with('.') || matches!(name, "target" | "node_modules") {
                 continue;
             }
-            walk(root, &path, found);
+            walk(root, &path, found, users);
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             let relative = path
                 .strip_prefix(root)
@@ -159,6 +172,7 @@ fn walk(root: &Path, dir: &Path, found: &mut Found) {
                 &relative,
                 &fs::read_to_string(&path).unwrap_or_default(),
                 found,
+                users,
             );
         }
     }
@@ -189,8 +203,8 @@ const SWAP_HELPERS: &[(&str, &str)] = &[
 ];
 const BOUNDED: &str = "tools/fsl-probability-check/tests/it/bounded.rs";
 
-/// `struct World` as a definition: after the visibility, not a longer name.
-fn defines_world(line: &str) -> bool {
+/// `line` after its leading visibility qualifier.
+fn after_visibility(line: &str) -> &str {
     let mut rest = line.trim_start();
     if let Some(after) = rest.strip_prefix("pub") {
         rest = after;
@@ -199,15 +213,34 @@ fn defines_world(line: &str) -> bool {
         }
         rest = rest.trim_start();
     }
-    rest.strip_prefix("struct World")
+    rest
+}
+
+/// `line` declares `item` named `World`, not a longer name.
+fn declares_world(line: &str, item: &str) -> bool {
+    after_visibility(line)
+        .strip_prefix(item)
+        .and_then(|after| after.strip_prefix(" World"))
         .is_some_and(|after| !after.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
 }
 
-fn scan(relative: &str, text: &str, found: &mut Found) {
-    if text.lines().any(defines_world) {
+fn scan(relative: &str, text: &str, found: &mut Found, users: &[&str]) {
+    found.files.insert(relative.to_owned());
+    if text.lines().any(|line| declares_world(line, "struct")) {
         found.world_files.insert(relative.to_owned());
     }
+    if users.contains(&relative) {
+        for pattern in FIXTURE_ONLY {
+            if text.contains(pattern) {
+                found.copies.insert((relative.to_owned(), pattern));
+            }
+        }
+    }
     for line in text.lines() {
+        if declares_world(line, "type") && !SHARED_WORLDS.iter().any(|shared| line.contains(shared))
+        {
+            found.stray_aliases.insert(relative.to_owned());
+        }
         if let Some(name) = source_swap_helper(line) {
             found.swap_helpers.push((name, relative.to_owned()));
         }
@@ -217,8 +250,19 @@ fn scan(relative: &str, text: &str, found: &mut Found) {
     }
 }
 
-/// The findings against `allowed`, empty when the tree is as listed.
-fn findings(found: &Found, allowed: &[(&str, &str)]) -> Vec<String> {
+/// A reason that points at a ticket or a pull request instead of stating the
+/// property that gives the shape.
+fn cites_work_item(reason: &str) -> bool {
+    reason.contains("QSL-")
+        || reason
+            .split('#')
+            .skip(1)
+            .any(|after| after.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// The findings against `allowed` and the fixture `users`, empty when the
+/// tree is as listed.
+fn findings(found: &Found, allowed: &[(&str, &str)], users: &[&str]) -> Vec<String> {
     let allowed_files: BTreeSet<String> = allowed
         .iter()
         .map(|(path, reason)| {
@@ -230,6 +274,28 @@ fn findings(found: &Found, allowed: &[(&str, &str)]) -> Vec<String> {
         })
         .collect();
     let mut out = Vec::new();
+    for (path, reason) in allowed {
+        if cites_work_item(reason) {
+            out.push(format!(
+                "{path}: the reason cites a work item; state the property that gives the shape"
+            ));
+        }
+    }
+    for path in &found.stray_aliases {
+        out.push(format!(
+            "{path}: a `World` alias must name a shared fixture's `World`"
+        ));
+    }
+    for (path, pattern) in &found.copies {
+        out.push(format!(
+            "{path}: spells `{pattern}`; use the shared fixture"
+        ));
+    }
+    for path in users {
+        if !found.files.contains(*path) {
+            out.push(format!("{path}: listed as a fixture user but absent"));
+        }
+    }
     for path in found.world_files.difference(&allowed_files) {
         out.push(format!(
             "{path}: defines `struct World` and is not allowlisted; use the layer's shared World"
@@ -272,12 +338,18 @@ fn assert_walked(found: &Found, root: &Path) {
     );
 }
 
+#[trace("NFR-144-AC-3")]
 #[test]
 fn world_and_replace_source_are_defined_where_the_list_says() {
     let mut found = Found::default();
-    walk(workspace_root(), workspace_root(), &mut found);
+    walk(
+        workspace_root(),
+        workspace_root(),
+        &mut found,
+        FIXTURE_USERS,
+    );
     assert_walked(&found, workspace_root());
-    let findings = findings(&found, WORLDS);
+    let findings = findings(&found, WORLDS, FIXTURE_USERS);
     assert!(findings.is_empty(), "{}", findings.join("\n"));
     assert_eq!(
         found.replace_source,
@@ -285,6 +357,7 @@ fn world_and_replace_source_are_defined_where_the_list_says() {
     );
 }
 
+#[trace("NFR-144-AC-3")]
 #[test]
 fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() {
     let root = std::env::temp_dir().join(format!("qsl4189-guard-{}", std::process::id()));
@@ -322,13 +395,30 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
     )
     .unwrap();
 
+    fs::write(
+        root.join("a/tests/alias.rs"),
+        "pub(crate) type World = MyWorld;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("a/tests/good_alias.rs"),
+        "type World = crate::shared_world::World<Extra>;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("a/tests/user.rs"),
+        "const F: &str = \"filament.state.snapshot/v1\";\nfn f() { fsl_forms::build_unit(&parsed); }\n",
+    )
+    .unwrap();
+
+    let users = ["a/tests/user.rs", "a/tests/absent.rs"];
     let mut found = Found::default();
-    walk(&root, &root, &mut found);
+    walk(&root, &root, &mut found, &users);
     let allowed = [
-        ("a/tests/listed.rs", "listed"),
+        ("a/tests/listed.rs", "merged by QSL-1"),
         ("a/tests/gone.rs", "stale"),
     ];
-    let findings = findings(&found, &allowed);
+    let findings = findings(&found, &allowed, &users);
     let _ = fs::remove_dir_all(&root);
     let has = |needle: &str| findings.iter().any(|finding| finding.contains(needle));
     assert!(has("a/tests/stray.rs: defines"), "{findings:#?}");
@@ -336,7 +426,12 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
     assert!(has("fn replace_checked_source"), "{findings:#?}");
     assert!(has("fn swap_the_source"), "{findings:#?}");
     assert!(has("exactly once"), "{findings:#?}");
-    assert_eq!(findings.len(), 7, "{findings:#?}");
+    assert!(has("a/tests/listed.rs: the reason cites"), "{findings:#?}");
+    assert!(has("a/tests/alias.rs: a `World` alias"), "{findings:#?}");
+    assert!(has("spells `filament.state.snapshot/v1`"), "{findings:#?}");
+    assert!(has("spells `fsl_forms::build_unit(`"), "{findings:#?}");
+    assert!(has("a/tests/absent.rs: listed"), "{findings:#?}");
+    assert_eq!(findings.len(), 12, "{findings:#?}");
     // `target/`, `.task-cargo/` and `WorldView` were not counted.
     assert_eq!(found.world_files.len(), 2);
 }
@@ -346,6 +441,6 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
 fn the_walk_fails_on_an_empty_tree() {
     let root = tempfile::tempdir().expect("an empty directory");
     let mut found = Found::default();
-    walk(root.path(), root.path(), &mut found);
+    walk(root.path(), root.path(), &mut found, &[]);
     assert_walked(&found, root.path());
 }
