@@ -526,7 +526,7 @@ normal = [
     "fsl-semantics",
     "filament-canonical",
 ]
-dev = ["fsl-conformance", "fsl-cst", "fsl-forms", "fsl-jit"]
+dev = ["fsl-qualification", "fsl-cst", "fsl-forms", "fsl-jit"]
 build = []
 
 [[packages]]

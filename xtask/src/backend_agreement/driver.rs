@@ -23,7 +23,7 @@ use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use super::super::{self as corpus, ConsumerType, InputKind, Vector};
+use fsl_qualification::qualification::{self as corpus, ConsumerType, InputKind, Vector};
 use super::{CandidateRecord, Entry, Item, Negotiated, Provider, Recheck, Settlement};
 use crate::error::{Error, Result};
 use crate::Outcome;
@@ -499,9 +499,9 @@ fn compile(
         } else {
             Settlement::NotCompiled
         };
-        let detail = match corpus::adapters::front_end_failure(error) {
-            Ok(execution) => execution.actual.into_inner(),
-            Err(error) => serde_json::to_value(error).unwrap_or(Value::Null),
+        let detail = match corpus::gate_front_end_failure(error) {
+            Ok(actual) => actual,
+            Err(error) => error,
         };
         Box::new(failed_vector(vector, settlement, detail))
     };
@@ -600,7 +600,7 @@ pub(super) fn execute_with_items(
     if items.values().flatten().any(|item| item.backend.is_some()) {
         return Err(refusal("item selection must leave the backend unnamed"));
     }
-    let fspec = corpus::fspec_dir();
+    let fspec = crate::published_fspec::directory("proposals/");
     let prepared = corpus::prepare(fspec.path(), operands)?;
     if items.keys().any(|id| {
         !prepared

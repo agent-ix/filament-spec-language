@@ -31,7 +31,7 @@ use xtask::{
 #[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11")]
 fn run_qualification(operands: &[OsString]) -> Result<Outcome> {
     let fspec = xtask::published_fspec::directory("proposals/");
-    let backends = [(
+    let backends: [fsl_qualification::BackendEntry<'_>; 1] = [(
         filament_eval::ExecutionBackendChoice::Jit,
         &fsl_jit::Jit,
         Some(fsl_jit::coverage()),
@@ -39,6 +39,13 @@ fn run_qualification(operands: &[OsString]) -> Result<Outcome> {
     let inputs = fsl_qualification::qualify::QualifyInputs {
         fspec: PathBuf::from(fspec.path()),
         operands: operands.to_vec(),
+        #[cfg(feature = "test-support")]
+        matrix: None,
+        #[cfg(feature = "test-support")]
+        parity: None,
+        #[cfg(feature = "test-support")]
+        parity_count: None,
+        #[cfg(not(feature = "test-support"))]
         _marker: std::marker::PhantomData,
     };
     let execution = fsl_qualification::qualify::execute_with_backends(&inputs, &backends)?;
