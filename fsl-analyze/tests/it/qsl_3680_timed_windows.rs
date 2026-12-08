@@ -9,6 +9,9 @@ use fsl_eval::model_subject::ModelSubject;
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
+#[path = "../support/world.rs"]
+mod shared_world;
+
 #[path = "timed_world.rs"]
 mod timed_world;
 
