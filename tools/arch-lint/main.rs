@@ -23,6 +23,7 @@ mod replay_split;
 mod trusted_base;
 
 use arch_lint::graph;
+use rayon::prelude::*;
 
 use std::{
     ffi::OsString,
@@ -49,6 +50,7 @@ fn usage() -> Error {
          arch-lint route-lint --fsl <path>\n\
          arch-lint limit-literals --fsl <path>\n\
          arch-lint string-edge --fsl <path>\n\
+         arch-lint import-graph --fsl <path>\n\
          arch-lint guards --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
          arch-lint replay-split --fsl <path> [--print-surface]",
     )
@@ -380,6 +382,19 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 }
             }
         }
+        "import-graph" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::import_graph::run(&root).map_err(|error| match error {
+                arch_lint::import_graph::ScanError::Io { path, source } => Error::io(&path, source),
+                arch_lint::import_graph::ScanError::Parse { path, source } => {
+                    Error::source_parse(&path, source)
+                }
+            })
+        }
         "direction" => run_direction(args),
         "api-surface" => run_api_surface(args),
         "layering" => {
@@ -512,6 +527,10 @@ fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        vec!["import-graph", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
     ]);
     if let Some(base) = base {
         commands.push(
@@ -522,11 +541,23 @@ fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
         );
     }
 
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .map_err(|error| Error::new(Code::Io, format!("cannot build guard pool: {error}")))?;
+    let outcomes = pool.install(|| {
+        commands
+            .into_par_iter()
+            .map(|command| {
+                let arguments = command.into_iter().map(OsString::from).collect::<Vec<_>>();
+                run(&arguments)
+            })
+            .collect::<Vec<_>>()
+    });
     let mut report = String::new();
     let mut passed = true;
-    for command in commands {
-        let arguments = command.into_iter().map(OsString::from).collect::<Vec<_>>();
-        let (summary, check_passed) = run(&arguments)?;
+    for outcome in outcomes {
+        let (summary, check_passed) = outcome?;
         report.push_str(&summary);
         if !summary.ends_with('\n') {
             report.push('\n');

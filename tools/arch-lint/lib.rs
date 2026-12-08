@@ -11,6 +11,8 @@ pub mod walk;
 pub mod error;
 /// Workspace source size ratchets.
 pub mod function_size;
+/// Resolved FSL import graph source guard.
+pub mod import_graph;
 /// Authoritative repository crate policy and its checker.
 pub mod layering;
 /// Production literal-limit source guard.

@@ -6,8 +6,8 @@
 //! vector gate.
 //! `refinement` holds the refinement gates (`cargo xtask refinement versioning`
 //! and `cargo xtask refinement layering`).
-//! `import_graph`, `definition_scan` and `typestate_scan` are plain library
-//! modules backing their own `#[cfg(test)]` suites.
+//! `definition_scan` and `typestate_scan` back the source-check tests retained
+//! in this developer-tool crate.
 #![forbid(unsafe_code)]
 
 pub mod canonical_types;
@@ -21,7 +21,6 @@ pub mod evaluator_imports;
 pub mod examples_check;
 pub mod facade_tests;
 pub mod feature_scope;
-pub mod import_graph;
 pub mod merge_gate_recipe;
 pub mod parity;
 pub mod pin_check;

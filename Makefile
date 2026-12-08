@@ -520,7 +520,7 @@ fuzz-protocol_source:
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
 # retain their existing behavior; this ordering belongs to the aggregate gate.
-CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features test-deep-format test-deep-measurements ci-clean-build seam-probe string-edge route-lint limit-literals function-size checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
+CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features test-deep-format test-deep-measurements ci-clean-build seam-probe arch-lint-guards checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
 CI_TARGETS := $(CI_CHECKS)
 # The public aggregate validates the native documents before the xtask wrapper
 # runs the focused conformance lanes.
@@ -673,6 +673,14 @@ arch-lint-qualified-core:
 # Needs only this repository, so it is part of `ci:`.
 arch-lint-trusted-base:
 	cargo run --locked -p arch-lint -- trusted-base --fsl .
+
+# The required static architecture guard command. Backend repository roots are
+# optional on local FSL CI; the FSL-only checks and the changed-file base scan
+# always run.
+ARCH_LINT_BASE ?= origin/main
+.PHONY: arch-lint-guards
+arch-lint-guards:
+	cargo run --locked -p arch-lint -- guards --fsl . --base $(ARCH_LINT_BASE)
 
 # QSL-4182: the planned split of `fsl-replay` into crates. The module graph
 # must not rise above the ratchet in spec/architecture/replay-split.toml, the

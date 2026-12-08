@@ -54,20 +54,51 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::ops::ControlFlow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use arch_lint::walk::{self, Kind, UseLeafKind};
+use crate::walk::{self, Kind, UseLeafKind};
 use ix_trace_rs::implements;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::definition_scan::has_cfg_test;
-use crate::error::{Error, Result};
+use crate::walk::has_cfg_test;
+
+/// An I/O or parse error that prevented the source graph scan.
+#[derive(Debug, thiserror::Error)]
+pub enum ScanError {
+    /// Reading or traversing a source file failed.
+    #[error("io: {source} ({path})")]
+    Io {
+        /// The affected filesystem path.
+        path: PathBuf,
+        /// The underlying filesystem error.
+        source: std::io::Error,
+    },
+    /// A source file was not valid Rust.
+    #[error("source-parse-failed: {source} ({path})")]
+    Parse {
+        /// The malformed source path.
+        path: PathBuf,
+        /// The Rust parser error.
+        source: syn::Error,
+    },
+}
+
+type Result<T> = std::result::Result<T, ScanError>;
+
+impl ScanError {
+    fn io(path: &Path, source: std::io::Error) -> Self {
+        Self::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+}
 
 fn parse_file(workspace_root: &Path, relative: &str) -> Result<syn::File> {
     let path = workspace_root.join(relative);
-    let source = fs::read_to_string(&path).map_err(|source| Error::io(&path, source))?;
-    syn::parse_file(&source).map_err(|source| Error::ImportGraphParse { path, source })
+    let source = fs::read_to_string(&path).map_err(|source| ScanError::io(&path, source))?;
+    syn::parse_file(&source).map_err(|source| ScanError::Parse { path, source })
 }
 
 /// One resolved `use` edge found in a source file: the crate-absolute path
@@ -119,7 +150,7 @@ impl UseEdge {
 #[ix_trace_rs::string_edge]
 #[implements("FR-356-AC-10")]
 fn flatten_use_tree(tree: &syn::UseTree, file: &str, out: &mut Vec<UseEdge>) {
-    for use_leaf in arch_lint::walk::use_leaves(tree) {
+    for use_leaf in walk::use_leaves(tree) {
         let prefix: Vec<String> = use_leaf.prefix.iter().map(ToString::to_string).collect();
         let named = |ident: &syn::Ident, rename: Option<&syn::Ident>| {
             let written = ident.to_string();
@@ -231,9 +262,9 @@ pub fn value_reexports(workspace_root: &Path) -> Result<ValueReexports> {
 fn files_in(workspace_root: &Path, dir: &str) -> Result<Vec<String>> {
     let full = workspace_root.join(dir);
     let mut files = Vec::new();
-    let entries = fs::read_dir(&full).map_err(|source| Error::io(&full, source))?;
+    let entries = fs::read_dir(&full).map_err(|source| ScanError::io(&full, source))?;
     for entry in entries {
-        let entry = entry.map_err(|source| Error::io(&full, source))?;
+        let entry = entry.map_err(|source| ScanError::io(&full, source))?;
         let path = entry.path();
         if path.extension().is_some_and(|extension| extension == "rs") {
             let relative = path.strip_prefix(workspace_root).unwrap_or(&path);
@@ -671,7 +702,7 @@ fn files_in_recursive(workspace_root: &Path, dir: &str) -> Result<Vec<String>> {
 #[implements("FR-356-AC-10")]
 fn walk_rs_files_recursive(dir: &Path, workspace_root: &Path, out: &mut Vec<String>) -> Result<()> {
     let files = walk::rs_files(dir, |path, kind| kind == Kind::Dir || walk::is_rs(path))
-        .map_err(|error| Error::io(error.path, error.source))?;
+        .map_err(|error| ScanError::io(&error.path, error.source))?;
     for path in files {
         let relative = path.strip_prefix(workspace_root).unwrap_or(&path);
         out.push(relative.to_string_lossy().replace('\\', "/"));
@@ -1006,17 +1037,83 @@ pub fn resolved_paths(workspace_root: &Path, roots: &[&str]) -> Result<Vec<Resol
     Ok(paths)
 }
 
+/// Run the import graph checks that were previously exercised only by xtask tests.
+#[implements("FR-074-AC-3", "FR-068-AC-6")]
+pub fn run(workspace_root: &Path) -> Result<(String, bool)> {
+    let model_edges = model_check_edges(workspace_root)?;
+    let value_reexports = value_reexports(workspace_root)?;
+    let layer_edges = check_layer_edges(workspace_root)?;
+    let layer_violations = layer_edges
+        .iter()
+        .filter(|edge| edge.is_violation())
+        .collect::<Vec<_>>();
+    let mut report = String::from("FR-068 import graph checks\n");
+    report.push_str(&format!(
+        "  model -> check: {}\n",
+        if model_edges.is_empty() {
+            "PASS"
+        } else {
+            "FAIL"
+        }
+    ));
+    report.push_str(&format!(
+        "  value re-exports from check: {}\n",
+        if value_reexports.check.is_empty() {
+            "PASS"
+        } else {
+            "FAIL"
+        }
+    ));
+    report.push_str(&format!(
+        "  check layer edges: {}\n",
+        if layer_violations.is_empty() {
+            "PASS"
+        } else {
+            "FAIL"
+        }
+    ));
+    for edge in &model_edges {
+        report.push_str(&format!("    {} -> check::{}\n", edge.file, edge.leaf));
+    }
+    for item in &value_reexports.check {
+        report.push_str(&format!("    value re-exports check::{item}\n"));
+    }
+    for edge in &layer_violations {
+        report.push_str(&format!(
+            "    {}:{} -> {}\n",
+            edge.file, edge.line, edge.module
+        ));
+    }
+    let passed = model_edges.is_empty()
+        && value_reexports.check.is_empty()
+        && layer_edges.iter().all(|edge| !edge.is_violation());
+    Ok((report, passed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
     use std::path::PathBuf;
 
+    /// The CLI guard covers the three real-tree invariants formerly asserted
+    /// only by test functions.
+    #[trace("TC-262", "FR-074-AC-3", "FR-068-AC-6")]
+    #[test]
+    fn current_workspace_passes_the_import_graph_guard() {
+        let (report, passed) = run(&workspace_root()).expect("source scan completes");
+        assert!(passed, "{report}");
+        assert!(report.contains("model -> check: PASS"));
+        assert!(report.contains("value re-exports from check: PASS"));
+        assert!(report.contains("check layer edges: PASS"));
+    }
+
     fn workspace_root() -> PathBuf {
-        // `xtask`'s own manifest dir is `<workspace_root>/xtask`.
+        // `arch-lint`'s manifest dir is `<workspace_root>/tools/arch-lint`.
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("xtask has a parent directory")
+            .and_then(Path::parent)
+            .expect("arch-lint has a workspace root parent")
             .to_path_buf()
     }
 

@@ -130,11 +130,11 @@ mod tests {
         assert_eq!(roots, expected);
     }
 
-    /// FR-064-AC-6: the real `Makefile` names `string-edge` as a prerequisite
-    /// of `ci` and its recipe runs the `arch-lint` binary's subcommand.
+    /// FR-064-AC-6: the real `Makefile` names `arch-lint-guards` as a
+    /// prerequisite of `ci`; that command includes the string-edge guard.
     #[trace("TC-162", "FR-064-AC-6")]
     #[test]
-    fn the_real_makefile_wires_string_edge_into_ci() {
+    fn the_real_makefile_wires_string_edge_guard_into_ci() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .and_then(Path::parent)
@@ -146,18 +146,19 @@ mod tests {
             .find_map(|line| line.strip_prefix("CI_CHECKS :="))
             .expect("the Makefile has the CI_CHECKS aggregate list");
         assert!(
-            ci.split_whitespace().any(|target| target == "string-edge"),
-            "CI_CHECKS must list string-edge as an internal prerequisite: {ci}"
+            ci.split_whitespace()
+                .any(|target| target == "arch-lint-guards"),
+            "CI_CHECKS must list the consolidated guard command: {ci}"
         );
         let mut lines = makefile.lines();
         assert!(
-            lines.any(|line| line == "string-edge:"),
-            "the Makefile must define a `string-edge:` target"
+            lines.any(|line| line == "arch-lint-guards:"),
+            "the Makefile must define an `arch-lint-guards:` target"
         );
         assert_eq!(
             lines.next(),
-            Some("\tcargo run --package arch-lint -- string-edge --fsl ."),
-            "the recipe must run arch-lint's string-edge subcommand"
+            Some("\tcargo run --locked -p arch-lint -- guards --fsl . --base $(ARCH_LINT_BASE)"),
+            "the recipe must run arch-lint's guard aggregate"
         );
     }
 
