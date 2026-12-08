@@ -9,5 +9,9 @@ pub mod walk;
 
 /// Architecture-check diagnostic types.
 pub mod error;
+/// Workspace source size ratchets.
+pub mod function_size;
 /// Authoritative repository crate policy and its checker.
 pub mod layering;
+mod size_baseline;
+pub mod size_ratchet;

@@ -44,6 +44,8 @@ fn usage() -> Error {
          arch-lint qualified-core --fsl <path>\n\
          arch-lint trusted-base --fsl <path>\n\
          arch-lint recursion-scan --fsl <path>\n\
+         arch-lint size-ratchet --fsl <path>\n\
+         arch-lint guards --fsl <path> --ir <path> --rt <path> --cg <path> --base <revision>\n\
          arch-lint replay-split --fsl <path> [--print-surface]",
     )
 }
@@ -312,6 +314,7 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     }
     let mode = args.remove(0);
     match mode.as_str() {
+        "guards" => run_guards(args),
         "direction" => run_direction(args),
         "api-surface" => run_api_surface(args),
         "layering" => {
@@ -350,8 +353,95 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             }
             recursion_scan::run(&root).map(|report| (report, true))
         }
+        "size-ratchet" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::size_ratchet::run(&root)
+                .map(|report| (report, true))
+                .map_err(|message| Error::new(Code::SizeRatchet, message))
+        }
         _ => Err(usage()),
     }
+}
+
+fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
+    let fsl = require(&mut args, "--fsl")?;
+    let ir = require(&mut args, "--ir")?;
+    let rt = require(&mut args, "--rt")?;
+    let cg = require(&mut args, "--cg")?;
+    let base = take_flag(&mut args, "--base")?.ok_or_else(usage)?;
+    if !args.is_empty() {
+        return Err(usage());
+    }
+    let fsl = fsl.display().to_string();
+    let ir = ir.display().to_string();
+    let rt = rt.display().to_string();
+    let cg = cg.display().to_string();
+
+    let commands: [Vec<String>; 9] = [
+        vec![
+            "direction",
+            "--fsl",
+            &fsl,
+            "--ir",
+            &ir,
+            "--rt",
+            &rt,
+            "--cg",
+            &cg,
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        vec!["api-surface", "--fsl", &fsl, "--fsl-only"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["layering", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["qualified-core", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["trusted-base", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["fault-helpers", "--fsl", &fsl, "--base", &base]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["replay-split", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["recursion-scan", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["size-ratchet", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    ];
+
+    let mut report = String::new();
+    let mut passed = true;
+    for command in commands {
+        let arguments = command.into_iter().map(OsString::from).collect::<Vec<_>>();
+        let (summary, check_passed) = run(&arguments)?;
+        report.push_str(&summary);
+        if !summary.ends_with('\n') {
+            report.push('\n');
+        }
+        passed &= check_passed;
+    }
+    Ok((report, passed))
 }
 
 fn main() -> ExitCode {

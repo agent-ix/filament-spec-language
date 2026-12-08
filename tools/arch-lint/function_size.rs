@@ -12,20 +12,20 @@
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::definition_scan::has_cfg_test;
+use crate::walk::has_cfg_test;
 
 /// The most lines a non-test function may span.
 pub const MAX_LINES: usize = 300;
 
 /// One function and the lines it spans.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Function {
+pub struct Function {
     /// The function's name.
-    pub(crate) name: String,
+    pub name: String,
     /// 1-based line of its signature.
-    pub(crate) line: usize,
+    pub line: usize,
     /// Lines from the signature to the closing brace, both included.
-    pub(crate) lines: usize,
+    pub lines: usize,
 }
 
 #[derive(Default)]
@@ -92,7 +92,7 @@ impl<'ast> Visit<'ast> for Scan {
 /// # Errors
 ///
 /// The `syn` error of a text that does not parse.
-pub(crate) fn scan_source(source: &str) -> std::result::Result<Vec<Function>, syn::Error> {
+pub fn scan_source(source: &str) -> std::result::Result<Vec<Function>, syn::Error> {
     let file = syn::parse_file(source)?;
     let mut scan = Scan::default();
     scan.visit_file(&file);
