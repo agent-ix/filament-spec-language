@@ -194,6 +194,8 @@ relationships:
     type: contains
   - target: ix://agent-ix/filament-spec-language/ADR-030
     type: contains
+  - target: ix://agent-ix/filament-spec-language/ADR-045
+    type: contains
   - target: ix://agent-ix/filament-spec-language/FR-099
     type: contains
   - target: ix://agent-ix/filament-spec-language/FR-100
@@ -1474,3 +1476,4 @@ The full task is tmp/formalization-agent-a-language-core.md in the workspace. Th
 | [FR-284](functional/FR-284-keep-the-qualified-core-separable-by-crate.md) | FR |
 | [FR-430](functional/FR-430-check-refinement-reductions-and-strong-fairness-over-timed-subjects.md) | FR |
 | [ADR-030](decisions/ADR-030-arbitrary-nesting-depth-no-fixed-caps.md) | ADR |
+| [ADR-045](decisions/ADR-045-typed-identifiers-at-crate-boundaries.md) | ADR |
