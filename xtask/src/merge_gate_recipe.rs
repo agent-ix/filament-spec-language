@@ -24,6 +24,22 @@ const EMIT_SKIP: [&str; 2] = [
     "100000",
     "every_nested_form_emits_in_the_stratified_grammar_at_2_and_1000_levels",
 ];
+const EVAL_IT_ROOTS: &[(&str, &str)] = &[
+    ("it", "fsl-eval/tests/it/main.rs"),
+    ("it_qualification", "fsl-eval/tests/it/qualification.rs"),
+    ("it_temporal", "fsl-eval/tests/it/temporal.rs"),
+    ("it_model", "fsl-eval/tests/it/model.rs"),
+    ("it_protocol", "fsl-eval/tests/it/protocol.rs"),
+];
+const SEMANTICS_IT_ROOTS: &[(&str, &str)] = &[
+    ("it", "fsl-semantics/tests/it/main.rs"),
+    ("it_temporal", "fsl-semantics/tests/it/temporal.rs"),
+    ("it_model", "fsl-semantics/tests/it/model.rs"),
+    (
+        "it_model_dispatch",
+        "fsl-semantics/tests/it/model_dispatch.rs",
+    ),
+];
 const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
     ("it", "fsl-analyze/tests/it/main.rs"),
     (
@@ -2296,20 +2312,17 @@ fn apply_it_filters(
 
 #[ix_trace_rs::string_edge]
 fn integration_roots(package: &str) -> Vec<(String, String)> {
-    if package == "fsl-analyze" {
-        return ANALYZE_IT_ROOTS
+    let roots = match package {
+        "fsl-analyze" => Some(ANALYZE_IT_ROOTS),
+        "fsl-eval" => Some(EVAL_IT_ROOTS),
+        "fsl-semantics" => Some(SEMANTICS_IT_ROOTS),
+        _ => None,
+    };
+    if let Some(roots) = roots {
+        return roots
             .iter()
             .map(|(target, path)| ((*target).to_owned(), (*path).to_owned()))
             .collect();
-    }
-    if package == "fsl-semantics" {
-        return vec![
-            ("it".to_owned(), "fsl-semantics/tests/it/main.rs".to_owned()),
-            (
-                "it_model_dispatch".to_owned(),
-                "fsl-semantics/tests/it/model_dispatch.rs".to_owned(),
-            ),
-        ];
     }
     if package == "fsl-bench" {
         return vec![(
@@ -5208,7 +5221,9 @@ mod tests {
         assert!(
             integration_runs(&recipe, "fsl-eval")
                 .iter()
-                .any(|(target, filter)| target == "it" && filter.contains("witnessed_environment")),
+                .any(|(target, filter)| {
+                    target == "it_protocol" && filter.contains("witnessed_environment")
+                }),
             "the fsl-eval binary that imports this helper must run: {}",
             displays(&recipe).join("\n")
         );
@@ -5242,9 +5257,12 @@ mod tests {
         // module, whose other tests use its items.
         let recipe = plan(workspace_root(), &["fsl-semantics/tests/support/tc1070.rs"]);
         let runs = integration_runs(&recipe, "fsl-eval");
-        assert!(runs.contains(&pair("it", "protocol_over")), "{runs:?}");
         assert!(
-            !runs.contains(&pair("it", "protocol_over::tc1070")),
+            runs.contains(&pair("it_protocol", "protocol_over")),
+            "{runs:?}"
+        );
+        assert!(
+            !runs.contains(&pair("it_protocol", "protocol_over::tc1070")),
             "{runs:?}"
         );
     }
@@ -6581,7 +6599,7 @@ mod tests {
             .expect("source_objects selector");
         assert_eq!(
             source_objects.command(false).join(" "),
-            "test --locked -p fsl-semantics --features test-support --test it -- source_objects"
+            "test --locked -p fsl-semantics --features test-support --test it_model -- source_objects"
         );
 
         let manifest = plan(workspace_root(), &["Cargo.lock"]);

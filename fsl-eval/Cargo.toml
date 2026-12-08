@@ -104,6 +104,27 @@ path = "tests/it/main.rs"
 # construction counter; compile this target only when that feature is enabled.
 required-features = ["test-support"]
 
+
+[[test]]
+name = "it_qualification"
+path = "tests/it/qualification.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "it_temporal"
+path = "tests/it/temporal.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "it_model"
+path = "tests/it/model.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "it_protocol"
+path = "tests/it/protocol.rs"
+required-features = ["test-support"]
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
