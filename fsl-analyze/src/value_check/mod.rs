@@ -37,7 +37,6 @@ use fsl_replay::value_check::{
 use fsl_replay::{
     Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, Value, ValueCheckUnsupported,
 };
-use fsl_replay::value_check::ValueCheckVerdict;
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::Capability;
@@ -66,7 +65,7 @@ pub enum ValueOutcome {
     /// The case budget was reached before the domain was exhausted.
     MaxCases(u64),
     /// The evaluation was stopped.
-    Stopped(Stop),
+    Stopped(BudgetStop),
 }
 
 /// Why the arm settles without a check.
@@ -106,7 +105,7 @@ pub(crate) enum Step {
     /// A scalar-operation occurrence was not reached in this assignment.
     NotReached,
     /// The evaluation was stopped.
-    Stop(Stop),
+    Stop(BudgetStop),
     /// A called function body is outside the checked package closure.
     CallNotEvaluable,
     /// The remaining item case budget could not admit another function body.

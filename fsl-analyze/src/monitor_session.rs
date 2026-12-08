@@ -43,7 +43,7 @@ use serde_json::{json, Value as Json};
 
 use crate::monitor::{
     record_of, refused, request_failure, DecidingReading, Failure, MonitorClause, MonitorLimits,
-    MonitorRecord, MonitorRefusal, MonitorUsage, Runs, SettleTrigger, Settlement,
+    MonitorRecord, MonitorRefusal, MonitorUsage, Runs, SettleTrigger, MonitorSettlement,
 };
 
 /// The format member of a checkpoint.

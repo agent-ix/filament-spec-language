@@ -121,7 +121,7 @@ use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
 };
 use fsl_eval::hyper::{
-    copy_symmetry, BodySense, ComponentStep, CopySwapInputs, Halt, HyperFinding, HyperInputs,
+    copy_symmetry, BodySense, ComponentStep, CopySwapInputs, HyperProductHalt, HyperFinding, HyperInputs,
     HyperLetters, HyperProduct, HyperReconstruction, HyperState, HyperTransition, ParameterBinding,
     Partner, PartnerStep, ProjectedInputs, ProjectedProduct, Property, StepMatch, WitnessInputs,
     WitnessProduct,
@@ -1804,8 +1804,8 @@ impl<'a> Run<'_, 'a> {
     /// The ending a product's recorded halt settles.
     fn halt_ending(&self, halt: Halt) -> Result<Ending, ModelCheckRefusal> {
         Ok(match halt {
-            Halt::Expansion { component, stop } => self.expansion_ending(Some(component), stop)?,
-            Halt::Meter(counter) => Ending::Stopped(
+            HyperProductHalt::Expansion { component, stop } => self.expansion_ending(Some(component), stop)?,
+            HyperProductHalt::Meter(counter) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
                     limit: ModelCheckLimit::EvaluationMeter { counter },
@@ -1813,7 +1813,7 @@ impl<'a> Run<'_, 'a> {
                 }),
                 None,
             ),
-            Halt::WitnessSet(count) => Ending::Stopped(
+            HyperProductHalt::WitnessSet(count) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
                     limit: ModelCheckLimit::MaxWitnessSet,
@@ -1821,15 +1821,15 @@ impl<'a> Run<'_, 'a> {
                 }),
                 Some(count),
             ),
-            Halt::Cancelled(source) => {
+            HyperProductHalt::Cancelled(source) => {
                 Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
             }
-            Halt::ConstraintFamilyIncomplete(cause) => Ending::Stopped(
+            HyperProductHalt::ConstraintFamilyIncomplete(cause) => Ending::Stopped(
                 IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                 None,
                 None,
             ),
-            Halt::Automaton(limit) => Ending::Stopped(
+            HyperProductHalt::Automaton(limit) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
                     limit: ModelCheckLimit::MaxAutomatonStates,
@@ -1837,13 +1837,13 @@ impl<'a> Run<'_, 'a> {
                 }),
                 None,
             ),
-            Halt::AutomatonKey(error) => return Err(HyperRefusal::Automaton(error).into()),
-            Halt::ConstraintUndefined(cause) => {
+            HyperProductHalt::AutomatonKey(error) => return Err(HyperRefusal::Automaton(error).into()),
+            HyperProductHalt::ConstraintUndefined(cause) => {
                 return Err(HyperRefusal::ConstraintUndefined { cause }.into());
             }
-            Halt::Atom(stop) => return Err(atom_halt(stop)),
-            Halt::Encoding(refusal) => return Err(ModelCheckRefusal::Encoding(refusal)),
-            Halt::Fault(internal) => return Err(ModelCheckRefusal::Fault(internal)),
+            HyperProductHalt::Atom(stop) => return Err(atom_halt(stop)),
+            HyperProductHalt::Encoding(refusal) => return Err(ModelCheckRefusal::Encoding(refusal)),
+            HyperProductHalt::Fault(internal) => return Err(ModelCheckRefusal::Fault(internal)),
         })
     }
 
@@ -1999,7 +1999,7 @@ impl<'a> Run<'_, 'a> {
         match retained {
             Ok(graph) => Ok(graph),
             Err(error) => match take_halt() {
-                Some(Halt::AutomatonKey(error)) => Err(HyperRefusal::Automaton(error).into()),
+                Some(HyperProductHalt::AutomatonKey(error)) => Err(HyperRefusal::Automaton(error).into()),
                 _ => Err(error.model_refusal(IdentityLimits::default())),
             },
         }

@@ -47,7 +47,7 @@ use fsl_eval::simulation::Permutation;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_replay::{
     Combined, CounterexampleKind, FairnessMember, InstanceFold, InstanceVerdict, Lasso, ModelStep,
-    Step, TemporalCounterexample, TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    InstanceRecordStep, TemporalCounterexample, TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::CaptureSite;
 use ix_trace_rs::implements;
@@ -429,7 +429,7 @@ impl Run<'_, '_, '_> {
                 found @ Found::NotConcretised => InstanceVerdict::NotProved(found),
                 found @ Found::Nothing(_) => InstanceVerdict::Proved(found),
             };
-            if fold.push(verdict) == InstanceRecordStep::Stop {
+            if fold.push(verdict) == InstanceRecordInstanceRecordStep::Stop {
                 break;
             }
         }

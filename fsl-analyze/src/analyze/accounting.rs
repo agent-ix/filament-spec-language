@@ -40,8 +40,8 @@ fn capture(
     output_owner: &mut OutputAdmission,
 ) -> Result<ItemAccounting, AccountingError> {
     let terminal = match &record.settlement {
-        Settlement::Disposed(_) => None,
-        Settlement::Terminal(terminal) => Some(terminal.as_ref()),
+        AnalysisSettlement::Disposed(_) => None,
+        AnalysisSettlement::Terminal(terminal) => Some(terminal.as_ref()),
     };
     if terminal.is_none_or(fsl_replay::TerminalRecord::settled_by_disposition) {
         return ItemAccounting::new(record.request_index, AccountingSettlement::Disposition);

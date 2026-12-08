@@ -4066,7 +4066,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         if product.start_states(&binding.group, max_states).is_err() {
             return self.halted(&product, totals).map(Err);
         }
-        let remaining = Limits {
+        let remaining = ExplorationLimits {
             max_states,
             max_transitions,
         };
