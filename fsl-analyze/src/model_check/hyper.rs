@@ -632,7 +632,7 @@ impl Totals {
         let left = |limit: usize, used: u64| {
             limit.saturating_sub(usize::try_from(used).unwrap_or(usize::MAX))
         };
-        Limits {
+        ExplorationLimits {
             max_states: left(limits.max_states, self.states),
             max_transitions: left(limits.max_transitions, self.edges),
         }

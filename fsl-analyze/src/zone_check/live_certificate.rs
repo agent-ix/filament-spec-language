@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Integer, Rational};
-use fsl_eval::fairness::{Analysis, Outcome, Step};
+use fsl_eval::fairness::{Analysis, Outcome, FairnessRefinementStep};
 use fsl_eval::simulation::model::states_non_zeno;
 use fsl_replay::{
     AcceptanceSet, CertEdge, CertNode, ComponentReason, Components, DivergenceWitness,
@@ -360,14 +360,14 @@ fn has_accepting_cycle_without_divergence(proof: &InstanceProof) -> bool {
 /// refinement of any depth is read on a small fixed native stack.
 fn lacks_only(analyses: &[Analysis], set: usize, positioned: impl Fn(usize) -> bool) -> bool {
     Analysis::steps(analyses).any(|step| match step {
-        Step::Enter(analysis) => {
+        FairnessRefinementStep::Enter(analysis) => {
             matches!(analysis.outcome(), Outcome::MissingAcceptance { set: lacked } if *lacked == set)
                 && analysis
                     .vertices()
                     .iter()
                     .any(|vertex| positioned(vertex.index()))
         }
-        Step::Leave(_) => false,
+        FairnessRefinementStep::Leave(_) => false,
     })
 }
 

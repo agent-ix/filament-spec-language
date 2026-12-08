@@ -131,7 +131,7 @@ use fsl_replay::{
     IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceVerdict, ItemRefusal, Lasso,
     MemoryBound, MemoryBoundMember, MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
     ModelCheckOutcome, ModelStep, ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit,
-    ReductionCause, RunStats, Step as FoldStep, SymmetryRefusal, TemporalCounterexample,
+    ReductionCause, RunStats, InstanceRecordStep as FoldStep, SymmetryRefusal, TemporalCounterexample,
     Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{

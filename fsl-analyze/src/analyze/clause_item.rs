@@ -90,7 +90,7 @@ fn owned_model<'a>(
 #[derive(Clone, Copy, Debug)]
 pub struct ClauseLimits {
     /// FR-101's `max_states` and `max_transitions`.
-    pub limits: Limits,
+    pub limits: ExplorationLimits,
     /// The search horizon `k`; `None` sets none.
     pub max_depth: Option<usize>,
     /// The most successor candidates one expansion enumerates.
@@ -100,7 +100,7 @@ pub struct ClauseLimits {
 impl Default for ClauseLimits {
     fn default() -> Self {
         Self {
-            limits: Limits::default(),
+            limits: ExplorationLimits::default(),
             max_depth: None,
             max_candidates: DEFAULT_MAX_CANDIDATES,
         }
@@ -1618,7 +1618,7 @@ impl<'a> PackageClauseSubject<'a> {
             .time_binding()
             .map(|binding| fsl_replay::TimedReplay {
                 model: binding.model.clone(),
-                exploration: Limits::default(),
+                exploration: ExplorationLimits::default(),
                 max_clocks: self
                     .temporal
                     .as_ref()

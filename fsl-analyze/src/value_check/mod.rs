@@ -37,6 +37,7 @@ use fsl_replay::value_check::{
 use fsl_replay::{
     Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, Value, ValueCheckUnsupported,
 };
+use fsl_replay::value_check::ValueCheckVerdict;
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::Capability;
@@ -577,7 +578,7 @@ pub(crate) fn settle(
     use filament_semantic_value::catalog::Category;
     use fsl_replay::{
         DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord,
-        UnavailabilityCause, ValueCheckVerdict,
+        UnavailabilityCause,
     };
 
     let (outcome, parameters, claim) = match report {

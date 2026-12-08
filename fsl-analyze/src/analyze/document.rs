@@ -30,7 +30,7 @@ use fsl_replay::{
     TerminalRecord, TerminalValue,
 };
 use fsl_route::request::{ExtentClassification, ItemKind};
-use fsl_route::routing::RouteRouteDisposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
@@ -6670,7 +6670,7 @@ fn negotiate_items(
         let inapplicable = family.is_none_or(|family| !item.kind.applies_to_declaration(family));
         if unrouted
             && !inapplicable
-            && !matches!(disposition, fsl_route::routing::RouteRouteDisposition::InvalidRequest)
+            && !matches!(disposition, fsl_route::routing::RouteDisposition::InvalidRequest)
         {
             let mut detail = Map::new();
             detail.insert("kind".to_owned(), json!(item.kind.to_wire()));
