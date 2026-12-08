@@ -198,10 +198,14 @@ impl<'ast> Visit<'ast> for Scan {
 /// The `syn` error of a text that does not parse.
 pub fn scan_source(source: &str) -> std::result::Result<Vec<Finding>, syn::Error> {
     let file = syn::parse_file(source)?;
+    Ok(scan_parsed(&file))
+}
+
+fn scan_parsed(file: &syn::File) -> Vec<Finding> {
     let mut scan = Scan::default();
-    scan.visit_file(&file);
+    scan.visit_file(file);
     scan.findings.sort_by_key(|finding| finding.line);
-    Ok(scan.findings)
+    scan.findings
 }
 
 /// Append every production `.rs` file under `dir` to `out`, sorted; a
@@ -212,6 +216,14 @@ pub(crate) fn production_files(
     dir: &Path,
     out: &mut Vec<PathBuf>,
 ) -> std::result::Result<(), ScanError> {
+    if let Some(files) = crate::workspace::shared_paths_under(dir) {
+        out.extend(files.into_iter().filter(|path| {
+            let stem = path.file_stem().and_then(std::ffi::OsStr::to_str);
+            !stem.is_some_and(|stem| stem == "tests" || stem.ends_with("_tests"))
+        }));
+        out.sort();
+        return Ok(());
+    }
     let files = walk::rs_files(dir, |path, kind| {
         let stem = path.file_stem().and_then(std::ffi::OsStr::to_str);
         // `tests` and `*_tests` modules are compiled under `cfg(test)`.
@@ -398,14 +410,25 @@ pub fn check(workspace_root: &Path) -> std::result::Result<(String, bool), ScanE
         let mut files = Vec::new();
         production_files(&workspace_root.join(&root), &mut files)?;
         for path in files {
-            let source = fs::read_to_string(&path).map_err(|source| ScanError::Io {
-                path: path.clone(),
-                source,
-            })?;
-            let findings = scan_source(&source).map_err(|source| ScanError::Parse {
-                path: path.clone(),
-                source,
-            })?;
+            let findings = match crate::workspace::shared_syntax_path(&path) {
+                Some(Ok(parsed)) => scan_parsed(&parsed),
+                Some(Err(error)) => {
+                    return Err(ScanError::Parse {
+                        path: path.clone(),
+                        source: syn::Error::new(proc_macro2::Span::call_site(), error.to_string()),
+                    });
+                }
+                None => {
+                    let source = fs::read_to_string(&path).map_err(|source| ScanError::Io {
+                        path: path.clone(),
+                        source,
+                    })?;
+                    scan_source(&source).map_err(|source| ScanError::Parse {
+                        path: path.clone(),
+                        source,
+                    })?
+                }
+            };
             let shown = path.strip_prefix(workspace_root).unwrap_or(&path);
             for finding in findings {
                 count += 1;

@@ -95,10 +95,18 @@ impl ScanError {
     }
 }
 
-fn parse_file(workspace_root: &Path, relative: &str) -> Result<syn::File> {
+fn parse_file(workspace_root: &Path, relative: &str) -> Result<std::sync::Arc<syn::File>> {
     let path = workspace_root.join(relative);
+    if let Some(parsed) = crate::workspace::shared_syntax_path(&path) {
+        return parsed.map_err(|error| ScanError::Parse {
+            path,
+            source: syn::Error::new(proc_macro2::Span::call_site(), error.to_string()),
+        });
+    }
     let source = fs::read_to_string(&path).map_err(|source| ScanError::io(&path, source))?;
-    syn::parse_file(&source).map_err(|source| ScanError::Parse { path, source })
+    syn::parse_file(&source)
+        .map(std::sync::Arc::new)
+        .map_err(|source| ScanError::Parse { path, source })
 }
 
 /// One resolved `use` edge found in a source file: the crate-absolute path
@@ -701,8 +709,12 @@ fn files_in_recursive(workspace_root: &Path, dir: &str) -> Result<Vec<String>> {
 /// to `workspace_root`; a symbolic link to a directory is not followed.
 #[implements("FR-356-AC-10")]
 fn walk_rs_files_recursive(dir: &Path, workspace_root: &Path, out: &mut Vec<String>) -> Result<()> {
-    let files = walk::rs_files(dir, |path, kind| kind == Kind::Dir || walk::is_rs(path))
-        .map_err(|error| ScanError::io(&error.path, error.source))?;
+    let files = if let Some(files) = crate::workspace::shared_paths_under(dir) {
+        files
+    } else {
+        walk::rs_files(dir, |path, kind| kind == Kind::Dir || walk::is_rs(path))
+            .map_err(|error| ScanError::io(&error.path, error.source))?
+    };
     for path in files {
         let relative = path.strip_prefix(workspace_root).unwrap_or(&path);
         out.push(relative.to_string_lossy().replace('\\', "/"));

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::workspace::crate_roots;
-use fsl_string_edge::{scan, EdgeRules, ScanRequest};
+use fsl_string_edge::{scan, scan_preparsed, EdgeRules, ScanRequest};
 use ix_trace_rs::implements;
 use std::fmt;
 
@@ -55,7 +55,33 @@ pub fn run(workspace_root: &Path) -> std::result::Result<String, ScanError> {
 /// this gate's `Ok`/`Err`.
 #[implements("FR-064-AC-11")]
 fn run_with(request: &ScanRequest) -> std::result::Result<String, ScanError> {
-    let report = scan(request).map_err(ScanError::Scanner)?;
+    let report = if let Some(indexed) = crate::workspace::shared_paths_under(&request.base_dir) {
+        let roots = crate::workspace::crate_roots();
+        let base = if request.base_dir.is_absolute() {
+            request.base_dir.clone()
+        } else {
+            std::env::current_dir()
+                .map_err(|error| ScanError::Findings(error.to_string()))?
+                .join(&request.base_dir)
+        };
+        let mut parsed_roots = Vec::with_capacity(roots.len());
+        for root in roots {
+            let root = base.join(root);
+            let mut parsed = Vec::new();
+            for path in indexed.iter().filter(|path| path.starts_with(&root)) {
+                let relative = path.strip_prefix(&base).unwrap_or(path);
+                let name = relative.to_string_lossy().replace('\\', "/");
+                let syntax = crate::workspace::shared_syntax_path(path)
+                    .expect("path came from shared source index")
+                    .map_err(|error| ScanError::Findings(error.to_string()))?;
+                parsed.push((name, (*syntax).clone()));
+            }
+            parsed_roots.push(parsed);
+        }
+        scan_preparsed(request, parsed_roots).map_err(ScanError::Scanner)?
+    } else {
+        scan(request).map_err(ScanError::Scanner)?
+    };
     if report.is_clean() {
         Ok(report.render())
     } else {

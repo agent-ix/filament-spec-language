@@ -580,7 +580,7 @@ pub fn shipped_files(workspace_root: &Path, dirs: &[&str]) -> Result<Vec<(String
     for dir in dirs {
         for file in source_files(workspace_root, dir)? {
             let ast = parse_file(workspace_root, &file)?;
-            parsed.push((file, ast));
+            parsed.push((file, (*ast).clone()));
         }
     }
     let mut test_only = BTreeSet::new();

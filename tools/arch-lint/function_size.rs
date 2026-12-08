@@ -94,10 +94,15 @@ impl<'ast> Visit<'ast> for Scan {
 /// The `syn` error of a text that does not parse.
 pub fn scan_source(source: &str) -> std::result::Result<Vec<Function>, syn::Error> {
     let file = syn::parse_file(source)?;
+    Ok(scan_parsed(&file))
+}
+
+/// Every non-test function of an already parsed source file, in line order.
+pub fn scan_parsed(file: &syn::File) -> Vec<Function> {
     let mut scan = Scan::default();
-    scan.visit_file(&file);
+    scan.visit_file(file);
     scan.functions.sort_by_key(|function| function.line);
-    Ok(scan.functions)
+    scan.functions
 }
 
 #[cfg(test)]

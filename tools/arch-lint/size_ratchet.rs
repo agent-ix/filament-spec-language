@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use crate::function_size::scan_source;
 use crate::size_baseline::{self, Key, Rows, ACTIVE_FINGERPRINT, MAX_FILE_LINES};
 use crate::walk::{self, Kind as EntryKind};
-use rayon::prelude::*;
 
 /// Run the two workspace-wide size checks against the shrink-only baseline.
 pub fn run(workspace_root: &Path) -> Result<String, String> {
@@ -51,10 +50,15 @@ fn collect_sizes(workspace_root: &Path) -> Result<(Rows, usize, usize), String> 
         if !source_root.is_dir() {
             continue;
         }
-        let mut member_files = walk::rs_files(&source_root, |path, kind| {
-            kind == EntryKind::Dir || walk::is_rs(path)
-        })
-        .map_err(|error| format!("io: {} ({})", error.source, error.path.display()))?;
+        let mut member_files =
+            if let Some(files) = crate::workspace::shared_paths_under(&source_root) {
+                files
+            } else {
+                walk::rs_files(&source_root, |path, kind| {
+                    kind == EntryKind::Dir || walk::is_rs(path)
+                })
+                .map_err(|error| format!("io: {} ({})", error.source, error.path.display()))?
+            };
         member_files.sort();
         member_files.dedup();
         files.extend(member_files);
@@ -62,16 +66,10 @@ fn collect_sizes(workspace_root: &Path) -> Result<(Rows, usize, usize), String> 
     files.sort();
     files.dedup();
 
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(4)
-        .build()
-        .map_err(|error| format!("size-ratchet: cannot start scan workers: {error}"))?;
-    let scanned = pool.install(|| {
-        files
-            .par_iter()
-            .map(|path| scan_file(workspace_root, path))
-            .collect::<Vec<_>>()
-    });
+    let scanned = files
+        .iter()
+        .map(|path| scan_file(workspace_root, path))
+        .collect::<Vec<_>>();
 
     let mut observed = Rows::new();
     let mut function_file_count = 0_usize;
@@ -92,8 +90,13 @@ fn scan_file(workspace_root: &Path, path: &Path) -> Result<(Rows, bool), String>
     if is_test_file(path) || line_count <= crate::function_size::MAX_LINES {
         return Ok((rows, false));
     }
-    let functions = scan_source(&source)
-        .map_err(|source| format!("import-graph-parse: {source} ({})", path.display()))?;
+    let functions = match crate::workspace::shared_syntax_path(path) {
+        Some(parsed) => {
+            crate::function_size::scan_parsed(parsed.map_err(|error| error.to_string())?.as_ref())
+        }
+        None => scan_source(&source)
+            .map_err(|source| format!("import-graph-parse: {source} ({})", path.display()))?,
+    };
     let mut ordinals = BTreeMap::<String, usize>::new();
     for function in functions {
         let ordinal = ordinals.entry(function.name.clone()).or_default();
@@ -196,7 +199,14 @@ fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn read_source(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|source| format!("io: {source} ({})", path.display()))
+    match crate::workspace::shared_text_path(path) {
+        Some(source) => source
+            .map(|source| source.to_string())
+            .map_err(|error| error.to_string()),
+        None => {
+            fs::read_to_string(path).map_err(|source| format!("io: {source} ({})", path.display()))
+        }
+    }
 }
 
 fn display_path(workspace_root: &Path, path: &Path) -> String {

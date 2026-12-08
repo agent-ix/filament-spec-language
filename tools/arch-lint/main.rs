@@ -23,13 +23,13 @@ mod replay_split;
 mod trusted_base;
 
 use arch_lint::graph;
-use rayon::prelude::*;
 
 use std::{
     ffi::OsString,
     io::{self, Write},
     path::PathBuf,
     process::ExitCode,
+    sync::Arc,
 };
 
 use error::{Code, Error, Result};
@@ -55,6 +55,7 @@ fn usage() -> Error {
          arch-lint checked-input --fsl <path>\n\
          arch-lint canonical-types --fsl <path>\n\
          arch-lint guards --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
+         arch-lint guards-slow --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
          arch-lint replay-split --fsl <path> [--print-surface]",
     )
 }
@@ -323,7 +324,8 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     }
     let mode = args.remove(0);
     match mode.as_str() {
-        "guards" => run_guards(args),
+        "guards" => run_guards(args, false),
+        "guards-slow" => run_guards(args, true),
         "trace-ids" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -479,7 +481,7 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     }
 }
 
-fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
+fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
     let fsl = require(&mut args, "--fsl")?;
     let ir = take_flag(&mut args, "--ir")?;
     let rt = take_flag(&mut args, "--rt")?;
@@ -492,6 +494,7 @@ fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
         return Err(usage());
     }
     let fsl = fsl.display().to_string();
+    let shared_index = arch_lint::workspace::build_index(PathBuf::from(&fsl).as_path())?;
     let mut commands: Vec<Vec<String>> = Vec::new();
     if let (Some(ir), Some(rt), Some(cg)) = (ir, rt, cg) {
         let ir = PathBuf::from(ir).display().to_string();
@@ -569,22 +572,32 @@ fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
         );
     }
 
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(4)
-        .build()
-        .map_err(|error| Error::new(Code::Io, format!("cannot build guard pool: {error}")))?;
-    let outcomes = pool.install(|| {
-        commands
-            .into_par_iter()
-            .map(|command| {
-                let arguments = command.into_iter().map(OsString::from).collect::<Vec<_>>();
-                run(&arguments)
-            })
-            .collect::<Vec<_>>()
+    const SLOW_GUARDS: [&str; 3] = ["api-surface", "trusted-base", "size-ratchet"];
+    commands.retain(|command| {
+        let is_slow = command
+            .first()
+            .is_some_and(|name| SLOW_GUARDS.contains(&name.as_str()));
+        is_slow == slow
     });
+
+    let outcomes = commands
+        .into_iter()
+        .map(|command| {
+            let name = command.first().cloned().unwrap_or_default();
+            let started = std::time::Instant::now();
+            let arguments = command.into_iter().map(OsString::from).collect::<Vec<_>>();
+            let result =
+                arch_lint::workspace::with_index(Arc::clone(&shared_index), || run(&arguments));
+            (name, started.elapsed(), result)
+        })
+        .collect::<Vec<_>>();
     let mut report = String::new();
     let mut passed = true;
-    for outcome in outcomes {
+    for (name, elapsed, outcome) in outcomes {
+        report.push_str(&format!(
+            "GUARD-TIME {name} {:.3}s\n",
+            elapsed.as_secs_f64()
+        ));
         match outcome {
             Ok((summary, check_passed)) => {
                 report.push_str(&summary);

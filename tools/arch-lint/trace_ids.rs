@@ -197,18 +197,31 @@ pub fn scan(workspace_root: &Path) -> std::result::Result<Vec<Dangling>, ScanErr
         let text = fs::read(&path).map_err(|source| io_error(&path, source))?;
         defined.extend(defined_ids(&String::from_utf8_lossy(&text)));
     }
-    let mut sources = Vec::new();
-    files(
-        workspace_root,
-        &hidden_or_target,
-        &|path| has_extension(path, "rs"),
-        &mut sources,
-    )?;
-    sources.sort();
+    let sources = if let Some(sources) = crate::workspace::shared_paths_under(workspace_root) {
+        sources
+    } else {
+        let mut sources = Vec::new();
+        files(
+            workspace_root,
+            &hidden_or_target,
+            &|path| has_extension(path, "rs"),
+            &mut sources,
+        )?;
+        sources.sort();
+        sources
+    };
     let mut cited = BTreeMap::new();
     for path in sources {
-        let text = fs::read(&path).map_err(|source| io_error(&path, source))?;
-        let sites = cited_ids(&String::from_utf8_lossy(&text));
+        let text = match crate::workspace::shared_text_path(&path) {
+            Some(text) => text
+                .map_err(|error| io_error(&path, std::io::Error::other(error.to_string())))?
+                .to_string(),
+            None => {
+                String::from_utf8_lossy(&fs::read(&path).map_err(|source| io_error(&path, source))?)
+                    .into_owned()
+            }
+        };
+        let sites = cited_ids(&text);
         if !sites.is_empty() {
             let shown = path.strip_prefix(workspace_root).unwrap_or(&path);
             cited.insert(shown.display().to_string(), sites);

@@ -166,11 +166,15 @@ fn type_mentions_ident(ty: &syn::Type, ident: &str) -> bool {
 /// tests (over literal injected source strings).
 pub fn scan_source(source: &str) -> std::result::Result<Vec<Finding>, syn::Error> {
     let parsed = syn::parse_file(source)?;
+    Ok(scan_parsed(&parsed))
+}
+
+fn scan_parsed(parsed: &syn::File) -> Vec<Finding> {
     let mut visitor = AmbientStateVisitor {
         findings: Vec::new(),
     };
-    visitor.visit_file(&parsed);
-    Ok(visitor.findings)
+    visitor.visit_file(parsed);
+    visitor.findings
 }
 
 /// Every `.rs` file under `dir`, recursively, sorted. A missing `dir` is
@@ -178,6 +182,11 @@ pub fn scan_source(source: &str) -> std::result::Result<Vec<Finding>, syn::Error
 /// followed.
 #[implements("FR-356-AC-10")]
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::result::Result<(), ScanError> {
+    if let Some(files) = crate::workspace::shared_paths_under(dir) {
+        out.extend(files);
+        out.sort();
+        return Ok(());
+    }
     let files = walk::rs_files(dir, |path, kind| kind == Kind::Dir || walk::is_rs(path)).map_err(
         |error| ScanError::Io {
             path: error.path,
@@ -197,14 +206,25 @@ pub fn check(workspace_root: &Path) -> std::result::Result<(String, bool), ScanE
     rust_files(&workspace_root.join(REGISTRY_SRC_ROOT), &mut files)?;
     let mut summary = Vec::new();
     for path in &files {
-        let source = fs::read_to_string(path).map_err(|source| ScanError::Io {
-            path: path.clone(),
-            source,
-        })?;
-        let findings = scan_source(&source).map_err(|source| ScanError::Parse {
-            path: path.clone(),
-            source,
-        })?;
+        let findings = match crate::workspace::shared_syntax_path(path) {
+            Some(Ok(parsed)) => scan_parsed(&parsed),
+            Some(Err(error)) => {
+                return Err(ScanError::Parse {
+                    path: path.clone(),
+                    source: syn::Error::new(proc_macro2::Span::call_site(), error.to_string()),
+                });
+            }
+            None => {
+                let source = fs::read_to_string(path).map_err(|source| ScanError::Io {
+                    path: path.clone(),
+                    source,
+                })?;
+                scan_source(&source).map_err(|source| ScanError::Parse {
+                    path: path.clone(),
+                    source,
+                })?
+            }
+        };
         let relative = path
             .strip_prefix(workspace_root)
             .unwrap_or(path)

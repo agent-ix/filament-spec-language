@@ -690,9 +690,12 @@ arch-lint-trusted-base:
 # optional on local FSL CI; the FSL-only checks and the changed-file base scan
 # always run.
 ARCH_LINT_BASE ?= origin/main
-.PHONY: arch-lint-guards
+.PHONY: arch-lint-guards arch-lint-guards-slow
 arch-lint-guards:
 	cargo run --locked -p arch-lint -- guards --fsl . --base $(ARCH_LINT_BASE)
+
+arch-lint-guards-slow:
+	cargo run --locked -p arch-lint -- guards-slow --fsl . --base $(ARCH_LINT_BASE)
 
 # QSL-4182: the planned split of `fsl-replay` into crates. The module graph
 # must not rise above the ratchet in spec/architecture/replay-split.toml, the
