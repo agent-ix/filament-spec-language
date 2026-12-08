@@ -172,6 +172,8 @@ relationships:
     type: contains
   - target: ix://agent-ix/filament-spec-language/ADR-039
     type: contains
+  - target: ix://agent-ix/filament-spec-language/ADR-041
+    type: contains
   - target: ix://agent-ix/filament-spec-language/ADR-040
     type: contains
   - target: ix://agent-ix/filament-spec-language/ADR-020
@@ -1427,6 +1429,7 @@ The full task is tmp/formalization-agent-a-language-core.md in the workspace. Th
 | [ADR-026](decisions/ADR-026-dense-time.md) | ADR |
 | [ADR-038](decisions/ADR-038-one-timed-run-layer-and-route-admission.md) | ADR |
 | [ADR-039](decisions/ADR-039-split-fsl-replay-into-layered-crates.md) | ADR |
+| [ADR-041](decisions/ADR-041-split-fsl-semantics-into-ranked-crates.md) | ADR |
 | [ADR-040](decisions/ADR-040-engine-homes-and-the-fsl-analyze-split.md) | ADR |
 | [ADR-021](decisions/ADR-021-state-space-reduction.md) | ADR |
 
