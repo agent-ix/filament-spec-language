@@ -6,13 +6,12 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::error::{Error, Result};
 use crate::function_size::scan_source;
 use crate::size_baseline::{self, Key, Rows, ACTIVE_FINGERPRINT, MAX_FILE_LINES};
-use arch_lint::walk::{self, Kind as EntryKind};
+use crate::walk::{self, Kind as EntryKind};
 
 /// Run the two workspace-wide size checks against the shrink-only baseline.
-pub fn run(workspace_root: &Path) -> Result<String> {
+pub fn run(workspace_root: &Path) -> Result<String, String> {
     run_with(
         workspace_root,
         size_baseline::BASELINE,
@@ -26,11 +25,11 @@ fn run_with(
     baseline: &str,
     origin_fingerprint: u64,
     active_fingerprint: u64,
-) -> Result<String> {
-    let (observed, function_count, file_count) = collect_sizes(workspace_root)?;
+) -> Result<String, String> {
+    let (observed, function_file_count, file_count) = collect_sizes(workspace_root)?;
 
     let mut report = format!(
-        "function-size: {function_count} functions checked (limit {})\nfile-size: {file_count} source files checked (limit {MAX_FILE_LINES})\n",
+        "function-size: {function_file_count} source files parsed for functions over {} lines\nfile-size: {file_count} source files checked (limit {MAX_FILE_LINES})\n",
         crate::function_size::MAX_LINES
     );
     let problems =
@@ -41,49 +40,73 @@ fn run_with(
     for problem in &problems {
         let _ = writeln!(report, "{problem}");
     }
-    Err(Error::FunctionSizeFound { summary: report })
+    Err(report)
 }
 
-fn collect_sizes(workspace_root: &Path) -> Result<(Rows, usize, usize)> {
-    let mut observed = Rows::new();
-    let mut function_count = 0_usize;
-    let mut file_count = 0_usize;
+fn collect_sizes(workspace_root: &Path) -> Result<(Rows, usize, usize), String> {
+    let mut files = Vec::new();
     for member in workspace_members(workspace_root)? {
         let source_root = member.join("src");
         if !source_root.is_dir() {
             continue;
         }
-        let mut files = walk::rs_files(&source_root, |path, kind| {
-            kind == EntryKind::Dir || walk::is_rs(path)
-        })
-        .map_err(|error| Error::io(error.path, error.source))?;
-        files.sort();
-        files.dedup();
-        for path in files {
-            let source = read_source(&path)?;
-            let shown = display_path(workspace_root, &path);
-            file_count += 1;
-            observed.insert(Key::file(shown.clone()), source.lines().count());
-            if is_test_file(&path) {
-                continue;
-            }
-            let functions = scan_source(&source).map_err(|source| Error::ImportGraphParse {
-                path: path.clone(),
-                source,
-            })?;
-            let mut ordinals = BTreeMap::<String, usize>::new();
-            for function in functions {
-                function_count += 1;
-                let ordinal = ordinals.entry(function.name.clone()).or_default();
-                *ordinal += 1;
-                observed.insert(
-                    Key::function(shown.clone(), format!("{}#{}", function.name, ordinal)),
-                    function.lines,
-                );
-            }
-        }
+        let mut member_files =
+            if let Some(files) = crate::workspace::shared_paths_under(&source_root) {
+                files
+            } else {
+                walk::rs_files(&source_root, |path, kind| {
+                    kind == EntryKind::Dir || walk::is_rs(path)
+                })
+                .map_err(|error| format!("io: {} ({})", error.source, error.path.display()))?
+            };
+        member_files.sort();
+        member_files.dedup();
+        files.extend(member_files);
     }
-    Ok((observed, function_count, file_count))
+    files.sort();
+    files.dedup();
+
+    let scanned = files
+        .iter()
+        .map(|path| scan_file(workspace_root, path))
+        .collect::<Vec<_>>();
+
+    let mut observed = Rows::new();
+    let mut function_file_count = 0_usize;
+    for result in scanned {
+        let (rows, parsed_functions) = result?;
+        observed.extend(rows);
+        function_file_count += usize::from(parsed_functions);
+    }
+    Ok((observed, function_file_count, files.len()))
+}
+
+fn scan_file(workspace_root: &Path, path: &Path) -> Result<(Rows, bool), String> {
+    let source = read_source(path)?;
+    let shown = display_path(workspace_root, path);
+    let mut rows = Rows::new();
+    let line_count = source.lines().count();
+    rows.insert(Key::file(shown.clone()), line_count);
+    if is_test_file(path) || line_count <= crate::function_size::MAX_LINES {
+        return Ok((rows, false));
+    }
+    let functions = match crate::workspace::shared_syntax_path(path) {
+        Some(parsed) => {
+            crate::function_size::scan_parsed(parsed.map_err(|error| error.to_string())?.as_ref())
+        }
+        None => scan_source(&source)
+            .map_err(|source| format!("import-graph-parse: {source} ({})", path.display()))?,
+    };
+    let mut ordinals = BTreeMap::<String, usize>::new();
+    for function in functions {
+        let ordinal = ordinals.entry(function.name.clone()).or_default();
+        *ordinal += 1;
+        rows.insert(
+            Key::function(shown.clone(), format!("{}#{}", function.name, ordinal)),
+            function.lines,
+        );
+    }
+    Ok((rows, true))
 }
 
 fn is_test_file(path: &Path) -> bool {
@@ -91,25 +114,25 @@ fn is_test_file(path: &Path) -> bool {
     stem.is_some_and(|stem| stem == "tests" || stem.ends_with("_tests"))
 }
 
-fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>> {
+fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>, String> {
     let manifest_path = workspace_root.join("Cargo.toml");
-    let manifest =
-        fs::read_to_string(&manifest_path).map_err(|source| Error::io(&manifest_path, source))?;
-    let value: toml::Value = manifest.parse().map_err(|error| Error::FunctionSizeFound {
-        summary: format!(
+    let manifest = fs::read_to_string(&manifest_path)
+        .map_err(|source| format!("io: {source} ({})", manifest_path.display()))?;
+    let value: toml::Value = manifest.parse().map_err(|error| {
+        format!(
             "size-ratchet: cannot parse {}: {error}",
             manifest_path.display()
-        ),
+        )
     })?;
     let members = value
         .get("workspace")
         .and_then(|workspace| workspace.get("members"))
         .and_then(toml::Value::as_array)
-        .ok_or_else(|| Error::FunctionSizeFound {
-            summary: format!(
+        .ok_or_else(|| {
+            format!(
                 "size-ratchet: {} has no workspace.members array",
                 manifest_path.display()
-            ),
+            )
         })?;
     let excludes: Vec<glob::Pattern> = value
         .get("workspace")
@@ -119,36 +142,32 @@ fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>> {
         .flatten()
         .filter_map(toml::Value::as_str)
         .map(|pattern| {
-            glob::Pattern::new(pattern).map_err(|error| Error::FunctionSizeFound {
-                summary: format!("size-ratchet: invalid workspace exclude {pattern:?}: {error}"),
+            glob::Pattern::new(pattern).map_err(|error| {
+                format!("size-ratchet: invalid workspace exclude {pattern:?}: {error}")
             })
         })
-        .collect::<Result<_>>()?;
+        .collect::<Result<_, String>>()?;
     let mut roots = Vec::new();
     for member in members {
-        let member = member.as_str().ok_or_else(|| Error::FunctionSizeFound {
-            summary: format!(
+        let member = member.as_str().ok_or_else(|| {
+            format!(
                 "size-ratchet: {} has a non-string workspace member",
                 manifest_path.display()
-            ),
+            )
         })?;
         let pattern_path = workspace_root.join(member);
-        let pattern = pattern_path
-            .to_str()
-            .ok_or_else(|| Error::FunctionSizeFound {
-                summary: format!(
-                    "size-ratchet: workspace member path is not valid UTF-8: {}",
-                    pattern_path.display()
-                ),
-            })?;
+        let pattern = pattern_path.to_str().ok_or_else(|| {
+            format!(
+                "size-ratchet: workspace member path is not valid UTF-8: {}",
+                pattern_path.display()
+            )
+        })?;
         let mut matched = false;
-        for result in glob::glob(pattern).map_err(|error| Error::FunctionSizeFound {
-            summary: format!("size-ratchet: invalid workspace member {member:?}: {error}"),
+        for result in glob::glob(pattern).map_err(|error| {
+            format!("size-ratchet: invalid workspace member {member:?}: {error}")
         })? {
-            let root = result.map_err(|error| Error::FunctionSizeFound {
-                summary: format!(
-                    "size-ratchet: cannot expand workspace member {member:?}: {error}"
-                ),
+            let root = result.map_err(|error| {
+                format!("size-ratchet: cannot expand workspace member {member:?}: {error}")
             })?;
             if !root.join("Cargo.toml").is_file() {
                 continue;
@@ -169,9 +188,9 @@ fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>> {
             matched = true;
         }
         if !matched {
-            return Err(Error::FunctionSizeFound {
-                summary: format!("size-ratchet: workspace member {member:?} matched no package"),
-            });
+            return Err(format!(
+                "size-ratchet: workspace member {member:?} matched no package"
+            ));
         }
     }
     roots.sort();
@@ -179,8 +198,15 @@ fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>> {
     Ok(roots)
 }
 
-fn read_source(path: &Path) -> Result<String> {
-    fs::read_to_string(path).map_err(|source| Error::io(path, source))
+fn read_source(path: &Path) -> Result<String, String> {
+    match crate::workspace::shared_text_path(path) {
+        Some(source) => source
+            .map(|source| source.to_string())
+            .map_err(|error| error.to_string()),
+        None => {
+            fs::read_to_string(path).map_err(|source| format!("io: {source} ({})", path.display()))
+        }
+    }
 }
 
 fn display_path(workspace_root: &Path, path: &Path) -> String {
@@ -251,7 +277,7 @@ mod tests {
         text: &str,
         origin_fingerprint: u64,
         active_fingerprint: u64,
-    ) -> crate::error::Result<String> {
+    ) -> Result<String, String> {
         run_with(root, text, origin_fingerprint, active_fingerprint)
     }
 

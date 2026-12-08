@@ -97,6 +97,36 @@ pub fn scan(request: &ScanRequest) -> Result<Report> {
         let files = source::load_root(&base, root, &roots)?;
         found.extend(detector::scan_parsed(&files));
     }
+    finish_report(found, allow_list)
+}
+
+/// Scan caller-supplied parsed files, one vector per request root, preserving
+/// the crate-local name-resolution scope without walking or parsing sources.
+pub fn scan_preparsed(
+    request: &ScanRequest,
+    mut files_by_root: Vec<Vec<(String, syn::File)>>,
+) -> Result<Report> {
+    let base = source::resolve_base(&request.base_dir)?;
+    let allow_list = rules::validated_keys(&request.rules, &base, &request.base_dir)?;
+    let roots = source::resolve_roots(&base, &request.crate_roots)?;
+    if roots.len() != files_by_root.len() {
+        return Err(Error::PreparsedRootCount {
+            expected: roots.len(),
+            actual: files_by_root.len(),
+        });
+    }
+    let mut found = Vec::new();
+    for (root, mut files) in roots.iter().zip(files_by_root.drain(..)) {
+        source::exclude_test_files(&mut files);
+        if files.is_empty() {
+            return Err(Error::NoProductionSources { path: root.clone() });
+        }
+        found.extend(detector::scan_parsed(&files));
+    }
+    finish_report(found, allow_list)
+}
+
+fn finish_report(found: Vec<detector::Found>, allow_list: Vec<(String, String)>) -> Result<Report> {
     for (file, item) in &allow_list {
         let gating = found.iter().find(|found| {
             found.occurrence.branch_gating

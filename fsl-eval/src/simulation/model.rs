@@ -14,8 +14,10 @@
 //! [`ModelSystem::actions`] and [`ModelSystem::weighted_steps`] give the
 //! probabilistic structure of a state's successors.
 
+mod admission_failure;
 mod application;
-pub(super) use crate::fault::admission_failure as fault;
+pub(super) use admission_failure::fault;
+use admission_failure::refused;
 mod behaviours;
 mod clock_domain;
 pub use clock_domain::ClockDomainRefusal;
@@ -2201,10 +2203,6 @@ impl crate::simulation::ConflictingIdentity {
     }
 }
 
-fn refused(code: Code, cause: &'static str, fields: &[(&'static str, String)]) -> AdmissionFailure {
-    AdmissionFailure::Refused(Box::new(record(code, cause, fields)))
-}
-
 fn record(code: Code, cause: &'static str, fields: &[(&'static str, String)]) -> AdmissionRecord {
     AdmissionRecord {
         catalog: filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause),
@@ -3047,9 +3045,10 @@ impl<'a> ModelSystem<'a> {
             Some(StateModel::from_prepared_models(
                 request.input.model_inputs(),
                 request.input.types,
-                request.input.normalized_models().ok_or_else(|| {
-                    crate::fault::admission_failure("missing-prepared-model-owners")
-                })?,
+                request
+                    .input
+                    .normalized_models()
+                    .ok_or_else(|| fault("missing-prepared-model-owners"))?,
             )?)
         } else {
             None
@@ -3261,9 +3260,7 @@ impl<'a> ModelSystem<'a> {
                         .flatten()
                     {
                         let Some(type_key) = model.type_key(object.object_type().clone()) else {
-                            return Err(crate::fault::admission_failure(
-                                "admitted-universe-object-type",
-                            ));
+                            return Err(fault("admitted-universe-object-type"));
                         };
                         let key = (population.key.clone(), object.object().as_str().to_owned());
                         if supplied_types
@@ -3464,7 +3461,7 @@ impl<'a> ModelSystem<'a> {
         input
             .terminals
             .as_ref()
-            .map_err(|_| crate::fault::admission_failure("terminal-nodes-resolve"))?;
+            .map_err(|_| fault("terminal-nodes-resolve"))?;
         let clauses = Self::clauses_of(&input.state_clauses)?;
         let probabilistic = probabilistic::Tables::of(
             input.probabilistic,
@@ -4859,13 +4856,13 @@ impl<'a> ModelSystem<'a> {
             };
             let owner = model
                 .type_key(declaring.clone())
-                .ok_or_else(|| crate::fault::admission_failure("operation-owner"))?;
+                .ok_or_else(|| fault("operation-owner"))?;
             let key = DeclarationKey {
                 package: owner.package.clone(),
                 node: format!("{}/{name}", owner.node),
             };
             let text = declaration_text(&key, CanonicalLimits::new(u64::MAX))
-                .map_err(|_| crate::fault::admission_failure("operation-identity-text"))?;
+                .map_err(|_| fault("operation-identity-text"))?;
             applications.push(Application {
                 key,
                 name,
@@ -4884,7 +4881,7 @@ impl<'a> ModelSystem<'a> {
             let info = ClauseInfo {
                 name: clause.name.clone(),
                 qualified: QualifiedName::unqualified(&clause.name)
-                    .map_err(|_| crate::fault::admission_failure("clause-name"))?,
+                    .map_err(|_| fault("clause-name"))?,
                 identity: clause.identity.clone(),
                 context: clause.context.clone(),
                 operation: clause.operation.clone(),

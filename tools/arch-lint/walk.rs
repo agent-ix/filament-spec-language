@@ -19,6 +19,39 @@ use filament_walk::{walk, Children, Walk};
 use ix_trace_rs::implements;
 use proc_macro2::{TokenStream, TokenTree};
 
+/// Whether `attrs` excludes an item from production code via `#[cfg(test)]`.
+#[implements("FR-356-AC-10", "FR-068-AC-6", "FR-272-AC-6")]
+pub fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        if !attr.path().is_ident("cfg") {
+            return false;
+        }
+        fn is_test_only(meta: &syn::Meta) -> bool {
+            match meta {
+                syn::Meta::Path(path) => path.is_ident("test"),
+                syn::Meta::List(list) => {
+                    let Ok(nested) = list.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                    ) else {
+                        return false;
+                    };
+                    if list.path.is_ident("cfg") {
+                        nested.len() == 1 && nested.first().is_some_and(is_test_only)
+                    } else if list.path.is_ident("all") {
+                        nested.iter().any(is_test_only)
+                    } else if list.path.is_ident("any") {
+                        !nested.is_empty() && nested.iter().all(is_test_only)
+                    } else {
+                        false
+                    }
+                }
+                syn::Meta::NameValue(_) => false,
+            }
+        }
+        is_test_only(&attr.meta)
+    })
+}
+
 /// What one leaf of a `use` tree binds.
 #[derive(Clone, Copy)]
 pub enum UseLeafKind<'a> {

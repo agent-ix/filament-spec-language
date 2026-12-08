@@ -26,6 +26,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use arch_lint::{
@@ -383,23 +384,39 @@ struct Source {
     relative: PathBuf,
     module: Vec<String>,
     lines: usize,
-    text: String,
+    parsed: Arc<syn::File>,
 }
 
 fn read_sources(src: &Path) -> Result<Vec<Source>> {
-    let files = walk::rs_files(src, |path, kind| {
-        kind == walk::Kind::Dir || walk::is_rs(path)
-    })
-    .map_err(|error| Error::io(&error.path, error.source))?;
+    let shared = arch_lint::workspace::shared_paths_under(src);
+    let files = match shared {
+        Some(paths) => paths,
+        None => walk::rs_files(src, |path, kind| {
+            kind == walk::Kind::Dir || walk::is_rs(path)
+        })
+        .map_err(|error| Error::io(&error.path, error.source))?,
+    };
     let mut sources = Vec::new();
     for file in files.into_iter().filter(|file| walk::is_rs(file)) {
         let relative = file.strip_prefix(src).unwrap_or(&file).to_path_buf();
-        let text = fs::read_to_string(&file).map_err(|error| Error::io(&file, error))?;
+        let (text, parsed) = match (
+            arch_lint::workspace::shared_text_path(&file),
+            arch_lint::workspace::shared_syntax_path(&file),
+        ) {
+            (Some(text), Some(parsed)) => (text?.to_string(), parsed?),
+            _ => {
+                let text = fs::read_to_string(&file).map_err(|error| Error::io(&file, error))?;
+                let parsed = syn::parse_file(&text)
+                    .map(Arc::new)
+                    .map_err(|error| Error::source_parse(&file, error))?;
+                (text, parsed)
+            }
+        };
         sources.push(Source {
             module: module_of(&relative),
             lines: text.lines().count(),
             relative,
-            text,
+            parsed,
         });
     }
     if sources.iter().all(|source| source.module.is_empty()) {
@@ -414,8 +431,7 @@ fn read_sources(src: &Path) -> Result<Vec<Source>> {
 /// Root re-exports: the name a `pub use` in `lib.rs` binds, and the
 /// absolute path it names.
 fn root_exports(lib: &Source) -> Result<BTreeMap<String, Vec<String>>> {
-    let parsed =
-        syn::parse_file(&lib.text).map_err(|source| Error::source_parse(&lib.relative, source))?;
+    let parsed = &lib.parsed;
     let mut exports = BTreeMap::new();
     let collector = Collector::new(&[]);
     for item in &parsed.items {
@@ -467,8 +483,7 @@ fn reexports(sources: &[Source], known: &BTreeSet<Vec<String>>) -> Result<Reexpo
         .iter()
         .filter(|source| !is_test_file(&source.relative))
     {
-        let parsed = syn::parse_file(&source.text)
-            .map_err(|error| Error::source_parse(&source.relative, error))?;
+        let parsed = &source.parsed;
         let collector = Collector::new(&source.module).with_known(known);
         for item in &parsed.items {
             let syn::Item::Use(item_use) = item else {
@@ -520,11 +535,19 @@ fn through_reexports(
 
 /// The sorted root surface: `name` for each `pub use` leaf, `mod name` for
 /// each `pub mod`, `glob path` for each glob.
-#[implements("FR-059-AC-17")]
+#[implements("FR-059-AC-19")]
 fn surface(root: &Path, source: &Path) -> Result<Vec<String>> {
     let lib_path = root.join(source).join("lib.rs");
-    let text = fs::read_to_string(&lib_path).map_err(|error| Error::io(&lib_path, error))?;
-    let parsed = syn::parse_file(&text).map_err(|source| Error::source_parse(&lib_path, source))?;
+    let parsed = match arch_lint::workspace::shared_syntax_path(&lib_path) {
+        Some(parsed) => parsed?,
+        None => {
+            let text =
+                fs::read_to_string(&lib_path).map_err(|error| Error::io(&lib_path, error))?;
+            syn::parse_file(&text)
+                .map(Arc::new)
+                .map_err(|source| Error::source_parse(&lib_path, source))?
+        }
+    };
     let mut lines = BTreeSet::new();
     for item in &parsed.items {
         match item {
@@ -792,7 +815,7 @@ struct Counts {
     sideways: Vec<String>,
 }
 
-#[implements("FR-059-AC-17")]
+#[implements("FR-059-AC-19")]
 fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
     let map = Map::new(policy);
     let source_root = Path::new(&policy.source);
@@ -841,8 +864,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
         let Some((_, from_crate)) = map.owner(&source.module) else {
             continue;
         };
-        let parsed = syn::parse_file(&source.text)
-            .map_err(|error| Error::source_parse(&source.relative, error))?;
+        let parsed = &source.parsed;
         let excluded = cfg_test_lines(&parsed);
         let mut scan = Collector::new(&source.module).with_known(&known);
         AliasScan(&mut scan).visit_file(&parsed);
@@ -1145,7 +1167,7 @@ fn item_report(
 }
 
 /// Run the report. `print_surface` prints the root surface instead.
-#[implements("FR-059-AC-17")]
+#[implements("FR-059-AC-19")]
 pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<(String, bool)> {
     let plan_name = plan_path.display().to_string();
     let plan_path = if plan_path.is_absolute() {
@@ -1320,7 +1342,7 @@ paths = ["top"]
     }
 
     #[test]
-    #[trace("FR-059-AC-17")]
+    #[trace("FR-059-AC-19")]
     fn an_explicit_plan_path_selects_the_plan_being_checked() {
         let dir = fixture(&[("low.rs", "use crate::high::Top;\npub struct Item;\n")]);
         let alternate = "spec/architecture/alternate-split.toml";

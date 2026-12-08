@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # QSL-4182: the planned split of `fsl-replay` into crates, checked by
-# `arch-lint replay-split` (make arch-lint-replay-split).
+# `arch-lint crate-split spec/architecture/replay-split.toml`.
 #
 # Each path is a module path under `fsl-replay/src`; the longest matching
 # prefix owns a module or item path. A reference from shipped code in one
