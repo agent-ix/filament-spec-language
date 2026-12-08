@@ -7098,12 +7098,12 @@ fn replay_fair_refutation(request: ReplayFairRefutation<'_, '_>) -> EngineReport
     })
 }
 
-struct ReplayProducedWitness<'a, 'model> {
+struct ReplayProducedWitness<'a, 'model, Produced> {
     system: &'a ModelSystem<'model>,
     checker: &'a ProbabilityCheckSubject<'model>,
     claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
     product: &'a ProbProduct,
-    produced: crate::exact_probabilistic::ProducedRandomizedWitness,
+    produced: Produced,
     initial: crate::exact_probabilistic::ProbStateId,
     binding: Option<&'a ObjectReference>,
     monitor: Option<&'a fsl_eval::automaton::QualifiedBoundedMonitor>,
@@ -7126,7 +7126,11 @@ struct ReplayProducedWitness<'a, 'model> {
     "FR-204-AC-56"
 )]
 #[implements("FR-621-AC-37")]
-fn replay_produced_witness(request: ReplayProducedWitness<'_, '_>) -> EngineReport {
+fn replay_produced_witness<
+    Produced: Into<crate::exact_probabilistic::ProducedRandomizedWitness>,
+>(
+    request: ReplayProducedWitness<'_, '_, Produced>,
+) -> EngineReport {
     let ReplayProducedWitness {
         system,
         checker,
@@ -7145,6 +7149,7 @@ fn replay_produced_witness(request: ReplayProducedWitness<'_, '_>) -> EngineRepo
         work,
         accounting,
     } = request;
+    let produced = produced.into();
     use crate::exact_probabilistic::ProductAction;
     let measure = claim.bounded_measure();
     let item = match claim_subject::claim_identity(claim) {

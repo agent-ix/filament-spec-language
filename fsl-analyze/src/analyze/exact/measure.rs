@@ -1065,10 +1065,24 @@ fn refute(
         Ok(produced) => produced,
         Err(report) => return *report,
     };
-    replay_produced_witness(
-        system, checker, claim, product, produced, initial, binding, None, limits, cancel, subject,
-        tamper, meter, storage, work, accounting,
-    )
+    replay_produced_witness(ReplayProducedWitness {
+        system,
+        checker,
+        claim,
+        product,
+        produced,
+        initial,
+        binding,
+        monitor: None,
+        limits,
+        cancel,
+        subject,
+        tamper,
+        producer_meter: meter,
+        producer_storage: storage,
+        work,
+        accounting,
+    })
 }
 
 fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDocumentError {
