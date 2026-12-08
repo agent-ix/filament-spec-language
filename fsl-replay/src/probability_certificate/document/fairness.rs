@@ -1017,7 +1017,6 @@ fn fair_sccs(
     states: &std::collections::BTreeSet<usize>,
     refinement: &mut Admission<'_>,
 ) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
-    use std::collections::BTreeSet;
     let mut reverse = vec![Vec::new(); adjacency.len()];
     for from in states {
         refinement.work(1)?;
