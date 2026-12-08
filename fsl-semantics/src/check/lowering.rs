@@ -29,7 +29,7 @@
 //! `clause` binding, and quantity type nodes. `check` records each model
 //! declaration node it keys in the model correspondence.
 
-use crate::fault::semantic_key as fault;
+use super::refusal::internal::semantic_key as fault;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{
     Arithmetic, AuthoredBound, CaseArm, CheckedLiteral, Connective, EndSide,

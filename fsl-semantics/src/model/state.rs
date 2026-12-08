@@ -1006,9 +1006,11 @@ impl StateModel {
     ) -> Result<&TypeEnvironment, StateObjectTypesFailure> {
         use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
         let owners = self.normalized_models.clone().ok_or_else(|| {
-            StateObjectTypesFailure::Admission(crate::fault::observation_admission(
-                "state-object-types-need-retained-owners",
-            ))
+            StateObjectTypesFailure::Admission(
+                crate::model::observation::failure::observation_admission(
+                    "state-object-types-need-retained-owners",
+                ),
+            )
         })?;
         let span = fsl_foundation::Span { start: 0, end: 0 };
         let mut types = (*self.types).clone();

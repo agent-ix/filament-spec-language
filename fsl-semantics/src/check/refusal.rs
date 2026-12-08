@@ -3,8 +3,8 @@
 
 use super::protocol_memory::AccessClass;
 use filament_checked::node::EndSide;
+use filament_exact::IllTypedCause;
 use filament_exact::{EffectiveId, NodeKey};
-use filament_exact::{IllTyped, IllTypedCause};
 use filament_exact::{Integer, TextProfile, ValueType};
 use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -18,6 +18,7 @@ use fsl_foundation::Setting;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
+pub(crate) mod internal;
 mod native_operations;
 mod retained;
 pub use retained::RetainedCheckRefusal;
@@ -4762,53 +4763,6 @@ pub struct ProtocolCheckRefusal {
     pub declaration_span: Span,
     /// Every typed refusal attributed to this declaration, in check order.
     pub refusals: Vec<SemanticCheckRefusal>,
-}
-
-impl SemanticCheckRefusal {
-    pub(crate) fn from_type_check(
-        location: &Location,
-        failure: filament_semantic_value::declaration::TypeCheckError,
-    ) -> Self {
-        use filament_semantic_value::declaration::TypeCheckError;
-        let cause = match failure {
-            TypeCheckError::Refused(refusal) => return Self::from_ill_typed(location, refusal),
-            TypeCheckError::Allocation(request) => CheckCause::TypeCheckAllocation(request),
-            TypeCheckError::Capacity(request) => CheckCause::TypeCheckCapacity(request),
-        };
-        Self {
-            location: location.clone(),
-            cause: Box::new(cause),
-        }
-    }
-
-    pub(crate) fn ill_typed(location: &Location, cause: IllTypedCause) -> Self {
-        Self {
-            location: location.clone(),
-            cause: Box::new(CheckCause::IllTyped(cause)),
-        }
-    }
-
-    /// A kernel type refusal as its FR-272 cause: an unordered enum ordering
-    /// is `operator-ineligible`, every other incompatibility `type-mismatch`.
-    pub(crate) fn from_ill_typed(location: &Location, refusal: IllTyped) -> Self {
-        let cause = match refusal.cause {
-            IllTypedCause::TypeMismatch
-            | IllTypedCause::OperatorIneligible
-            | IllTypedCause::AmbiguousLiteral => refusal.cause,
-            IllTypedCause::UnorderedEnumOrdering => IllTypedCause::OperatorIneligible,
-            IllTypedCause::DistinctTextProfiles
-            | IllTypedCause::DistinctEnumDeclarations
-            | IllTypedCause::IncompatibleDimensions
-            | IllTypedCause::AffineUnitArithmetic
-            | IllTypedCause::DistinctUnits
-            | IllTypedCause::MalformedDecimalType
-            | IllTypedCause::MalformedBoundedQuantityType
-            | IllTypedCause::DistinctIeeeWidths
-            | IllTypedCause::IeeeWithExactOperand
-            | IllTypedCause::IeeeToNonRationalExact => IllTypedCause::TypeMismatch,
-        };
-        Self::ill_typed(location, cause)
-    }
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
