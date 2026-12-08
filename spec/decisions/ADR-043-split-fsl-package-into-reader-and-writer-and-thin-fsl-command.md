@@ -1,5 +1,5 @@
 ---
-id: ADR-041
+id: ADR-043
 title: "Split fsl-package into base, reader and writer crates; fsl-command keeps the edge"
 type: ADR
 relationships:
@@ -8,7 +8,7 @@ relationships:
   - target: ix://agent-ix/filament-spec-language/ADR-039
     type: depends_on
 ---
-# ADR-041: Split fsl-package into base, reader and writer crates; fsl-command keeps the edge
+# ADR-043: Split fsl-package into base, reader and writer crates; fsl-command keeps the edge
 
 ## Status
 
@@ -116,7 +116,7 @@ A crate refers only to crates of lower rank.
 
 | Rank | Crate | Holds | Production lines (estimate) |
 | --- | --- | --- | --- |
-| 0 | `fsl-package-base` | The S4 `CheckedPackage` value and its accessors; the records both sides exchange: the `Emission` record and its row types, `EmissionIdentity`, `SourceObjectMemberFacts`, `SourceObjectOperationFacts`, the timed-model value types, `TemporalClockSelection`; the limit types `EmitLimits`, `V2ReadLimits`, `NativeJoinLimits`; `ObligationIdentity` and its wire form; `native_row`, `number`, `term_scan`; the wire-spelling helpers until ADR-042 moves them to Contract IR | 2,700 today, about 5,000 after the moves |
+| 0 | `fsl-package-base` | The S4 `CheckedPackage` value and its accessors; the records both sides exchange: the `Emission` record and its row types, `EmissionIdentity`, `SourceObjectMemberFacts`, `SourceObjectOperationFacts`, the timed-model value types, `TemporalClockSelection`; the limit types `EmitLimits`, `V2ReadLimits`, `NativeJoinLimits`; `ObligationIdentity` and its wire form; `native_row`, `number`, `term_scan`; the wire-spelling helpers until ADR-044 moves them to Contract IR | 2,700 today, about 5,000 after the moves |
 | 1 | `fsl-package-read` | The I2 reader and admission (`checked_v2` minus the round trip, `package_admission`), the package-route views (`bare*`, `checked_views`, `protocol_view`, `reader_protocol_projection`, `analysis_view`, `evaluation_view`, `composition_*`, `refinement_view`, `occurrence_source`, `protocol_*`), `equality_file`, `source_model_read`, `reference_catalog`, the read half of `verification_plan` | about 53,000 |
 | 2 | `fsl-package-write` | The emitter (`emit.rs`, `emit/`), `analysis_emission`, `source_supply`, the emission methods of `CheckedPackage` (`link_with`, `source_emission_operation`), the emit half of `verification_plan`, and the round trip (`read_import_view`, `read_evaluation_package`, `read_evaluation_emission`, `ClosureReader`, `supply_closure`) | about 28,500 |
 | top | `fsl-package` | The facade: re-exports only | under 100 |
@@ -143,7 +143,7 @@ ADR-039's four criteria apply unchanged. In addition:
    computes a wire fact goes to the side that calls it.
 2. A wire fact the reader and writer both compute (for example the body-walk
    node set, `is_walk_node`) is not shared between them. The reader takes it
-   from Contract IR (ADR-042); the writer keeps its own producer
+   from Contract IR (ADR-044); the writer keeps its own producer
    implementation.
 3. Code that takes an in-process `CheckedPackage` and only reads it belongs to
    the reader. Code that writes bytes, or emits to read back, belongs to the
@@ -278,7 +278,7 @@ Each step is one pull request in filament-spec-language with its guard.
 - Consumers see no change in the extraction steps; they keep `fsl_package`
   paths through the facade until QSL-4428 moves them.
 - Every wire fact that both sides compute has a reader copy in Contract IR and
-  a producer copy in the writer, and nowhere else (ADR-042).
+  a producer copy in the writer, and nowhere else (ADR-044).
 - `fsl-command` loses about 25,000 lines and five external dependencies.
 
 ## Alternatives Considered
@@ -292,7 +292,7 @@ Each step is one pull request in filament-spec-language with its guard.
   it; holding the `Emission` record from the base keeps them in the reader.
 - Share `is_walk_node` and the other walk rules between the emitter and the
   readers. Rejected: producer and checker share no decision code (ADR-026
-  CF-6, ADR-028 CE-7, FR-1051); ADR-042 gives the reader side to Contract IR.
+  CF-6, ADR-028 CE-7, FR-1051); ADR-044 gives the reader side to Contract IR.
 - Keep `protocol_artifact_v1` and `_v2` as a vocabulary "for later". Rejected:
   nothing uses them, and keeping an unused versioned API is a compatibility
   layer.
