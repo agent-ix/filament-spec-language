@@ -998,7 +998,22 @@ fn compile<'c>(
     })
 }
 
-/// An `accumulate`, `steps`, or dense-time `elapsed` measure.
+/// An `accumulate`, `steps`, or dense-time `elapsed` measure: what the
+/// claim says to read on one sampled behaviour.
+///
+/// The sampler sums it itself and does not use the exact engine's
+/// [`fsl_eval::probabilistic::MeasurePlan`] and
+/// [`fsl_eval::probabilistic::Accumulator`]:
+///
+/// - the shared sums make every amount above the claim's threshold one value
+///   (`Amount::AboveBound`), which keeps the exact product finite, while a
+///   sample reports the exact value, which a quantile tallies and a witness
+///   keeps (FR-193);
+/// - the shared operations charge a meter for each position and each
+///   addition, which an untimed sample does not, so sharing them would add
+///   stops to a run;
+/// - the shared plan is untimed, while this also describes a dense-time
+///   measure, which the timed readers of [`fsl_eval::temporal`] sum.
 struct Measure<'c> {
     /// The reward summed; `None` for `steps`, 1 per step.
     reward: Option<&'c Identifier>,
@@ -1011,7 +1026,10 @@ struct Measure<'c> {
     elapsed: bool,
 }
 
-/// How a measured sample becomes the sample the statistics count.
+/// How a measured sample becomes the sample the statistics count. It judges
+/// the exact value [`Measure`] reads, so it is not the shared
+/// [`fsl_eval::probabilistic::MeasurePayoff`], which reads a product state's
+/// normalized sums and yields a payoff rather than a [`Sample`].
 enum MeasureJudge {
     /// A probability bound over `M <= c` or `M >= c`.
     Compare {
