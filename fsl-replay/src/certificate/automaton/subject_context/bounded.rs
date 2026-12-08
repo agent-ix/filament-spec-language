@@ -15,6 +15,12 @@ pub(super) use fsl_eval::automaton::{BoundedKind, BoundedState};
 use ix_trace_rs::implements;
 use serde_json::Value as Enc;
 
+pub(super) struct CheckerOnEachStep {
+    pub(super) counted: bool,
+    pub(super) holds: bool,
+    pub(super) activates: bool,
+}
+
 pub(super) trait BoundedKindOps {
     fn checker_decide(self, remaining: u64, holds: bool) -> BoundedState;
     fn checker_step(self, before: BoundedState, counted: bool, holds: bool) -> BoundedState;
@@ -203,13 +209,12 @@ impl Bounded {
     /// activation at this position add its own window, which includes it
     /// (FR-338 "Guarded `on each` activation").
     #[implements("FR-338-AC-6", "FR-338-AC-7")]
-    pub fn step_each(
-        &self,
-        before: BoundedState,
-        counted: bool,
-        holds: bool,
-        activates: bool,
-    ) -> BoundedState {
+    pub fn step_each(&self, before: BoundedState, step: CheckerOnEachStep) -> BoundedState {
+        let CheckerOnEachStep {
+            counted,
+            holds,
+            activates,
+        } = step;
         let open = match before {
             BoundedState::Open { remaining } if !counted => Some(remaining),
             BoundedState::Open { remaining } => match remaining.checked_sub(1) {

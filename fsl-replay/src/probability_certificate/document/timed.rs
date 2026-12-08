@@ -4533,23 +4533,23 @@ fn enumerate_digital_deadline(
             | Phase::Window(_) => {}
         }
         if !current.tied.is_empty() {
-            let (picks, admitted_edges) = digital_tie_choices(
+            let (picks, admitted_edges) = digital_tie_choices(DigitalTieChoicesRequest {
                 system,
                 timed,
                 claim,
                 watch,
                 binding,
-                &current,
-                &caps,
-                key_scale,
+                current: &current,
+                caps: &caps,
+                scale: key_scale,
                 deadline,
                 limits,
                 cancel,
                 meter,
                 storage,
-                &mut reached,
-                &mut pending,
-                &|state, work| {
+                reached: &mut reached,
+                pending: &mut pending,
+                key_of: &|state, work| {
                     digital_key(
                         system,
                         timed,
@@ -4561,7 +4561,7 @@ fn enumerate_digital_deadline(
                         Some(&mut *work),
                     )
                 },
-            )?;
+            })?;
             edges = edges.saturating_add(admitted_edges);
             if picks.is_empty() {
                 return Err(ProbabilityDocumentError::Malformed);
@@ -4794,36 +4794,37 @@ fn enumerate_digital_deadline(
                         .map(|draws| (action.identity.clone(), draws.clone()))
                 })
                 .collect();
-            let (choice, admitted_edges) = digital_conditioned_race(
-                None,
-                system,
-                timed,
-                claim,
-                watch,
-                binding,
-                &racers,
-                &caps,
-                key_scale,
-                deadline,
-                limits,
-                cancel,
-                meter,
-                storage,
-                &mut reached,
-                &mut pending,
-                &|state, work| {
-                    digital_key(
-                        system,
-                        timed,
-                        binding,
-                        state,
-                        &caps,
-                        key_scale,
-                        deadline,
-                        Some(&mut *work),
-                    )
-                },
-            )?;
+            let (choice, admitted_edges) =
+                digital_conditioned_race(DigitalConditionedRaceRequest {
+                    positive_targets: None,
+                    system,
+                    timed,
+                    claim,
+                    watch,
+                    binding,
+                    racers: &racers,
+                    caps: &caps,
+                    scale: key_scale,
+                    deadline,
+                    limits,
+                    cancel,
+                    meter,
+                    storage,
+                    reached: &mut reached,
+                    pending: &mut pending,
+                    key_of: &|state, work| {
+                        digital_key(
+                            system,
+                            timed,
+                            binding,
+                            state,
+                            &caps,
+                            key_scale,
+                            deadline,
+                            Some(&mut *work),
+                        )
+                    },
+                })?;
             edges = edges.saturating_add(admitted_edges);
             first_racer = racers.first().map(|(identity, _)| identity.clone());
             race = Some(choice);
@@ -4838,24 +4839,25 @@ fn enumerate_digital_deadline(
                     given_choices.push(None);
                     continue;
                 };
-                let (choice, admitted_edges) = digital_discrete_delay_choice(
-                    system,
-                    timed,
-                    claim,
-                    watch,
-                    binding,
-                    action,
-                    draws,
-                    &caps,
-                    key_scale,
-                    deadline,
-                    limits,
-                    cancel,
-                    meter,
-                    storage,
-                    &mut reached,
-                    &mut pending,
-                )?;
+                let (choice, admitted_edges) =
+                    digital_discrete_delay_choice(DigitalDiscreteDelayChoiceRequest {
+                        system,
+                        timed,
+                        claim,
+                        watch,
+                        binding,
+                        action,
+                        outcomes: draws,
+                        caps: &caps,
+                        scale: key_scale,
+                        deadline,
+                        limits,
+                        cancel,
+                        meter,
+                        storage,
+                        reached: &mut reached,
+                        pending: &mut pending,
+                    })?;
                 edges = edges.saturating_add(admitted_edges);
                 given_choices.push(Some(choice));
             }
@@ -5634,23 +5636,23 @@ fn enumerate_region_deadline(
             }
         }
         if !current.tied.is_empty() {
-            let (picks, admitted_edges) = digital_tie_choices(
+            let (picks, admitted_edges) = digital_tie_choices(DigitalTieChoicesRequest {
                 system,
                 timed,
                 claim,
                 watch,
                 binding,
-                &current,
-                &caps,
-                key_scale,
+                current: &current,
+                caps: &caps,
+                scale: key_scale,
                 deadline,
                 limits,
                 cancel,
                 meter,
                 storage,
-                &mut reached,
-                &mut pending,
-                &|state, _work| {
+                reached: &mut reached,
+                pending: &mut pending,
+                key_of: &|state, _work| {
                     region_key(
                         system,
                         timed,
@@ -5664,7 +5666,7 @@ fn enumerate_region_deadline(
                         deadline,
                     )
                 },
-            )?;
+            })?;
             edges = edges.saturating_add(admitted_edges);
             if picks.is_empty() {
                 return Err(ProbabilityDocumentError::Malformed);
@@ -5779,26 +5781,26 @@ fn enumerate_region_deadline(
             (!given.is_empty()).then_some(given)
         };
         if let Some(actions) = given_actions {
-            let race = region_given_race(
+            let race = region_given_race(RegionGivenRaceRequest {
                 system,
                 timed,
                 claim,
                 watch,
                 binding,
-                &current,
-                &actions,
-                &caps,
+                current: &current,
+                actions: &actions,
+                caps: &caps,
                 base_scale,
                 subdivisions,
-                key_scale,
+                scale: key_scale,
                 deadline,
                 limits,
                 cancel,
                 meter,
                 storage,
-                &mut reached,
-                &mut pending,
-            )?;
+                reached: &mut reached,
+                pending: &mut pending,
+            })?;
             let mut choices = Vec::new();
             if let Some(race) = race.filter(|choice| !choice.is_empty()) {
                 edges = edges.saturating_add(race.len() as u64);
@@ -7302,29 +7304,58 @@ fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rati
 /// state. Each identity's delay is conditioned on that identity remaining
 /// enabled after the draw; the least draw fires. A workload orders minimum
 /// ties by its weights; every-scheduler ties retain the next choice.
-#[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-29")]
-#[implements("FR-204-AC-47")]
-fn region_given_race(
-    system: &ModelSystem<'_>,
-    timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
-    watch: &Watch<'_>,
-    binding: Option<&filament_exact::ObjectReference>,
-    current: &RegionState,
-    actions: &[fsl_eval::simulation::model::Action],
-    caps: &[u64],
+struct RegionGivenRaceRequest<'a, System, Timed, Claim, WatchKind> {
+    system: &'a System,
+    timed: &'a Timed,
+    claim: &'a Claim,
+    watch: &'a WatchKind,
+    binding: Option<&'a filament_exact::ObjectReference>,
+    current: &'a RegionState,
+    actions: &'a [fsl_eval::simulation::model::Action],
+    caps: &'a [u64],
     base_scale: u64,
     subdivisions: u64,
     scale: u64,
     deadline: u64,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-    reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
-    pending: &mut VecDeque<ProbabilityProductKey>,
+    cancel: &'a Cancel,
+    meter: &'a mut filament_exact::Meter,
+    storage: &'a mut u64,
+    reached: &'a mut BTreeMap<ProbabilityProductKey, RegionState>,
+    pending: &'a mut VecDeque<ProbabilityProductKey>,
+}
+
+#[implements("FR-204-AC-29")]
+#[implements("FR-204-AC-47")]
+fn region_given_race(
+    request: RegionGivenRaceRequest<
+        '_,
+        ModelSystem<'_>,
+        TimedSystem<'_, '_>,
+        CheckedProbabilisticClaim,
+        Watch<'_>,
+    >,
 ) -> Result<Option<Vec<ProbabilityEdge>>, ProbabilityDocumentError> {
+    let RegionGivenRaceRequest {
+        system,
+        timed,
+        claim,
+        watch,
+        binding,
+        current,
+        actions,
+        caps,
+        base_scale,
+        subdivisions,
+        scale,
+        deadline,
+        limits,
+        cancel,
+        meter,
+        storage,
+        reached,
+        pending,
+    } = request;
     if actions.is_empty() {
         return Ok(Some(Vec::new()));
     }
@@ -7358,14 +7389,14 @@ fn region_given_race(
     if racers.is_empty() {
         return Ok(Some(Vec::new()));
     }
-    let race = digital_conditioned_race(
-        None,
+    let race = digital_conditioned_race(DigitalConditionedRaceRequest {
+        positive_targets: None,
         system,
         timed,
         claim,
         watch,
         binding,
-        &racers,
+        racers: &racers,
         caps,
         scale,
         deadline,
@@ -7375,7 +7406,7 @@ fn region_given_race(
         storage,
         reached,
         pending,
-        &|state, _work| {
+        key_of: &|state, _work| {
             region_key(
                 system,
                 timed,
@@ -7389,7 +7420,7 @@ fn region_given_race(
                 deadline,
             )
         },
-    )?;
+    })?;
     Ok(Some(race.0))
 }
 
@@ -7488,25 +7519,52 @@ fn digital_given_draws(
 
 /// The choices of one given identity racing alone at `current`, from its
 /// conditioned draws `outcomes`.
-#[allow(clippy::too_many_arguments)]
-fn digital_discrete_delay_choice(
-    system: &ModelSystem<'_>,
-    timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
-    watch: &Watch<'_>,
-    binding: Option<&filament_exact::ObjectReference>,
-    action: &fsl_eval::simulation::model::Action,
+struct DigitalDiscreteDelayChoiceRequest<'a, System, Timed, Claim, WatchKind> {
+    system: &'a System,
+    timed: &'a Timed,
+    claim: &'a Claim,
+    watch: &'a WatchKind,
+    binding: Option<&'a filament_exact::ObjectReference>,
+    action: &'a fsl_eval::simulation::model::Action,
     outcomes: Vec<(u64, Rational, RegionState)>,
-    caps: &[u64],
+    caps: &'a [u64],
     scale: u64,
     deadline: u64,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-    reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
-    pending: &mut VecDeque<ProbabilityProductKey>,
+    cancel: &'a Cancel,
+    meter: &'a mut filament_exact::Meter,
+    storage: &'a mut u64,
+    reached: &'a mut BTreeMap<ProbabilityProductKey, RegionState>,
+    pending: &'a mut VecDeque<ProbabilityProductKey>,
+}
+
+fn digital_discrete_delay_choice(
+    request: DigitalDiscreteDelayChoiceRequest<
+        '_,
+        ModelSystem<'_>,
+        TimedSystem<'_, '_>,
+        CheckedProbabilisticClaim,
+        Watch<'_>,
+    >,
 ) -> Result<(NamedChoices, u64), ProbabilityDocumentError> {
+    let DigitalDiscreteDelayChoiceRequest {
+        system,
+        timed,
+        claim,
+        watch,
+        binding,
+        action,
+        outcomes,
+        caps,
+        scale,
+        deadline,
+        limits,
+        cancel,
+        meter,
+        storage,
+        reached,
+        pending,
+    } = request;
     if outcomes.is_empty() {
         return Ok((Vec::new(), 0));
     }
@@ -7660,29 +7718,58 @@ type ProductKeyFn<'a> = dyn Fn(
 /// probabilities. The one racer drawing the least delay fires after that
 /// delay; when two or more draw it, the edge ends at the tie decision state
 /// after the delay, whose picks [`digital_tie_choices`] builds.
-#[allow(clippy::too_many_arguments)]
+struct DigitalConditionedRaceRequest<'a, 'key, System, Timed, Claim, WatchKind> {
+    positive_targets: Option<&'a mut BTreeSet<ProbabilityProductKey>>,
+    system: &'a System,
+    timed: &'a Timed,
+    claim: &'a Claim,
+    watch: &'a WatchKind,
+    binding: Option<&'a filament_exact::ObjectReference>,
+    racers: &'a [GivenRacer],
+    caps: &'a [u64],
+    scale: u64,
+    deadline: u64,
+    limits: ProbabilityDocumentLimits,
+    cancel: &'a Cancel,
+    meter: &'a mut filament_exact::Meter,
+    storage: &'a mut u64,
+    reached: &'a mut BTreeMap<ProbabilityProductKey, RegionState>,
+    pending: &'a mut VecDeque<ProbabilityProductKey>,
+    key_of: &'a ProductKeyFn<'key>,
+}
+
 #[implements("FR-204-AC-29", "FR-204-AC-47")]
 #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-18")]
 #[implements("FR-923-AC-3")]
 fn digital_conditioned_race(
-    mut positive_targets: Option<&mut BTreeSet<ProbabilityProductKey>>,
-    system: &ModelSystem<'_>,
-    timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
-    watch: &Watch<'_>,
-    binding: Option<&filament_exact::ObjectReference>,
-    racers: &[GivenRacer],
-    caps: &[u64],
-    scale: u64,
-    deadline: u64,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-    reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
-    pending: &mut VecDeque<ProbabilityProductKey>,
-    key_of: &ProductKeyFn<'_>,
+    request: DigitalConditionedRaceRequest<
+        '_,
+        '_,
+        ModelSystem<'_>,
+        TimedSystem<'_, '_>,
+        CheckedProbabilisticClaim,
+        Watch<'_>,
+    >,
 ) -> Result<(Vec<ProbabilityEdge>, u64), ProbabilityDocumentError> {
+    let DigitalConditionedRaceRequest {
+        mut positive_targets,
+        system,
+        timed,
+        claim,
+        watch,
+        binding,
+        racers,
+        caps,
+        scale,
+        deadline,
+        limits,
+        cancel,
+        meter,
+        storage,
+        reached,
+        pending,
+        key_of,
+    } = request;
     let mut choice: Vec<ProbabilityEdge> = Vec::new();
     let mut edges = 0_u64;
     let mut add = |choice: &mut Vec<ProbabilityEdge>,
@@ -7872,26 +7959,54 @@ fn digital_conditioned_race(
 /// instant. The state each draw reaches is a position, and is again a tie
 /// decision state over the tied identities not yet applied that are still
 /// enabled there, or a running state when none is.
-#[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-35")]
-fn digital_tie_choices(
-    system: &ModelSystem<'_>,
-    timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
-    watch: &Watch<'_>,
-    binding: Option<&filament_exact::ObjectReference>,
-    current: &RegionState,
-    caps: &[u64],
+struct DigitalTieChoicesRequest<'a, 'key, System, Timed, Claim, WatchKind> {
+    system: &'a System,
+    timed: &'a Timed,
+    claim: &'a Claim,
+    watch: &'a WatchKind,
+    binding: Option<&'a filament_exact::ObjectReference>,
+    current: &'a RegionState,
+    caps: &'a [u64],
     scale: u64,
     deadline: u64,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-    reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
-    pending: &mut VecDeque<ProbabilityProductKey>,
-    key_of: &ProductKeyFn<'_>,
+    cancel: &'a Cancel,
+    meter: &'a mut filament_exact::Meter,
+    storage: &'a mut u64,
+    reached: &'a mut BTreeMap<ProbabilityProductKey, RegionState>,
+    pending: &'a mut VecDeque<ProbabilityProductKey>,
+    key_of: &'a ProductKeyFn<'key>,
+}
+
+#[implements("FR-204-AC-35")]
+fn digital_tie_choices(
+    request: DigitalTieChoicesRequest<
+        '_,
+        '_,
+        ModelSystem<'_>,
+        TimedSystem<'_, '_>,
+        CheckedProbabilisticClaim,
+        Watch<'_>,
+    >,
 ) -> Result<(NamedChoices, u64), ProbabilityDocumentError> {
+    let DigitalTieChoicesRequest {
+        system,
+        timed,
+        claim,
+        watch,
+        binding,
+        current,
+        caps,
+        scale,
+        deadline,
+        limits,
+        cancel,
+        meter,
+        storage,
+        reached,
+        pending,
+        key_of,
+    } = request;
     let enabled_at = |state: &RegionState| -> Result<Vec<_>, ProbabilityDocumentError> {
         Ok(
             digital_enabled_actions(system, timed, &state.timed, claim, cancel)?
