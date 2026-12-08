@@ -89,8 +89,8 @@ fn an_i11_fixture_without_its_isolated_caller_refuses_before_any_report() {
 fn native_caller_descriptor_is_not_selected_beside_a_genuine_function() {
     use filament_eval::ExecutionBackendChoice;
     use filament_exact::Cancel;
-    use fsl_qualification::{run_parity, BackendEntry, ParityInputs, ParityLimits};
     use fsl_eval::execution::Interpreter;
+    use fsl_qualification::{run_parity, BackendEntry, ParityInputs, ParityLimits};
 
     let mut fixture = Fixture::new(
         "runtime",

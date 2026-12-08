@@ -9,10 +9,10 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 
+use fsl_qualification::qualification::{subject_scope, SubjectScope};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use fsl_qualification::qualification::{subject_scope, SubjectScope};
 
 fn published_corpus() -> (TempDir, TempDir) {
     let fspec = xtask::published_fspec::directory("proposals/");

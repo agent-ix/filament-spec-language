@@ -151,9 +151,13 @@ fn a_missing_published_refusal_vector_reports_its_gap() {
     remove_vector(corpus.path(), "V1-TOOL-010-refusal-generate-empty-items");
     let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
     let capability = row(&report, "V1-TOOL-010");
-    assert_eq!(capability["gaps"], serde_json::json!([
-        {"capability":"V1-TOOL-010", "class":"refusal", "code":"missing-required-vector"}
-    ]), "{report}");
+    assert_eq!(
+        capability["gaps"],
+        serde_json::json!([
+            {"capability":"V1-TOOL-010", "class":"refusal", "code":"missing-required-vector"}
+        ]),
+        "{report}"
+    );
     assert_eq!(capability["outcome"], "failed", "{report}");
 }
 
@@ -161,10 +165,8 @@ fn a_missing_published_refusal_vector_reports_its_gap() {
 #[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-336-AC-18")]
 fn an_authored_vector_that_is_not_executed_is_not_a_missing_class() {
     let (fspec, corpus) = published_corpus();
-    let mut value: Value = serde_json::from_slice(
-        &fs::read(corpus.path().join("complete-v1.json")).unwrap(),
-    )
-    .unwrap();
+    let mut value: Value =
+        serde_json::from_slice(&fs::read(corpus.path().join("complete-v1.json")).unwrap()).unwrap();
     let mut refusal = value["vectors"]
         .as_array()
         .unwrap()

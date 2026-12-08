@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-567: specialized Runtime requests require their production Driver host.
 
-use ix_trace_rs::trace;
 use fsl_qualification::qualification::specialized_test_fixture::SpecializedFixture;
+use ix_trace_rs::trace;
 
 #[test]
 #[trace("FR-567-AC-14")]

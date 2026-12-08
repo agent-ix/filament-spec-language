@@ -11,10 +11,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
 use filament_exact::{Cancel, Integer, Meter, Outcome, Value};
 use filament_semantic_value::supplied_stop::SuppliedRun;
-use fsl_qualification::{
-    run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember, ParityRefusal,
-    ParityReport, UnbuildableCause,
-};
 use fsl_eval::execution::{
     BackendCoverage, CallLimits, CoverageOperation, CoverageOperator, CoverageValueType,
     EntrySelection, ExecutionBackend, Interpreter, InterpreterPrepared, PrepareFailure,
@@ -22,6 +18,10 @@ use fsl_eval::execution::{
 };
 use fsl_eval::value::QualifiedName;
 use fsl_package::CheckedPackage;
+use fsl_qualification::{
+    run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember, ParityRefusal,
+    ParityReport, UnbuildableCause,
+};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::trace;

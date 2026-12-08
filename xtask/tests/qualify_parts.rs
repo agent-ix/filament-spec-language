@@ -6,9 +6,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
+use fsl_qualification::qualify::{self, QualifyInputs};
 use ix_trace_rs::trace;
 use serde_json::Value;
-use fsl_qualification::qualify::{self, QualifyInputs};
 
 #[path = "common/qualification_corpus.rs"]
 mod qualification_corpus;
@@ -1014,12 +1014,7 @@ fn a_location_named_by_function_survives_a_line_shift() {
 }
 
 #[cfg(feature = "test-support")]
-#[trace(
-    "FR-560-AC-3",
-    "FR-563-AC-17",
-    "FR-563-AC-19",
-    "FR-563-AC-20"
-)]
+#[trace("FR-560-AC-3", "FR-563-AC-17", "FR-563-AC-19", "FR-563-AC-20")]
 #[test]
 fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
     use std::collections::BTreeSet;

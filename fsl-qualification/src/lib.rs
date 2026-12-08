@@ -29,14 +29,6 @@ pub mod refinement;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 
-pub use error::{Code, Error, QualificationCause, QualificationLocus, Result};
-pub use matrix::{
-    AnalyzeInput, ArgumentValue, BackendPlan, Cancellation, CaseInput, EngineItem, ExecuteArgument,
-    ExecuteInput, FrontEndInput, FrontEndLimit, Input, MatrixCase, MatrixCell, MonitorInput,
-    OutcomeKind, PluginSettlement, PopulationInput, ProveInput, RequestParameters, SubjectInput,
-    Verb, WorkingDirectory,
-};
-pub use run::{run_case, run_case_with, CaseError, CaseOutcome, CaseStage, Report};
 pub use cases::{lifecycle_matrix, task_set_case};
 #[cfg(feature = "test-support")]
 pub use differential::{
@@ -44,7 +36,14 @@ pub use differential::{
     DifferentialFinding, DifferentialLimits, DifferentialReport, GeneratedModel, NamedRoute,
     RouteComparison, RouteResult,
 };
+pub use error::{Code, Error, QualificationCause, QualificationLocus, Result};
 pub use fault_backend::FaultInjectingBackend;
+pub use matrix::{
+    AnalyzeInput, ArgumentValue, BackendPlan, Cancellation, CaseInput, EngineItem, ExecuteArgument,
+    ExecuteInput, FrontEndInput, FrontEndLimit, Input, MatrixCase, MatrixCell, MonitorInput,
+    OutcomeKind, PluginSettlement, PopulationInput, ProveInput, RequestParameters, SubjectInput,
+    Verb, WorkingDirectory,
+};
 pub use parity::{
     run_parity, BackendEntry, BackendReport, Finding, FindingKind, NativeOutcomeReport,
     ParityInputs, ParityLimits, ParityMember, ParityRefusal, ParityReport, SourceFile,
@@ -52,6 +51,7 @@ pub use parity::{
 };
 #[cfg(feature = "test-support")]
 pub use parity::{run_parity_with_reference, ParityClauseCase};
+pub use run::{run_case, run_case_with, CaseError, CaseOutcome, CaseStage, Report};
 
 /// Shared native request subset used by corpus execution and parity.
 pub mod native_run_input;

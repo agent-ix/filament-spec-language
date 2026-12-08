@@ -36,9 +36,9 @@ fn shipped_tool_edge(package: &Value, tools: &[&str]) -> Option<String> {
         })
 }
 
-/// FR-567-AC-16: the graph guard rejects a shipped package with a normal or
+/// FR-567-AC-17: the graph guard rejects a shipped package with a normal or
 /// build edge to `xtask`, while allowing that edge in the dev-only graph.
-#[trace("FR-567-AC-16")]
+#[trace("FR-567-AC-17")]
 #[test]
 fn dependency_guard_rejects_a_shipped_xtask_edge_fixture() {
     let tools = ["xtask"];
@@ -51,7 +51,10 @@ fn dependency_guard_rejects_a_shipped_xtask_edge_fixture() {
     let dev_only = serde_json::json!({
         "dependencies": [{"name": "xtask", "kind": "dev"}]
     });
-    assert_eq!(shipped_tool_edge(&shipped, &tools).as_deref(), Some("xtask"));
+    assert_eq!(
+        shipped_tool_edge(&shipped, &tools).as_deref(),
+        Some("xtask")
+    );
     assert_eq!(shipped_tool_edge(&build, &tools).as_deref(), Some("xtask"));
     assert_eq!(shipped_tool_edge(&dev_only, &tools), None);
 }
@@ -59,7 +62,7 @@ fn dependency_guard_rejects_a_shipped_xtask_edge_fixture() {
 /// FR-287-AC-1: a `bin` target exists only in the developer-tool packages,
 /// the root package has no `default_run`, and no other workspace member lists
 /// a developer-tool package as a normal or build dependency.
-#[trace("TC-771", "FR-287-AC-1")]
+#[trace("TC-771", "FR-287-AC-1", "FR-567-AC-17")]
 #[test]
 fn only_developer_tool_packages_list_a_bin_target() {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());

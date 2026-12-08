@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-4237 corpus subject dispatch for the STD-778 decided contracts.
 
-use ix_trace_rs::trace;
 use fsl_qualification::qualification::{subject_scope, SubjectScope};
+use ix_trace_rs::trace;
 
 #[test]
 #[trace("FR-350-AC-43", "FR-350-AC-46")]

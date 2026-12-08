@@ -63,14 +63,15 @@ fn packet(case: &str) -> Fixture {
 
 fn execute(fixture: &Fixture) -> Value {
     fixture.write();
-    let mut reports = fsl_qualification::qualification::runtime_owner_test_fixture::execute_corpus_vectors(
-        &fixture.fspec,
-        &[
-            OsString::from("--corpus"),
-            fixture.corpus.clone().into_os_string(),
-        ],
-    )
-    .unwrap();
+    let mut reports =
+        fsl_qualification::qualification::runtime_owner_test_fixture::execute_corpus_vectors(
+            &fixture.fspec,
+            &[
+                OsString::from("--corpus"),
+                fixture.corpus.clone().into_os_string(),
+            ],
+        )
+        .unwrap();
     assert_eq!(reports.len(), 1);
     reports.pop().unwrap()
 }

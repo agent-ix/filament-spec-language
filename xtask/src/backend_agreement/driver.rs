@@ -23,10 +23,10 @@ use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use fsl_qualification::qualification::{self as corpus, ConsumerType, InputKind, Vector};
 use super::{CandidateRecord, Entry, Item, Negotiated, Provider, Recheck, Settlement};
 use crate::error::{Error, Result};
 use crate::Outcome;
+use fsl_qualification::qualification::{self as corpus, ConsumerType, InputKind, Vector};
 
 pub(super) struct Driver {
     executable: PathBuf,

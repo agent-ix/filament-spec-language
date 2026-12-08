@@ -284,7 +284,8 @@ fn native_outcome_assessment_preserves_fifty_thousand_deep_oracle_on_a_bounded_s
                 .into_inner();
             let original = Deep::text_of(&oracle).expect("the complete oracle writes iteratively");
 
-            let (assessed, root, items) = fsl_qualification::qualify::assess_native_outcome(&oracle);
+            let (assessed, root, items) =
+                fsl_qualification::qualify::assess_native_outcome(&oracle);
             let read = assessed.expect("canonical encoding of an existing deep tree is bounded");
             assert!(
                 read.is_err(),
@@ -1635,10 +1636,8 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         authority: "test".to_owned(),
         identity: "ix://test/observation".to_owned(),
     };
-    let source_documents = replay_source_documents::function_source_documents(
-        &source_invocation,
-        &observation,
-    );
+    let source_documents =
+        replay_source_documents::function_source_documents(&source_invocation, &observation);
     let native_request = fsl_replay::PluginReplayContext::new(
         &checked,
         &emitted,

@@ -3,8 +3,8 @@
 
 use filament_eval::ExecutionBackendChoice;
 use filament_exact::Cancel;
-use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
 use fsl_jit::Jit;
+use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
 
 /// Smoke test, deliberately untagged (TC-1386 verifies the runner itself, in
 /// `fsl-conformance`): the first 200 admitted units at the default seed show no

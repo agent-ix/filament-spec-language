@@ -137,7 +137,9 @@ pub(super) fn execute(
         Adapter::LinkedAssembly => {
             super::linked_protocol::execute_linked_assembly(inputs, overrides, limits)
         }
-        Adapter::RecordingAnalysis => super::recording_analysis::execute(inputs, overrides, analysis),
+        Adapter::RecordingAnalysis => {
+            super::recording_analysis::execute(inputs, overrides, analysis)
+        }
         Adapter::ProtocolRefinement => {
             super::protocol_refinement::execute(inputs, overrides, analysis)
         }

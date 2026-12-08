@@ -16,16 +16,16 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::Path;
-use std::process::ExitCode;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use ix_trace_rs::implements;
 use xtask::{
     backend_agreement, canonical_types, checked_input, clean_clone, conformance, consumer_facades,
     error::{Error, Result},
     examples_check, facade_tests, function_size, limit_literals, merge_gate_recipe, parity,
-    pin_check, proofs, refinement, release, route_lint, seam_probe, string_edge,
-    test_suites, trace_ids, Outcome,
+    pin_check, proofs, refinement, release, route_lint, seam_probe, string_edge, test_suites,
+    trace_ids, Outcome,
 };
 
 #[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11")]

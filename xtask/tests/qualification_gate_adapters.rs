@@ -86,14 +86,15 @@ impl Corpus {
             OsString::from("--corpus"),
             self.root.clone().into_os_string(),
         ];
-        let execution = fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
-            fspec: self.fspec.clone(),
-            operands,
-            matrix,
-            parity: None,
-            parity_count: Some(8),
-        })
-        .expect("the corpus is valid");
+        let execution =
+            fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
+                fspec: self.fspec.clone(),
+                operands,
+                matrix,
+                parity: None,
+                parity_count: Some(8),
+            })
+            .expect("the corpus is valid");
         let report: Value = serde_json::from_str(&execution.outcome.stdout).unwrap();
         let capability = &report["capabilities"][0];
         let outcome = capability["outcome"].as_str().unwrap().to_owned();
@@ -336,8 +337,8 @@ fn qualify_corpus_scope_report_preserves_a_hundred_thousand_deep_oracle_on_a_sma
         }]
     });
     corpus["arbitrary_json_oracle"] = oracle;
-    let corpus_bytes = fsl_command::unique_json::Deep::text_of(&corpus)
-        .expect("the deep oracle is JSON");
+    let corpus_bytes =
+        fsl_command::unique_json::Deep::text_of(&corpus).expect("the deep oracle is JSON");
     drop(fsl_command::unique_json::Deep::new(corpus));
 
     let files = vec![
@@ -372,9 +373,12 @@ fn qualify_corpus_scope_report_preserves_a_hundred_thousand_deep_oracle_on_a_sma
                 json!({"disposition": "value", "value": null}),
                 "the failure must be the intentional expected-value mismatch: {detail}"
             );
-            assert_eq!(detail[0]["actual"], json!({
-                "scopes": [{"name": "language", "complete": true, "gaps": []}]
-            }));
+            assert_eq!(
+                detail[0]["actual"],
+                json!({
+                    "scopes": [{"name": "language", "complete": true, "gaps": []}]
+                })
+            );
         })
         .expect("thread starts")
         .join()
@@ -432,14 +436,15 @@ fn the_checkout_vectors_for_gates_and_corpus_qualification_pass() {
         operands.push(OsString::from("--capability"));
         operands.push(OsString::from(id));
     }
-    let execution = fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
-        fspec: fspec.path().to_path_buf(),
-        operands,
-        matrix: None,
-        parity: None,
-        parity_count: Some(8),
-    })
-    .expect("the checkout corpus is valid");
+    let execution =
+        fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
+            fspec: fspec.path().to_path_buf(),
+            operands,
+            matrix: None,
+            parity: None,
+            parity_count: Some(8),
+        })
+        .expect("the checkout corpus is valid");
     let report: Value = serde_json::from_str(&execution.outcome.stdout).unwrap();
     let failing: Vec<&Value> = report["capabilities"]
         .as_array()

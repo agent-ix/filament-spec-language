@@ -156,7 +156,10 @@ const LINK_PACKAGE: Input = input(
     "link-package.json",
     include_bytes!("../../fsl-conformance/cases/link-package.json"),
 );
-const LINK_S0: Input = input("link-s0.json", include_bytes!("../../fsl-conformance/cases/link-s0.json"));
+const LINK_S0: Input = input(
+    "link-s0.json",
+    include_bytes!("../../fsl-conformance/cases/link-s0.json"),
+);
 
 const COUNTER_PACKAGE: Input = input(
     "counter-package.json",

@@ -23,7 +23,6 @@ pub mod runtime_owner_test_fixture;
 #[cfg(feature = "test-support")]
 pub mod specialized_test_fixture;
 
-
 const USAGE: &str = "usage: cargo xtask qualify [--corpus <dir>] [--capability <id>]... [--limit <setting>=<value>]... [--text]";
 const CORPUS_FILE: &str = "complete-v1.json";
 const PUBLISHED_CORPUS_DIRECTORY: &str = "proposals/conformance-corpus-v1/fixtures";

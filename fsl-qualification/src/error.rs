@@ -101,7 +101,10 @@ pub enum Error {
 impl Error {
     /// Build a typed I/O failure.
     pub fn io(path: impl Into<PathBuf>, source: io::Error) -> Self {
-        Self::Io { path: path.into(), source }
+        Self::Io {
+            path: path.into(),
+            source,
+        }
     }
 
     /// This error's stable failure category.

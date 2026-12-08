@@ -8,12 +8,12 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::path::PathBuf;
 
+use crate::run_parity;
+#[cfg(feature = "test-support")]
+use crate::run_parity_with_reference;
 use crate::{
     lifecycle_matrix, run_case, BackendEntry, MatrixCell, ParityInputs, ParityLimits, ParityReport,
 };
-#[cfg(feature = "test-support")]
-use crate::run_parity_with_reference;
-use crate::run_parity;
 use ix_trace_rs::implements;
 use serde::Serialize;
 
