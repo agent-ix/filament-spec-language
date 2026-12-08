@@ -793,6 +793,66 @@ fn canonical_encoding_failures_are_typed_errors() {
     .is_err());
 }
 
+/// Detects recursion on the production retention path.
+#[test]
+fn a_deep_chain_and_cycle_are_retained_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let mut model = Model::new(&[0], &[]);
+            for source in 0..30_000 {
+                model
+                    .edges
+                    .insert(source, vec![("next".to_owned(), source + 1)]);
+            }
+            let states = (0..=30_000).collect::<Vec<_>>();
+            let mut expected = (0..30_000)
+                .map(|source| (source, "next", source + 1))
+                .collect::<Vec<_>>();
+            let keys = |graph: &Graph, model: &Model| {
+                (0..graph.states().len())
+                    .map(|index| retained(graph, model, ProductStateId::from_index(index)))
+                    .collect::<Vec<_>>()
+            };
+            let chain = run(&model);
+            assert_eq!(keys(&chain, &model), states);
+            assert_eq!(edges(&chain, &model), expected);
+            model.edges.insert(30_000, vec![("back".to_owned(), 0)]);
+            expected.push((30_000, "back", 0));
+            let cycle = run(&model);
+            assert_eq!(keys(&cycle, &model), states);
+            assert_eq!(edges(&cycle, &model), expected);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn every_three_node_graph_retains_each_of_its_edges() {
+    for mask in 0u16..512 {
+        let mut model = Model::new(&[0, 1, 2], &[]);
+        for source in 0..3 {
+            for target in 0..3 {
+                if mask & (1 << (source * 3 + target)) != 0 {
+                    model
+                        .edges
+                        .entry(source)
+                        .or_default()
+                        .push(("edge".to_owned(), target));
+                }
+            }
+        }
+        let graph = run(&model);
+        assert_eq!(graph.states().len(), 3, "mask={mask}");
+        assert_eq!(
+            graph.edges().len(),
+            usize::try_from(mask.count_ones()).unwrap(),
+            "mask={mask}"
+        );
+    }
+}
+
 /// A property adapter tracks the actual step anchor as its own state.
 struct AnchoredProperty;
 

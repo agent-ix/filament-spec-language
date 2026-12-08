@@ -154,19 +154,19 @@ weighted run's step weights and the subsystem witness base.
   pass and reserving storage cost no work, and a value a pass does not derive
   costs nothing.
 - **Component analysis.** Each metered caller of the shared strongly
-  connected component analysis, in these passes and in EN-5's end-component
-  refinement and policy bottom-component passes, SHALL debit one
-  `work_units` unit, before the work, per decomposition over `V` member
+  connected component analysis, in these passes and in EN-5's decision-side
+  end-component refinement and policy bottom-component passes, SHALL debit
+  one `work_units` unit, before the work, per decomposition over `V` member
   states and `E` edges between members, for: each root considered and each
   depth-first stack step of the first pass (`2V + E`); each member taken up
   and each edge read while the reverse edges are built (`V + E`); each root
   considered, each state taken from the stack and each reverse edge read in
   the second pass (`2V + E`); and each member placed in its component (`V`).
   That is `6V + 3E` units. The caller SHALL poll cancellation at each unit
-  and SHALL stop at the first unit that is unpaid or cancelled. The
-  end-component refinement and policy bottom-component passes SHALL also
-  debit one unit for each edge leaving the members, before the analysis
-  starts. This rule does not cover the elapsed-region source walk, whose
+  and SHALL stop at the first unit that is unpaid or cancelled. EN-5's
+  decision-side end-component refinement and policy bottom-component passes
+  SHALL also debit one unit for each edge leaving the members, before the
+  analysis starts. This rule does not cover the elapsed-region source walk, whose
   charges FR-204-AC-45 governs, or a caller that holds no work meter, which
   debits nothing.
 - **Storage.** Before such a pass retains a document row or a copy of a
