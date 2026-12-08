@@ -37,7 +37,6 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
-use fsl_package::CheckedPackage;
 use fsl_replay::{
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement, ModelTraceSubject,
     TemporalCounterexample,
@@ -46,11 +45,12 @@ use fsl_route::reductions::Reductions;
 use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
-use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::model::observation::ObservationLimits;
 use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;
 use crate::reduction_world::{clause_identity, replay_unit, ReplayUnit};
+use crate::shared_world::ModelDocuments;
 use crate::units::{checked, clause, unit, Domain};
 
 /// The keys of the subject's population.
@@ -294,18 +294,16 @@ impl Subject {
     }
 }
 
+/// What this file holds next to the shared world.
+pub(crate) struct FlagExtra {
+    subject: Subject,
+    clauses: Vec<CheckedTemporalClause>,
+    text: String,
+}
+
 /// A checked unit over one subject with one clause, its provisioned
 /// snapshot and the initial state.
-pub(crate) struct World {
-    subject: Subject,
-    package: CheckedPackage,
-    clauses: Vec<CheckedTemporalClause>,
-    document: Vec<u8>,
-    text: String,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
-    snapshots: fsl_semantics::model::observation::DocumentProvision,
-    initial: Vec<DocumentRef>,
-}
+pub(crate) type World = crate::shared_world::World<FlagExtra>;
 
 impl World {
     /// The unit over `subject` with the clause `fairness formula`, bound to
@@ -325,8 +323,11 @@ impl World {
         );
         let (package, clauses) = checked(&domain, &text);
         let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
-        let header = json!({"identity": subject.package()});
-        let mut snapshots = BTreeMap::new();
+        let mut documents = ModelDocuments {
+            document: domain.document,
+            packages,
+            snapshots: BTreeMap::new(),
+        };
         let mut initial = Vec::new();
         for (index, start) in subject.starts().into_iter().enumerate() {
             let name = format!("s{index}");
@@ -337,50 +338,38 @@ impl World {
                         "fields": fields})
                 })
                 .collect();
-            let document = json!({
-                "format": "filament.state.snapshot/v1",
-                "identity": {"authority": "test", "identity": name},
-                "observation": "current", "model": header,
-                "anchor": {"kind": "initialization", "name": "start"},
-                "populations": [
-                    {"population": subject.ident(subject.population_name()), "complete": true,
-                        "objects": objects},
-                    {"population": subject.ident("watchers"), "complete": true,
+            initial.push(documents.write(
+                &name,
+                &subject.package(),
+                vec![
+                    json!({"population": subject.ident(subject.population_name()),
+                        "complete": true, "objects": objects}),
+                    json!({"population": subject.ident("watchers"), "complete": true,
                         "objects": [{"key": "w", "type": subject.ident("Watch"),
-                            "fields": {}}]},
+                            "fields": {}}]}),
                 ],
-            });
-            let bytes = document.to_string().into_bytes();
-            snapshots.insert(
-                fsl_semantics::model::observation::document_reference(&bytes)
-                    .expect("a document names itself"),
-                bytes,
-            );
-            initial.push(DocumentRef {
-                authority: "test".to_owned(),
-                identity: name,
-            });
+            ));
         }
         Self {
-            subject,
             package,
-            clauses,
-            document: domain.document,
-            text,
-            packages,
-            snapshots,
+            documents,
             initial,
+            extra: FlagExtra {
+                subject,
+                clauses,
+                text,
+            },
         }
     }
 
     fn universes(&self) -> Vec<PopulationUniverse> {
         vec![
             PopulationUniverse {
-                population: self.subject.population(),
+                population: self.extra.subject.population(),
                 keys: KEYS.iter().map(|key| (*key).to_owned()).collect(),
             },
             PopulationUniverse {
-                population: self.subject.key("watchers"),
+                population: self.extra.subject.key("watchers"),
                 keys: vec!["w".to_owned()],
             },
         ]
@@ -391,9 +380,9 @@ impl World {
             simulation: ModelSimulationRequest {
                 emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
-                packages: &self.packages,
+                packages: &self.documents.packages,
                 normalization: ModelNormalizationLimits::default(),
-                snapshots: &self.snapshots,
+                snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),
                 universes: self.universes(),
                 observation: ObservationLimits::default(),
@@ -409,7 +398,7 @@ impl World {
     /// The clause's letters: its one atom is true where every object's goal
     /// flag is.
     fn letters(&self) -> AllTrue {
-        AllTrue::new(self.subject, &self.clauses[0])
+        AllTrue::new(self.extra.subject, &self.extra.clauses[0])
     }
 
     /// The run of the clause under `reductions`.
@@ -438,7 +427,7 @@ impl World {
                 temporal_clock_selections: &[],
                 subject,
                 item: ModelCheckItem::Clause {
-                    clause: &self.clauses[0],
+                    clause: &self.extra.clauses[0],
                     letters: &letters,
                 },
                 max_depth: None,
@@ -493,9 +482,9 @@ impl World {
                 temporal_clock_selections: crate::fill::tcb_01_event_position_selection(
                     &self.package,
                 ),
-                text: self.text.as_bytes(),
-                document: &self.document,
-                snapshots: &self.snapshots,
+                text: self.extra.text.as_bytes(),
+                document: &self.documents.document,
+                snapshots: &self.documents.snapshots,
             },
             &ModelTraceSubject {
                 timed: None,

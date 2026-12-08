@@ -2,6 +2,8 @@
 //! FR-232-AC-1: the request writer's time-lock-freedom item, over the
 //! `Counter` subject (`crate::counter`) made timed by a `time` member.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_route::deadlock::{ItemObligation, ModelTemporalItem, ObligationKind};
@@ -9,7 +11,7 @@ use fsl_route::request::{ExtentClassification, ItemKind, RequestItem};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, package, timed_package, Documents, CONTRACT, PACKAGE};
+use crate::counter::{document, package, timed_package, CONTRACT, PACKAGE};
 use crate::derived_request_support::derived_items;
 
 const TIMED: &str = "dimension Time;\nunit s : Time = rational(1, 1);\n\
@@ -52,7 +54,7 @@ fn one_time_lock_freedom_item_per_timed_subject() {
         &bytes,
         &format!("{CONTRACT}{TIMED}terminal Halt using v on M any;\n"),
     );
-    let mut documents = Documents::new(bytes);
+    let mut documents = ModelDocuments::new(bytes);
     let rpc = documents.start("c0", &[("c", 0)]);
     let counter = documents.start("c1", &[("d", 0)]);
     let (first, second) = (occurrence(1), occurrence(2));

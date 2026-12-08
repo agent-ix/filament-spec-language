@@ -198,7 +198,7 @@ fn counters_por<'r, 'a>(
             guarded: false,
         }),
         instances,
-        world.clauses[0].fairness(),
+        world.extra.clauses[0].fairness(),
         None,
     )
     .expect("the footprints derive")
@@ -1587,7 +1587,7 @@ fn a_guards_footprint_makes_the_transitions_it_reads_visible() {
                 guarded,
             }),
             &instances,
-            world.clauses[0].fairness(),
+            world.extra.clauses[0].fairness(),
             None,
         )
         .expect("the footprints derive");

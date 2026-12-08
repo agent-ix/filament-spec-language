@@ -458,9 +458,9 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     assert!(
-        String::from_utf8_lossy(&world.unit).contains("q(2 - self.phase) >= 0"),
+        String::from_utf8_lossy(&world.extra.unit).contains("q(2 - self.phase) >= 0"),
         "the checked fixture carries the undefined guard: {}",
-        String::from_utf8_lossy(&world.unit)
+        String::from_utf8_lossy(&world.extra.unit)
     );
     let system = world.system();
     let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
@@ -1032,9 +1032,15 @@ fn settle_over_base_with(
             _ => None,
         })
         .expect("the unit declares one population");
-    let mut snapshot: Value =
-        serde_json::from_slice(world.snapshots.values().next().expect("one snapshot"))
-            .expect("snapshot JSON");
+    let mut snapshot: Value = serde_json::from_slice(
+        world
+            .documents
+            .snapshots
+            .values()
+            .next()
+            .expect("one snapshot"),
+    )
+    .expect("snapshot JSON");
     snapshot["populations"]
         .as_array_mut()
         .expect("snapshot populations")
@@ -1082,7 +1088,7 @@ fn settle_over_base_with(
             selections: if stated { &selections } else { &[] },
             package: &world.package,
             binding,
-            provision: SourceProvision::single(&source, &world.unit),
+            provision: SourceProvision::single(&source, &world.extra.unit),
             items,
             engines: &engines,
             limits,
@@ -2447,7 +2453,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
             && selections[0]["claim"] == "UndefinedTarget"
             && selections[0]["options"]["method"] == "digital-clocks"
     });
-    let mut snapshots = world.snapshots.clone();
+    let mut snapshots = world.documents.snapshots.clone();
     if phase_two_initial {
         let snapshot = snapshots
             .values_mut()
@@ -2466,7 +2472,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
         universes: request.universes,
     };
     let source_ref = package.graph().source();
-    let provision = SourceProvision::single(source_ref, &world.unit);
+    let provision = SourceProvision::single(source_ref, &world.extra.unit);
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
     let engines = Engines::fsl().expect("the layer-A engines register");

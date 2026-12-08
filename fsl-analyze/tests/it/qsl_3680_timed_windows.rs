@@ -78,6 +78,7 @@ fn on_each_multi_instance_world() -> timed_world::World {
         &["c", "d"],
     );
     let snapshot = world
+        .documents
         .snapshots
         .values_mut()
         .next()

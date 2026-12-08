@@ -6951,6 +6951,7 @@ impl Run<'_, '_, ModelSystem<'_>> {
 mod production_capture_lane_tests {
     use super::*;
     use crate::counter;
+    use crate::counter::CounterStarts as _;
     use fsl_eval::simulation::model::{ClauseLetters, PackageModelInput};
     use fsl_package::{EmitLimits, V2ReadLimits};
     use ix_trace_rs::trace;
@@ -6972,7 +6973,7 @@ mod production_capture_lane_tests {
             "on origin",
             formula,
         );
-        let mut documents = counter::Documents::new(document);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("c", 0)])];
         let source = counter::subject(&package, &documents, initial, &["c"], counter::UNLIMITED);
         let system = ModelSystem::new(source.simulation.clone()).expect("source subject admits");
@@ -7139,6 +7140,7 @@ mod production_capture_lane_tests {
 mod worker_determinism_tests {
     use super::*;
     use crate::counter;
+    use crate::counter::CounterStarts as _;
     use filament_semantic_value::checking::CheckMode;
     use fsl_replay::{ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome};
     use fsl_route::reductions::Reductions;
@@ -7149,7 +7151,7 @@ mod worker_determinism_tests {
     fn zero_spill_ceiling_is_refused_before_model_exploration() {
         let document = counter::document(false);
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
-        let mut documents = counter::Documents::new(document);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0), ("b", 0), ("c", 0), ("d", 0)])];
         let subject = counter::subject(
             &package,
@@ -7185,7 +7187,7 @@ mod worker_determinism_tests {
     fn the_instance_fold_moves_the_selected_runtime_with_its_outcome() {
         let document = counter::document(false);
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
-        let mut documents = counter::Documents::new(document);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
         let system = || {
             ModelSystem::new(
@@ -7252,7 +7254,7 @@ mod worker_determinism_tests {
     fn fingerprint_mode_reconstructs_exact_keys_for_found_violations() {
         let document = counter::document(false);
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
-        let mut documents = counter::Documents::new(document);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
         let subject = counter::subject(&package, &documents, initial, &["a"], counter::UNLIMITED);
         let fingerprint = FingerprintOptions {
@@ -7388,7 +7390,7 @@ mod worker_determinism_tests {
             counter::CONTRACT.to_owned()
         };
         let package = counter::package_with_mode(&document, &body, CheckMode::Linked);
-        let mut documents = counter::Documents::new(document);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0), ("b", 0), ("c", 0), ("d", 0)])];
         let mut subject = counter::subject(
             &package,

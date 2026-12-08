@@ -9,6 +9,7 @@
 //! trigger. A recovery predicate that reads its recovery binder is evaluated
 //! at `cend` over each recovery record (FR-207-AC-5, FSpec FR-730).
 
+use crate::fill::CellStarts as _;
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_contract_model::ClockConfiguration;
@@ -1297,7 +1298,7 @@ fn a_location_outside_the_reads_changes_no_step() {
     let explored: Vec<Vec<StateSteps>> = [0, 1]
         .into_iter()
         .map(|weight| {
-            let mut documents = crate::fill::Documents::new();
+            let mut documents = crate::fill::documents();
             let initial = vec![documents.start_cells("s0", &[("c", 0, weight)])];
             let subject = crate::fill::subject(&checked, &documents, initial, "Pay", "c");
             let system = sc_system(&subject);

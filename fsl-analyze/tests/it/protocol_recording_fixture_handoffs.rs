@@ -9,6 +9,7 @@ mod lifecycle;
 mod raw_replay;
 mod transport;
 
+use crate::fill::CellStarts as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -87,7 +88,7 @@ pub(super) enum FixtureModel {
 
 enum FixtureDocuments {
     Fill(
-        crate::fill::Documents,
+        crate::shared_world::ModelDocuments,
         fsl_semantics::model::observation::DocumentRef,
     ),
     Litmus(crate::litmus::Documents),
@@ -97,7 +98,7 @@ impl FixtureDocuments {
     fn new(model: FixtureModel) -> Self {
         match model {
             FixtureModel::Fill => {
-                let mut documents = crate::fill::Documents::new();
+                let mut documents = crate::fill::documents();
                 let initial = documents.start("pay-start", &[("c", 0)]);
                 Self::Fill(documents, initial)
             }

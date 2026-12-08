@@ -2,6 +2,8 @@
 //! FR-571, FR-572, FR-574, FR-575 (TC-1411, TC-1412, TC-1414, TC-1415):
 //! deciding realizability over the `fsl-eval` arena (ADR-036 slice 4).
 
+use crate::fill::CellStarts as _;
+use crate::shared_world::ModelDocuments;
 use std::collections::BTreeSet;
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
@@ -32,7 +34,7 @@ use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
-use crate::fill::{instance, model_subject, package, source_memory, Documents, PACKAGE};
+use crate::fill::{instance, model_subject, package, source_memory, PACKAGE};
 use crate::protocol_projection::{admitted, admitted_source, clause, named, root as assessed_root};
 
 fn request_output_admission(
@@ -72,7 +74,7 @@ fn members(delivery: &str) -> String {
 pub(crate) struct Fixture {
     checked: CheckedPackage,
     pub(crate) admitted: Box<CheckedPackageV2>,
-    documents: Documents,
+    documents: ModelDocuments,
     initial: Vec<DocumentRef>,
 }
 
@@ -117,7 +119,7 @@ impl Fixture {
 
     /// Compile an authored protocol against the shared model and snapshots.
     fn from_source(package_name: &str, text: &str, values: &[i64]) -> Self {
-        let mut documents = Documents::new();
+        let mut documents = crate::fill::documents();
         let initial = values
             .iter()
             .enumerate()
@@ -155,7 +157,8 @@ impl Fixture {
         let admitted = admitted(&checked, domain, model);
         let initial = fsl_semantics::model::observation::document_reference(snapshot)
             .expect("the authored snapshot names itself");
-        let documents = Documents {
+        let documents = ModelDocuments {
+            document: model.to_vec(),
             packages: fsl_model_intake::package_input([model])
                 .expect("the authored model provisions"),
             snapshots: [(initial.clone(), snapshot.to_vec())].into_iter().collect(),
@@ -190,7 +193,7 @@ impl Fixture {
              finish Done as (zz: Boolean) {{ true }};\n}}\n",
             members(delivery)
         );
-        let mut documents = Documents::new();
+        let mut documents = crate::fill::documents();
         let initial = documents.start("s0", &[("c", 0)]);
         Self {
             checked: package(&text),
@@ -2601,7 +2604,7 @@ fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
     use filament_exact::CancelCause;
     use fsl_analyze::protocol_analysis::realizability_item;
     use fsl_foundation::RequestIndex;
-    use fsl_replay::{IncompleteCause, TerminalValue};
+    use fsl_replay::IncompleteCause;
 
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
     let mut request = fixture.request(64);
@@ -2646,7 +2649,7 @@ fn realizability_stops_at_the_cancelled_work_poll() {
     use filament_exact::CancelCause;
     use fsl_analyze::protocol_analysis::realizability_item;
     use fsl_foundation::RequestIndex;
-    use fsl_replay::{IncompleteCause, TerminalValue};
+    use fsl_replay::IncompleteCause;
 
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
     let request = fixture.request(64);

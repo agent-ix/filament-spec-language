@@ -10,6 +10,7 @@
 //! request indices, and a `proved` result joins only the obligation at its own
 //! index.
 
+use crate::counter::CounterStarts as _;
 use filament_semantic_value::bound::DomainKey;
 use fsl_analyze::model_check::{RequestRefusal, SubjectContext};
 use fsl_eval::model_subject::ModelSubject;

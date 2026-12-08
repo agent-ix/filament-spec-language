@@ -29,20 +29,23 @@ fn a_product_key_keeps_the_callers_nondefault_identity_limit() {
     );
     let subject = world.subject();
     let system = ModelSystem::new(subject.simulation.clone()).expect("subject");
-    let systems = vec![&system; world.clause.quantifiers().len()];
-    let letters =
-        CheckedHyperLetters::new(&world.package, &world.evaluator_clause, systems.clone())
-            .expect("letters");
-    let matcher = CheckedStepMatch::new(&world.package, &world.evaluator_clause);
+    let systems = vec![&system; world.extra.clause.quantifiers().len()];
+    let letters = CheckedHyperLetters::new(
+        &world.package,
+        &world.extra.evaluator_clause,
+        systems.clone(),
+    )
+    .expect("letters");
+    let matcher = CheckedStepMatch::new(&world.package, &world.extra.evaluator_clause);
     let cancel = Cancel::new();
     let instance = instance();
     let limits = ModelCheckLimits::default();
     let mut product = ProjectedProduct::new(ProjectedInputs {
         systems,
         instance: &instance,
-        body: world.evaluator_clause.formula(),
-        profile: world.evaluator_clause.profile(),
-        align_skip: world.evaluator_clause.align_skip(),
+        body: world.extra.evaluator_clause.formula(),
+        profile: world.extra.evaluator_clause.profile(),
+        align_skip: world.extra.evaluator_clause.align_skip(),
         letters: &letters,
         matcher: Some(&matcher),
         max_automaton_states: limits.max_automaton_states,

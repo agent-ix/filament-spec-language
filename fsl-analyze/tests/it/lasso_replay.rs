@@ -11,6 +11,8 @@
 //! do not have; and the `interval` and `trace: "observed"` refusals of AC-3,
 //! since the payload carries neither member yet.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use std::borrow::Borrow;
 
 use crate::lasso_support::bounded_fixture;
@@ -22,17 +24,16 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
-    replay_model_trace_with_temporal_selections, settle_model_check, DisagreementCause,
-    InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal,
-    ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, ReplayLimits,
-    ReplayRefusal, ResultLabel, TemporalCounterexample, TerminalValue, UndefinedEvaluation,
-    UndefinedLocus,
+    settle_model_check, DisagreementCause, InconclusiveCause, ModelCheckItem, ModelCheckLimits,
+    ModelCheckOutcome, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
+    ModelTraceSubject, ModelTraceValue, ReplayLimits, ReplayRefusal, ResultLabel,
+    TemporalCounterexample, TerminalValue, UndefinedEvaluation, UndefinedLocus,
 };
 use ix_trace_rs::trace;
 
 use crate::counter::{
     document, document_with_ranged_parameter, package_from_text, subject, unit_text, universe,
-    Documents, Letters, CONTRACT, UNLIMITED,
+    Letters, CONTRACT, UNLIMITED,
 };
 use crate::liveness_support::{counter, fixture_in_mode, is_zero, Fixture};
 use crate::model_settle_support::{envelope_at, request};
@@ -290,7 +291,7 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
         .iter()
         .map(|node| node.clause().clone())
         .collect();
-    let mut documents = Documents::new(document.clone());
+    let mut documents = ModelDocuments::new(document.clone());
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&package);
     let claims = crate::liveness_support::claims_of(&package);

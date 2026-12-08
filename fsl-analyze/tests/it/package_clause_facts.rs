@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Paired source/package controls for the clause-fact inventory.
 
+use crate::fill::CellStarts as _;
 use fsl_package::AnalysisView;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -357,7 +358,7 @@ fn clause_fact_inventory_probability_clock_predicate_source_boundary() {
         &ws,
         &crate::timed_world::unit_text(crate::timed_world::PACKAGE, profiles, &declarations),
         &document,
-        &world.snapshots.into_values().collect::<Vec<_>>(),
+        &world.documents.snapshots.into_values().collect::<Vec<_>>(),
         json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}),
     );
     let source = analyze(&path);
@@ -1184,7 +1185,7 @@ fn protocol_fairness_targets_preserve_source_package_analysis_without_sources() 
              {{ {fairness} eventually holds(k.v >= 1) }}\n"
             );
         let unit = crate::fill::unit_text_with(profiles, &body);
-        let mut documents = crate::fill::Documents::new();
+        let mut documents = crate::fill::documents();
         documents.start("s0", &[("c", 0)]);
         let snapshots = documents
             .snapshots

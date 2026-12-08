@@ -191,7 +191,7 @@ fn row_3446_empty_window_clauses_routes() {
         ("second-bounded-operator", INNER),
         ("two-sided-interval", INNER),
     ];
-    let unit = String::from_utf8(two_step(&EMPTY).unit).expect("a UTF-8 unit");
+    let unit = String::from_utf8(two_step(&EMPTY).extra.unit).expect("a UTF-8 unit");
     let declines: Vec<Expected> = EMPTY
         .iter()
         .zip(failing)
@@ -432,7 +432,12 @@ fn row_3483_stalled_subject_routes() {
 #[test]
 fn row_3484_no_instance_routes() {
     let world = stall(&formula("Never", "always holds(false)"));
-    let own = world.snapshots.values().next().expect("one snapshot");
+    let own = world
+        .documents
+        .snapshots
+        .values()
+        .next()
+        .expect("one snapshot");
     let mut snapshot: Value = serde_json::from_slice(own).expect("JSON");
     snapshot["populations"][0]["objects"] = Value::Array(Vec::new());
     let bytes = serde_json::to_vec(&snapshot).expect("serializes");
