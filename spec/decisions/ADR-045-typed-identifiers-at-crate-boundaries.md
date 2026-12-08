@@ -37,7 +37,7 @@ Measured on `main` at `b60f2eba5c` by text search over shipped files
   | `DeclarationKey { package, node }` | `filament-checked` | original declaration identity |
   | `NodeId(NodeKey)` (wire), `BackendId(String)` | `fsl-foundation` | wire newtypes with hand-written serde |
   | `LibraryName(Box<str>)` | `fsl-semantics::library` | library identity |
-  | `OperationKey { declaring: DeclarationKey, operation: Identifier }` | `fsl-semantics::check::abstraction` | resolved operation |
+  | `OperationKey { declaring: DeclarationKey, operation: Identifier }` | `filament_checked::model::operation` (`filament-eval/crates/filament-checked/src/model/operation.rs:166`), already read by `fsl-eval` and `fsl-replay`; an identical copy in `fsl-semantics::check::abstraction`, which QSL-4412 removes | resolved operation |
   | `MemberPath`, `OwnedMemberPath` | `fsl-semantics::model::refusal` | member path in a refusal |
   | `PopulationName(String)` | `fsl-package::protocol_occurrence` | authored population text |
   | `PopulationName { model, population }` | `fsl-replay::call_site` | authored `M::P` |
@@ -98,12 +98,19 @@ is merged into the first.
 | Family | Name | Ref | Key | Wave |
 | --- | --- | --- | --- | --- |
 | population | `PopulationName` (from `fsl-package`) | `PopulationRef` (the `fsl-replay` `PopulationName`, renamed) | `PopulationKey`: the declaration identity text a snapshot names (`DeclarationKey::node`). `filament_exact::PopulationId` stays the runtime binding id | first |
-| operation | `OperationName` | `OperationRef` (the `fsl-replay` `spine::clause::OperationName`, renamed) | `OperationKey` (existing). The planner's `OperationRef { context, operation: String }` and the `(EffectiveId, String)` pairs map onto it | second |
+| operation | `OperationName` | `OperationRef` (the `fsl-replay` `spine::clause::OperationName`, renamed) | `filament_checked::model::operation::OperationKey` (existing; it stays there, and nothing moves into `model::key` for operations). The planner's `OperationRef { context, operation: String }` and the `(EffectiveId, String)` pairs map onto it | second |
 | role | `RoleName` | none | the role's `NodeKey` (existing) | third |
 | member | `MemberName` | `MemberPath` (existing) | declaring key plus `MemberName` | fourth |
-| node | none | none | `NodeKey`, `DeclarationKey`, `fsl_foundation::node_wire::NodeId` (existing; no new type) | rule only |
+| node | none | none | `NodeKey` and `DeclarationKey` (existing; no new type). The wire newtype `fsl_foundation::node_wire::NodeId(NodeKey)` is the node's wire form, not a separate key: QSL-4380 renames it by role, and this record names it by its role and adds nothing to it. The checker `NodeId` and `filament_checked::node::NodeId` are arena indices (storage, D-4), merged under QSL-4412 | rule only |
 | library | `LibraryName` (existing) | none | none | done |
-| function | none | `QualifiedName`: the two merge into one type in `fsl-foundation`, a non-empty sequence of `filament_exact::Identifier` with no `Display` impl and two named renderers | none | done under QSL-4380 |
+| function | none | `QualifiedName` | none | done under QSL-4380 |
+
+What this record needs from QSL-4380 for the function family: one
+`QualifiedName` type, defined in `fsl-foundation`, stored as a non-empty
+sequence of `filament_exact::Identifier`, with no `Display` impl and two
+named renderers. It replaces `fsl-replay::identity::QualifiedName` and
+`fsl-eval::value::expression::family::QualifiedName`. This record adds no
+further rule for it.
 
 Owners:
 
@@ -112,11 +119,16 @@ Owners:
   crate already depends on it, and it already holds the wire newtypes
   `NodeId` and `BackendId`. It needs no new dependency: `Identifier` comes
   from `filament-exact`, which it already uses.
-- **Key types** live in `fsl_semantics::model::key`, beside
-  `declaration_identity_text`, because a key is minted by the model stage
-  from a `DeclarationKey` (`filament-checked`), which `fsl-foundation` does
-  not depend on. Every crate that reads a key already depends on
-  `fsl-semantics`. `OperationKey` moves there from `check::abstraction`.
+- **New Key types** (`PopulationKey`, the member key) live in
+  `fsl_semantics::model::key`, beside `declaration_identity_text`, because a
+  key is minted by the model stage from a `DeclarationKey`
+  (`filament-checked`), which `fsl-foundation` does not depend on. Every
+  crate that reads a key already depends on `fsl-semantics`. A Key type that
+  `filament-checked` already defines is used from there and never copied.
+  Against QSL-4412's duplicated names, only `OperationKey` has a
+  `filament-checked` definition. At the pinned `filament-eval` revision,
+  `filament-checked` defines no population, role or member key type, so
+  `PopulationKey` and the member key are new and the role key is `NodeKey`.
 - Identities that other repositories also read (`NodeKey`, `EffectiveId`,
   `Identifier`, `PopulationId`, `DeclarationKey`) stay where they are.
 
@@ -165,16 +177,20 @@ limits); private items are not scanned, by design.
 
 ### D-6 Order
 
+Across records: QSL-4377, QSL-4412, the fsl-semantics cuts (QSL-4438), then the fsl-eval kernel cuts (QSL-4439); the population typed-identifier PR lands after QSL-4438; ADR-039 stop rule applies to overlapping files.
+
+For this record:
+
 1. This record.
-2. Wave 2, first family (population): the `ident` module with
-   `PopulationName` and `PopulationRef`; `PopulationKey`; the 14
-   `ObjectEnvironment` functions and their 53 outside call sites; the public
-   `population` fields; the two `PopulationName` types merged; the guard with
-   an empty population list; tests that prove wire bytes and map order
-   unchanged. One PR.
-3. Operation. Needs one ruling
-   first: whether an operation's declaring type is keyed by `DeclarationKey`
-   (as `OperationKey` is) or by `EffectiveId` (as the `fsl-eval` pairs are).
+2. Wave 2, first family (population), after QSL-4438: the `ident` module
+   with `PopulationName` (moved from `fsl-package`) and `PopulationRef` (the
+   `fsl-replay` type, renamed); `PopulationKey`; the 14 `ObjectEnvironment`
+   functions and their 53 outside call sites; the public `population`
+   fields; the guard with an empty population list; tests that prove wire
+   bytes and map order unchanged. One PR.
+3. Operation. Needs one ruling first: whether an operation's declaring type
+   is keyed by `DeclarationKey` (as `OperationKey` is) or by `EffectiveId`
+   (as the `fsl-eval` pairs are).
 4. Role, then member, each one PR with its guard list emptied.
 
 ## Consequences
@@ -187,7 +203,12 @@ limits); private items are not scanned, by design.
 - Two public names change: `fsl_replay::PopulationName` becomes
   `PopulationRef`, and `fsl_replay::spine::clause::OperationName` becomes
   `OperationRef`. The planner's `OperationRef` is replaced by `OperationKey`.
-  Callers are updated in the same PR, with no aliases.
+  The FSL PR of each family updates every caller in this repository and
+  `spec/architecture/replay-root-surface.txt` (which lists both names) as a
+  deliberate surface change. `filament-contract-codegen` imports both names
+  from the `fsl_replay` root (`tests/it/terminal_map.rs`), so it follows with
+  its own PR and pin move: one PR per repository. There is no alias in
+  between.
 
 ## Alternatives Considered
 
