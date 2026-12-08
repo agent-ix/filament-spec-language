@@ -450,27 +450,27 @@ pub(super) fn run(
         let Some(bound) = claim_side_bound(&claim.form) else {
             return not_yet();
         };
-        return finish_measure_interval(
-            &bound,
-            &system,
-            &checker,
+        return finish_measure_interval(FinishMeasureInterval {
+            bound: &bound,
+            system: &system,
+            checker: &checker,
             claim,
             claims,
-            &item,
-            &product,
+            item: &item,
+            product: &product,
             kind,
             lower,
             upper,
             precision_bits,
-            &limits,
-            document_limits,
+            exact_limits: &limits,
+            limits: document_limits,
             cancel,
             optimization,
-            binding.as_ref(),
+            binding: binding.as_ref(),
             subject,
-            &work,
+            work: &work,
             accounting,
-        );
+        });
     }
     if lower_product.is_some() {
         // A partial product shows only a `lower`: the claim side of `>= θ`
@@ -729,30 +729,52 @@ fn claim_side_bound(form: &ProbForm) -> Option<Bound> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[implements("FR-1042-AC-31")]
-#[implements("FR-621-AC-37")]
-fn finish_measure_interval(
-    bound: &Bound,
-    system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
-    item: &fsl_package::ObligationIdentity,
-    product: &ProbProduct,
+struct FinishMeasureInterval<'a, 'model> {
+    bound: &'a Bound,
+    system: &'a ModelSystem<'model>,
+    checker: &'a ProbabilityCheckSubject<'model>,
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    claims: &'a [fsl_semantics::check::CheckedProbabilisticClaim],
+    item: &'a fsl_package::ObligationIdentity,
+    product: &'a ProbProduct,
     kind: MeasurePayoffKind,
     lower: Vec<Dyadic>,
     upper: Vec<Dyadic>,
     precision_bits: u32,
-    exact_limits: &crate::exact_probabilistic::ExactProbLimits,
+    exact_limits: &'a crate::exact_probabilistic::ExactProbLimits,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    cancel: &'a Cancel,
     optimization: ProbabilityObjective,
-    binding: Option<&fsl_replay::ClaimBinding>,
-    subject: SubjectLimits<'_>,
-    work: &filament_exact::WorkScope,
-    accounting: &mut accounting::Capture,
-) -> EngineReport {
+    binding: Option<&'a fsl_replay::ClaimBinding>,
+    subject: SubjectLimits<'model>,
+    work: &'a filament_exact::WorkScope,
+    accounting: &'a mut accounting::Capture,
+}
+
+#[implements("FR-1042-AC-31")]
+#[implements("FR-621-AC-37")]
+fn finish_measure_interval(request: FinishMeasureInterval<'_, '_>) -> EngineReport {
+    let FinishMeasureInterval {
+        bound,
+        system,
+        checker,
+        claim,
+        claims,
+        item,
+        product,
+        kind,
+        lower,
+        upper,
+        precision_bits,
+        exact_limits,
+        limits,
+        cancel,
+        optimization,
+        binding,
+        subject,
+        work,
+        accounting,
+    } = request;
     let interval_limits = ProbabilityDocumentLimits::for_interval(exact_limits, limits.accounting);
     let certificate = |ends: Vec<Dyadic>| {
         let mut values = product
