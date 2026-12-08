@@ -404,3 +404,8 @@ pub trait ModelLetters {
     /// gives no footprint rule.
     fn reads(&self, atom: FormulaNodeId) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal>;
 }
+
+/// Builds a simulation atom stop carrying the stable internal-fault identity.
+pub(crate) fn atom_stop(stage: &'static str, invariant: &'static str) -> AtomStop {
+    AtomStop::Fault(crate::fault::identity(stage, invariant))
+}

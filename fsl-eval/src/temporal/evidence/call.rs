@@ -11,7 +11,6 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) use crate::fault::temporal_evidence as fault;
 use filament_checked::model::temporal::{Activation as ClauseActivation, TemporalProfile};
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure};
 use filament_exact::{Charge, ChargePoint, Incomplete, LimitKind, Meter};
@@ -132,7 +131,7 @@ fn resolve<'p>(
 ) -> Result<ResolvedSubject<'p>, CallFailure> {
     let chosen = select_occurrence(&subject.occurrences, request.occurrence.as_ref())?;
     let occurrence_key = serde_json::to_vec(&(subject.declaration, &chosen.occurrence))
-        .map_err(|_| crate::fault::call_failure("temporal.evidence", "clause-identity-encodes"))?;
+        .map_err(|_| call_failure("temporal.evidence", "clause-identity-encodes"))?;
     Ok(ResolvedSubject {
         package_subject: subject,
         selection: ClauseSelection {
@@ -367,7 +366,7 @@ pub fn matches_result_identity(
         &obligation,
         meter_ceiling,
     )
-    .map_err(|_| crate::fault::call_failure("temporal.evidence", "identity-members-encode"))?;
+    .map_err(|_| call_failure("temporal.evidence", "identity-members-encode"))?;
     Ok(identity.result_identity().as_bytes() == bytes)
 }
 
@@ -421,7 +420,7 @@ fn admit<'a>(
         &obligation,
         meter.limits().work_units,
     )
-    .map_err(|_| crate::fault::call_failure("temporal.evidence", "identity-members-encode"))?;
+    .map_err(|_| call_failure("temporal.evidence", "identity-members-encode"))?;
     let (result_identity, input_identity) = (identity.result_identity(), identity.input_identity());
     let (lineage, superseded) = admit_relation(request, &obligation, &input_identity)?;
     match subject.facts.activation() {
@@ -1433,7 +1432,7 @@ fn admit_trace(
         // Position `i` of the listing has coordinate `i` (FR-504). A withdrawn
         // watermark asserts nothing beyond the last observation.
         let last = u64::try_from(request.positions.len().saturating_sub(1))
-            .map_err(|_| crate::fault::call_failure("temporal.evidence", "positions-in-u64"))?;
+            .map_err(|_| call_failure("temporal.evidence", "positions-in-u64"))?;
         let progress = SampleProgress {
             watermark: request.decision_progress.unwrap_or(last),
             completeness,
@@ -1448,10 +1447,7 @@ fn admit_trace(
             .collect();
         return match TimestampedTrace::admit_progressed(clause_facts, observations, progress, meter)
         {
-            Err(_) => Err(crate::fault::call_failure(
-                "temporal.evidence",
-                "trace-admits",
-            )),
+            Err(_) => Err(call_failure("temporal.evidence", "trace-admits")),
             Ok(Ok(trace)) => Ok(Ok(trace)),
             Ok(Err(ProgressedRefusal::Incomplete(incomplete))) => {
                 Ok(Err(Box::new(Outcome::stopped(EvidenceIncomplete::Meter {
@@ -1505,7 +1501,7 @@ fn admit_trace(
         },
     )
     .map(Ok)
-    .map_err(|_| crate::fault::call_failure("temporal.evidence", "trace-admits"))
+    .map_err(|_| call_failure("temporal.evidence", "trace-admits"))
 }
 
 fn disposition_outcome(disposition: Disposition) -> Outcome {
@@ -1719,9 +1715,7 @@ fn assess(
                 .and_then(|supplied| request.positions.get(supplied))
                 .is_some_and(|position| position.observation.identity == *anchor)
         })
-        .ok_or_else(|| {
-            crate::fault::call_failure("temporal.evidence", "anchor-names-a-position")
-        })?;
+        .ok_or_else(|| call_failure("temporal.evidence", "anchor-names-a-position"))?;
     let activation_position = match shape.activation() {
         ClauseActivation::Origin => 0,
         ClauseActivation::Each { .. } => canonical_anchor,
@@ -1730,9 +1724,7 @@ fn assess(
         .positions()
         .get(activation_position)
         .map(|position| position.stamp)
-        .ok_or_else(|| {
-            crate::fault::call_failure("temporal.evidence", "activation-position-is-admitted")
-        })?;
+        .ok_or_else(|| call_failure("temporal.evidence", "activation-position-is-admitted"))?;
     match facts.subject.facts.formula().work() {
         Ok(_) | Err(ReachFault::Overflow) => {}
         Err(unreadable) => {
@@ -1806,10 +1798,7 @@ fn run_instance(
             return Ok(Outcome::stopped(EvidenceIncomplete::Limit(limit)));
         }
         Err(ClauseStop::Unreadable(_)) => {
-            return Err(crate::fault::call_failure(
-                "temporal.evidence",
-                "clause-reach-is-finite",
-            ))
+            return Err(call_failure("temporal.evidence", "clause-reach-is-finite"))
         }
     }
     let Some(lineage) = facts.lineage else {
@@ -1830,7 +1819,7 @@ fn run_instance(
     let activation = match activate(shape, &facts.obligation, input.clone(), call) {
         Ok(activation) => activation,
         Err(ActivationStop::Contradiction(_) | ActivationStop::Surplus(_)) => {
-            return Err(crate::fault::call_failure(
+            return Err(call_failure(
                 "temporal.evidence",
                 "refusals-precede-charges",
             ));
@@ -1840,12 +1829,11 @@ fn run_instance(
     let mut instances = activation.instances.clone();
     let supplied = trace
         .supplied_index(TemporalPosition::new(*activation_position as u64))
-        .ok_or_else(|| {
-            crate::fault::call_failure("temporal.evidence", "activation-anchor-is-supplied")
-        })?;
-    let anchor = request.positions.get(supplied).ok_or_else(|| {
-        crate::fault::call_failure("temporal.evidence", "activation-anchor-is-supplied")
-    })?;
+        .ok_or_else(|| call_failure("temporal.evidence", "activation-anchor-is-supplied"))?;
+    let anchor = request
+        .positions
+        .get(supplied)
+        .ok_or_else(|| call_failure("temporal.evidence", "activation-anchor-is-supplied"))?;
     // The owner answers for a scope that created no instance. The evaluator
     // knows no instance exists, so an owner `Active` is a disagreement.
     let empty_scope = || -> Result<Outcome, CallFailure> {
@@ -1948,12 +1936,12 @@ fn instance_activation_agrees(
             .map(|entry| entry.value().as_bytes());
         let fact = if let Some(value) = value {
             serde_json::json!({"value": serde_json::from_slice::<serde_json::Value>(value)
-                .map_err(|_| crate::fault::call_failure("temporal.evidence", "retained-capture-is-semantic-json"))?})
+                .map_err(|_| call_failure("temporal.evidence", "retained-capture-is-semantic-json"))?})
         } else {
             match incoming.and_then(|facts| facts.get(index)) {
                 Some(CaptureFact::Value { value, .. }) => {
                     serde_json::json!({"value": serde_json::from_slice::<serde_json::Value>(value.as_bytes())
-                    .map_err(|_| crate::fault::call_failure("temporal.evidence", "admitted-capture-is-semantic-json"))?})
+                    .map_err(|_| call_failure("temporal.evidence", "admitted-capture-is-semantic-json"))?})
                 }
                 Some(CaptureFact::Missing) | None => serde_json::json!({"fault":"missing"}),
                 Some(CaptureFact::Null) => serde_json::json!({"fault":"null"}),
@@ -2079,10 +2067,7 @@ fn evaluate(
                         .formula()
                         .atom_index(atom.index())
                         .ok_or_else(|| {
-                            crate::fault::call_failure(
-                                "temporal.evidence",
-                                "indeterminate-atom-is-an-atom",
-                            )
+                            call_failure("temporal.evidence", "indeterminate-atom-is-an-atom")
                         })?;
                     let bound = facts.subject.instance_bound.contains(&atom);
                     (
@@ -2109,10 +2094,7 @@ fn evaluate(
                             .formula()
                             .atom_index(atom.index())
                             .ok_or_else(|| {
-                                crate::fault::call_failure(
-                                    "temporal.evidence",
-                                    "indeterminate-atom-is-an-atom",
-                                )
+                                call_failure("temporal.evidence", "indeterminate-atom-is-an-atom")
                             })?,
                     },
                     NonValueKind::Refused,
@@ -2146,10 +2128,7 @@ fn evaluate(
                         (*position == undefined.at.index() && *recorded == data).then_some(*atom)
                     })
                     .ok_or_else(|| {
-                        crate::fault::call_failure(
-                            "temporal.evidence",
-                            "insufficient-data-has-aggregate-atom",
-                        )
+                        call_failure("temporal.evidence", "insufficient-data-has-aggregate-atom")
                     })?;
                 let dimension = format!("valuation:{atom}@{}", undefined.at.index());
                 outcome = outcome.with_non_value(
@@ -2195,7 +2174,7 @@ fn evaluate(
         WindowVerdict::ActivationIncomplete { .. }
         | WindowVerdict::Inactive
         | WindowVerdict::ActivationUnknown => {
-            return Err(crate::fault::call_failure(
+            return Err(call_failure(
                 "temporal.evidence",
                 "anchored-activation-has-no-guard",
             ));
@@ -2216,9 +2195,7 @@ fn evaluate(
             .facts
             .formula()
             .atom_index(pair.atom.index())
-            .ok_or_else(|| {
-                crate::fault::call_failure("temporal.evidence", "support-atom-is-an-atom")
-            })?;
+            .ok_or_else(|| call_failure("temporal.evidence", "support-atom-is-an-atom"))?;
         // A pair the request admitted no valuation for is not support, and a
         // pair appears once (FR-526 "Result subject and support").
         if !admitted_valuation(&request.positions[position], trigger, atom)
@@ -2431,6 +2408,16 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
         | TemporalRefusal::Fault(_)
         | TemporalRefusal::ConditionRefused { .. } => ("fault", Vec::new()),
     }
+}
+
+/// Builds a call failure carrying the stable internal-fault identity.
+fn call_failure(stage: &'static str, invariant: &'static str) -> CallFailure {
+    CallFailure::Fault(crate::fault::identity(stage, invariant))
+}
+
+/// Builds a fault for temporal evidence evaluation.
+pub(super) fn fault(invariant: &'static str) -> CallFailure {
+    call_failure("temporal.evidence", invariant)
 }
 
 #[cfg(test)]
