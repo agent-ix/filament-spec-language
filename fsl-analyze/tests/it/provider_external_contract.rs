@@ -31,7 +31,7 @@ use fsl_replay::{
     OutcomeDiagnostic, ProofBasis, ProofRefusalCause, TerminalValue, ToolFailure,
 };
 use fsl_route::request::ExtentClassification;
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, Mode, ProviderOrigin};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
@@ -174,7 +174,7 @@ impl Fixture {
         item.options.required = true;
         NegotiatedItem {
             item,
-            disposition: Disposition::Supported(candidate.clone()),
+            disposition: RouteDisposition::Supported(candidate.clone()),
             diagnostic: None,
         }
     }

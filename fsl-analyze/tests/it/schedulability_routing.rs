@@ -165,7 +165,7 @@ impl World {
         name: &str,
     ) -> fsl_analyze::analyze::NegotiatedItem {
         use fsl_analyze::analyze::{ClaimItem, NegotiatedItem};
-        use fsl_route::routing::Disposition;
+        use fsl_route::routing::RouteDisposition;
         use fsl_route::{CandidateOutcome, NegotiationCause};
         let checked = self
             .package
@@ -203,7 +203,7 @@ impl World {
                     item.candidates = vec![candidate.clone()];
                     return NegotiatedItem {
                         item,
-                        disposition: Disposition::Supported(candidate),
+                        disposition: RouteDisposition::Supported(candidate),
                         diagnostic: None,
                     };
                 }
@@ -215,7 +215,7 @@ impl World {
             CandidateOutcome::UnknownBackend(id) => NegotiationCause::UnknownBackend(id.clone()),
         };
         let (disposition, diagnostic) = (
-            Disposition::Unsupported,
+            RouteDisposition::Unsupported,
             Some(fsl_analyze::analyze::Diagnostic::new(cause.code())),
         );
         NegotiatedItem {
@@ -374,7 +374,7 @@ fn registry_route_matches_direct_call() {
     for item in &items {
         assert_eq!(
             item.disposition,
-            fsl_route::routing::Disposition::Supported(fsl_route::Candidate::new(
+            fsl_route::routing::RouteDisposition::Supported(fsl_route::Candidate::new(
                 fsl_foundation::BackendId::new("en-7")
             ))
         );
@@ -489,7 +489,7 @@ fn without_en7_a_schedulability_claim_has_no_engine() {
     let unrouted = world.routed(&registry_of(&without), 0, "Twelve");
     assert_eq!(
         unrouted.disposition,
-        fsl_route::routing::Disposition::Unsupported
+        fsl_route::routing::RouteDisposition::Unsupported
     );
     let full = fsl_analyze::analyze::Engines::fsl().expect("the engines register");
     let routed = world.routed(&registry_of(&full), 1, "Twelve");

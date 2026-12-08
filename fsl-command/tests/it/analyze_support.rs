@@ -47,32 +47,32 @@ impl fsl_analyze::analyze::document::Negotiate for FslNegotiate {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
+        fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::Diagnostic>,
     ) {
         use fsl_analyze::analyze::{Diagnostic, Payload};
-        use fsl_route::routing::Disposition;
+        use fsl_route::routing::RouteDisposition;
         use fsl_route::NegotiationOutcome;
 
         match candidates {
             fsl_route::CandidateOutcome::UnknownBackend(backend) => (
-                Disposition::InvalidRequest,
+                RouteDisposition::InvalidRequest,
                 Some(Diagnostic {
                     code: NegotiationOutcome::UnknownBackend.code(),
                     payload: Payload::Backend(backend.clone()),
                 }),
             ),
             fsl_route::CandidateOutcome::Candidates(set) => match set.candidates() {
-                [candidate] => (Disposition::Supported(candidate.clone()), None),
+                [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
                 [] => (
-                    Disposition::Unsupported,
+                    RouteDisposition::Unsupported,
                     Some(Diagnostic {
                         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: Payload::Kind(item.kind),
                     }),
                 ),
                 _ => (
-                    Disposition::InvalidRequest,
+                    RouteDisposition::InvalidRequest,
                     Some(Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code())),
                 ),
             },

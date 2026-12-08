@@ -1298,19 +1298,19 @@ impl Negotiate for Supported {
         _item: &fsl_analyze::analyze::ClaimItem,
         candidates: &CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
+        fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::Diagnostic>,
     ) {
         match candidates {
             CandidateOutcome::Candidates(set) => match set.candidates() {
                 [candidate] => (
-                    fsl_route::routing::Disposition::Supported(candidate.clone()),
+                    fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                     None,
                 ),
-                _ => (fsl_route::routing::Disposition::Unsupported, None),
+                _ => (fsl_route::routing::RouteDisposition::Unsupported, None),
             },
             CandidateOutcome::UnknownBackend(_) => {
-                (fsl_route::routing::Disposition::Unsupported, None)
+                (fsl_route::routing::RouteDisposition::Unsupported, None)
             }
         }
     }
@@ -1510,14 +1510,14 @@ mod tests {
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &CandidateOutcome,
         ) -> (
-            fsl_route::routing::Disposition,
+            fsl_route::routing::RouteDisposition,
             Option<fsl_analyze::analyze::Diagnostic>,
         ) {
             if item.request_index.get() == 0 {
                 use fsl_analyze::analyze::{Diagnostic, Payload};
                 use fsl_semantics::check::NegotiationOutcome;
                 return (
-                    fsl_route::routing::Disposition::Unsupported,
+                    fsl_route::routing::RouteDisposition::Unsupported,
                     Some(Diagnostic {
                         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: Payload::Kind(item.kind),

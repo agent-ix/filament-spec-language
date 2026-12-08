@@ -8,7 +8,7 @@ use std::path::Path;
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{ClaimItem, Diagnostic, ItemForm};
 use fsl_foundation::{Setting, SettingLimits};
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -26,7 +26,7 @@ impl Negotiate for Recording {
         &self,
         item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (Disposition, Option<Diagnostic>) {
+    ) -> (RouteDisposition, Option<Diagnostic>) {
         self.0.borrow_mut().push(item.form.clone());
         Fr290.negotiate(item, candidates)
     }

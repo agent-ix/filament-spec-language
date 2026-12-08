@@ -32,7 +32,7 @@ use fsl_replay::{
     TerminalRecord,
 };
 use fsl_route::request::ExtentClassification;
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, EvidenceKind, Registry};
 use fsl_semantics::check::{Capability, NegotiationOutcome};
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -609,7 +609,7 @@ impl Subject {
                     options: ItemOptions::default(),
                     form: Some(form),
                 },
-                disposition: Disposition::Supported(candidate),
+                disposition: RouteDisposition::Supported(candidate),
                 diagnostic: None,
             }
         };
@@ -679,7 +679,7 @@ impl Subject {
                 );
                 negotiated.item.candidates.clear();
                 negotiated.item.backend = None;
-                negotiated.disposition = Disposition::Unsupported;
+                negotiated.disposition = RouteDisposition::Unsupported;
                 negotiated.diagnostic = Some(Diagnostic {
                     code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     payload: Payload::Kind(Capability::TemporalSatisfaction),
@@ -729,7 +729,7 @@ impl Subject {
                         options: ItemOptions::default(),
                         form: None,
                     },
-                    disposition: Disposition::Supported(candidate),
+                    disposition: RouteDisposition::Supported(candidate),
                     diagnostic: None,
                 }
             }

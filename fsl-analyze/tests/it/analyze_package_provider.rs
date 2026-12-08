@@ -762,7 +762,7 @@ mod admitted_real_cg {
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
         ) -> (
-            fsl_route::routing::Disposition,
+            fsl_route::routing::RouteDisposition,
             Option<fsl_analyze::analyze::Diagnostic>,
         ) {
             assert_eq!(item.kind, fsl_semantics::check::Capability::ValueValidity);
@@ -802,7 +802,7 @@ mod admitted_real_cg {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let chosen =
                 cg::negotiate_item(&self.manifest, &request).expect("actual CG negotiation");
-            let cg::Disposition::Supported { backend } = chosen else {
+            let cg::RouteDisposition::Supported { backend } = chosen else {
                 panic!("CG must support this admitted native value fixture: {chosen:?}")
             };
             let candidate = set
@@ -811,7 +811,7 @@ mod admitted_real_cg {
                 .find(|candidate| candidate.id().as_str() == backend)
                 .expect("CG's chosen backend belongs to the actual native candidate set");
             (
-                fsl_route::routing::Disposition::Supported(candidate.clone()),
+                fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                 None,
             )
         }

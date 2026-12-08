@@ -25,7 +25,7 @@ impl fsl_analyze::analyze::document::Negotiate for CandidateCapture {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
+        fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::Diagnostic>,
     ) {
         *self.backend.borrow_mut() = item

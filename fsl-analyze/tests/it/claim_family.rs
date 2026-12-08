@@ -25,7 +25,7 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalValue};
 use fsl_route::request::{ExtentClassification, ItemKind};
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, ManifestMembers, Mode, ProviderOrigin};
 use fsl_semantics::check::{Capability, DeclarationFamily, NegotiationOutcome};
 use ix_trace_rs::trace;
@@ -707,7 +707,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
                 claim: &OccurrenceKey,
                 capability: Capability,
                 item_kind: ItemKind,
-                disposition: Disposition,
+                disposition: RouteDisposition,
                 backend: &Candidate,
                 diagnostic: Option<Diagnostic>| {
         let mut request = ClaimItem {
@@ -715,12 +715,12 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             claim: claim.clone(),
             kind: capability,
             extent: ExtentClassification::Bounded,
-            backend: if matches!(&disposition, Disposition::InvalidRequest) {
+            backend: if matches!(&disposition, RouteDisposition::InvalidRequest) {
                 None
             } else {
                 Some(backend.id().clone())
             },
-            candidates: if matches!(&disposition, Disposition::InvalidRequest) {
+            candidates: if matches!(&disposition, RouteDisposition::InvalidRequest) {
                 vec![test_a.clone(), test_c.clone()]
             } else {
                 vec![backend.clone()]
@@ -747,7 +747,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             &state_claim,
             Capability::FiniteReplay,
             ItemKind::Formula,
-            Disposition::Supported(test_c.clone()),
+            RouteDisposition::Supported(test_c.clone()),
             &test_c,
             None,
         ),
@@ -756,7 +756,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             &state_claim,
             Capability::FiniteReplay,
             ItemKind::Formula,
-            Disposition::Supported(test_a.clone()),
+            RouteDisposition::Supported(test_a.clone()),
             &test_a,
             None,
         ),
@@ -765,7 +765,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             &state_claim,
             Capability::FiniteReplay,
             ItemKind::Formula,
-            Disposition::InvalidRequest,
+            RouteDisposition::InvalidRequest,
             &test_a,
             invalid_ambiguous(),
         ),
@@ -774,7 +774,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             &temporal_claim,
             Capability::TemporalSatisfaction,
             ItemKind::Formula,
-            Disposition::Supported(test_c.clone()),
+            RouteDisposition::Supported(test_c.clone()),
             &test_c,
             None,
         ),
@@ -783,7 +783,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             &temporal_claim,
             Capability::TemporalSatisfaction,
             ItemKind::Formula,
-            Disposition::Supported(test_a.clone()),
+            RouteDisposition::Supported(test_a.clone()),
             &test_a,
             None,
         ),
@@ -792,7 +792,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             &temporal_claim,
             Capability::TemporalSatisfaction,
             ItemKind::Formula,
-            Disposition::InvalidRequest,
+            RouteDisposition::InvalidRequest,
             &test_a,
             invalid_ambiguous(),
         ),

@@ -105,17 +105,17 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
+        fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::Diagnostic>,
     ) {
         use fsl_analyze::analyze::{Diagnostic, Payload};
-        use fsl_route::routing::Disposition;
+        use fsl_route::routing::RouteDisposition;
         match candidates {
             fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => {
-                (Disposition::Supported(set.candidates()[0].clone()), None)
+                (RouteDisposition::Supported(set.candidates()[0].clone()), None)
             }
             _ => (
-                Disposition::Unsupported,
+                RouteDisposition::Unsupported,
                 Some(Diagnostic {
                     code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     payload: Payload::Kind(item.kind),

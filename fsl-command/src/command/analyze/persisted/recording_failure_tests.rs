@@ -16,7 +16,7 @@ impl Negotiate for NativeOnly {
         _: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
+        fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::Diagnostic>,
     ) {
         let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
@@ -26,7 +26,7 @@ impl Negotiate for NativeOnly {
             panic!("the actual native recording route has exactly one candidate");
         };
         (
-            fsl_route::routing::Disposition::Supported(candidate.clone()),
+            fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
             None,
         )
     }

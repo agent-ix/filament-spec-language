@@ -41,17 +41,17 @@ impl Negotiate for SupportedCandidate {
         &self,
         _item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (fsl_route::routing::Disposition, Option<Diagnostic>) {
+    ) -> (fsl_route::routing::RouteDisposition, Option<Diagnostic>) {
         match candidates {
             fsl_route::CandidateOutcome::Candidates(set) => match set.candidates() {
                 [candidate] => (
-                    fsl_route::routing::Disposition::Supported(candidate.clone()),
+                    fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                     None,
                 ),
-                _ => (fsl_route::routing::Disposition::Unsupported, None),
+                _ => (fsl_route::routing::RouteDisposition::Unsupported, None),
             },
             fsl_route::CandidateOutcome::UnknownBackend(_) => {
-                (fsl_route::routing::Disposition::Unsupported, None)
+                (fsl_route::routing::RouteDisposition::Unsupported, None)
             }
         }
     }

@@ -345,10 +345,10 @@ mod tests {
             _item: &fsl_analyze::analyze::ClaimItem,
             _candidates: &fsl_route::CandidateOutcome,
         ) -> (
-            fsl_route::routing::Disposition,
+            fsl_route::routing::RouteDisposition,
             Option<fsl_analyze::analyze::Diagnostic>,
         ) {
-            (fsl_route::routing::Disposition::InvalidRequest, None)
+            (fsl_route::routing::RouteDisposition::InvalidRequest, None)
         }
     }
 

@@ -305,7 +305,7 @@ pub struct RequirementResults {
 pub struct CompileOutcome {
     artifact: CompileArtifact,
     document: fsl_replay::OutcomeDocument,
-    handoff_compiled: Option<crate::emit_checked_v2::Compiled>,
+    handoff_compiled: Option<crate::emit_checked_v2::EmittedCheckedV2>,
     handoff_temporal_selections: Vec<crate::emit_checked_v2::ClockSelection>,
     sources: crate::Sources,
 }
@@ -4942,7 +4942,7 @@ fn write_compile_handoff(
     request: &wire::CompileRequest,
     handoff: &wire::Handoff,
     package_bytes: &[u8],
-    compiled: crate::emit_checked_v2::Compiled,
+    compiled: crate::emit_checked_v2::EmittedCheckedV2,
     temporal_selections: Vec<crate::emit_checked_v2::ClockSelection>,
 ) -> Result<()> {
     let Some(native_join) = handoff.native_join.as_ref() else {
@@ -5390,7 +5390,7 @@ fn complete_sources(
                 request
                     .handoff
                     .as_ref()
-                    .map(|_| crate::emit_checked_v2::Compiled {
+                    .map(|_| crate::emit_checked_v2::EmittedCheckedV2 {
                         source: sources[0].source().text().as_bytes().to_vec(),
                         models,
                         libraries,
