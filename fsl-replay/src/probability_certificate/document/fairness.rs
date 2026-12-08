@@ -2,6 +2,7 @@
 //! Checked bounded fairness, using the shared model-operation target identity.
 
 use super::*;
+use crate::certificate::scc::ComponentVisit;
 use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_exact::{Identifier, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -1027,55 +1028,28 @@ fn fair_sccs(
             }
         }
     }
-    let mut seen = vec![false; adjacency.len()];
-    let mut order = Vec::new();
-    for root in states {
-        refinement.work(1)?;
-        if seen[*root] {
-            continue;
-        }
-        seen[*root] = true;
-        let mut stack = vec![(*root, 0_usize)];
-        while let Some((state, offset)) = stack.last_mut() {
-            refinement.work(1)?;
-            if let Some(next) = adjacency[*state].get(*offset).copied() {
-                *offset += 1;
-                if !states.contains(&next) {
-                    continue;
-                }
-                if !seen[next] {
-                    seen[next] = true;
-                    stack.push((next, 0));
-                }
-            } else {
-                order.push(stack.pop().expect("nonempty SCC stack").0);
-            }
-        }
-    }
-    seen.fill(false);
-    let mut components = Vec::new();
-    for root in order.into_iter().rev() {
-        refinement.work(1)?;
-        if seen[root] {
-            continue;
-        }
-        seen[root] = true;
-        let mut component = BTreeSet::new();
-        let mut stack = vec![root];
-        while let Some(state) = stack.pop() {
-            refinement.work(1)?;
-            component.insert(state);
-            for predecessor in &reverse[state] {
-                refinement.work(1)?;
-                if !seen[*predecessor] {
-                    seen[*predecessor] = true;
-                    stack.push(*predecessor);
-                }
-            }
-        }
-        components.push(component);
-    }
-    Ok(components)
+    let selected: Vec<_> = (0..adjacency.len())
+        .map(|state| states.contains(&state))
+        .collect();
+    let mut account = |event| match event {
+        ComponentVisit::OrderRoot
+        | ComponentVisit::OrderStep
+        | ComponentVisit::AssignmentRoot
+        | ComponentVisit::AssignmentNode
+        | ComponentVisit::AssignmentEdge => refinement.work(1),
+        ComponentVisit::OrderNode | ComponentVisit::TarjanStep => Ok(()),
+    };
+    let (_, components) = crate::certificate::scc::component_assignment_with_visits(
+        adjacency,
+        &reverse,
+        Some(&selected),
+        &mut account,
+        || ProbabilityDocumentError::Malformed,
+    )?;
+    Ok(components
+        .into_iter()
+        .map(|component| component.into_iter().collect())
+        .collect())
 }
 
 pub(super) fn same(

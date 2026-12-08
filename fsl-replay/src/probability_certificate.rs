@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use fsl_package::ObligationIdentity;
 use ix_trace_rs::implements;
 
-use crate::certificate::scc::ComponentPass;
+use crate::certificate::scc::{ComponentPass, ComponentVisit};
 
 /// Whether `claims` is the source claim list `system` was built from, and
 /// names exactly the evaluator claims it admitted, compared through the
@@ -3342,59 +3342,28 @@ fn restricted_components(
     reverse: &[Vec<usize>],
     cancel: &Cancel,
 ) -> Result<Vec<BTreeSet<usize>>, ExactProbabilityGraphError> {
-    let mut visited = vec![false; adjacency.len()];
-    let mut order = Vec::with_capacity(allowed.len());
-    for root in allowed {
-        poll_cancel(cancel)?;
-        if visited.get(*root).copied().unwrap_or(true) {
-            continue;
-        }
-        if let Some(slot) = visited.get_mut(*root) {
-            *slot = true;
-        }
-        let mut work = vec![(*root, 0_usize)];
-        while let Some((state, cursor)) = work.pop() {
-            poll_cancel(cancel)?;
-            let successors = adjacency
-                .get(state)
-                .ok_or(ExactProbabilityGraphError::MissingSuccessor)?;
-            if let Some(target) = successors.get(cursor).copied() {
-                work.push((state, cursor + 1));
-                if allowed.contains(&target) && !visited[target] {
-                    visited[target] = true;
-                    work.push((target, 0));
-                }
-            } else {
-                order.push(state);
-            }
-        }
-    }
-    visited.fill(false);
-    let mut components = Vec::new();
-    for root in order.into_iter().rev() {
-        poll_cancel(cancel)?;
-        if visited[root] {
-            continue;
-        }
-        visited[root] = true;
-        let mut component = BTreeSet::new();
-        let mut work = vec![root];
-        while let Some(state) = work.pop() {
-            poll_cancel(cancel)?;
-            component.insert(state);
-            for predecessor in reverse
-                .get(state)
-                .ok_or(ExactProbabilityGraphError::MissingSuccessor)?
-            {
-                if allowed.contains(predecessor) && !visited[*predecessor] {
-                    visited[*predecessor] = true;
-                    work.push(*predecessor);
-                }
-            }
-        }
-        components.push(component);
-    }
-    Ok(components)
+    let selected: Vec<_> = (0..adjacency.len())
+        .map(|state| allowed.contains(&state))
+        .collect();
+    let mut account = |event| match event {
+        ComponentVisit::OrderRoot
+        | ComponentVisit::OrderStep
+        | ComponentVisit::AssignmentRoot
+        | ComponentVisit::AssignmentNode
+        | ComponentVisit::AssignmentEdge => poll_cancel(cancel),
+        ComponentVisit::OrderNode | ComponentVisit::TarjanStep => Ok(()),
+    };
+    let (_, components) = crate::certificate::scc::component_assignment_with_visits(
+        adjacency,
+        reverse,
+        Some(&selected),
+        &mut account,
+        || ExactProbabilityGraphError::MissingSuccessor,
+    )?;
+    Ok(components
+        .into_iter()
+        .map(|component| component.into_iter().collect())
+        .collect())
 }
 
 fn poll_cancel(cancel: &Cancel) -> Result<(), ExactProbabilityGraphError> {

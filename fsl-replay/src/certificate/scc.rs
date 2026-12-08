@@ -81,6 +81,26 @@ pub(crate) enum ComponentPass {
     Assign,
 }
 
+/// A point during the shared iterative SCC traversals at which callers may
+/// retain their existing work or cancellation accounting.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ComponentVisit {
+    /// A root considered by the finishing-order pass.
+    OrderRoot,
+    /// A stack frame visited by the finishing-order pass.
+    OrderStep,
+    /// A node first discovered by the finishing-order pass.
+    OrderNode,
+    /// A root considered by reverse component assignment.
+    AssignmentRoot,
+    /// A node removed from the reverse traversal stack.
+    AssignmentNode,
+    /// A predecessor edge read during reverse component assignment.
+    AssignmentEdge,
+    /// A stack frame visited by iterative Tarjan traversal.
+    TarjanStep,
+}
+
 /// Iterative finishing-order and reverse-assignment passes over the caller's
 /// adjacency. The caller supplies the original work or cancellation operation;
 /// probability closedness retains its separate successor-edge pass.
@@ -96,12 +116,24 @@ pub(crate) fn component_assignment<E>(
     component_assignment_entered(edges, reverse, selected, tick, &mut |_| Ok(()), malformed)
 }
 
-#[implements("FR-921-AC-23")]
-fn component_assignment_entered<E>(
+/// Iterative Kosaraju assignment with caller-owned accounting at the original
+/// traversal points. The assignment and component ordering match
+/// [`component_assignment`].
+pub(crate) fn component_assignment_with_visits<E>(
     edges: &[Vec<usize>],
     reverse: &[Vec<usize>],
     selected: Option<&[bool]>,
-    tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
+    visit: &mut impl FnMut(ComponentVisit) -> Result<(), E>,
+    malformed: impl Fn() -> E,
+) -> Result<(Vec<usize>, Vec<Vec<usize>>), E> {
+    component_assignment_impl(edges, reverse, selected, visit, &mut |_| Ok(()), malformed)
+}
+
+fn component_assignment_impl<E>(
+    edges: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    selected: Option<&[bool]>,
+    visit: &mut impl FnMut(ComponentVisit) -> Result<(), E>,
     entered: &mut impl FnMut(usize) -> Result<(), E>,
     malformed: impl Fn() -> E,
 ) -> Result<(Vec<usize>, Vec<Vec<usize>>), E> {
@@ -113,26 +145,31 @@ fn component_assignment_entered<E>(
     let mut seen = vec![false; count];
     let mut order = Vec::new();
     for start in 0..count {
+        if included(start) {
+            visit(ComponentVisit::OrderRoot)?;
+        }
         if !included(start) || seen[start] {
             continue;
         }
+        visit(ComponentVisit::OrderNode)?;
         entered(start)?;
         seen[start] = true;
         let mut stack = vec![(start, 0)];
         while let Some((state, offset)) = stack.last_mut() {
-            tick(ComponentPass::Order)?;
+            visit(ComponentVisit::OrderStep)?;
             if let Some(&next) = edges[*state].get(*offset) {
                 *offset += 1;
                 if next >= count {
                     return Err(malformed());
                 }
                 if included(next) && !seen[next] {
+                    visit(ComponentVisit::OrderNode)?;
                     entered(next)?;
                     seen[next] = true;
                     stack.push((next, 0));
                 }
             } else {
-                let (state, _) = stack.pop().ok_or(malformed())?;
+                let (state, _) = stack.pop().ok_or_else(&malformed)?;
                 order.push(state);
             }
         }
@@ -140,6 +177,7 @@ fn component_assignment_entered<E>(
     let mut component_of = vec![usize::MAX; count];
     let mut components = Vec::new();
     for start in order.into_iter().rev() {
+        visit(ComponentVisit::AssignmentRoot)?;
         if component_of[start] != usize::MAX {
             continue;
         }
@@ -148,10 +186,10 @@ fn component_assignment_entered<E>(
         let mut stack = vec![start];
         component_of[start] = index;
         while let Some(state) = stack.pop() {
-            tick(ComponentPass::Assign)?;
+            visit(ComponentVisit::AssignmentNode)?;
             component.push(state);
-            for &next in reverse.get(state).ok_or(malformed())? {
-                tick(ComponentPass::Assign)?;
+            for &next in reverse.get(state).ok_or_else(&malformed)? {
+                visit(ComponentVisit::AssignmentEdge)?;
                 if next >= count {
                     return Err(malformed());
                 }
@@ -164,6 +202,100 @@ fn component_assignment_entered<E>(
         components.push(component);
     }
     Ok((component_of, components))
+}
+
+/// Iterative Tarjan decomposition over a graph whose node indexes are bounded
+/// by `count`.
+pub(crate) fn tarjan_components<E>(
+    roots: &[usize],
+    edges: &[Vec<usize>],
+    count: usize,
+    visit: &mut impl FnMut(ComponentVisit) -> Result<(), E>,
+    malformed: impl Fn() -> E,
+) -> Result<Vec<Vec<usize>>, E> {
+    let mut number = vec![usize::MAX; count];
+    let mut low = vec![0_usize; count];
+    let mut on_stack = vec![false; count];
+    let mut stack = Vec::new();
+    let mut next_number = 0_usize;
+    let mut components = Vec::new();
+    for &root in roots {
+        if root >= count {
+            return Err(malformed());
+        }
+        if number[root] != usize::MAX {
+            continue;
+        }
+        number[root] = next_number;
+        low[root] = next_number;
+        next_number += 1;
+        stack.push(root);
+        on_stack[root] = true;
+        let mut calls = vec![(root, 0)];
+        while let Some(&(node, edge)) = calls.last() {
+            visit(ComponentVisit::TarjanStep)?;
+            let successors = edges.get(node).ok_or_else(&malformed)?;
+            if let Some(&successor) = successors.get(edge) {
+                if successor >= count {
+                    return Err(malformed());
+                }
+                if let Some(top) = calls.last_mut() {
+                    top.1 += 1;
+                }
+                if number[successor] == usize::MAX {
+                    number[successor] = next_number;
+                    low[successor] = next_number;
+                    next_number += 1;
+                    stack.push(successor);
+                    on_stack[successor] = true;
+                    calls.push((successor, 0));
+                } else if on_stack[successor] {
+                    low[node] = low[node].min(number[successor]);
+                }
+            } else {
+                calls.pop();
+                if let Some(&(parent, _)) = calls.last() {
+                    low[parent] = low[parent].min(low[node]);
+                }
+                if low[node] == number[node] {
+                    let mut component = Vec::new();
+                    loop {
+                        let member = stack.pop().ok_or_else(&malformed)?;
+                        on_stack[member] = false;
+                        component.push(member);
+                        if member == node {
+                            break;
+                        }
+                    }
+                    component.sort_unstable();
+                    components.push(component);
+                }
+            }
+        }
+    }
+    Ok(components)
+}
+
+#[implements("FR-921-AC-23")]
+fn component_assignment_entered<E>(
+    edges: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    selected: Option<&[bool]>,
+    tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
+    entered: &mut impl FnMut(usize) -> Result<(), E>,
+    malformed: impl Fn() -> E,
+) -> Result<(Vec<usize>, Vec<Vec<usize>>), E> {
+    let mut observe = |event| match event {
+        ComponentVisit::OrderStep => tick(ComponentPass::Order),
+        ComponentVisit::AssignmentNode | ComponentVisit::AssignmentEdge => {
+            tick(ComponentPass::Assign)
+        }
+        ComponentVisit::OrderRoot
+        | ComponentVisit::OrderNode
+        | ComponentVisit::AssignmentRoot
+        | ComponentVisit::TarjanStep => Ok(()),
+    };
+    component_assignment_impl(edges, reverse, selected, &mut observe, entered, malformed)
 }
 
 /// Components in ascending least-node order, with ascending members, matching
