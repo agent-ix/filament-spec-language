@@ -826,7 +826,7 @@ mod tests {
         ExploredStateGraph, GraphEdge, GraphNode, GraphStats, InstanceView, NodeIndex,
         PredicateLabel,
     };
-    use super::{decide_with_replay, Reader, FAR};
+    use super::{condensation, decide_with_replay, Reader, FAR};
 
     /// Item `item`'s one instance, `possible` with an unwritten target.
     fn view(item: usize) -> InstanceView<'static> {
@@ -1066,6 +1066,101 @@ mod tests {
         assert!(
             compared > 1_000,
             "the random graphs compared {compared} nodes"
+        );
+    }
+
+    /// The components of `outgoing` as `unique path` counts over them.
+    fn components(outgoing: &[Vec<usize>]) -> Vec<Vec<usize>> {
+        condensation(outgoing)
+    }
+
+    /// Components come in topological order and members in the order the
+    /// second depth-first pass takes them, which is not ascending.
+    #[test]
+    fn components_keep_the_second_pass_member_order() {
+        assert_eq!(
+            components(&[vec![4], vec![2, 4], vec![3], vec![1], vec![]]),
+            vec![vec![1, 3, 2], vec![0], vec![4]]
+        );
+        assert_eq!(
+            components(&[
+                vec![1],
+                vec![2, 3],
+                vec![0],
+                vec![4],
+                vec![5, 5],
+                vec![3, 6],
+                vec![6],
+                vec![],
+            ]),
+            vec![vec![7], vec![0, 2, 1], vec![3, 5, 4], vec![6]]
+        );
+    }
+
+    /// A `Holds` certificate over a cycle of nodes where `from` is false: each
+    /// member's position follows the member order of its component, so the
+    /// certificate's `counts` fix that order.
+    #[test]
+    fn a_holding_certificate_orders_a_cycle_by_its_member_order() {
+        let mut graph = graph_of(5, &[(0, 4), (1, 2), (1, 4), (2, 3), (3, 1)]);
+        for (index, node) in graph.nodes.iter_mut().enumerate() {
+            let reading = |holds| {
+                if holds {
+                    PredicateReading::True
+                } else {
+                    PredicateReading::False
+                }
+            };
+            node.labels = [
+                (PredicateRole::From, reading(index == 0)),
+                (PredicateRole::Target, reading(index == 4)),
+            ]
+            .map(|(role, reading)| PredicateLabel {
+                item: 0,
+                instance: 0,
+                role,
+                reading,
+            })
+            .to_vec();
+        }
+        // The reading comes from the labels above: the claim only marks both
+        // predicates as written.
+        let world = crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("first", &["phase", "x"])]),
+            "profile tt = \"filament.temporal.timed/v1\";\n",
+            &format!(
+                "{}\
+                 pre First using v on M::Call::first {{ self.phase = 0 }}\n\
+                 post FirstDone using v on M::Call::first {{ self.phase = 1 and self.x = 0 ms }}\n\
+                 unique path OnlyWay using v over (c: M::Call) \
+                 from (c.phase = 1) to (c.phase >= 2);\n",
+                crate::timed_world::DENSE
+            ),
+        );
+        let written = world
+            .package
+            .graph()
+            .state_graph_claim("OnlyWay")
+            .expect("the authored claim");
+        let view = InstanceView {
+            predicates: vec![
+                (PredicateRole::From, Some(written)),
+                (PredicateRole::Target, Some(written)),
+            ],
+            ..view(0)
+        };
+        let form = StateGraphForm::UniquePath {
+            from: CheckedStatePredicate::ConstantTrue,
+            to: CheckedStatePredicate::ConstantTrue,
+        };
+        let StateGraphOutcome::Holds { certificate } =
+            decide_with_replay(&graph, &form, &view, &[], None, None).expect("decides")
+        else {
+            panic!("one path leaves the only `from` node");
+        };
+        assert_eq!(
+            certificate.counts,
+            vec![(0, 1, 1), (1, 2, 2), (2, 2, 4), (3, 2, 3), (4, 1, 0)]
         );
     }
 }

@@ -385,3 +385,41 @@ pub(super) fn sccs(out: &[Vec<usize>]) -> Vec<Vec<usize>> {
     }
     found
 }
+
+#[cfg(test)]
+mod component_tests {
+    use super::sccs;
+
+    /// The component partition of `out`, in a canonical order: both divergence
+    /// readers compare component membership only for equality.
+    fn partition(out: &[Vec<usize>]) -> Vec<Vec<usize>> {
+        let mut components = sccs(out);
+        for component in &mut components {
+            component.sort_unstable();
+        }
+        components.sort();
+        components
+    }
+
+    #[test]
+    fn the_divergence_partition_is_mutual_reachability() {
+        assert_eq!(partition(&[]), Vec::<Vec<usize>>::new());
+        assert_eq!(
+            partition(&[vec![4], vec![2, 4], vec![3], vec![1], vec![]]),
+            vec![vec![0], vec![1, 2, 3], vec![4]]
+        );
+        assert_eq!(
+            partition(&[
+                vec![1],
+                vec![2, 3],
+                vec![0],
+                vec![4],
+                vec![5, 5],
+                vec![3, 6],
+                vec![6],
+                vec![],
+            ]),
+            vec![vec![0, 1, 2], vec![3, 4, 5], vec![6], vec![7]]
+        );
+    }
+}
