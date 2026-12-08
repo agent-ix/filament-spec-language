@@ -132,7 +132,7 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances,
 };
 use fsl_eval::simulation::{
-    Expansion, ExpansionLimit, ExpansionStop, Limit, Limits, Outcome, SymmetryClass, SymmetryGroup,
+    Expansion, ExpansionLimit, ExpansionStop, Limit, ExplorationLimits, Outcome, SymmetryClass, SymmetryGroup,
     TransitionSystem,
 };
 use fsl_eval::temporal::{
@@ -146,7 +146,7 @@ use fsl_replay::{
     AppliedReduction, BoundCovers, Combined, HyperCounterexample, HyperCounterexampleKind,
     HyperLocus, HyperOutcome, HyperReductionCause, HyperStep, HyperTrace, HyperUndefined,
     IncompleteCause, InstanceFold, InstanceVerdict, ModelCheckLimit, ModelCheckLimits, ModelStep,
-    ReachedLimit, ReductionCause, RunStats, Step, UndecidedCause,
+    ReachedLimit, ReductionCause, RunStats, InstanceRecordStep, UndecidedCause,
 };
 use fsl_semantics::check::{CheckedHyperClause, FormulaNodeId, HyperForm};
 use ix_trace_rs::implements;
@@ -628,7 +628,7 @@ struct Totals {
 
 impl Totals {
     /// What is left of `max_states` and `max_transitions`.
-    fn remaining(&self, limits: Limits) -> Limits {
+    fn remaining(&self, limits: ExplorationLimits) -> ExplorationLimits {
         let left = |limit: usize, used: u64| {
             limit.saturating_sub(usize::try_from(used).unwrap_or(usize::MAX))
         };
@@ -1271,7 +1271,7 @@ impl<'a> Run<'_, 'a> {
         for instance in instances {
             let (run, outcome) = decide(instance, &mut totals)?;
             explored.extend(run);
-            if fold.push(instance_verdict(outcome)) == Step::Stop {
+            if fold.push(instance_verdict(outcome)) == InstanceRecordStep::Stop {
                 break;
             }
         }

@@ -898,7 +898,7 @@ pub fn settle_scalar_smt_query(
                     }
                 }
                 Ok(fsl_replay::value_check::ValueCheckVerdict::Stopped(
-                    fsl_replay::value_check::Stop::Cancelled(_),
+                    fsl_foundation::budget::BudgetStop::Cancelled(_),
                 )) => Ok(ScalarQuerySettlement::Inconclusive {
                     cause: ScalarQueryInconclusiveCause::Cancelled(
                         cancel

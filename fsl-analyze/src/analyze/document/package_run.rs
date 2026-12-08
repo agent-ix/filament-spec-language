@@ -4884,7 +4884,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             Some(ItemForm::FiniteHyper(_) | ItemForm::Hybrid(_) | ItemForm::Composition(_))
             | None => None,
         };
-        if let (Some(expected), fsl_route::routing::Disposition::Supported(candidate)) =
+        if let (Some(expected), fsl_route::routing::RouteDisposition::Supported(candidate)) =
             (expected, &negotiated.disposition)
         {
             if candidate.id().as_str() != expected {

@@ -32,7 +32,7 @@ use fsl_replay::{
     GraphEvidenceEnvelope, GraphReplayResult, GraphReplaySettlement, InstanceFold, InstanceVerdict,
     ModelTraceSubject, ProfileSelection, ReplayRefusal, ReplayRequestWire, ReplayResult,
     ReplaySource, RequestTargetWire, StateGraphCertificateDecision, StateGraphCertificateForm,
-    StateGraphInstanceOutcome, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, Step,
+    StateGraphInstanceOutcome, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, InstanceRecordStep,
     SubjectIdentity, TerminalValue, TrapClosure, WitnessPath, ZoneCertificateRequest,
     ZoneCertificateVerdict,
 };
@@ -747,7 +747,7 @@ fn run_digital(
             certificate_document: None,
             checker: None,
         };
-        if fold.push(instance_report(report, held)) == Step::Stop {
+        if fold.push(instance_report(report, held)) == InstanceRecordStep::Stop {
             break;
         }
     }
@@ -1638,7 +1638,7 @@ fn run_timed(
             certificate_document: Some(certificate_document),
             checker: Some(CertificateChecker::Zone),
         };
-        if fold.push(instance_report(report, held)) == Step::Stop {
+        if fold.push(instance_report(report, held)) == InstanceRecordStep::Stop {
             break;
         }
     }

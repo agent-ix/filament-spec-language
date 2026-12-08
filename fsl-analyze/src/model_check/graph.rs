@@ -17,7 +17,7 @@ use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_eval::simulation::protocol::ProtocolSystem;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    EncodingRefusal, ExpansionStop, Limit, Limits, Outcome, Permutation, Stats, SymmetryGroup,
+    EncodingRefusal, ExpansionStop, Limit, ExplorationLimits, Outcome, Permutation, Stats, SymmetryGroup,
     TransitionSystem,
 };
 use ix_trace_rs::implements;
@@ -605,7 +605,7 @@ impl RetainError {
 }
 
 pub(super) struct RetainConfig {
-    pub(super) limits: Limits,
+    pub(super) limits: ExplorationLimits,
     pub(super) identity: IdentityLimits,
     pub(super) max_depth: Option<usize>,
     pub(super) fingerprint: Option<FingerprintOptions>,
@@ -662,7 +662,7 @@ fn encode(
 /// state or transition identity cannot be encoded within `identity` limits.
 pub fn retain<S: RetainedTransitionSystem>(
     system: &S,
-    limits: Limits,
+    limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
     poll: impl FnMut() -> bool,
@@ -685,7 +685,7 @@ where
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub(super) fn retain_with_fingerprint<S: RetainedTransitionSystem>(
     system: &S,
-    limits: Limits,
+    limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
     fingerprint: Option<FingerprintOptions>,
@@ -750,7 +750,7 @@ pub fn retain_reduced<S: RetainedTransitionSystem>(
     system: &S,
     group: &SymmetryGroup,
     ample: Option<&dyn Ample<S>>,
-    limits: Limits,
+    limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
     poll: impl FnMut() -> bool,
@@ -1304,7 +1304,7 @@ mod worker_capacity_tests {
                 &SymmetryGroup::default(),
                 None,
                 RetainConfig {
-                    limits: Limits::default(),
+                    limits: ExplorationLimits::default(),
                     identity: IdentityLimits { input_bytes },
                     max_depth: None,
                     fingerprint: None,
@@ -1368,7 +1368,7 @@ mod worker_capacity_tests {
             &SymmetryGroup::default(),
             None,
             RetainConfig {
-                limits: Limits::default(),
+                limits: ExplorationLimits::default(),
                 identity: IdentityLimits::default(),
                 max_depth: None,
                 fingerprint: None,
@@ -1404,7 +1404,7 @@ mod worker_capacity_tests {
             &SymmetryGroup::default(),
             None,
             RetainConfig {
-                limits: Limits::default(),
+                limits: ExplorationLimits::default(),
                 identity: IdentityLimits::default(),
                 max_depth: None,
                 fingerprint: Some(FingerprintOptions {
@@ -1535,7 +1535,7 @@ mod frontier_payload_tests {
         let system = Chain(Arc::clone(&drops));
         let graph = retain(
             &system,
-            Limits::default(),
+            ExplorationLimits::default(),
             IdentityLimits::default(),
             None,
             || false,

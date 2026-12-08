@@ -613,7 +613,7 @@ pub struct NegotiatedItem {
     /// The typed requested item.
     pub item: ClaimItem,
     /// The caller's negotiated disposition.
-    pub disposition: fsl_route::routing::Disposition,
+    pub disposition: fsl_route::routing::RouteDisposition,
     /// The disposition's catalog diagnostic.
     pub diagnostic: Option<Diagnostic>,
 }
@@ -2071,7 +2071,7 @@ fn work<'a>(
         }
         None => None,
     };
-    if let (Some(expected), fsl_route::routing::Disposition::Supported(candidate)) =
+    if let (Some(expected), fsl_route::routing::RouteDisposition::Supported(candidate)) =
         (expected, &negotiated.disposition)
     {
         if candidate.id().as_str() != expected {
@@ -2133,7 +2133,7 @@ fn work<'a>(
 pub(super) fn contract_checker_bound<'a>(
     mut built: super::AnalyzeItem<'a>,
     item: &ClaimItem,
-    disposition: &fsl_route::routing::Disposition,
+    disposition: &fsl_route::routing::RouteDisposition,
 ) -> super::AnalyzeItem<'a> {
     let target = item.kind == Capability::OperationContract
         && disposition.target().is_some_and(|backend| {
@@ -2410,7 +2410,7 @@ mod tests {
                         options: super::ItemOptions::default(),
                         form: None,
                     },
-                    disposition: fsl_route::routing::Disposition::Supported(candidate.clone()),
+                    disposition: fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                     diagnostic: None,
                 };
                 let built = super::work(

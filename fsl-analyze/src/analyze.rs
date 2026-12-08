@@ -23,7 +23,7 @@
 //! pre-built verdict, a checker or a replay outcome.
 //!
 //! `analyze` does not negotiate and reads no manifest to route: the caller
-//! settles each item's [`Disposition`] (CG's `negotiate_*`) and `analyze` runs
+//! settles each item's [`RouteDisposition`] (CG's `negotiate_*`) and `analyze` runs
 //! a `Supported` item on that one candidate and settles any other disposition
 //! as it is, without running an engine. Every item has a record, so no
 //! refusal ends the request: an engine refusal that its settlement map gives
@@ -86,7 +86,7 @@ use fsl_replay::{
     DeclineCode, IncompleteCause, ModelCheckRecord, Operation, OutcomeDiagnostic, OutcomeDocument,
     OutcomeItem, OutcomeStage, ProofRefusalCause, TerminalRecord, TerminalValue,
 };
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteRouteDisposition;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, RegistrationRefusal};
 use fsl_route::{NegotiationCause, NegotiationOutcome};
 use fsl_semantics::check::{Capability, DeclarationFamily};
@@ -3624,7 +3624,7 @@ pub struct AnalyzeItem<'a> {
     /// identity before an engine item is built.
     family: Option<DeclarationFamily>,
     mode: Mode,
-    disposition: Disposition,
+    disposition: RouteDisposition,
     diagnostic: Option<Diagnostic>,
     work: Option<ItemWork<'a>>,
     /// The caller's requiredness for this request index (FR-507-AC-5).
@@ -3660,7 +3660,7 @@ impl<'a> AnalyzeItem<'a> {
                 .is_some_and(|family| self.kind.applies_to_declaration(family))
             && matches!(&self.work, Some(ItemWork::Engine(_)))
             && match &self.disposition {
-                Disposition::Supported(candidate) => engines
+                RouteDisposition::Supported(candidate) => engines
                     .get(candidate.id())
                     .is_some_and(|engine| engine.modes(self.kind).contains(&self.mode)),
                 _ => false,
@@ -3686,7 +3686,7 @@ impl<'a> AnalyzeItem<'a> {
         {
             return None;
         }
-        let Disposition::Supported(candidate) = &self.disposition else {
+        let RouteDisposition::Supported(candidate) = &self.disposition else {
             return None;
         };
         let engine = engines.get(candidate.id())?;
@@ -3711,7 +3711,7 @@ impl<'a> AnalyzeItem<'a> {
             kind,
             family,
             mode: Mode::Unbounded,
-            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
+            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Provider(Box::new(work))),
             required: false,
@@ -3757,7 +3757,7 @@ impl<'a> AnalyzeItem<'a> {
             kind,
             family,
             mode,
-            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
+            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
                 move |cancel, _, claim, _diagnostic, _output| Ok(work(cancel, claim)),
@@ -3810,7 +3810,7 @@ impl<'a> AnalyzeItem<'a> {
             kind,
             family,
             mode,
-            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
+            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
                 move |cancel, engine, _claim, diagnostic, _output| {
@@ -3847,7 +3847,7 @@ impl<'a> AnalyzeItem<'a> {
             kind,
             family,
             mode,
-            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
+            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
                 move |cancel, engine, claim, diagnostic, owner| {
@@ -3875,7 +3875,7 @@ impl<'a> AnalyzeItem<'a> {
             kind,
             family,
             mode: Mode::Bounded,
-            disposition: Disposition::Unsupported,
+            disposition: RouteDisposition::Unsupported,
             diagnostic: Some(unsupported_kind(kind)),
             work: None,
             required: false,
@@ -3977,7 +3977,7 @@ impl<'a> AnalyzeItem<'a> {
     /// (FR-281 "Negotiated items") and, for `Unsupported` and
     /// `InvalidRequest`, its diagnostic.
     #[must_use]
-    pub fn disposed(mut self, disposition: Disposition, diagnostic: Option<Diagnostic>) -> Self {
+    pub fn disposed(mut self, disposition: RouteDisposition, diagnostic: Option<Diagnostic>) -> Self {
         self.disposition = disposition;
         self.diagnostic = diagnostic;
         self
@@ -4462,10 +4462,10 @@ impl AnalyzeRecord {
     fn of(request_index: RequestIndex, settlement: AnalysisSettlement) -> Self {
         let settled_by = match &settlement {
             AnalysisSettlement::Disposed(_) => {
-                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
+                fsl_replay::outcome::accounting::AccountingSettlement::RouteDisposition
             }
             AnalysisSettlement::Terminal(record) if record.settled_by_disposition() => {
-                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
+                fsl_replay::outcome::accounting::AccountingSettlement::RouteDisposition
             }
             AnalysisSettlement::Terminal(_) => {
                 fsl_replay::outcome::accounting::AccountingSettlement::Result
@@ -5449,10 +5449,10 @@ fn run(
     }
     if hybrid {
         match &disposition {
-            Disposition::Unsupported if !engines.has_hybrid_candidate() => {
+            RouteDisposition::Unsupported if !engines.has_hybrid_candidate() => {
                 return record(terminal(TerminalRecord::hybrid_provider_absent(index)));
             }
-            Disposition::Supported(candidate)
+            RouteDisposition::Supported(candidate)
                 if engines.get(candidate.id()).is_none_or(|engine| {
                     engine.hybrid_provider().is_none() && engine.hybrid_exchange().is_none()
                 }) =>
@@ -5466,10 +5466,10 @@ fn run(
         }
     }
     let candidate = match disposition {
-        Disposition::Supported(candidate) => candidate,
-        Disposition::RequiresBound => return disposed(DispositionKind::RequiresBound, diagnostic),
-        Disposition::Unsupported => return disposed(DispositionKind::Unsupported, diagnostic),
-        Disposition::InvalidRequest => {
+        RouteDisposition::Supported(candidate) => candidate,
+        RouteDisposition::RequiresBound => return disposed(DispositionKind::RequiresBound, diagnostic),
+        RouteDisposition::Unsupported => return disposed(DispositionKind::Unsupported, diagnostic),
+        RouteDisposition::InvalidRequest => {
             return disposed(DispositionKind::InvalidRequest, diagnostic);
         }
     };
@@ -7308,7 +7308,7 @@ mod tests {
             item.index = RequestIndex::new(index);
             item
         };
-        let disposed = required(8, "native").disposed(Disposition::Unsupported, None);
+        let disposed = required(8, "native").disposed(RouteDisposition::Unsupported, None);
         let absent = required(4, "missing-engine");
         let mut inapplicable = required(6, "native");
         inapplicable.family = None;
@@ -7653,28 +7653,28 @@ mod tests {
         let mut output_admission = output_admission(output_limits);
         let dispositions = [
             (
-                Disposition::Supported(Candidate::new(BackendId::new("test-all"))),
+                RouteDisposition::Supported(Candidate::new(BackendId::new("test-all"))),
                 None,
             ),
             (
-                Disposition::Supported(Candidate::new(BackendId::new("test-missing"))),
+                RouteDisposition::Supported(Candidate::new(BackendId::new("test-missing"))),
                 None,
             ),
             (
-                Disposition::Supported(Candidate::new(BackendId::new("test-vv"))),
+                RouteDisposition::Supported(Candidate::new(BackendId::new("test-vv"))),
                 None,
             ),
-            (Disposition::RequiresBound, None),
-            (Disposition::Unsupported, None),
+            (RouteDisposition::RequiresBound, None),
+            (RouteDisposition::Unsupported, None),
             (
-                Disposition::InvalidRequest,
+                RouteDisposition::InvalidRequest,
                 Some(Diagnostic::new(CatalogCode::new(
                     "invalid_capability",
                     "absent-extent",
                 ))),
             ),
             (
-                Disposition::InvalidRequest,
+                RouteDisposition::InvalidRequest,
                 Some(Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code())),
             ),
         ];
@@ -8444,7 +8444,7 @@ mod tests {
                     DeclarationFamily::Value,
                     &ran,
                 )
-                .disposed(Disposition::InvalidRequest, Some(ambiguous.clone())),
+                .disposed(RouteDisposition::InvalidRequest, Some(ambiguous.clone())),
                 item(
                     "test-a",
                     Capability::ValueValidity,
@@ -8697,7 +8697,7 @@ mod tests {
                 "established-invariant-broken",
             ))
         })
-        .disposed(Disposition::Unsupported, Some(diagnostic));
+        .disposed(RouteDisposition::Unsupported, Some(diagnostic));
         let mut records = terminal_records(
             analyze_items(
                 &engines,
