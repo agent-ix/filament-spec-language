@@ -9,6 +9,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-1051
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-400
+    type: depends_on
 ---
 # ADR-042: Split the source-free kernels out of fsl-eval, and what moves to filament-eval
 
@@ -139,6 +141,15 @@ Its normal dependencies are exactly: `filament-exact`, `filament-canonical`,
 `fsl-cst`, `fsl-eval`, `fsl-replay` or `filament-observation`. It uses
 `std` (`std::sync`, `std::thread`; `key.rs` spills keys to a file).
 
+Its dev-dependencies do not enable `filament-checked`'s `construct` either:
+only `fsl-semantics` may (FR-400-AC-1, AC-3), and FR-400 routes test code
+that needs checked terms through the checker. Two inline test modules of
+`automaton` build checked formulas with `filament_checked::construct::checked_formula`
+today (`timed_window.rs` from line 976, 4 tests; `timed_claim.rs` from line
+2,291, 4 tests). They move to `fsl-eval`'s integration tests, which
+already depend on `fsl-semantics`, and build their formulas through the
+checker. The extraction PR moves them; no test is dropped.
+
 `fsl-eval` re-exports the moved modules at their current paths
 (`fsl_eval::automaton`, `fsl_eval::fairness`, `fsl_eval::probabilistic`,
 `fsl_eval::simulation::{StateKey, EncodingRefusal, ...}`), the facade form
@@ -262,7 +273,7 @@ Within this record:
 4. Extraction, one PR (QSL-4417): create `fsl-eval-kernel`, `git mv` the
    files, the re-exports in `fsl-eval`, its `layering.toml` row, its
    qualified-core entry, and the FR-1051 rows and trusted-base data of D-5.
-   Path edits only.
+   It moves the 8 automaton tests that need `construct` (D-2).    Path edits only.
 5. Stage 2 (D-6), if the census supports it.
 
 ### D-8 Guards
