@@ -1931,7 +1931,7 @@ fn resolve_names<'s>(
             }
             if let Some(row) = clauses.iter().find(|row| row.name.as_ref() == name) {
                 if derived {
-                    return Err(pending(PendingFamily::Derived));
+                    return Ok(Named::Settled(unknown_claim(index, name)));
                 }
                 if composition_kind {
                     return Ok(inapplicable(DeclarationFamily::TemporalTrace));

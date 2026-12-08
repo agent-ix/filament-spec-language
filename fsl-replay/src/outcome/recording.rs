@@ -342,6 +342,13 @@ fn read_payload(
         )?;
     }
     let partial = classify_payload(entry, pointer, prefix, carrying, failure_document)?;
+    // An incremental aggregate is represented by its ordered prefix list.
+    // It has no whole-record global/recovery summary until a complete
+    // assessment exists; each prefix is validated separately below.
+    let prefix_aggregate = !prefix
+        && entry.contains_key("prefixes")
+        && !entry.contains_key("global")
+        && !entry.contains_key("instance_recovery");
     if partial {
         let (terminal, terminal_pointer) = terminal(entry, pointer, prefix);
         for member in [
@@ -365,13 +372,13 @@ fn read_payload(
         }
     } else if let Some(summaries) = entry.get("instance_recovery") {
         read_summaries(summaries, &child(pointer, "instance_recovery"))?;
-    } else {
+    } else if !prefix_aggregate {
         return Err(failure(
             RecordingResultCause::MissingMember,
             &child(pointer, "instance_recovery"),
         ));
     }
-    if !prefix && !partial {
+    if !prefix && !partial && !prefix_aggregate {
         let global_pointer = child(pointer, "global");
         let global = object(required(entry, "global", pointer)?, &global_pointer)?;
         closed(
