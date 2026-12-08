@@ -1011,6 +1011,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
 
 /// The entries of the path-consumer inventory that are missing or no longer
 /// name the plan's crate; an empty inventory is itself a problem.
+#[implements("FR-059-AC-19")]
 fn consumer_problems(root: &Path, inventory: &str, crate_name: &str) -> Result<Vec<String>> {
     let path = root.join(inventory);
     let text = fs::read_to_string(&path).map_err(|error| Error::io(&path, error))?;
@@ -1747,6 +1748,7 @@ paths = ["top"]
         );
     }
 
+    #[trace("FR-059-AC-19")]
     #[test]
     fn consumer_inventories_check_the_crate_named_by_the_plan() {
         let dir = fixture(&[]);
