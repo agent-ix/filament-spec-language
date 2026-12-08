@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-080-AC-3: `cargo xtask route-lint` -- scans the `#185`
+//! FR-080-AC-3: `arch-lint route-lint` -- scans the `#185`
 //! registry crate (every `.rs` file under `fsl-route/src`) for a
 //! `static`, `OnceLock`,
 //! `thread_local!` or `lazy_static!` item and fails when it finds one.
@@ -23,12 +23,48 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use arch_lint::walk::{self, Kind};
+use crate::walk::{self, Kind};
 use ix_trace_rs::implements;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::error::{Error, Result};
+/// Failure while scanning the registry module for ambient state.
+#[derive(Debug)]
+pub enum ScanError {
+    /// A source file could not be read.
+    Io {
+        /// The unreadable path.
+        path: PathBuf,
+        /// The filesystem error.
+        source: std::io::Error,
+    },
+    /// A Rust source file did not parse.
+    Parse {
+        /// The invalid source path.
+        path: PathBuf,
+        /// The syntax error.
+        source: syn::Error,
+    },
+    /// The scan found forbidden ambient state.
+    Findings {
+        /// The report of findings.
+        summary: String,
+    },
+}
+
+impl std::fmt::Display for ScanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io { path, source } => write!(f, "io: {source} ({})", path.display()),
+            Self::Parse { path, source } => {
+                write!(f, "route-lint-parse: {source} ({})", path.display())
+            }
+            Self::Findings { summary } => f.write_str(summary),
+        }
+    }
+}
+
+impl std::error::Error for ScanError {}
 
 /// The registry crate's source root this gate scans, relative to the
 /// workspace root. FR-080-AC-3's own scope is "the registry module (the
@@ -130,38 +166,65 @@ fn type_mentions_ident(ty: &syn::Type, ident: &str) -> bool {
 /// tests (over literal injected source strings).
 pub fn scan_source(source: &str) -> std::result::Result<Vec<Finding>, syn::Error> {
     let parsed = syn::parse_file(source)?;
+    Ok(scan_parsed(&parsed))
+}
+
+fn scan_parsed(parsed: &syn::File) -> Vec<Finding> {
     let mut visitor = AmbientStateVisitor {
         findings: Vec::new(),
     };
-    visitor.visit_file(&parsed);
-    Ok(visitor.findings)
+    visitor.visit_file(parsed);
+    visitor.findings
 }
 
 /// Every `.rs` file under `dir`, recursively, sorted. A missing `dir` is
 /// an error, not an empty scan. A symbolic link to a directory is not
 /// followed.
 #[implements("FR-356-AC-10")]
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    let files = walk::rs_files(dir, |path, kind| kind == Kind::Dir || walk::is_rs(path))
-        .map_err(|error| Error::io(error.path, error.source))?;
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::result::Result<(), ScanError> {
+    if let Some(files) = crate::workspace::shared_paths_under(dir) {
+        out.extend(files);
+        out.sort();
+        return Ok(());
+    }
+    let files = walk::rs_files(dir, |path, kind| kind == Kind::Dir || walk::is_rs(path)).map_err(
+        |error| ScanError::Io {
+            path: error.path,
+            source: error.source,
+        },
+    )?;
     out.extend(files);
     out.sort();
     Ok(())
 }
 
-/// `cargo xtask route-lint`: scan every file under [`REGISTRY_SRC_ROOT`]
+/// `arch-lint route-lint`: scan every file under [`REGISTRY_SRC_ROOT`]
 /// and fail, naming every finding by file and line, if any contains a
 /// `static`, `OnceLock`, `thread_local!` or `lazy_static!` item.
-pub fn run(workspace_root: &Path) -> Result<String> {
+pub fn check(workspace_root: &Path) -> std::result::Result<(String, bool), ScanError> {
     let mut files = Vec::new();
     rust_files(&workspace_root.join(REGISTRY_SRC_ROOT), &mut files)?;
     let mut summary = Vec::new();
     for path in &files {
-        let source = fs::read_to_string(path).map_err(|source| Error::io(path.clone(), source))?;
-        let findings = scan_source(&source).map_err(|source| Error::RouteLintParse {
-            path: path.clone(),
-            source,
-        })?;
+        let findings = match crate::workspace::shared_syntax_path(path) {
+            Some(Ok(parsed)) => scan_parsed(&parsed),
+            Some(Err(error)) => {
+                return Err(ScanError::Parse {
+                    path: path.clone(),
+                    source: syn::Error::new(proc_macro2::Span::call_site(), error.to_string()),
+                });
+            }
+            None => {
+                let source = fs::read_to_string(path).map_err(|source| ScanError::Io {
+                    path: path.clone(),
+                    source,
+                })?;
+                scan_source(&source).map_err(|source| ScanError::Parse {
+                    path: path.clone(),
+                    source,
+                })?
+            }
+        };
         let relative = path
             .strip_prefix(workspace_root)
             .unwrap_or(path)
@@ -174,16 +237,27 @@ pub fn run(workspace_root: &Path) -> Result<String> {
             )
         }));
     }
-    if !summary.is_empty() {
-        return Err(Error::RouteLintFound {
-            summary: summary.join("\n"),
-        });
+    let passed = summary.is_empty();
+    let report = if passed {
+        format!(
+            "route-lint: {REGISTRY_SRC_ROOT} ({} files) has no static, OnceLock, thread_local! or \
+             lazy_static! item.\n",
+            files.len()
+        )
+    } else {
+        summary.join("\n")
+    };
+    Ok((report, passed))
+}
+
+/// Run the guard, returning a failure when forbidden state is found.
+pub fn run(workspace_root: &Path) -> std::result::Result<String, ScanError> {
+    let (report, passed) = check(workspace_root)?;
+    if passed {
+        Ok(report)
+    } else {
+        Err(ScanError::Findings { summary: report })
     }
-    Ok(format!(
-        "route-lint: {REGISTRY_SRC_ROOT} ({} files) has no static, OnceLock, thread_local! or \
-         lazy_static! item.\n",
-        files.len()
-    ))
 }
 
 #[cfg(test)]
@@ -198,7 +272,8 @@ mod tests {
     fn the_real_registry_module_has_no_ambient_state() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("xtask is one level under the workspace root");
+            .and_then(Path::parent)
+            .expect("arch-lint is nested two levels under the workspace root");
         let outcome = run(workspace_root).expect("the real registry module must pass this gate");
         assert!(outcome.contains("no static, OnceLock, thread_local! or lazy_static!"));
     }

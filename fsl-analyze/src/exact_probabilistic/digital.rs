@@ -9999,9 +9999,21 @@ impl<'c> Builder<'_, '_, 'c> {
             let accepts = super::tail::plain_deadline_tail_accepts(
                 kind,
                 phase,
-                reachable,
-                body,
-                self.maximise,
+                if reachable {
+                    super::tail::WindowReachability::Reachable
+                } else {
+                    super::tail::WindowReachability::Unreachable
+                },
+                if body {
+                    super::tail::BodyValue::Holds
+                } else {
+                    super::tail::BodyValue::Fails
+                },
+                if self.maximise {
+                    super::tail::Objective::Maximise
+                } else {
+                    super::tail::Objective::Minimise
+                },
             );
             decided.push((
                 ProbStateId(index),
@@ -10703,11 +10715,9 @@ mod current_ready_tests {
                         value: 19,
                     })),
                 ) => {}
-                (
-                    1,
-                    Halt::Refusal(ProductRefusal::PredicateRefused(outcome)),
-                ) => {
-                    let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                (1, Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
+                    let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome
+                    else {
                         panic!("the original work limit outcome is retained")
                     };
                     assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
@@ -11117,11 +11127,10 @@ mod potential_enabled_tests {
                             CancelCause::Deadline,
                         )))),
                     ) => {}
-                    (
-                        1,
-                        Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome))),
-                    ) => {
-                        let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                    (1, Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome)))) => {
+                        let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) =
+                            *outcome
+                        else {
                             panic!("the original work limit outcome is retained")
                         };
                         assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
@@ -11139,7 +11148,9 @@ mod potential_enabled_tests {
                 if case == 1 {
                     match builder.validate_current_posts(initial.discrete(), c) {
                         Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
-                            let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                            let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) =
+                                *outcome
+                            else {
                                 panic!("the original work limit outcome is retained")
                             };
                             assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)

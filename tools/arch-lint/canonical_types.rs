@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-271 and FR-272 (ADR-032 DT-1 to DT-6): `cargo xtask canonical-types`,
+//! FR-271 and FR-272 (ADR-032 DT-1 to DT-6): `arch-lint canonical-types`,
 //! the gate that keeps one definition per canonical public type.
 //!
 //! **The canonical set (FR-271).** A canonical type carries, in its outer doc
@@ -43,18 +43,97 @@ mod wire;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::str::FromStr;
 
 use ix_trace_rs::implements;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use arch_lint::graph;
-use arch_lint::walk::UseLeafKind;
+use crate::graph;
+use crate::walk::UseLeafKind;
 
-use crate::error::{Error, Result};
+use crate::error::Code;
 use crate::typestate_scan::shipped_files;
+
+/// A canonical-types metadata, wire-owner, or findings error.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// Cargo metadata could not be spawned.
+    #[error("canonical-types: cannot spawn cargo metadata: {source}")]
+    CanonicalTypesSpawn {
+        /// The process-spawn failure.
+        #[source]
+        source: io::Error,
+    },
+    /// Cargo metadata exited unsuccessfully.
+    #[error("canonical-types: cargo metadata failed. stderr:\n{stderr}")]
+    CanonicalTypesCargoMetadata {
+        /// Captured standard error.
+        stderr: String,
+    },
+    /// Cargo metadata output was not valid JSON.
+    #[error("canonical-types: cargo metadata output is not JSON: {source}")]
+    CanonicalTypesMetadataJson {
+        /// The JSON parse failure.
+        #[source]
+        source: serde_json::Error,
+    },
+    /// Cargo metadata omitted a required field.
+    #[error("canonical-types: cargo metadata output has no {what}")]
+    CanonicalTypesMetadata {
+        /// The missing metadata field.
+        what: &'static str,
+    },
+    /// A wire owner did not resolve to exactly one source file.
+    #[error("canonical-types: the owner of `{owner}` (module `{module}` of crate `{krate}`) resolves to {found} scanned files, not one")]
+    CanonicalTypesWireOwner {
+        /// The wire type whose owner is sought.
+        owner: String,
+        /// The owning crate name.
+        krate: String,
+        /// The owner module path.
+        module: String,
+        /// The number of matching files.
+        found: usize,
+    },
+    /// The scan found canonical-type violations.
+    #[error("{summary}")]
+    CanonicalTypesFound {
+        /// The findings, one per line.
+        summary: String,
+    },
+    /// A shared Rust source walk could not complete.
+    #[error(transparent)]
+    SourceScan {
+        /// The source-walk failure.
+        #[from]
+        source: crate::error::Error,
+    },
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    /// The stable failure category.
+    pub fn code(&self) -> Code {
+        match self {
+            Self::CanonicalTypesFound { .. } => Code::CanonicalTypes,
+            Self::SourceScan { source } => source.code,
+            _ => Code::InvalidMetadata,
+        }
+    }
+
+    /// Content findings exit one; metadata and scan failures exit three.
+    pub fn exit_code(&self) -> u8 {
+        match self.code() {
+            Code::CanonicalTypes => 1,
+            _ => 3,
+        }
+    }
+}
 
 /// The fewest members a wire type or a strict struct has for `wire-mirror`
 /// to compare them: a one-member set such as State's `{key}` names too many
@@ -415,7 +494,7 @@ impl FileScan<'_> {
     #[ix_trace_rs::string_edge]
     #[implements("FR-356-AC-10")]
     fn use_tree(&mut self, tree: &syn::UseTree) {
-        for leaf in arch_lint::walk::use_leaves(tree) {
+        for leaf in crate::walk::use_leaves(tree) {
             let prefix: Vec<String> = leaf.prefix.iter().map(ToString::to_string).collect();
             match leaf.kind {
                 UseLeafKind::Name(name) => {
@@ -462,9 +541,9 @@ impl FileScan<'_> {
 impl<'ast> Visit<'ast> for FileScan<'_> {
     fn visit_item(&mut self, node: &'ast syn::Item) {
         let skip = match node {
-            syn::Item::Mod(item) => crate::definition_scan::has_cfg_test(&item.attrs),
-            syn::Item::Impl(item) => crate::definition_scan::has_cfg_test(&item.attrs),
-            syn::Item::Fn(item) => crate::definition_scan::has_cfg_test(&item.attrs),
+            syn::Item::Mod(item) => crate::walk::has_cfg_test(&item.attrs),
+            syn::Item::Impl(item) => crate::walk::has_cfg_test(&item.attrs),
+            syn::Item::Fn(item) => crate::walk::has_cfg_test(&item.attrs),
             _ => false,
         };
         if !skip {
@@ -473,7 +552,7 @@ impl<'ast> Visit<'ast> for FileScan<'_> {
     }
 
     fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
-        if crate::definition_scan::has_cfg_test(&node.attrs) {
+        if crate::walk::has_cfg_test(&node.attrs) {
             return;
         }
         self.define(
@@ -487,7 +566,7 @@ impl<'ast> Visit<'ast> for FileScan<'_> {
     }
 
     fn visit_item_enum(&mut self, node: &'ast syn::ItemEnum) {
-        if crate::definition_scan::has_cfg_test(&node.attrs) {
+        if crate::walk::has_cfg_test(&node.attrs) {
             return;
         }
         let members = node.variants.iter().map(|v| v.ident.to_string()).collect();
@@ -496,7 +575,7 @@ impl<'ast> Visit<'ast> for FileScan<'_> {
     }
 
     fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
-        if crate::definition_scan::has_cfg_test(&node.attrs) {
+        if crate::walk::has_cfg_test(&node.attrs) {
             return;
         }
         let members = node
@@ -510,7 +589,7 @@ impl<'ast> Visit<'ast> for FileScan<'_> {
     }
 
     fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
-        if crate::definition_scan::has_cfg_test(&node.attrs) {
+        if crate::walk::has_cfg_test(&node.attrs) {
             return;
         }
         let members = node
@@ -526,7 +605,7 @@ impl<'ast> Visit<'ast> for FileScan<'_> {
     }
 
     fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
-        if crate::definition_scan::has_cfg_test(&node.attrs) {
+        if crate::walk::has_cfg_test(&node.attrs) {
             return;
         }
         self.define(&node.ident, Kind::Alias, Vec::new(), &node.vis, &node.attrs);
@@ -569,7 +648,7 @@ impl<'ast> Visit<'ast> for FileScan<'_> {
     }
 
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
-        if crate::definition_scan::has_cfg_test(&node.attrs) {
+        if crate::walk::has_cfg_test(&node.attrs) {
             return;
         }
         if matches!(node.vis, syn::Visibility::Public(_)) {
@@ -648,20 +727,6 @@ pub struct WireOwner {
 }
 
 impl WireOwner {
-    /// The owner `T`'s own path gives: its crate, module path and name.
-    fn of<T: ?Sized>() -> Self {
-        let full = std::any::type_name::<T>();
-        let path = full.split('<').next().unwrap_or(full);
-        let mut parts: Vec<&str> = path.split("::").collect();
-        let name = parts.pop().unwrap_or_default();
-        let krate = if parts.is_empty() {
-            ""
-        } else {
-            parts.remove(0)
-        };
-        Self::new(krate, &parts, name)
-    }
-
     /// The owner of the type named `name` in `module` of `krate`.
     pub fn new(krate: &str, module: &[&str], name: &str) -> Self {
         Self {
@@ -700,15 +765,41 @@ impl WireOwners {
     #[implements("FR-272-AC-9")]
     pub fn declared() -> Self {
         Self {
-            labels: fsl_foundation::wire_format::WireFormat::ALL
-                .iter()
-                .map(|format| format.as_str().to_owned())
-                .collect(),
-            label: WireOwner::of::<fsl_foundation::wire_format::WireFormat>(),
-            transition: WireOwner::of::<fsl_replay::shared_wire::TransitionIdentity<'static>>(),
-            state: WireOwner::of::<fsl_replay::shared_wire::StateLocus>(),
+            labels: declared_wire_labels(),
+            label: WireOwner::new("fsl_foundation", &["wire_format"], "WireFormat"),
+            transition: WireOwner::new("fsl_replay", &["shared_wire"], "TransitionIdentity"),
+            state: WireOwner::new("fsl_replay", &["shared_wire"], "StateLocus"),
         }
     }
+}
+
+// Read FR-272's declared catalog without linking arch-lint to a product crate.
+const WIRE_FORMAT_SOURCE: &str = include_str!("../../fsl-foundation/src/wire_format.rs");
+
+fn declared_wire_labels() -> Vec<String> {
+    let source = proc_macro2::TokenStream::from_str(WIRE_FORMAT_SOURCE)
+        .expect("wire-format source parses as tokens");
+    let tokens: Vec<_> = source.into_iter().collect();
+    let catalog = tokens.windows(3).find_map(|window| match window {
+        [proc_macro2::TokenTree::Ident(name), proc_macro2::TokenTree::Punct(bang), proc_macro2::TokenTree::Group(body)]
+            if name == "formats" && bang.as_char() == '!' && body.delimiter() == proc_macro2::Delimiter::Brace =>
+        {
+            Some(body.stream())
+        }
+        _ => None,
+    }).expect("wire-format source declares formats! catalog");
+    let tokens: Vec<_> = catalog.into_iter().collect();
+    tokens
+        .windows(3)
+        .filter_map(|window| match window {
+            [proc_macro2::TokenTree::Punct(eq), proc_macro2::TokenTree::Punct(gt), literal]
+                if eq.as_char() == '=' && gt.as_char() == '>' =>
+            {
+                wire::string_of(literal)
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Everything one run finds, with the packages it scanned.
@@ -1029,7 +1120,7 @@ fn wire_findings(
     Ok(())
 }
 
-/// `cargo xtask canonical-types [<workspace>]`: every finding over the
+/// `arch-lint canonical-types --fsl <workspace>`: every finding over the
 /// workspace at `workspace_root`, or a one-line summary.
 pub fn run(workspace_root: &Path) -> Result<String> {
     let metadata = cargo_metadata(workspace_root)?;
@@ -1174,7 +1265,8 @@ mod tests {
         FINDINGS.get_or_init(|| {
             let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .parent()
-                .expect("xtask is a workspace member");
+                .and_then(Path::parent)
+                .expect("arch-lint has a workspace root parent");
             let metadata = cargo_metadata(workspace_root).expect("workspace metadata");
             scan(
                 workspace_root,
@@ -1212,7 +1304,8 @@ mod tests {
         assert_eq!(fixture.findings(), vec![], "renamed {ident}");
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("xtask is a workspace member");
+            .and_then(Path::parent)
+            .expect("arch-lint has a workspace root parent");
         let production_source = fs::read_to_string(workspace_root.join(production_file))
             .expect("production source file exists");
         assert!(
@@ -1683,7 +1776,8 @@ mod tests {
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("xtask has a parent directory");
+            .and_then(Path::parent)
+            .expect("arch-lint has a workspace root parent");
         let metadata = cargo_metadata(root).expect("cargo metadata runs");
         let report =
             scan_with(root, packages(&metadata).expect("metadata reads"), None).expect("scan runs");
@@ -1900,7 +1994,8 @@ mod tests {
         ];
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("xtask is a workspace member");
+            .and_then(Path::parent)
+            .expect("arch-lint has a workspace root parent");
         let findings = current_workspace_findings();
         for (former_name, replacement, production_file) in namesakes {
             let source = fs::read_to_string(workspace_root.join(production_file))
@@ -1922,9 +2017,9 @@ mod tests {
             fs::read_to_string(workspace_root.join("fsl-semantics/src/check/refusal.rs"))
                 .expect("semantic refusal source exists");
         assert!(
-            semantic_refusal.contains(
-                "/// filament:canonical\n#[derive(Debug, thiserror::Error)]\n#[error(\"",
-            ) && semantic_refusal.contains("pub struct SemanticCheckRefusal"),
+            semantic_refusal
+                .contains("/// filament:canonical\n#[derive(Debug, thiserror::Error)]\n#[error(\"",)
+                && semantic_refusal.contains("pub struct SemanticCheckRefusal"),
             "the meaning-specific semantic refusal type retains its canonical marker"
         );
     }
@@ -2253,11 +2348,7 @@ pub fn real() -> &'static str { \"native-run/1\" }
     #[trace("TC-747", "FR-272-AC-6", "FR-272-AC-9")]
     fn tc_747_the_workspace_has_no_wire_finding_and_its_owners_resolve() {
         let owners = WireOwners::declared();
-        let catalog: Vec<&str> = fsl_foundation::wire_format::WireFormat::ALL
-            .iter()
-            .map(|format| format.as_str())
-            .collect();
-        assert_eq!(owners.labels, catalog);
+        assert_eq!(owners.labels, declared_wire_labels());
         assert_eq!(
             (owners.label.krate.as_str(), owners.label.module.as_slice()),
             ("fsl_foundation", &["wire_format".to_owned()][..]),
@@ -2265,7 +2356,8 @@ pub fn real() -> &'static str { \"native-run/1\" }
         // The workspace declares every owner's crate, so no owner is skipped.
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("a parent");
+            .and_then(Path::parent)
+            .expect("arch-lint has a workspace root parent");
         let scanned = packages(&cargo_metadata(root).expect("metadata")).expect("packages");
         for owner in [&owners.label, &owners.transition, &owners.state] {
             assert!(

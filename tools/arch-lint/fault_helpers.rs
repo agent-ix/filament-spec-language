@@ -235,7 +235,12 @@ fn source_module(path: &Path) -> Vec<String> {
 }
 
 fn parse_helpers(source: &str, path: &Path) -> Result<Vec<Helper>> {
-    let parsed = syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?;
+    let parsed = match arch_lint::workspace::shared_syntax_path(path) {
+        Some(parsed) => parsed?,
+        None => std::sync::Arc::new(
+            syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?,
+        ),
+    };
     let mut result = Vec::new();
     collect_items(
         &parsed.items,
@@ -265,7 +270,12 @@ fn collect_fault_modules(items: &[Item], module: &mut Vec<String>, out: &mut BTr
 }
 
 fn parse_fault_modules(source: &str, path: &Path) -> Result<BTreeSet<String>> {
-    let parsed = syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?;
+    let parsed = match arch_lint::workspace::shared_syntax_path(path) {
+        Some(parsed) => parsed?,
+        None => std::sync::Arc::new(
+            syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?,
+        ),
+    };
     let mut modules = BTreeSet::new();
     let mut module = source_module(path);
     if designated_module(&module) {
@@ -322,8 +332,11 @@ fn current_designated_modules(root: &Path, crate_name: &str) -> Result<BTreeSet<
         if !current_path.is_file() {
             continue;
         }
-        let current =
-            fs::read_to_string(&current_path).map_err(|error| Error::io(&current_path, error))?;
+        let current = match arch_lint::workspace::shared_text_path(&current_path) {
+            Some(current) => current?.to_string(),
+            None => fs::read_to_string(&current_path)
+                .map_err(|error| Error::io(&current_path, error))?,
+        };
         modules.extend(parse_fault_modules(&current, &path)?);
     }
     Ok(modules)
@@ -370,8 +383,11 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
         if !current_path.is_file() {
             continue;
         }
-        let current =
-            fs::read_to_string(&current_path).map_err(|error| Error::io(&current_path, error))?;
+        let current = match arch_lint::workspace::shared_text_path(&current_path) {
+            Some(current) => current?.to_string(),
+            None => fs::read_to_string(&current_path)
+                .map_err(|error| Error::io(&current_path, error))?,
+        };
         let baseline = base_source(root, base, relative)?;
         let old = baseline
             .as_deref()

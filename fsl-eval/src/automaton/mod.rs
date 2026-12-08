@@ -64,14 +64,16 @@ mod timed_claim;
 mod timed_window;
 mod translate;
 
-pub use bounded::{bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation};
+pub use bounded::{
+    bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation, OnEachStep,
+};
 pub use capture_vector::{
     capture_lanes_supported, capture_value_json, is_step_capture, CaptureBound, CaptureVector,
     CapturedLane,
 };
 pub use counters::{
-    AlwaysOffsets, DeadlineCounter, EventuallyWindows, Expired, ExtentCounter, PastAgeCounter,
-    ShiftCounter, Violated,
+    AlwaysOffsets, CountedStep, DeadlineCounter, EventuallyWindows, Expired, ExtentCounter,
+    PastAgeCounter, ShiftCounter, Violated,
 };
 pub use error::AutomatonError;
 pub use gba::{Gba, GbaBuilder, Transition};

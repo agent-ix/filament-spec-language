@@ -296,6 +296,15 @@ fn relative_name(base: &Path, path: &Path) -> String {
 /// `<dir>/name/` children) or `<dir>/name/mod.rs`'s directory. `<dir>` is
 /// the declaring file's directory for `mod.rs`/`lib.rs`/`main.rs`, else the
 /// directory named after the declaring file.
+pub(crate) fn exclude_test_files(parsed: &mut Vec<(String, syn::File)>) {
+    let excluded = cfg_test_module_paths(parsed);
+    parsed.retain(|(name, _)| {
+        !excluded
+            .iter()
+            .any(|test_path| Path::new(name).starts_with(test_path))
+    });
+}
+
 fn cfg_test_module_paths(files: &[(String, syn::File)]) -> Vec<PathBuf> {
     let mut excluded = Vec::new();
     for (name, parsed) in files {
