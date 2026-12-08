@@ -7,7 +7,9 @@
 //! holds(k.v <= 3)` read for `k` bound to `c` reads (`c`, `v`), and read for
 //! `d`, the claim over `d.v`, reads (`d`, `v`).
 
+use crate::fill::CellStarts as _;
 use crate::protocol_footprint_support::commuting_pairs;
+use crate::shared_world::ModelDocuments;
 use std::collections::BTreeSet;
 
 use filament_exact::{ObjectReference, ValueType};
@@ -27,7 +29,7 @@ use ix_trace_rs::trace;
 
 use crate::fill::{
     attempt, contracts, document, fill_unit, instance, key, model_subject, package, package_over,
-    protocol, reachable, sc_system, source_memory, Documents, Reached, PACKAGE,
+    protocol, reachable, sc_system, source_memory, Reached, PACKAGE,
 };
 use crate::protocol_compensation as compensation;
 use crate::protocol_roles as roles;
@@ -36,7 +38,7 @@ use std::collections::BTreeMap;
 
 /// A unit checked over cells `keys`, each from `v = 0` and `w = 0`.
 struct Cells {
-    documents: Documents,
+    documents: ModelDocuments,
     initial: Vec<DocumentRef>,
     checked: CheckedPackage,
     keys: Vec<&'static str>,
@@ -44,7 +46,7 @@ struct Cells {
 
 impl Cells {
     fn new(body: &str, keys: &[&'static str]) -> Self {
-        let mut documents = Documents::new();
+        let mut documents = crate::fill::documents();
         let objects: Vec<(&str, i64)> = keys.iter().map(|key| (*key, 0)).collect();
         let initial = vec![documents.start("s0", &objects)];
         Self {
@@ -344,7 +346,8 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
             .push(population);
     }
     let domain = serde_json::to_vec(&domain).expect("domain serializes");
-    let mut documents = Documents {
+    let mut documents = ModelDocuments {
+        document: domain.clone(),
         packages: fsl_model_intake::package_input([domain.as_slice()])
             .expect("checked domain package"),
         snapshots: BTreeMap::new(),

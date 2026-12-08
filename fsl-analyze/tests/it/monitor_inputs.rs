@@ -4,6 +4,8 @@
 //! over one compiled unit holding the `Counter` model, a `Reading` record
 //! trace subject and their temporal clauses.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -30,7 +32,7 @@ use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, Observati
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{document, Documents, UNLIMITED};
+use crate::counter::{document, UNLIMITED};
 
 const PATH: &str = "monitor-inputs.native";
 
@@ -130,11 +132,15 @@ fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
         .collect()
 }
 
-fn compile(documents: &Documents, text: String) -> Compiled {
+fn compile(documents: &ModelDocuments, text: String) -> Compiled {
     compile_with(documents, text, &DependencyInput::default())
 }
 
-fn compile_with(documents: &Documents, text: String, dependencies: &DependencyInput) -> Compiled {
+fn compile_with(
+    documents: &ModelDocuments,
+    text: String,
+    dependencies: &DependencyInput,
+) -> Compiled {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
@@ -194,11 +200,11 @@ struct World {
     event: Compiled,
     window: Compiled,
     until: Compiled,
-    documents: Documents,
+    documents: ModelDocuments,
 }
 
 fn world() -> World {
-    let documents = Documents::new(document(false));
+    let documents = ModelDocuments::new(document(false));
     World {
         event: compile(&documents, event_unit()),
         window: compile(&documents, window_unit()),

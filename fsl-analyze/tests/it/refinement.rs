@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! refinement integration tests.
 
+#[path = "../support/world.rs"]
+mod shared_world;
+
 mod analyze_cli_support;
 mod certificate_rejection_support;
 #[allow(

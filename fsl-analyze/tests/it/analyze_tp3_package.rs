@@ -5,6 +5,7 @@
 //! with the same value and certification, because the core checks the
 //! certificate on each route.
 
+use crate::fill::CellStarts as _;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -157,7 +158,7 @@ fn a_protocol_tp3_claim_settles_from_the_package_as_from_source() {
         );
     let ws = Workspace::new("tp3-protocol-package");
     let snapshots: Vec<Vec<u8>> = {
-        let mut documents = crate::fill::Documents::new();
+        let mut documents = crate::fill::documents();
         documents.start("s0", &[("c", 0)]);
         documents.snapshots.into_values().collect()
     };
@@ -267,7 +268,7 @@ fn an_echo_on_each_tp3_claim_settles_from_the_package_as_from_source() {
             );
         let ws = Workspace::new(&format!("tp3-echo-package-{expected}"));
         let snapshots: Vec<Vec<u8>> = {
-            let mut documents = crate::fill::Documents::new();
+            let mut documents = crate::fill::documents();
             documents.start("s0", &[("c", 0)]);
             documents.snapshots.into_values().collect()
         };

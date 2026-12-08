@@ -27,7 +27,7 @@ fn the_adr_clauses_check_with_their_aliases_instances_and_match_conjuncts() {
         &STARTS,
         &non_interference(EQUAL_INPUTS),
     );
-    let clause = &world.clause;
+    let clause = &world.extra.clause;
     let aliases: Vec<&str> = clause
         .aliases()
         .iter()
@@ -100,8 +100,9 @@ fn the_adr_clauses_check_with_their_aliases_instances_and_match_conjuncts() {
     assert_eq!(aliases, ["S", "N"]);
 
     let world = World::new(Vault::Secure, false, &STARTS, &opaque(""));
-    assert!(world.clause.mu_universal().is_empty());
+    assert!(world.extra.clause.mu_universal().is_empty());
     let existential: Vec<Vec<&str>> = world
+        .extra
         .clause
         .mu_existential()
         .iter()

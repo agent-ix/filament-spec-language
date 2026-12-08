@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analyze API, CLI, and package integration tests.
 
+#[path = "../support/world.rs"]
+mod shared_world;
+
 mod model_intake_support;
 
 mod alias_identity;
@@ -103,6 +106,7 @@ mod relation_claims;
 mod relation_claims_support;
 mod resource_exhausted_exit;
 mod shared_wire_conformance;
+mod shared_world_contract;
 mod stack_safe_analysis_request;
 mod stack_safe_operation_contract;
 mod stack_safe_recording;

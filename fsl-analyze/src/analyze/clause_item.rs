@@ -807,8 +807,7 @@ pub(crate) struct WireParts<'r, 'a> {
     pub(crate) byte_provision: Vec<(String, String, Vec<u8>)>,
     pub(crate) backend: &'static str,
     pub(crate) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
-    pub(crate) source_observation:
-        Option<&'r fsl_semantics::model::observation::DocumentRef>,
+    pub(crate) source_observation: Option<&'r fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// FR-128's replay request over `package` and the witness envelope of
@@ -2263,6 +2262,7 @@ fn named(name: &str) -> Result<QualifiedName, ClauseItemRefusal> {
 
 #[cfg(test)]
 mod tests {
+    use crate::counter::CounterStarts as _;
     use fsl_foundation::Code;
     use fsl_replay::{InconclusiveCause, TerminalValue};
     use ix_trace_rs::trace;
@@ -2284,7 +2284,7 @@ mod tests {
             crate::counter::CONTRACT,
             CheckMode::Linked,
         );
-        let mut documents = crate::counter::Documents::new(document);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("owned-identity", &[("a", 0)])];
         let subject = crate::counter::subject(
             &package,

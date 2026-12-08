@@ -3,6 +3,8 @@
 //! subject. Each test feeds observations one at a time and compares the
 //! session with FR-283's batch `monitor`, or with the batch trace run.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_exact::Cancel;
 use fsl_analyze::monitor::{
     MonitorClause, MonitorLimits, MonitorRefusal, MonitorVerdict, DEFAULT_RETAINED_POSITIONS,
@@ -1882,7 +1884,7 @@ fn settled_before_end(outcome: &fsl_analyze::monitor::MonitorOutcome) -> Vec<boo
 #[test]
 #[trace("TC-1666", "FR-643-AC-1")]
 fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
-    use crate::counter::{document, mixed_package_with_clauses, Documents};
+    use crate::counter::{document, mixed_package_with_clauses};
     use fsl_replay::spine::OverObject;
     let document = document(false);
     let (package, source) = mixed_package_with_clauses(
@@ -1893,7 +1895,7 @@ fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
             ("Small", "", "always holds(c.value <= 1)"),
         ],
     );
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let values = [0, 1, 2, 1, 0];
     let refs: Vec<_> = values
         .iter()
@@ -3726,7 +3728,7 @@ fn a_different_record_sample_at_a_covered_position_is_refused() {
 #[test]
 #[trace("TC-2320", "FR-820-AC-1")]
 fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
-    use crate::counter::{document, mixed_package_with_clauses, Documents};
+    use crate::counter::{document, mixed_package_with_clauses};
     use fsl_replay::spine::OverObject;
     let document = document(false);
     let (package, source) = mixed_package_with_clauses(
@@ -3737,7 +3739,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
             ("Small", "", "always holds(c.value <= 1)"),
         ],
     );
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let mut values = vec![0, 1, 2, 1, 0];
     values.extend((0..115).map(|index| index % 2));
     let refs: Vec<_> = values
@@ -3888,7 +3890,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
 #[test]
 #[trace("TC-2320", "FR-820-AC-1")]
 fn a_progressed_snapshot_state_reports_the_batch_report() {
-    use crate::counter::{document, mixed_package_with_clauses, Documents};
+    use crate::counter::{document, mixed_package_with_clauses};
     use fsl_replay::spine::OverObject;
     let document = document(false);
     let (package, source) = mixed_package_with_clauses(
@@ -3899,7 +3901,7 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
         ],
         &[],
     );
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let values = [0, 1, 2, 1, 0];
     let refs: Vec<_> = values
         .iter()

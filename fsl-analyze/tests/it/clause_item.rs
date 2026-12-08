@@ -88,7 +88,7 @@ pub(crate) fn subject(world: &World, limits: ClauseLimits) -> ClauseSubject<'_> 
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
-        &world.provision,
+        &world.extra.provision,
         &key,
         limits,
     )
@@ -136,7 +136,7 @@ fn subject_with_native_budget(world: &World, limits: ClauseLimits) -> ClauseSubj
         &input,
         world.binding(&["c"]),
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
-        &world.provision,
+        &world.extra.provision,
         &key,
         limits,
     )
@@ -437,7 +437,7 @@ fn refused(world: &World, key: &OccurrenceKey) -> ClauseItemRefusal {
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
-        &world.provision,
+        &world.extra.provision,
         key,
         ClauseLimits::default(),
     )
@@ -466,7 +466,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     let world = world();
-    let text = String::from_utf8(world.unit.clone()).expect("a text unit");
+    let text = String::from_utf8(world.extra.unit.clone()).expect("a text unit");
     let extra = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
                  profile v = \"filament.value.complete/v1\";\n\
@@ -494,7 +494,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     let units =
         admit_parsed_unit_list(units, &dependencies).expect("both headers and source labels admit");
     let packages =
-        fsl_model_intake::package_input([world.domain.document.as_slice()]).expect("admits");
+        fsl_model_intake::package_input([world.extra.domain.document.as_slice()]).expect("admits");
     let selected = select_units(
         &units,
         &packages,
@@ -980,7 +980,7 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
         limits,
-        &world.provision,
+        &world.extra.provision,
         &key,
         ClauseLimits::default(),
     )
@@ -1087,7 +1087,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
                 selections: &[],
                 package: &world.package,
                 binding: world.binding(&["c"]),
-                provision: world.provision.clone(),
+                provision: world.extra.provision.clone(),
                 items,
                 engines: &engines,
                 limits,
@@ -1332,7 +1332,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
         initial_state: 0,
         prefix: Vec::new(),
         over_binding: Some(fsl_eval::model_subject::ModelInstance {
-            population: world.domain.key(world.domain.population),
+            population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned(),
         }),
         fairness: node.clause().fairness().to_vec(),
@@ -1584,7 +1584,7 @@ fn replay_under_work(
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
         limits,
-        &world.provision,
+        &world.extra.provision,
         &key,
         ClauseLimits::default(),
     )
@@ -1829,7 +1829,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
         source_limits,
-        &world.provision,
+        &world.extra.provision,
         &key,
         ClauseLimits::default(),
     )

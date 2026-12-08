@@ -350,7 +350,7 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     ));
     assert_eq!(record.region_cause, None);
     // Keep a real initial snapshot but remove every instance of Call.
-    for bytes in world.snapshots.values_mut() {
+    for bytes in world.documents.snapshots.values_mut() {
         let mut snapshot: Value = serde_json::from_slice(bytes).expect("snapshot");
         snapshot["populations"][0]["objects"] = json!([]);
         *bytes = serde_json::to_vec(&snapshot).expect("snapshot bytes");
@@ -512,7 +512,7 @@ fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
         keys: vec!["k".to_owned()],
     };
     // `k` is an `Other` in `others` and a `Sub` in `subs`.
-    for bytes in world.snapshots.values_mut() {
+    for bytes in world.documents.snapshots.values_mut() {
         let mut snapshot: Value = serde_json::from_slice(bytes).expect("the snapshot is JSON");
         for (population, name) in [("others", "Other"), ("subs", "Sub")] {
             snapshot["populations"]

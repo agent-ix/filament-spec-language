@@ -595,7 +595,7 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
 #[test]
 fn the_annotated_quotient_charges_the_run_meter() {
     let mut world = configs(REFUTATION);
-    world.meter = ScalarLimits {
+    world.extra.meter = ScalarLimits {
         work_units: 100,
         ..UNLIMITED
     };

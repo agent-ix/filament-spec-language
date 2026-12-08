@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Canonical wire envelope shared by analyzer recording fixtures.
 
+use crate::fill::CellStarts as _;
 use filament_checked::key::DeclarationKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSystem;
@@ -423,7 +424,7 @@ pub(crate) fn fill_subject(source: &str, protocol: &str, population: &str, key: 
 /// Resolve a caller root for the fill protocol fixture.
 pub(crate) fn fill_root(source: &str, protocol: &str, over: &str) -> Value {
     let checked = crate::fill::package(source);
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     let initial = documents.start("recording-fixture", &[(over, 0)]);
     let subject = crate::fill::subject(&checked, &documents, vec![initial], protocol, over);
     let system =

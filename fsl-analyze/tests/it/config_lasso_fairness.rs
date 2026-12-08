@@ -14,8 +14,8 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity,
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
-    replay_model_trace, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
-    ModelTraceValue, ReplayLimits, ReplayRefusal, TemporalCounterexample,
+    ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, ReplayLimits,
+    ReplayRefusal, TemporalCounterexample,
 };
 use ix_trace_rs::trace;
 
@@ -35,9 +35,9 @@ fn replay(
         request(
             &world.package,
             &[],
-            &world.domain.document,
-            world.snapshots.iter(),
-            &world.unit,
+            &world.extra.domain.document,
+            world.documents.snapshots.iter(),
+            &world.extra.unit,
         ),
         &ModelTraceSubject {
             timed: None,
@@ -75,7 +75,7 @@ fn the_update_lasso_is_false_under_weak_and_refused_unfair_under_weak_each() {
     );
 
     // Fair weak whole: the lasso is fair, the formula is false at position 0.
-    let weak_constraint = weak.clauses[0].fairness().to_vec();
+    let weak_constraint = weak.extra.clauses[0].fairness().to_vec();
     assert_eq!(weak_constraint.len(), 1);
     assert_eq!(lasso_payload.fairness, weak_constraint);
     match replay(&weak, lasso_payload.clone()).expect("a fair lasso replays") {
@@ -92,7 +92,7 @@ fn the_update_lasso_is_false_under_weak_and_refused_unfair_under_weak_each() {
 
     // Fair weak each: the same steps carry the `each` clause's fairness set.
     let each = config(false, EACH);
-    let each_constraints = each.clauses[0].fairness().to_vec();
+    let each_constraints = each.extra.clauses[0].fairness().to_vec();
     let [each_constraint] = each_constraints.as_slice() else {
         panic!("one constraint: {each_constraints:?}");
     };
