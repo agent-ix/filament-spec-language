@@ -57,7 +57,7 @@ use super::progress::{
 use super::temporal::with_subject_counterexample;
 use super::temporal::{
     clause_trace_binding, run_package_temporal_over, streamed_sample_report, AdmissionMark,
-    CarriedAdmission, PackageTemporalRequest, TapeInput, TimestampedCover,
+    CarriedAdmission, PackageTemporalRequest, TapeInput, TemporalBounds, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
     TraceBinding, TraceInput,
 };
@@ -1634,6 +1634,10 @@ impl<'a> ClauseState<'a> {
                 .authentication
                 .as_deref()
                 .map(PackageAuthentication::temporal),
+            bounds: TemporalBounds {
+                covered_positions: self.open.limits.covered_positions,
+                max_window_values: self.open.limits.max_window_values,
+            },
             cancel,
         };
         let window = if open {
@@ -1659,8 +1663,6 @@ impl<'a> ClauseState<'a> {
                         snapshot: Some(snapshot),
                         admission: Some(admission),
                     }),
-                    self.open.limits.covered_positions,
-                    self.open.limits.max_window_values,
                     meter,
                 )
             });
@@ -1691,13 +1693,7 @@ impl<'a> ClauseState<'a> {
                 })
             }
         };
-        run_package_temporal_over(
-            &request,
-            tape,
-            self.open.limits.covered_positions,
-            self.open.limits.max_window_values,
-            meter,
-        )
+        run_package_temporal_over(&request, tape, meter)
     }
 
     /// Read the current prefix without freezing the still-uncovered tail's

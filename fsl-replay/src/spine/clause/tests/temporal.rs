@@ -937,8 +937,11 @@ pub(in crate::spine::clause::tests) fn report(request: ClauseRunRequest) -> Clau
         return super::super::run_clause_with_function_modes(request, &temporal_selections, &modes)
             .expect("a well-formed request always reports");
     }
-    crate::spine::run_clause_with_temporal_selections(request, &temporal_selections)
-        .expect("a well-formed request always reports")
+    crate::spine::run_clause(crate::spine::ClauseRun {
+        temporal_selections: &temporal_selections,
+        ..crate::spine::ClauseRun::from(request)
+    })
+    .expect("a well-formed request always reports")
 }
 
 fn temporal_clock_selections(
@@ -6244,8 +6247,11 @@ fn event_path_forwards_clock_in(library: &str) {
         accounting: default_accounting(1_000_000),
         clocks: Default::default(),
     };
-    let with = crate::spine::run_clause_with_temporal_selections(request(), &selections)
-        .expect("the event request is formed");
+    let with = crate::spine::run_clause(crate::spine::ClauseRun {
+        temporal_selections: &selections,
+        ..crate::spine::ClauseRun::from(request())
+    })
+    .expect("the event request is formed");
     assert!(
         matches!(
             with.disposition,
@@ -6274,8 +6280,11 @@ fn event_path_forwards_clock_in(library: &str) {
         .as_ref();
     assert_eq!(actual_library, library);
 
-    let without = crate::spine::run_clause_with_temporal_selections(request(), &[])
-        .expect("the event request is formed without a selected clock");
+    let without = crate::spine::run_clause(crate::spine::ClauseRun {
+        temporal_selections: &[],
+        ..crate::spine::ClauseRun::from(request())
+    })
+    .expect("the event request is formed without a selected clock");
     let ClauseDisposition::Compile(failure) = &without.disposition else {
         panic!(
             "missing event clock refuses compilation: {:?}",

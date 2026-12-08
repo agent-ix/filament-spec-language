@@ -5044,22 +5044,20 @@ fn package_window_adapter_controls(
     };
     let accounting = fsl_replay::AccountingLimits::default().0;
     let run = |sources: &[Source], ledger, capacity, accounting| {
-        replay::run_package_sampled_authenticated_with_budget(
-            &replay::PackageSampledRequest {
-                package: &bare,
-                sources,
-                ledger,
-                progress_capacity: capacity,
-                evaluator: (&bare).into(),
-                name: "StampedPulse",
-                clause: Some((&source_clause, &key)),
-                types: model.input().types,
-                trace: &trace,
-                accounting,
-            },
-            package,
-            std::sync::Arc::clone(&native_join_budget),
-        )
+        replay::run_package_sampled(&replay::PackageSampledRequest {
+            package: &bare,
+            sources,
+            ledger,
+            progress_capacity: capacity,
+            evaluator: (&bare).into(),
+            name: "StampedPulse",
+            clause: Some((&source_clause, &key)),
+            types: model.input().types,
+            trace: &trace,
+            authenticated: Some(package),
+            native_join_budget: Some(std::sync::Arc::clone(&native_join_budget)),
+            accounting,
+        })
     };
     let full = run(
         &sources,
@@ -5076,21 +5074,20 @@ fn package_window_adapter_controls(
         let owner = native_join_budget.lock().unwrap();
         (owner.consumed(), owner.read_storage_consumed())
     };
-    let legacy = replay::run_package_sampled_authenticated(
-        &replay::PackageSampledRequest {
-            package: &bare,
-            sources: &sources,
-            ledger: None,
-            progress_capacity: limits.progress.covered_positions,
-            evaluator: (&bare).into(),
-            name: "StampedPulse",
-            clause: Some((&source_clause, &key)),
-            types: model.input().types,
-            trace: &trace,
-            accounting,
-        },
-        package,
-    )
+    let legacy = replay::run_package_sampled(&replay::PackageSampledRequest {
+        package: &bare,
+        sources: &sources,
+        ledger: None,
+        progress_capacity: limits.progress.covered_positions,
+        evaluator: (&bare).into(),
+        name: "StampedPulse",
+        clause: Some((&source_clause, &key)),
+        types: model.input().types,
+        trace: &trace,
+        authenticated: Some(package),
+        native_join_budget: None,
+        accounting,
+    })
     .expect("the legacy no-ledger entry keeps its supported native result");
     let after_legacy = {
         let owner = native_join_budget.lock().unwrap();

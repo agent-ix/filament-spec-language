@@ -739,8 +739,8 @@ fn execute_clause(
         })
         .transpose()?;
     let report = match &work.over {
-        None => *fsl_replay::spine::run_package_sampled_authenticated_with_budget(
-            &fsl_replay::spine::PackageSampledRequest {
+        None => {
+            *fsl_replay::spine::run_package_sampled(&fsl_replay::spine::PackageSampledRequest {
                 package: bare,
                 sources,
                 ledger: work.ledger.as_ref(),
@@ -750,12 +750,12 @@ fn execute_clause(
                 clause: found.as_ref().map(|(clause, key)| (clause, key)),
                 types: model.input().types,
                 trace: &work.trace,
+                authenticated: None,
+                native_join_budget: Some(native_join_budget),
                 accounting: work.accounting,
-            },
-            bare.package(),
-            native_join_budget,
-        )
-        .map_err(selection_not_read)?,
+            })
+            .map_err(selection_not_read)?
+        }
         Some(over) => {
             let input = fsl_replay::PackageModelCheckInput::from(model.input());
             fsl_replay::spine::run_package_snapshots(&fsl_replay::spine::PackageSnapshotRequest {

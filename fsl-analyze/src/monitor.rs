@@ -15,12 +15,12 @@ use fsl_foundation::source::Source;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::spine::{
-    authenticate_emission, authenticate_package_trace, run_package_temporal_bounded,
+    authenticate_emission, authenticate_package_trace, run_package_temporal,
     run_package_trace_subject, AuthenticationFailure, ClauseDisposition, ClauseRunReport,
     ClauseRunStage, OverObject, PackageAuthentication, PackageTemporalRequest,
     PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal, SpineLimits,
-    TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
-    TraceInput, TraceRefusal,
+    TemporalBounds, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
+    TemporalVerdict, TraceInput, TraceRefusal,
 };
 use fsl_replay::{
     ClauseRunNotAnItem, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem, OutcomeStage,
@@ -551,22 +551,15 @@ pub fn monitor(
     limits: &MonitorLimits,
     cancel: &Cancel,
 ) -> Result<Staged<MonitorOutcome>, Failure> {
-    monitor_with_evaluator(
-        run_package_temporal_bounded,
-        package,
-        request,
-        limits,
-        cancel,
-    )
+    monitor_with_evaluator(run_package_temporal, package, request, limits, cancel)
 }
 
 /// The trace evaluator [`monitor`] runs each selected clause through over a
-/// `Document` or `Typed` trace, with the covered-position capacity and the
-/// maximum values per aggregate window, in that order.
-pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>, u64, u64) -> ClauseRunReport;
+/// `Document` or `Typed` trace.
+pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>) -> ClauseRunReport;
 
 /// [`monitor`] with the trace evaluator of the `Document` and `Typed`
-/// routes supplied by the caller; [`monitor`] passes `run_package_temporal_bounded`.
+/// routes supplied by the caller; [`monitor`] passes `run_package_temporal`.
 /// FR-283-AC-13 names a test trace evaluator that returns
 /// `TemporalRefusal::Fault`.
 pub fn monitor_with_evaluator(
@@ -849,25 +842,25 @@ impl Runs<'_> {
                 ))
             })?)
         };
-        let report = (self.evaluator)(
-            &PackageTemporalRequest {
-                package: self.package,
-                packages: self.request.packages,
-                model_limits: self.limits.normalization,
-                snapshots: self.request.snapshots,
-                observation_limits: self.limits.observation,
-                accounting: self.limits.accounting,
-                name: &clause.name,
-                trace: input,
-                over,
-                ledger: None,
-                sources: self.request.sources,
-                authentication: authentication.map(PackageAuthentication::temporal),
-                cancel: self.cancel,
+        let report = (self.evaluator)(&PackageTemporalRequest {
+            package: self.package,
+            packages: self.request.packages,
+            model_limits: self.limits.normalization,
+            snapshots: self.request.snapshots,
+            observation_limits: self.limits.observation,
+            accounting: self.limits.accounting,
+            name: &clause.name,
+            trace: input,
+            over,
+            ledger: None,
+            sources: self.request.sources,
+            authentication: authentication.map(PackageAuthentication::temporal),
+            bounds: TemporalBounds {
+                max_window_values: self.limits.max_window_values,
+                ..TemporalBounds::default()
             },
-            fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
-            self.limits.max_window_values,
-        );
+            cancel: self.cancel,
+        });
         self.cancelled()?;
         Ok(report)
     }

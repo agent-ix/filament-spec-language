@@ -6905,11 +6905,15 @@ fn execute_prepared(
             // The source map is kept on every clause run: it is an Arc clone of the
             // emission's map, and JSON rendering never reads it, so only text
             // witness lines pay for it.
-            let (report, source_map) = fsl_replay::spine::run_clause_with_source_map(*request)
-                .map_err(|error| RunCause::ClauseRequest {
-                    member: "clause".to_owned(),
-                    reason: error.to_string(),
-                })?;
+            let mut source_map = None;
+            let report = fsl_replay::spine::run_clause(fsl_replay::spine::ClauseRun {
+                source_map: Some(&mut source_map),
+                ..fsl_replay::spine::ClauseRun::from(*request)
+            })
+            .map_err(|error| RunCause::ClauseRequest {
+                member: "clause".to_owned(),
+                reason: error.to_string(),
+            })?;
             let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
                     work_units,

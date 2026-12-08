@@ -609,6 +609,7 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
     let object = over("c1");
     let run = |cancel: &Cancel| {
         run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: world.event.unit.package(),
             packages: &world.documents.packages,
             model_limits: ModelNormalizationLimits::default(),

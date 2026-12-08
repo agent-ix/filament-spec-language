@@ -505,6 +505,7 @@ fn package_run(
     .unwrap()
     .into_value();
     let report = spine::run_package_temporal(&spine::PackageTemporalRequest {
+        bounds: Default::default(),
         package: checked.package(),
         packages,
         model_limits: limits.model,

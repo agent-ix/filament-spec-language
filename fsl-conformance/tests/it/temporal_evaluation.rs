@@ -252,6 +252,7 @@ fn run_kernel_package(values: &[(&str, &str)]) -> ClauseRunReport {
     .expect("the unit checks with Kernel function bodies")
     .into_value();
     spine::run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: checked.package(),
         packages: &inputs.packages,
         model_limits: ModelNormalizationLimits::default(),

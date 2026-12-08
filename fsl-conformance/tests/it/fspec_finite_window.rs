@@ -407,6 +407,7 @@ fn run(scenario: &Scenario) -> Result<spine::ClauseRunReport, String> {
         }),
     };
     Ok(spine::run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: compiled.unit.package(),
         packages: &compiled.packages,
         model_limits: ModelNormalizationLimits::default(),

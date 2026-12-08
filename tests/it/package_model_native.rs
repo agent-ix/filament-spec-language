@@ -845,6 +845,7 @@ fn package_result(fixture: &Fixture) -> Value {
     };
     let report =
         fsl_replay::spine::run_package_temporal(&fsl_replay::spine::PackageTemporalRequest {
+            bounds: Default::default(),
             package: checked.package(),
             packages: &request.packages,
             model_limits: request.limits.model,

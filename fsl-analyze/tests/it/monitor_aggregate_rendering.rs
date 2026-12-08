@@ -550,6 +550,7 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
         }),
     };
     let report = spine::run_package_temporal(&spine::PackageTemporalRequest {
+        bounds: Default::default(),
         package: compiled.unit.package(),
         packages: &documents.packages,
         model_limits: ModelNormalizationLimits::default(),
