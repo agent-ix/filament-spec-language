@@ -50,7 +50,6 @@ fn too_many_arguments_allows_stay_under_the_audited_baseline() {
     assert!(MAXIMUM_ALLOW_COUNT < TICKET_BASELINE);
     assert!(
         count <= MAXIMUM_ALLOW_COUNT,
-        "found {count} too_many_arguments occurrences; maximum is {MAXIMUM_ALLOW_COUNT} "
-            + "(pre-change baseline {TICKET_BASELINE})"
+        "found {count} too_many_arguments occurrences; maximum is {MAXIMUM_ALLOW_COUNT} (pre-change baseline {TICKET_BASELINE})"
     );
 }
