@@ -1,5 +1,5 @@
 ---
-id: ADR-041
+id: ADR-045
 title: "Typed identifiers at crate boundaries"
 type: ADR
 relationships:
@@ -8,7 +8,7 @@ relationships:
   - target: ix://agent-ix/filament-spec-language/ADR-013
     type: depends_on
 ---
-# ADR-041: Typed identifiers at crate boundaries
+# ADR-045: Typed identifiers at crate boundaries
 
 ## Status
 
@@ -103,7 +103,7 @@ is merged into the first.
 | member | `MemberName` | `MemberPath` (existing) | declaring key plus `MemberName` | fourth |
 | node | none | none | `NodeKey`, `DeclarationKey`, `fsl_foundation::node_wire::NodeId` (existing; no new type) | rule only |
 | library | `LibraryName` (existing) | none | none | done |
-| function | none | `QualifiedName` (the two merge into one; its segment type follows W-2) | none | with operation |
+| function | none | `QualifiedName`: the two merge into one type in `fsl-foundation`, a non-empty sequence of `filament_exact::Identifier` with no `Display` impl and two named renderers | none | done under QSL-4380 |
 
 Owners:
 
@@ -172,7 +172,7 @@ limits); private items are not scanned, by design.
    `population` fields; the two `PopulationName` types merged; the guard with
    an empty population list; tests that prove wire bytes and map order
    unchanged. One PR.
-3. Operation, with the function `QualifiedName` merge. Needs one ruling
+3. Operation. Needs one ruling
    first: whether an operation's declaring type is keyed by `DeclarationKey`
    (as `OperationKey` is) or by `EffectiveId` (as the `fsl-eval` pairs are).
 4. Role, then member, each one PR with its guard list emptied.
