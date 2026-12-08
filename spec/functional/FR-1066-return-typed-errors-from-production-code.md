@@ -13,9 +13,9 @@ relationships:
 ## Description
 
 A failure in production code SHALL be a named type that a caller can match.
-Production code SHALL NOT use a string as an error type. FSL SHALL provide the
-`arch-lint string-errors` check, which reads the error type argument itself and
-not a text pattern.
+Production code SHALL NOT use a string as an error type. The
+`arch-lint string-errors` check SHALL read the error type argument itself, not
+a text pattern, and report each string-typed error.
 
 ## Inputs
 
@@ -48,7 +48,7 @@ in another crate, and does not judge a named type that wraps a string.
 
 ## Acceptance Criteria
 
-| ID | Criterion | Verification |
+| ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-1066-AC-1 | Run over this workspace, the check scans the production packages the layering policy names and reports no string-typed error. | Test (TC-3305) |
 | FR-1066-AC-2 | The check reports `String`, `&str`, `Box<str>`, `Cow<str>`, a tuple or `Option` holding a string, a renamed or aliased string, a `Result` alias that fixes a string or puts the error first, an `Error` or `Err` associated type, a `dyn Fn` return type, a turbofish and code under `cfg(not(test))`. It accepts a string success value, a named error holding strings, a generic alias whose error is a named wrapper, `fmt::Result`, text in comments and literals, test-only and `test-support` items, and the targets and packages outside production. | Test (TC-3305) |
