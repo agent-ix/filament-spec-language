@@ -557,6 +557,7 @@ mod tests {
 }
 
 /// The source and package scheduler members under the same FR-212 rule.
+#[implements("FR-212-AC-3", "FR-940-AC-74")]
 fn route_scheduler(
     route: ProtocolRoute<'_>,
 ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
@@ -629,6 +630,7 @@ fn route_scheduler(
 }
 
 /// The source and package branches governed by `memory`, under the same rule.
+#[implements("FR-212-AC-3", "FR-940-AC-74")]
 fn route_branches(
     route: ProtocolRoute<'_>,
     governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
