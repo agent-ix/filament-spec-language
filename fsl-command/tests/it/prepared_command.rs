@@ -173,18 +173,20 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
         for file in ["program.native", "library.native", "model.json", "run.json"] {
             std::fs::remove_file(directory.path().join(file)).unwrap();
         }
-        let mut result = spine::run(
-            input.source.identity().clone(),
-            input.package_name,
-            input.source.path(),
-            input.source.text().as_bytes(),
+        let mut result = spine::run(fsl_replay::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: input.source.identity().clone(),
+                package_name: input.package_name,
+                path: input.source.path(),
+                bytes: input.source.text().as_bytes(),
+            },
             &input.packages,
             &input.dependencies,
             SpineLimits::default(),
             &input.call,
             &Default::default(),
             &Cancel::new(),
-        );
+        ));
         let outcome = OutcomeDocument::from_run(&mut result, None)
             .expect("non-semantic run outcome serializes");
         assert_eq!(outcome.category().exit_code(), native.exit_code);
@@ -792,18 +794,20 @@ fn run_document(function: &str, arguments: Value) -> OutcomeDocument {
         panic!("a function selection remains a function");
     };
     let input = prepared.into_input();
-    let mut result = spine::run(
-        input.source.identity().clone(),
-        input.package_name,
-        input.source.path(),
-        input.source.text().as_bytes(),
+    let mut result = spine::run(fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: input.source.identity().clone(),
+            package_name: input.package_name,
+            path: input.source.path(),
+            bytes: input.source.text().as_bytes(),
+        },
         &input.packages,
         &input.dependencies,
         SpineLimits::default(),
         &input.call,
         &Default::default(),
         &Cancel::new(),
-    );
+    ));
     OutcomeDocument::from_run(&mut result, None).expect("non-semantic run outcome serializes")
 }
 

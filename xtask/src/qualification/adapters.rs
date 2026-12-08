@@ -1029,18 +1029,20 @@ fn run(
             output_bytes: limits.spine.package.emit().output_bytes,
         },
     );
-    let mut result = spine::run(
-        source_identity,
-        "qualification".to_owned(),
-        &source.path,
-        bytes,
+    let mut result = spine::run(fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: source_identity,
+            package_name: "qualification".to_owned(),
+            path: &source.path,
+            bytes: bytes,
+        },
         &packages,
         &spine::DependencyInput::default(),
         limits.spine,
         &call,
         &objects,
         &cancel,
-    );
+    ));
     let document = match OutcomeDocument::from_run(&mut result, Some(&mut output_owner)) {
         Ok(document) => document,
         Err(error) => OutcomeDocument::new(

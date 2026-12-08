@@ -9829,18 +9829,20 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "test:outcome"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: FIXTURE.as_bytes(),
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("the bounded call returns an incomplete outcome");
         let document = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -11792,18 +11794,20 @@ mod tests {
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
             };
-            let mut outcome = run(
-                SourceIdentity::new("agent-ix", "test:outcome"),
-                "fixture".to_owned(),
-                "unit.native",
-                FIXTURE.as_bytes(),
+            let mut outcome = run(crate::RunRequest::new(
+                crate::CompileUnit {
+                    source: SourceIdentity::new("agent-ix", "test:outcome"),
+                    package_name: "fixture".to_owned(),
+                    path: "unit.native",
+                    bytes: FIXTURE.as_bytes(),
+                },
                 &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
                 &ObjectEnvironment::default(),
                 &Cancel::new(),
-            )
+            ))
             .expect("seven runs");
             json_of(
                 &OutcomeDocument::from_call(&mut outcome, None)
@@ -11841,18 +11845,20 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "test:outcome"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: FIXTURE.as_bytes(),
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("seven runs");
         assert_eq!(
             json_of(
@@ -11876,18 +11882,20 @@ mod tests {
             supplied: Default::default(),
             ..call
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "test:outcome"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: FIXTURE.as_bytes(),
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("seven runs");
         assert_eq!(
             json_of(
@@ -12394,11 +12402,13 @@ mod tests {
         function: &str,
         cancel: &Cancel,
     ) -> Result<CallOutcome, Box<RunRefusal>> {
-        run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            text.as_bytes(),
+        run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "test:outcome"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -12416,7 +12426,7 @@ mod tests {
             },
             &ObjectEnvironment::default(),
             cancel,
-        )
+        ))
     }
 
     /// FR-286-AC-6: `from_run` over each arm of `spine::run`'s result.

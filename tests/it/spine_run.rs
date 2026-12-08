@@ -1245,11 +1245,13 @@ fn tc_786_run_exit_statuses_come_from_the_exit_function() {
         let output = run(directory.path());
         assert_eq!(output.status.code(), Some(expected), "{function}");
 
-        let direct = fsl_replay::spine::run(
-            fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-run"),
-            crate::TEST_PACKAGE_NAME.to_owned(),
-            "program.native",
-            &program,
+        let direct = fsl_replay::spine::run(fsl_replay::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-run"),
+                package_name: crate::TEST_PACKAGE_NAME.to_owned(),
+                path: "program.native",
+                bytes: &program,
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
@@ -1267,7 +1269,7 @@ fn tc_786_run_exit_statuses_come_from_the_exit_function() {
             },
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &filament_exact::Cancel::new(),
-        );
+        ));
         let category = match direct {
             Ok(outcome) => outcome.category(),
             Err(refusal) => refusal.category(),

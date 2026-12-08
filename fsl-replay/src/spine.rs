@@ -245,14 +245,13 @@ mod run_value;
 #[cfg(test)]
 pub(crate) use call::tests::bounded_record_fixture;
 pub use call::{
-    default_accounting, run, run_with_integer_division, run_with_profile_catalog,
-    run_with_profile_catalog_and_integer_division, Call, CallArgument, CallIncomplete, CallLocus,
-    CallOutcome, CallRefusal, CallSnapshot, CallValue, RunRefusal, WireArgument,
+    default_accounting, run, Call, CallArgument, CallIncomplete, CallLocus, CallOutcome,
+    CallRefusal, CallSnapshot, CallValue, RunRefusal, RunRequest, WireArgument,
     DEFAULT_LIVE_OCCURRENCES, DEFAULT_WORK_UNITS,
 };
 #[cfg(test)]
 pub(crate) use call::{run_compiled, CallSources};
-pub(crate) use call::{run_reading, run_reading_with_integer_division, CallEmissionPolicy};
+pub(crate) use call::{run_reading, run_reading_with_policy, CallEmissionPolicy};
 pub(crate) use identity_form::is_effective_form;
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{

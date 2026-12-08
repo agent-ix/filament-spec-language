@@ -2556,19 +2556,23 @@ mod tests {
                 fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
                 filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             );
-            let fsl_replay::spine::RunRefusal::Compile(refusal) = *fsl_replay::spine::run(
-                source,
-                "agent-ix/replay-source".to_owned(),
-                "program.native",
-                bytes,
-                &packages,
-                &dependencies,
-                fsl_replay::spine::SpineLimits::default(),
-                &call,
-                &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-                &filament_exact::Cancel::new(),
-            )
-            .expect_err("the unknown edition refuses during recompile") else {
+            let fsl_replay::spine::RunRefusal::Compile(refusal) =
+                *fsl_replay::spine::run(fsl_replay::RunRequest::new(
+                    fsl_replay::CompileUnit {
+                        source: source,
+                        package_name: "agent-ix/replay-source".to_owned(),
+                        path: "program.native",
+                        bytes: bytes,
+                    },
+                    &packages,
+                    &dependencies,
+                    fsl_replay::spine::SpineLimits::default(),
+                    &call,
+                    &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+                    &filament_exact::Cancel::new(),
+                ))
+                .expect_err("the unknown edition refuses during recompile")
+            else {
                 panic!("unknown edition returns a compile refusal");
             };
             assert_eq!(refusal.code(), fsl_foundation::Code::UnknownEdition);

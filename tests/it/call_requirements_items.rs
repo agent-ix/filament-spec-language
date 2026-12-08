@@ -45,19 +45,25 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let result = run_with_requirements(&fsl_replay::RequirementsRun {
-        source: SourceIdentity::new("a", "u"),
-        package_name: "fixture".to_owned(),
-        path: "unit.native",
-        bytes: K.as_bytes(),
-        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
-        dependencies: &DependencyInput::default(),
-        limits: SpineLimits::default(),
-        call: &call,
-        objects: &ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
-    })
-    .expect("the call runs");
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let objects = ObjectEnvironment::default();
+    let cancel = Cancel::new();
+    let request = fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: SourceIdentity::new("a", "u"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: K.as_bytes(),
+        },
+        &packages,
+        &dependencies,
+        SpineLimits::default(),
+        &call,
+        &objects,
+        &cancel,
+    );
+    let (result, ()) = run_with_requirements(request, |_, _| ()).expect("the call runs");
     result
         .requirements()
         .members()

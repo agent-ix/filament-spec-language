@@ -252,13 +252,12 @@ pub use build_inventory::{
     build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, Profile,
 };
 pub use call_replay_context::{
-    run_with_replay_context, CallReplayContext, PackageId, ReplayRunToken, RunWithReplayContext,
+    run_with_replay_context, CallReplayContext, PackageId, ReplayContextRun, ReplayRunToken,
+    RunWithReplayContext,
 };
 pub use call_requirements::{
-    call_requirements_for, run_with_requirements, run_with_requirements_reading,
-    run_with_requirements_reading_and_profile_catalog,
-    run_with_requirements_reading_and_profile_catalog_and_integer_division, CallRequirement,
-    CallRequirements, RequirementsRun, RunWithRequirements,
+    call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
+    RunWithRequirements,
 };
 pub use call_site::{
     call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
@@ -740,7 +739,7 @@ pub use fsl_semantics::library::LibraryName;
 pub use fsl_semantics::model::object_environment::ObjectEnvironment;
 pub use spine::{
     Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallValue,
-    ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, SpineLimits,
+    ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, RunRequest, SpineLimits,
 };
 // FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).

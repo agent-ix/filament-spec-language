@@ -19,6 +19,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::backends::ExecutionSupply;
+use crate::compile::CompileUnit;
 use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
 use filament_exact::{
     Cancel, CancelCause, Incomplete, Integer, Meter, Outcome, Refusal, ScalarLimits, Undefined,
@@ -851,192 +853,77 @@ impl RunRefusal {
     }
 }
 
-/// Compile `bytes` through the spine and call `call`'s named function with
-/// its arguments, under `call`'s accounting limits. Returns the call's
-/// outcome (FR-100).
+/// What one spine run reads: the source unit, the admitted inputs, the call,
+/// its object context and the caller's cancel handle (FR-100), and the
+/// caller's optional selections.
+#[derive(Clone)]
+pub struct RunRequest<'a> {
+    /// The program: its source identity, package manifest name, displayed
+    /// path and bytes.
+    pub unit: CompileUnit<'a>,
+    /// The admitted domain packages.
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    /// The supplied library dependencies.
+    pub dependencies: &'a DependencyInput,
+    /// The spine's stage limits.
+    pub limits: SpineLimits,
+    /// The named function, its arguments and accounting limits.
+    pub call: &'a Call,
+    /// The call's object context.
+    pub objects: &'a ObjectEnvironment,
+    /// The caller's handle (ADR-029: every operation takes one): a cancel
+    /// stops the run at its next charge, whichever stage it is in, as
+    /// [`RunRefusal::Cancelled`].
+    pub cancel: &'a Cancel,
+    /// The caller-selected integer-division law for `div` and `rem`
+    /// (FR-767). It must agree with a law in the source header; with `None`
+    /// only the header can select one, and a unit using either operator
+    /// without a selection is refused.
+    pub integer_division: Option<crate::AdmittedIntegerDivision>,
+    /// Request-supplied extension definitions, available while the program
+    /// is parsed and checked.
+    pub profile_catalog: Option<ProfileCatalogInput<'a>>,
+    /// The caller's execution backends (FR-296); `None` supplies only the
+    /// interpreter.
+    pub execution: Option<ExecutionSupply<'a>>,
+}
+
+impl<'a> RunRequest<'a> {
+    /// A run with no division law, extension catalog or supplied backend.
+    pub fn new(
+        unit: CompileUnit<'a>,
+        packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+        dependencies: &'a DependencyInput,
+        limits: SpineLimits,
+        call: &'a Call,
+        objects: &'a ObjectEnvironment,
+        cancel: &'a Cancel,
+    ) -> Self {
+        Self {
+            unit,
+            packages,
+            dependencies,
+            limits,
+            call,
+            objects,
+            cancel,
+            integer_division: None,
+            profile_catalog: None,
+            execution: None,
+        }
+    }
+}
+
+/// Compile the request's unit through the spine and call the call's named
+/// function with its arguments, under the call's accounting limits. Returns
+/// the call's outcome (FR-100).
 ///
-/// `cancel` is the caller's handle (ADR-029: every operation takes one): a
-/// cancel stops the run at its next charge, whichever stage it is in, as
-/// [`RunRefusal::Cancelled`].
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the request's fields are the signature FR-100 names; the caller's object context and cancel handle are explicit"
-)]
-pub fn run(
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    cancel: &Cancel,
-) -> Result<CallOutcome, Box<RunRefusal>> {
-    run_with_integer_division(
-        source,
-        package_name,
-        path,
-        bytes,
-        packages,
-        dependencies,
-        limits,
-        call,
-        objects,
-        None,
-        cancel,
-    )
-}
-
-/// Compile and run `bytes` with an optional caller-selected integer-division
-/// law and no extension catalog (FR-767).
-///
-/// A supplied law applies to `div` and `rem` and must agree with a law in
-/// the source header. With `None`, only the header can select a law; a unit
-/// using `div` or `rem` without either selection is refused. Compilation,
-/// execution limits and cancellation behave as in [`run`].
-#[allow(
-    clippy::too_many_arguments,
-    reason = "FR-100 run inputs plus the optional caller-owned division selection"
-)]
-pub fn run_with_integer_division(
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    integer_division: Option<crate::AdmittedIntegerDivision>,
-    cancel: &Cancel,
-) -> Result<CallOutcome, Box<RunRefusal>> {
-    run_with_optional_profile_catalog(
-        source,
-        package_name,
-        path,
-        bytes,
-        packages,
-        dependencies,
-        limits,
-        call,
-        objects,
-        None,
-        integer_division,
-        cancel,
-    )
-}
-
-/// Compile and run `bytes` with request-supplied extension definitions.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "FR-100's run inputs plus the request-owned profile catalog are explicit"
-)]
-pub fn run_with_profile_catalog(
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    profile_catalog: ProfileCatalogInput<'_>,
-    cancel: &Cancel,
-) -> Result<CallOutcome, Box<RunRefusal>> {
-    run_with_optional_profile_catalog(
-        source,
-        package_name,
-        path,
-        bytes,
-        packages,
-        dependencies,
-        limits,
-        call,
-        objects,
-        Some(profile_catalog),
-        None,
-        cancel,
-    )
-}
-
-/// Compile and run `bytes` with a caller-selected integer-division law and
-/// request-supplied extension definitions (FR-767).
-#[allow(
-    clippy::too_many_arguments,
-    reason = "FR-100 run inputs plus the request-owned catalog and division selection"
-)]
-pub fn run_with_profile_catalog_and_integer_division(
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    profile_catalog: ProfileCatalogInput<'_>,
-    integer_division: crate::AdmittedIntegerDivision,
-    cancel: &Cancel,
-) -> Result<CallOutcome, Box<RunRefusal>> {
-    run_with_optional_profile_catalog(
-        source,
-        package_name,
-        path,
-        bytes,
-        packages,
-        dependencies,
-        limits,
-        call,
-        objects,
-        Some(profile_catalog),
-        Some(integer_division),
-        cancel,
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the run inputs and optional request-owned catalog are explicit"
-)]
-#[implements("FR-640-AC-2")]
-fn run_with_optional_profile_catalog(
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    profile_catalog: Option<ProfileCatalogInput<'_>>,
-    integer_division: Option<crate::AdmittedIntegerDivision>,
-    cancel: &Cancel,
-) -> Result<CallOutcome, Box<RunRefusal>> {
-    run_reading_with_integer_division(
-        source,
-        package_name,
-        path,
-        bytes,
-        packages,
-        dependencies,
-        limits,
-        call,
-        objects,
-        &SuppliedBackends::default(),
-        &PrepareLimits::default(),
-        profile_catalog,
-        integer_division,
-        CallEmissionPolicy::Complete,
-        cancel,
-        |_, _, _, _| Ok(()),
-    )
-    .map(|(outcome, ())| outcome)
+/// A supplied backend runs the call `call.backend` names; a backend that is
+/// not supplied refuses before any stage as [`RunRefusal::Unsupported`].
+#[implements("FR-640-AC-2", "FR-296-AC-4")]
+pub fn run(request: RunRequest<'_>) -> Result<CallOutcome, Box<RunRefusal>> {
+    run_reading_with_policy(request, CallEmissionPolicy::Complete, |_, _, _, _| Ok(()))
+        .map(|(outcome, ())| outcome)
 }
 
 /// [`run`] over one compile, and, once the call has run, `read` over the
@@ -1044,43 +931,14 @@ fn run_with_optional_profile_catalog(
 /// checked graph", FR-404 "One compile"): the value `read` returns comes from
 /// the same compile as the call. A refusal before the call, including a cancel, returns
 /// before `read` runs.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "run's signature (FR-100) plus the one read of the compile's units"
-)]
 #[implements("FR-640-AC-2")]
 pub(crate) fn run_reading<T>(
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    backends: &SuppliedBackends<'_>,
-    prepare: &PrepareLimits,
-    profile_catalog: Option<ProfileCatalogInput<'_>>,
-    cancel: &Cancel,
+    request: RunRequest<'_>,
     read: impl FnOnce(&CheckedUnit, &EmittedUnit, &AdmittedModels) -> Result<T, Box<RunRefusal>>,
 ) -> Result<(CallOutcome, T), Box<RunRefusal>> {
-    run_reading_with_integer_division(
-        source,
-        package_name,
-        path,
-        bytes,
-        packages,
-        dependencies,
-        limits,
-        call,
-        objects,
-        backends,
-        prepare,
-        profile_catalog,
-        None,
+    run_reading_with_policy(
+        request,
         CallEmissionPolicy::Complete,
-        cancel,
         |checked, emitted, models, _| {
             let emitted = emitted.ok_or_else(|| {
                 Box::new(RunRefusal::Fault(InternalFault::new(
@@ -1100,27 +958,10 @@ pub(crate) enum CallEmissionPolicy {
     Requirements,
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "run's explicit source, package, evaluation, backend, catalog and law inputs"
-)]
 #[implements("NFR-141-AC-10", "FR-621-AC-31")]
-pub(crate) fn run_reading_with_integer_division<T>(
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    backends: &SuppliedBackends<'_>,
-    prepare: &PrepareLimits,
-    profile_catalog: Option<ProfileCatalogInput<'_>>,
-    integer_division: Option<crate::AdmittedIntegerDivision>,
+pub(crate) fn run_reading_with_policy<T>(
+    request: RunRequest<'_>,
     emission_policy: CallEmissionPolicy,
-    cancel: &Cancel,
     read: impl FnOnce(
         &CheckedUnit,
         Option<&EmittedUnit>,
@@ -1128,6 +969,30 @@ pub(crate) fn run_reading_with_integer_division<T>(
         &[fsl_package::TemporalClockSelection],
     ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<(CallOutcome, T), Box<RunRefusal>> {
+    let RunRequest {
+        unit:
+            CompileUnit {
+                source,
+                package_name,
+                path,
+                bytes,
+            },
+        packages,
+        dependencies,
+        limits,
+        call,
+        objects,
+        cancel,
+        integer_division,
+        profile_catalog,
+        execution,
+    } = request;
+    let no_backends = SuppliedBackends::default();
+    let default_prepare = PrepareLimits::default();
+    let (backends, prepare) = match execution {
+        Some(supply) => (supply.backends, supply.prepare),
+        None => (&no_backends, &default_prepare),
+    };
     let parser_context = fsl_cst::ParserContext::new();
     // FR-296: a backend the caller did not supply refuses before any stage.
     backends

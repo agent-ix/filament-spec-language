@@ -19,6 +19,7 @@ use crate::spine::{self, DependencyInput};
 /// The one source unit a compile reads: its source identity, the package
 /// manifest's top-level name its nodes are keyed under (it has no default),
 /// the path it is displayed as, and its bytes.
+#[derive(Clone)]
 pub struct CompileUnit<'a> {
     /// The unit's source identity.
     pub source: SourceIdentity,

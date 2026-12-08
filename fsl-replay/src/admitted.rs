@@ -27,15 +27,12 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::{CheckedTypeNode, CompositeForm};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::CheckedGraph;
 
-use crate::bounds::ReplayLimits;
 use crate::compile::{recompile_request, CompileRequest, CompiledPackage};
 use crate::execute::{LimitAboveReader, ReplayRefusal};
-use crate::request::StageLimits;
-use crate::spine::{CompileRefusal, DependencyInput};
+use crate::spine::CompileRefusal;
 
 /// One case of an admitted enum: its identifier and the key the checker
 /// minted for its member node.

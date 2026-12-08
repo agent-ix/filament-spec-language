@@ -87,22 +87,24 @@ fn run(
     };
     let source_documents =
         fsl_replay::test_support::function_source_documents(&source_invocation, &observation);
-    run_with_replay_context(
-        identity(),
-        "fixture".to_owned(),
-        "unit.native",
-        source.as_bytes(),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        limits,
-        source_invocation,
-        invocation,
-        observation,
-        source_documents,
-        call,
-        &ObjectEnvironment::default(),
-        cancel,
-    )
+    run_with_replay_context(fsl_replay::ReplayContextRun {
+        unit: fsl_replay::CompileUnit {
+            source: identity(),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: source.as_bytes(),
+        },
+        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+        dependencies: &DependencyInput::default(),
+        limits: limits,
+        source_invocation: source_invocation,
+        invocation: invocation,
+        observation: observation,
+        source_documents: source_documents,
+        call: call,
+        objects: &ObjectEnvironment::default(),
+        cancel: cancel,
+    })
 }
 
 fn invocation_ref(identity: &str) -> InvocationDocumentRef {
@@ -196,6 +198,32 @@ fn outcome_text(outcome: &CallOutcome) -> String {
     format!("{outcome:?}")
 }
 
+fn with_requirements(
+    source: &str,
+    call: &Call,
+    limits: SpineLimits,
+    cancel: &Cancel,
+) -> Result<fsl_replay::RunWithRequirements, Box<fsl_replay::RunRefusal>> {
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let objects = ObjectEnvironment::default();
+    let request = fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: identity(),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: source.as_bytes(),
+        },
+        &packages,
+        &dependencies,
+        limits,
+        call,
+        &objects,
+        cancel,
+    );
+    run_with_requirements(request, |_, _| ()).map(|(run, ())| run)
+}
+
 /// FR-404-AC-1: package id, outcome and members equal `run_with_requirements`'
 /// and the package id equals `compile_package`'s.
 #[trace("TC-1173", "FR-404-AC-1")]
@@ -205,19 +233,7 @@ fn the_entry_returns_what_run_with_requirements_returns() {
     let call = call("q", integer(3), 1_000_000);
     let limits = CallerLimits::default();
     let result = run(&source, &call, limits, &Cancel::new()).expect("runs");
-    let plain = run_with_requirements(&fsl_replay::RequirementsRun {
-        source: identity(),
-        package_name: "fixture".to_owned(),
-        path: "unit.native",
-        bytes: source.as_bytes(),
-        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
-        dependencies: &DependencyInput::default(),
-        limits: limits.spine,
-        call: &call,
-        objects: &ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
-    })
-    .expect("runs");
+    let plain = with_requirements(&source, &call, limits.spine, &Cancel::new()).expect("runs");
     assert!(matches!(
         result.outcome(),
         CallOutcome::Completed(fsl_replay::CallValue::Integer(value)) if *value == Integer::from(4_i64)
@@ -770,19 +786,8 @@ fn only_the_spine_limits_bound_the_run() {
         format!("{compile:?}").contains("setting: S1Tokens, configured_bound: 1"),
         "{compile:?}"
     );
-    run_with_requirements(&fsl_replay::RequirementsRun {
-        source: identity(),
-        package_name: "fixture".to_owned(),
-        path: "unit.native",
-        bytes: source.as_bytes(),
-        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
-        dependencies: &DependencyInput::default(),
-        limits: SpineLimits::default(),
-        call: &call,
-        objects: &ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
-    })
-    .expect("the same inputs under the default SpineLimits complete");
+    with_requirements(&source, &call, SpineLimits::default(), &Cancel::new())
+        .expect("the same inputs under the default SpineLimits complete");
     let roomy = CallerLimits::from_operands([
         "s1.tokens=200000",
         "library.definitions=9000",
@@ -883,19 +888,7 @@ fn refusals_are_run_with_requirements_refusals() {
     ];
     for (source, call, cancel) in &cases {
         let ours = run(source, call, limits, cancel).expect_err("refuses");
-        let theirs = run_with_requirements(&fsl_replay::RequirementsRun {
-            source: identity(),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: source.as_bytes(),
-            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
-            dependencies: &DependencyInput::default(),
-            limits: limits.spine,
-            call,
-            objects: &ObjectEnvironment::default(),
-            cancel,
-        })
-        .expect_err("refuses");
+        let theirs = with_requirements(source, call, limits.spine, cancel).expect_err("refuses");
         assert_eq!(format!("{ours:?}"), format!("{theirs:?}"));
     }
 }

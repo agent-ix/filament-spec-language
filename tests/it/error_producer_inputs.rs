@@ -1318,18 +1318,20 @@ fn an_original_call_request_reaches_unsupplied_execution_capability() {
     );
     call.backend = filament_eval::ExecutionBackendChoice::Jit;
     let text = source("function parcel_cost using p(): Integer pure { 17 }");
-    let refusal = fsl_replay::spine::run(
-        identity(),
-        "original:diagnostics".into(),
-        "producer.native",
-        text.as_bytes(),
+    let refusal = fsl_replay::spine::run(fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: identity(),
+            package_name: "original:diagnostics".into(),
+            path: "producer.native",
+            bytes: text.as_bytes(),
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
         fsl_replay::spine::SpineLimits::default(),
         &call,
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
-    )
+    ))
     .expect_err("JIT is not supplied to the public default entry");
     assert_eq!(
         refusal.code(),

@@ -7050,82 +7050,39 @@ fn execute_prepared(
     // evaluation is the same with and without them.
     let call_cancel = filament_exact::Cancel::new();
     let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
-    let run = |catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>| {
-        if let Some(backends) = execution_backends {
-            return fsl_replay::backends::run_with_backends(
-                source.source().identity().clone(),
-                package_name(source.source().identity()),
-                source.source().path(),
-                source.source().text().as_bytes(),
-                &prepared.packages,
-                &prepared.dependencies,
-                prepared.limits,
-                &prepared.call,
-                &objects,
-                backends,
-                &fsl_eval::execution::PrepareLimits::default(),
-                catalog.map(|catalog| fsl_replay::spine::ProfileCatalogInput {
-                    catalog,
-                    limits: fsl_semantics::library::bundle::PackageLimits::default(),
-                }),
-                prepared.integer_division,
-                &call_cancel,
-            );
-        }
-        match (catalog, prepared.integer_division) {
-            (Some(catalog), Some(integer_division)) => {
-                fsl_replay::spine::run_with_profile_catalog_and_integer_division(
-                    source.source().identity().clone(),
-                    package_name(source.source().identity()),
-                    source.source().path(),
-                    source.source().text().as_bytes(),
-                    &prepared.packages,
-                    &prepared.dependencies,
-                    prepared.limits,
-                    &prepared.call,
-                    &objects,
-                    fsl_replay::spine::ProfileCatalogInput {
-                        catalog,
-                        limits: fsl_semantics::library::bundle::PackageLimits::default(),
-                    },
-                    integer_division,
-                    &call_cancel,
-                )
-            }
-            (Some(catalog), None) => fsl_replay::spine::run_with_profile_catalog(
-                source.source().identity().clone(),
-                package_name(source.source().identity()),
-                source.source().path(),
-                source.source().text().as_bytes(),
-                &prepared.packages,
-                &prepared.dependencies,
-                prepared.limits,
-                &prepared.call,
-                &objects,
-                fsl_replay::spine::ProfileCatalogInput {
-                    catalog,
-                    limits: fsl_semantics::library::bundle::PackageLimits::default(),
-                },
-                &call_cancel,
-            ),
-            (None, _) => fsl_replay::spine::run(
-                source.source().identity().clone(),
-                package_name(source.source().identity()),
-                source.source().path(),
-                source.source().text().as_bytes(),
-                &prepared.packages,
-                &prepared.dependencies,
-                prepared.limits,
-                &prepared.call,
-                &objects,
-                &call_cancel,
-            ),
-        }
+    let prepare_limits = fsl_eval::execution::PrepareLimits::default();
+    let request = || fsl_replay::spine::RunRequest {
+        integer_division: prepared.integer_division,
+        profile_catalog: Some(fsl_replay::spine::ProfileCatalogInput {
+            catalog: &prepared.extension_catalog,
+            limits: fsl_semantics::library::bundle::PackageLimits::default(),
+        }),
+        ..fsl_replay::spine::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: source.source().identity().clone(),
+                package_name: package_name(source.source().identity()),
+                path: source.source().path(),
+                bytes: source.source().text().as_bytes(),
+            },
+            &prepared.packages,
+            &prepared.dependencies,
+            prepared.limits,
+            &prepared.call,
+            &objects,
+            &call_cancel,
+        )
     };
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.
-        let outcome = run(Some(&prepared.extension_catalog)).map_err(compile_failure)?;
+        let outcome = fsl_replay::spine::run(fsl_replay::spine::RunRequest {
+            execution: execution_backends.map(|backends| fsl_replay::backends::ExecutionSupply {
+                backends,
+                prepare: &prepare_limits,
+            }),
+            ..request()
+        })
+        .map_err(compile_failure)?;
         let mut result = output::spine_run_result(
             source,
             &prepared.call.function,
@@ -7152,42 +7109,22 @@ fn execute_prepared(
     };
     // FR-961 step 3 to 5: the call runs through FR-395's
     // `run_with_requirements`, and its items are settled on the same compile.
-    let (ran, settled) =
-        fsl_replay::run_with_requirements_reading_and_profile_catalog_and_integer_division(
-            &fsl_replay::RequirementsRun {
-                source: source.source().identity().clone(),
-                package_name: package_name(source.source().identity()),
-                path: source.source().path(),
-                bytes: source.source().text().as_bytes(),
-                packages: &prepared.packages,
-                dependencies: &prepared.dependencies,
-                limits: prepared.limits,
-                call: &prepared.call,
-                objects: &objects,
-                cancel: &call_cancel,
-            },
-            Some(fsl_replay::spine::ProfileCatalogInput {
-                catalog: &prepared.extension_catalog,
-                limits: fsl_semantics::library::bundle::PackageLimits::default(),
-            }),
-            prepared.integer_division,
-            |checked, members| {
-                settle::settle_call(
-                    checked,
-                    members,
-                    selection,
-                    &prepared.packages,
-                    &prepared.extension_catalog,
-                    prepared.item_limits,
-                    settle,
-                    analyze::certification_for_profile(
-                        prepared.certification_override,
-                        checked.package().graph().assurance_profile_selected(),
-                    ),
-                )
-            },
+    let (ran, settled) = fsl_replay::run_with_requirements(request(), |checked, members| {
+        settle::settle_call(
+            checked,
+            members,
+            selection,
+            &prepared.packages,
+            &prepared.extension_catalog,
+            prepared.item_limits,
+            settle,
+            analyze::certification_for_profile(
+                prepared.certification_override,
+                checked.package().graph().assurance_profile_selected(),
+            ),
         )
-        .map_err(compile_failure)?;
+    })
+    .map_err(compile_failure)?;
     let (outcome, _) = ran.into_parts();
     let mut result = output::spine_run_result(
         source,

@@ -2,8 +2,8 @@
 //! FR-279, FR-294, FR-296 (TC-760, TC-778, TC-781): the execution-backend
 //! seam over the spine-run fixture, function path.
 use super::*;
-use crate::backends::run_with_backends;
 use crate::outcome::OutcomeDocument;
+use crate::spine::run;
 use crate::spine::DependencyInput;
 use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, PrepareLimitReached, PrepareSetting,
@@ -507,18 +507,20 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
             default_accounting(work_units),
             Default::default(),
         );
-        let ran = run(
-            SourceIdentity::new("agent-ix", "execution-seam"),
-            "fixture".to_owned(),
-            "spine-run.native",
-            FIXTURE.as_bytes(),
+        let ran = run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "execution-seam"),
+                package_name: "fixture".to_owned(),
+                path: "spine-run.native",
+                bytes: FIXTURE.as_bytes(),
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("the request completes or stops incomplete");
         let execute_limits = limits();
         let mut accounting_meter = Meter::new(default_accounting(work_units));
@@ -1322,22 +1324,28 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
             Default::default(),
         );
         call.backend = ExecutionBackendChoice::Jit;
-        run_with_backends(
-            SourceIdentity::new("agent-ix", "execution-seam"),
-            "fixture".to_owned(),
-            "translated.native",
-            TRANSLATED.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            SpineLimits::default(),
-            &call,
-            &ObjectEnvironment::default(),
-            &backends,
-            &prepare,
-            None,
-            None,
-            &Cancel::new(),
-        )
+        run(crate::RunRequest {
+            integer_division: None,
+            profile_catalog: None,
+            execution: Some(crate::backends::ExecutionSupply {
+                backends: &backends,
+                prepare: &prepare,
+            }),
+            ..crate::RunRequest::new(
+                crate::CompileUnit {
+                    source: SourceIdentity::new("agent-ix", "execution-seam"),
+                    package_name: "fixture".to_owned(),
+                    path: "translated.native",
+                    bytes: TRANSLATED.as_bytes(),
+                },
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                &DependencyInput::default(),
+                SpineLimits::default(),
+                &call,
+                &ObjectEnvironment::default(),
+                &Cancel::new(),
+            )
+        })
     };
     let refusal = spine(PrepareLimits {
         compile_work_units: nodes - 1,
@@ -1406,22 +1414,28 @@ fn run_with_backends_projects_fields_and_propagates_same_meter_exhaustion() {
             Default::default(),
         );
         call.backend = ExecutionBackendChoice::Jit;
-        run_with_backends(
-            SourceIdentity::new("agent-ix", "execution-seam"),
-            "fixture".to_owned(),
-            "spine-run.native",
-            FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            SpineLimits::default(),
-            &call,
-            &ObjectEnvironment::default(),
-            &backends,
-            &PrepareLimits::default(),
-            None,
-            None,
-            &Cancel::new(),
-        )
+        run(crate::RunRequest {
+            integer_division: None,
+            profile_catalog: None,
+            execution: Some(crate::backends::ExecutionSupply {
+                backends: &backends,
+                prepare: &PrepareLimits::default(),
+            }),
+            ..crate::RunRequest::new(
+                crate::CompileUnit {
+                    source: SourceIdentity::new("agent-ix", "execution-seam"),
+                    package_name: "fixture".to_owned(),
+                    path: "spine-run.native",
+                    bytes: FIXTURE.as_bytes(),
+                },
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                &DependencyInput::default(),
+                SpineLimits::default(),
+                &call,
+                &ObjectEnvironment::default(),
+                &Cancel::new(),
+            )
+        })
     };
 
     let funded = run(u64::MAX).expect("the Call meter funds prefix and snapshot");
@@ -1603,18 +1617,20 @@ fn the_interpreter_runs_seven_by_default() {
         Default::default(),
     );
     assert_eq!(call.backend, ExecutionBackendChoice::Interpreter);
-    let outcome = run(
-        SourceIdentity::new("agent-ix", "execution-seam"),
-        "fixture".to_owned(),
-        "spine-run.native",
-        FIXTURE.as_bytes(),
+    let outcome = run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: SourceIdentity::new("agent-ix", "execution-seam"),
+            package_name: "fixture".to_owned(),
+            path: "spine-run.native",
+            bytes: FIXTURE.as_bytes(),
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
-    )
+    ))
     .expect("completes");
     assert!(
         matches!(outcome, CallOutcome::Completed(CallValue::Integer(ref v)) if v.to_string() == "7"),
@@ -1658,18 +1674,20 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
         Default::default(),
     );
     call.backend = ExecutionBackendChoice::Jit;
-    let refusal = run(
-        SourceIdentity::new("agent-ix", "execution-seam"),
-        "fixture".to_owned(),
-        "spine-run.native",
-        b"",
+    let refusal = run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: SourceIdentity::new("agent-ix", "execution-seam"),
+            package_name: "fixture".to_owned(),
+            path: "spine-run.native",
+            bytes: b"",
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
-    )
+    ))
     .expect_err("refuses");
     assert!(matches!(*refusal, RunRefusal::Unsupported(ref entry) if *entry == expected));
     assert_eq!(refusal.code(), Code::UnimplementedCapability);
@@ -1776,22 +1794,28 @@ fn only_the_chosen_supplied_backend_prepares() {
         Default::default(),
     );
     call.backend = ExecutionBackendChoice::Jit;
-    let outcome = run_with_backends(
-        SourceIdentity::new("agent-ix", "execution-seam"),
-        "fixture".to_owned(),
-        "spine-run.native",
-        FIXTURE.as_bytes(),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &call,
-        &ObjectEnvironment::default(),
-        &backends,
-        &PrepareLimits::default(),
-        None,
-        None,
-        &Cancel::new(),
-    )
+    let outcome = run(crate::RunRequest {
+        integer_division: None,
+        profile_catalog: None,
+        execution: Some(crate::backends::ExecutionSupply {
+            backends: &backends,
+            prepare: &PrepareLimits::default(),
+        }),
+        ..crate::RunRequest::new(
+            crate::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "execution-seam"),
+                package_name: "fixture".to_owned(),
+                path: "spine-run.native",
+                bytes: FIXTURE.as_bytes(),
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &call,
+            &ObjectEnvironment::default(),
+            &Cancel::new(),
+        )
+    })
     .expect("completes on the stand-in");
     assert!(
         matches!(outcome, CallOutcome::Completed(CallValue::Integer(ref v)) if v.to_string() == "7")

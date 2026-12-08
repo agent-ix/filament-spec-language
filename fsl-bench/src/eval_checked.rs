@@ -143,18 +143,20 @@ pub fn run(input: &GeneratedProgram) -> Result<CallOutcome, Box<fsl_replay::spin
         crate::world::AMPLE,
         Default::default(),
     );
-    fsl_replay::spine::run(
-        fsl_foundation::SourceIdentity::new("agent-ix", "fsl-bench-eval"),
-        PACKAGE_NAME.to_owned(),
-        "generated.native",
-        input.source.as_bytes(),
+    fsl_replay::spine::run(fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: fsl_foundation::SourceIdentity::new("agent-ix", "fsl-bench-eval"),
+            package_name: PACKAGE_NAME.to_owned(),
+            path: "generated.native",
+            bytes: input.source.as_bytes(),
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
-    )
+    ))
 }
 
 #[cfg(test)]

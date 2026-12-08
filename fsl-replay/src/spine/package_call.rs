@@ -605,18 +605,20 @@ mod tests {
             crate::spine::default_accounting(10_000),
             SuppliedLimits::default(),
         );
-        let source_result = crate::spine::run(
-            identity,
-            "config_version".to_owned(),
-            path,
-            source.as_bytes(),
+        let source_result = crate::spine::run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: identity,
+                package_name: "config_version".to_owned(),
+                path: path,
+                bytes: source.as_bytes(),
+            },
             &models,
             &crate::spine::DependencyInput::default(),
             limits,
             &call,
             &ObjectEnvironment::default(),
             &cancel,
-        );
+        ));
         assert!(
             matches!(&source_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::UnboundParameter { .. })),
             "source route: {source_result:?}"

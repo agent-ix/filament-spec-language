@@ -3482,11 +3482,13 @@ fn a_cancelled_call_is_incomplete_and_exits_22() {
 #[test]
 fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
     let run_under = |cancel: &Cancel| {
-        crate::spine::run(
-            identity(),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        crate::spine::run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: identity(),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: FIXTURE.as_bytes(),
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -3504,7 +3506,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
             },
             &ObjectEnvironment::default(),
             cancel,
-        )
+        ))
     };
     let front_end = charges_of(|cancel| {
         let limits = SpineLimits::default();

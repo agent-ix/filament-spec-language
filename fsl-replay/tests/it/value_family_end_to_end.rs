@@ -102,18 +102,20 @@ fn execute_p(text: &str, dependencies: &DependencyInput) -> Result<CallOutcome, 
         default_accounting(spine::DEFAULT_WORK_UNITS),
         Default::default(),
     );
-    spine::run(
-        program_identity(),
-        "fixture".to_owned(),
-        "program.native",
-        text.as_bytes(),
+    spine::run(fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: program_identity(),
+            package_name: "fixture".to_owned(),
+            path: "program.native",
+            bytes: text.as_bytes(),
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies,
         SpineLimits::default(),
         &call,
         &Default::default(),
         &Cancel::new(),
-    )
+    ))
     .map_err(|refusal| refusal.to_string())
 }
 

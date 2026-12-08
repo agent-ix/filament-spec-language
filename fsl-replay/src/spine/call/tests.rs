@@ -215,18 +215,20 @@ fn call(function: &str, arguments: Vec<CallArgument>) -> Call {
 }
 
 fn run_fixture(bytes: &str, call: &Call) -> Result<CallOutcome, Box<RunRefusal>> {
-    run(
-        source(),
-        "fixture".to_owned(),
-        "spine-run.native",
-        bytes.as_bytes(),
+    run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: source(),
+            package_name: "fixture".to_owned(),
+            path: "spine-run.native",
+            bytes: bytes.as_bytes(),
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         call,
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
-    )
+    ))
 }
 
 const DIVISION_FIXTURE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -252,19 +254,23 @@ fn run_division_fixture(
     call: &Call,
     law: Option<crate::AdmittedIntegerDivision>,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
-    crate::spine::run_with_integer_division(
-        source(),
-        "fixture".to_owned(),
-        "spine-run.native",
-        bytes.as_bytes(),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        call,
-        &ObjectEnvironment::default(),
-        law,
-        &Cancel::new(),
-    )
+    crate::spine::run(crate::RunRequest {
+        integer_division: law,
+        ..crate::RunRequest::new(
+            crate::CompileUnit {
+                source: source(),
+                package_name: "fixture".to_owned(),
+                path: "spine-run.native",
+                bytes: bytes.as_bytes(),
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            call,
+            &ObjectEnvironment::default(),
+            &Cancel::new(),
+        )
+    })
 }
 
 fn division_selection(role: crate::DefinitionRole) -> crate::AdmittedIntegerDivision {
@@ -578,11 +584,13 @@ fn tc_792_source_compiled_lookup_driver_preserves_present_and_absent_paths() {
     );
     let (objects, population, present, absent) = lookup_driver_context(&fixture);
     let invoke = |reference| {
-        run(
-            source(),
-            "fixture".to_owned(),
-            "tc-792-lookup.native",
-            fixture.source.as_bytes(),
+        run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: source(),
+                package_name: "fixture".to_owned(),
+                path: "tc-792-lookup.native",
+                bytes: fixture.source.as_bytes(),
+            },
             &fixture.packages,
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -609,7 +617,7 @@ fn tc_792_source_compiled_lookup_driver_preserves_present_and_absent_paths() {
             },
             &objects,
             &Cancel::new(),
-        )
+        ))
     };
     let present_outcome = invoke(present.clone()).expect("present lookup runs");
     assert!(matches!(
@@ -669,11 +677,13 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
             .expect("the test snapshot parses")
     };
     let invoke = |members: &[(&str, i64)], admission_limits| {
-        run(
-            source(),
-            "fixture".to_owned(),
-            "qsl-4096-population-call.native",
-            program_source.as_bytes(),
+        run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: source(),
+                package_name: "fixture".to_owned(),
+                path: "qsl-4096-population-call.native",
+                bytes: program_source.as_bytes(),
+            },
             &packages,
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -702,7 +712,7 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
             },
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
     };
 
     let refusal = invoke(
@@ -780,11 +790,13 @@ fn tc_792_source_driver_admits_unused_parameters_before_body_evaluation() {
         present.object_type().clone(),
         present.object().clone(),
     );
-    let refusal = run(
-        source(),
-        "fixture".to_owned(),
-        "tc-792-lookup.native",
-        fixture.source.as_bytes(),
+    let refusal = run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: source(),
+            package_name: "fixture".to_owned(),
+            path: "tc-792-lookup.native",
+            bytes: fixture.source.as_bytes(),
+        },
         &fixture.packages,
         &DependencyInput::default(),
         SpineLimits::default(),
@@ -811,7 +823,7 @@ fn tc_792_source_driver_admits_unused_parameters_before_body_evaluation() {
         },
         &objects,
         &Cancel::new(),
-    )
+    ))
     .expect_err("unused reference parameters still undergo admission");
     assert!(matches!(
         *refusal,
@@ -827,11 +839,13 @@ fn tc_792_source_driver_binding_precedence_precedes_value_admission() {
         "function query using v(p: Population<M::Gadget>[1], r: M::Gadget): M::Gadget pure { lookup<M::Gadget>(p, r) absent refused }",
     );
     let (objects, _, _, _) = lookup_driver_context(&fixture);
-    let refusal = run(
-        source(),
-        "fixture".to_owned(),
-        "tc-792-lookup.native",
-        fixture.source.as_bytes(),
+    let refusal = run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: source(),
+            package_name: "fixture".to_owned(),
+            path: "tc-792-lookup.native",
+            bytes: fixture.source.as_bytes(),
+        },
         &fixture.packages,
         &DependencyInput::default(),
         SpineLimits::default(),
@@ -852,7 +866,7 @@ fn tc_792_source_driver_binding_precedence_precedes_value_admission() {
         },
         &objects,
         &Cancel::new(),
-    )
+    ))
     .expect_err("unbound r precedes p's wrong value kind");
     assert!(matches!(
         *refusal,
@@ -869,11 +883,13 @@ fn tc_792_source_driver_cancellation_returns_no_lookup_result() {
     let (objects, population, _, _) = lookup_driver_context(&fixture);
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let refusal = run(
-        source(),
-        "fixture".to_owned(),
-        "tc-792-lookup.native",
-        fixture.source.as_bytes(),
+    let refusal = run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: source(),
+            package_name: "fixture".to_owned(),
+            path: "tc-792-lookup.native",
+            bytes: fixture.source.as_bytes(),
+        },
         &fixture.packages,
         &DependencyInput::default(),
         SpineLimits::default(),
@@ -900,7 +916,7 @@ fn tc_792_source_driver_cancellation_returns_no_lookup_result() {
         },
         &objects,
         &cancel,
-    )
+    ))
     .expect_err("a cancelled driver has no lookup result");
     assert!(matches!(*refusal, RunRefusal::Cancelled(_)));
 }
@@ -933,18 +949,20 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let result = run(
-        source(),
-        "fixture".to_owned(),
-        "spine-model.native",
-        crate::spine::spine_model::unit().as_bytes(),
+    let result = run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: source(),
+            package_name: "fixture".to_owned(),
+            path: "spine-model.native",
+            bytes: crate::spine::spine_model::unit().as_bytes(),
+        },
         &fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT]).unwrap(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
-    );
+    ));
     assert!(matches!(
         result,
         Err(ref refusal) if matches!(**refusal, RunRefusal::WrongValueKind { position: 0 })
@@ -1050,11 +1068,13 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
     )
     .unwrap();
     let objects = fsl_semantics::model::object_environment::ObjectEnvironment::new(world);
-    let outcome = run(
-        source(),
-        "fixture".to_owned(),
-        "spine-model.native",
-        bytes,
+    let outcome = run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: source(),
+            package_name: "fixture".to_owned(),
+            path: "spine-model.native",
+            bytes: bytes,
+        },
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
@@ -1067,7 +1087,7 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
         ),
         &objects,
         &Cancel::new(),
-    )
+    ))
     .unwrap();
     assert!(matches!(
         outcome,
@@ -1589,18 +1609,20 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
 #[trace("TC-452", "FR-100-AC-7")]
 #[test]
 fn tc_452_seven_completes_and_agrees_with_compile() {
-    let outcome = run(
-        source(),
-        "fixture".to_owned(),
-        "spine-run.native",
-        FIXTURE.as_bytes(),
+    let outcome = run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: source(),
+            package_name: "fixture".to_owned(),
+            path: "spine-run.native",
+            bytes: FIXTURE.as_bytes(),
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call("seven", Vec::new()),
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
-    )
+    ))
     .unwrap();
     match outcome {
         CallOutcome::Completed(CallValue::Integer(value)) => {
@@ -1619,18 +1641,20 @@ fn tc_452_seven_completes_and_agrees_with_compile() {
 #[trace("TC-450", "FR-100-AC-3")]
 #[test]
 fn tc_450_step_6_libraries_and_models_both_present_runs() {
-    let outcome = run(
-        source(),
-        "fixture".to_owned(),
-        "spine-run.native",
-        FIXTURE.as_bytes(),
+    let outcome = run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: source(),
+            package_name: "fixture".to_owned(),
+            path: "spine-run.native",
+            bytes: FIXTURE.as_bytes(),
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call("seven", Vec::new()),
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
-    )
+    ))
     .unwrap();
     assert!(matches!(outcome, CallOutcome::Completed(_)));
 }
@@ -1785,18 +1809,20 @@ fn tc_451_step_7_zero_work_units_is_incomplete() {
 }
 
 fn run_limited(limits: SpineLimits, call: &Call) -> Result<CallOutcome, Box<RunRefusal>> {
-    run(
-        source(),
-        "fixture".to_owned(),
-        "spine-run.native",
-        FIXTURE.as_bytes(),
+    run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: source(),
+            package_name: "fixture".to_owned(),
+            path: "spine-run.native",
+            bytes: FIXTURE.as_bytes(),
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         limits,
         call,
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
-    )
+    ))
 }
 
 fn run_fixture_call(call: &Call) -> CallOutcome {
@@ -3011,18 +3037,20 @@ fn run_cancellation_keeps_its_original_cause() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let refusal = run(
-            source(),
-            "fixture".to_owned(),
-            "spine-run.native",
-            SUPPLIED_UNIT.as_bytes(),
+        let refusal = run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: source(),
+                package_name: "fixture".to_owned(),
+                path: "spine-run.native",
+                bytes: SUPPLIED_UNIT.as_bytes(),
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call("lesser", vec![arg("x", 1), arg("y", 2)]),
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &cancel,
-        )
+        ))
         .unwrap_err();
         assert_eq!(refusal.cancel_cause(), Some(cause));
         assert_eq!(refusal.category(), Category::Incomplete);
@@ -3103,11 +3131,13 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
     );
     let (objects, population, present, other) = lookup_driver_context(&fixture);
     let invoke = |function: &str, arguments: Vec<CallArgument>| {
-        run(
-            source(),
-            "fixture".to_owned(),
-            "tc-792-lookup.native",
-            fixture.source.as_bytes(),
+        run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: source(),
+                package_name: "fixture".to_owned(),
+                path: "tc-792-lookup.native",
+                bytes: fixture.source.as_bytes(),
+            },
             &fixture.packages,
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -3119,7 +3149,7 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
             ),
             &objects,
             &Cancel::new(),
-        )
+        ))
     };
     let argument = |parameter: &str, value| CallArgument {
         parameter: parameter.to_owned(),
@@ -3340,18 +3370,20 @@ fn a_record_argument_beyond_a_unit_bound_refuses_at_its_field() {
             }}}),
             selected_object: None,
         }];
-        run(
-            source(),
-            "fixture".to_owned(),
-            "bounded.native",
-            fixture.source.as_bytes(),
+        run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: source(),
+                package_name: "fixture".to_owned(),
+                path: "bounded.native",
+                bytes: fixture.source.as_bytes(),
+            },
             &fixture.packages,
             &DependencyInput::default(),
             SpineLimits::default(),
             &request,
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
     };
 
     assert!(matches!(
@@ -3403,18 +3435,20 @@ fn a_unit_bound_reaches_every_slot_of_a_composite_argument() {
             value,
             selected_object: None,
         }];
-        run(
-            source(),
-            "fixture".to_owned(),
-            "bounded.native",
-            fixture.source.as_bytes(),
+        run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: source(),
+                package_name: "fixture".to_owned(),
+                path: "bounded.native",
+                bytes: fixture.source.as_bytes(),
+            },
             &fixture.packages,
             &DependencyInput::default(),
             SpineLimits::default(),
             &request,
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
     };
     let many = |optional: &str, set: [&str; 2], mapped: [(&str, &str); 2]| {
         let entry = |(key, value): (&str, &str)| serde_json::json!({"key": {"kind": "string", "text": key}, "value": quantity(value)});
@@ -3514,18 +3548,20 @@ fn a_unit_bound_path_is_spelled_in_the_canonical_form_the_caller_wrote() {
                 selected_object: None,
             })
             .collect();
-        run(
-            source(),
-            "fixture".to_owned(),
-            "bounded.native",
-            fixture.source.as_bytes(),
+        run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: source(),
+                package_name: "fixture".to_owned(),
+                path: "bounded.native",
+                bytes: fixture.source.as_bytes(),
+            },
             &fixture.packages,
             &DependencyInput::default(),
             SpineLimits::default(),
             &request,
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
     };
     let CallOutcome::Completed(CallValue::Written(given)) =
         invoke("give", None).expect("give completes")
@@ -3616,18 +3652,20 @@ fn a_constant_beyond_a_unit_bound_is_refused_where_a_body_writes_it() {
     };
     let check = |function: &str| {
         let fixture = fixture_of(function);
-        run(
-            source(),
-            "fixture".to_owned(),
-            "bounded.native",
-            fixture.source.as_bytes(),
+        run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: source(),
+                package_name: "fixture".to_owned(),
+                path: "bounded.native",
+                bytes: fixture.source.as_bytes(),
+            },
             &fixture.packages,
             &DependencyInput::default(),
             SpineLimits::default(),
             &call("probe", Vec::new()),
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
     };
     let span = |written: &str| {
         format!("function f using v(): M::Span pure {{ M::Span {{ d: {written} }} }}")

@@ -17,11 +17,13 @@ fn call(
     work: u64,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     let text = source(PROGRAM);
-    spine::run(
-        identity(),
-        "boundaries".to_owned(),
-        "boundaries.native",
-        text.as_bytes(),
+    spine::run(fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: identity(),
+            package_name: "boundaries".to_owned(),
+            path: "boundaries.native",
+            bytes: text.as_bytes(),
+        },
         &Default::default(),
         &DependencyInput::default(),
         SpineLimits::default(),
@@ -33,7 +35,7 @@ fn call(
         ),
         &ObjectEnvironment::default(),
         &Cancel::new(),
-    )
+    ))
 }
 
 fn integer(parameter: &str, value: i64) -> CallArgument {

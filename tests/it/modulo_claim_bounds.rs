@@ -386,22 +386,24 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             &source_invocation,
             &observation,
         );
-        let run = run_with_replay_context(
-            SourceIdentity::new("agent-ix", "test:modulo-claim-bounds"),
-            "fixture".to_owned(),
-            "modulo.native",
-            SOURCE.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            CallerLimits::default(),
-            source_invocation,
-            invocation,
-            observation,
-            source_documents,
-            &call,
-            &ObjectEnvironment::default(),
-            &Cancel::new(),
-        )
+        let run = run_with_replay_context(fsl_replay::ReplayContextRun {
+            unit: fsl_replay::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "test:modulo-claim-bounds"),
+                package_name: "fixture".to_owned(),
+                path: "modulo.native",
+                bytes: SOURCE.as_bytes(),
+            },
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            limits: CallerLimits::default(),
+            source_invocation: source_invocation,
+            invocation: invocation,
+            observation: observation,
+            source_documents: source_documents,
+            call: &call,
+            objects: &ObjectEnvironment::default(),
+            cancel: &Cancel::new(),
+        })
         .expect("the selected function runs");
         let member = run
             .requirements()
