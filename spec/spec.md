@@ -1,3 +1,4 @@
+| [ADR-040](decisions/ADR-040-engine-homes-and-the-fsl-analyze-split.md) | ADR |
 ---
 type: master-requirements
 name: filament-spec-language
@@ -171,6 +172,8 @@ relationships:
   - target: ix://agent-ix/filament-spec-language/ADR-038
     type: contains
   - target: ix://agent-ix/filament-spec-language/ADR-039
+    type: contains
+  - target: ix://agent-ix/filament-spec-language/ADR-040
     type: contains
   - target: ix://agent-ix/filament-spec-language/ADR-020
     type: contains
