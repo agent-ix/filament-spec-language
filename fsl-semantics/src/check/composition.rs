@@ -1348,13 +1348,9 @@ impl crate::check::scc::Meter for CompositionProvision<'_> {
         amount: u128,
         row: Option<usize>,
     ) -> Result<(), Self::Error> {
-        if matches!(
-            kind,
-            crate::check::scc::ChargeKind::WorkRootVisit | crate::check::scc::ChargeKind::WorkEdge
-        ) {
-            return Ok(());
-        }
         let kind = match kind {
+            crate::check::scc::ChargeKind::WorkRootVisit
+            | crate::check::scc::ChargeKind::WorkEdge => return Ok(()),
             crate::check::scc::ChargeKind::WorkAdmission
             | crate::check::scc::ChargeKind::WorkRootLoop
             | crate::check::scc::ChargeKind::WorkTraversal
