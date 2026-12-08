@@ -215,3 +215,8 @@ pub trait TemporalLetters {
         true
     }
 }
+
+/// Builds a temporal letter fault.
+pub(crate) fn letter_stop(stage: &'static str, invariant: &'static str) -> LetterStop {
+    LetterStop::Fault(crate::fault::identity(stage, invariant))
+}

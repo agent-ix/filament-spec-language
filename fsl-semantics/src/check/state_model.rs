@@ -17,9 +17,9 @@ use super::check::Scope;
 use super::check::UntypedKind;
 use super::ir::{Node, NodeId};
 use super::navigation::Navigable;
+use super::refusal::internal::semantic_stage;
 use super::refusal::{AmbiguousMember, CheckCause, MemberCandidate, SemanticCheckRefusal};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract, FamilyKind};
-pub(crate) use crate::fault::state_model as fault;
 
 /// A located refusal attributed to the model form that produced it.
 pub struct StateModelRefusal {
@@ -673,6 +673,11 @@ impl FamilyContract for StateModelFamily {
     fn requirements(_checked: &Checked) -> Vec<()> {
         Vec::new()
     }
+}
+
+/// The state-model checker lost a checked result shape.
+pub(crate) fn fault(location: &Location) -> SemanticCheckRefusal {
+    semantic_stage(location, "state-model-check-result-shape")
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]

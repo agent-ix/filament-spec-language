@@ -302,13 +302,21 @@ fn push_object<'a>(
     });
     let attributes = types
         .attributes(reference.object_type().clone())
-        .ok_or_else(|| crate::fault::call_failure("S6a", "admitted-object-type-not-declared"))?;
+        .ok_or_else(|| {
+            filament_eval::CallFailure::Fault(crate::fault::identity(
+                "S6a",
+                "admitted-object-type-not-declared",
+            ))
+        })?;
     let mut walks = Vec::new();
     for attribute in attributes {
         let slot = environment
             .attribute(types, reference, &attribute.identity())
             .ok_or_else(|| {
-                crate::fault::call_failure("S6a", "admitted-object-member-not-stored")
+                filament_eval::CallFailure::Fault(crate::fault::identity(
+                    "S6a",
+                    "admitted-object-member-not-stored",
+                ))
             })?;
         let FieldValue::Present(value) = slot else {
             continue;
@@ -385,7 +393,10 @@ fn walk(
                 for (index, element) in collection.elements().iter().enumerate() {
                     let mut path = path.clone();
                     let index = u64::try_from(index).map_err(|_| {
-                        crate::fault::call_failure("S6a", "collection-index-exceeds-u64")
+                        filament_eval::CallFailure::Fault(crate::fault::identity(
+                            "S6a",
+                            "collection-index-exceeds-u64",
+                        ))
                     })?;
                     path.steps.push(ValuePathStep::Index(index));
                     stack.push(Walk {
@@ -662,10 +673,10 @@ fn evaluate_values<I: ValueInvariant>(
                 });
             }
             _ => {
-                return Err(crate::fault::call_failure(
+                return Err(filament_eval::CallFailure::Fault(crate::fault::identity(
                     "S6a",
                     "linked-type-invariant-completed-no-boolean",
-                )
+                ))
                 .into())
             }
         }

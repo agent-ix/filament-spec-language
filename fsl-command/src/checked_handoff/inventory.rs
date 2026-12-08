@@ -227,15 +227,13 @@ impl Inventory {
     pub fn read(bytes: &[u8]) -> Result<Self, InventoryReadError> {
         // The format decides first: a file of another format is `Format`
         // whatever else it holds.
-        let head: Head =
-            serde_json::from_slice(bytes).map_err(super::fault::inventory_malformed)?;
+        let head: Head = serde_json::from_slice(bytes).map_err(inventory_malformed)?;
         if !is_inventory_format(&head.format) {
             return Err(InventoryReadError::Format(head.format));
         }
-        let file: FileJson =
-            serde_json::from_slice(bytes).map_err(super::fault::inventory_malformed)?;
+        let file: FileJson = serde_json::from_slice(bytes).map_err(inventory_malformed)?;
         if usize::try_from(file.observed_count).ok() != Some(file.rows.len()) {
-            return Err(super::fault::inventory_malformed(format!(
+            return Err(inventory_malformed(format!(
                 "observed_count {} is not the {} rows",
                 file.observed_count,
                 file.rows.len()
@@ -247,9 +245,7 @@ impl Inventory {
             .enumerate()
             .map(|(at, row)| {
                 row.row().ok_or_else(|| {
-                    super::fault::inventory_malformed(format!(
-                        "row {at} does not have the members of its kind"
-                    ))
+                    inventory_malformed(format!("row {at} does not have the members of its kind"))
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -348,6 +344,11 @@ impl Inventory {
             rows,
         })
     }
+}
+
+/// Builds an inventory refusal while retaining the decoder's diagnostic text.
+fn inventory_malformed(what: impl std::fmt::Display) -> InventoryReadError {
+    InventoryReadError::Malformed(what.to_string())
 }
 
 #[cfg(test)]

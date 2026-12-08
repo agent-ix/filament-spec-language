@@ -1035,3 +1035,11 @@ pub struct ProductRequest<'a> {
     /// EN-5's product and arithmetic limits (FR-203).
     pub limits: ExactProbLimits,
 }
+
+/// Builds a product fault for the exact-probabilistic analyzer.
+pub(crate) fn product_fault(invariant: &'static str) -> ProductRefusal {
+    ProductRefusal::Internal(filament_semantic_value::catalog::InternalFault::new(
+        "exact-probabilistic",
+        invariant,
+    ))
+}

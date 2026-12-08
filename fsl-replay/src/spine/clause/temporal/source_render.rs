@@ -8,7 +8,7 @@ use ix_trace_rs::implements;
 
 use super::RunRefusal;
 
-use crate::fault::temporal_run as fault;
+use crate::spine::call::temporal_run as fault;
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-283-AC-18", "FR-283-AC-19", "FR-501-AC-31", "FR-501-AC-32")]

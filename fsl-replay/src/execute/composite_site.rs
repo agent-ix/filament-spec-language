@@ -20,9 +20,9 @@ use fsl_eval::value::evaluate_closed_with_frame;
 use fsl_semantics::check::CheckedNode;
 
 use super::operator_parity::ScalarIdentityMismatch;
+use super::refusal::fault;
 use super::scalar_site::{equality_operator, in_body};
 use super::{callable_parameter_keys, lookup, Recompiled, ReplayRefusal};
-use crate::fault::fault;
 use crate::identity::QualifiedName;
 
 /// One operand of the claimed equality.

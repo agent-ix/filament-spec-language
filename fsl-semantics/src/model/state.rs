@@ -36,10 +36,10 @@ use crate::model::index::ModelIndex;
 use crate::model::intake::{ModelPackageInput, NormalizedModel};
 use crate::model::normalize::EffectiveView;
 use crate::model::observation::{
-    admit_initial_state, model_views, observation_facts, observation_facts_with_budget,
-    observe_state, observe_state_with_budget, state_fields, state_reference, AdmissionFailure,
-    DocumentRef, ModelFacts, ModelSelections, ModelView, Observation, ObservationLimits, PathStep,
-    SelectedAnchor,
+    admit_initial_state, failure::observation_admission, model_views, observation_facts,
+    observation_facts_with_budget, observe_state, observe_state_with_budget, state_fields,
+    state_reference, AdmissionFailure, DocumentRef, ModelFacts, ModelSelections, ModelView,
+    Observation, ObservationLimits, PathStep, SelectedAnchor,
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::EndSide;
@@ -1006,7 +1006,7 @@ impl StateModel {
     ) -> Result<&TypeEnvironment, StateObjectTypesFailure> {
         use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
         let owners = self.normalized_models.clone().ok_or_else(|| {
-            StateObjectTypesFailure::Admission(crate::fault::observation_admission(
+            StateObjectTypesFailure::Admission(observation_admission(
                 "state-object-types-need-retained-owners",
             ))
         })?;

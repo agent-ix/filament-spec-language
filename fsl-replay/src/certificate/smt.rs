@@ -196,7 +196,7 @@ impl Budget<'_> {
     fn poll(&self) -> Result<(), Halt> {
         if self.cancel.poll() {
             let Some(source) = self.cancel.cause() else {
-                return Err(crate::fault::smt_proof("a cancelled handle has a cause"));
+                return Err(proof_fault("a cancelled handle has a cause"));
             };
             return Err(Halt::Check(SmtProofCheck::Stopped(
                 IncompleteCause::Cancelled { source },
@@ -512,8 +512,8 @@ fn check_temporal(
                 CertificateLocus::Query { part },
             ));
         }
-        let query = read_query(&expected)
-            .ok_or_else(|| crate::fault::smt_proof("a printed query reads back"))?;
+        let query =
+            read_query(&expected).ok_or_else(|| proof_fault("a printed query reads back"))?;
         parts.push(Part {
             part,
             carried,
@@ -566,7 +566,7 @@ fn check(
                 }
                 Some(
                     read_query(&expected)
-                        .ok_or_else(|| crate::fault::smt_proof("a printed query reads back"))?,
+                        .ok_or_else(|| proof_fault("a printed query reads back"))?,
                 )
             }
             // A refused row has no expected query (FR-315 "Refinement
@@ -620,9 +620,9 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck
             Reading::Read(proof) => Some(proof),
             Reading::Malformed => None,
             Reading::Stopped => {
-                return Err(stop.unwrap_or_else(|| {
-                    crate::fault::smt_proof("a stopped proof read names its stop")
-                }));
+                return Err(
+                    stop.unwrap_or_else(|| proof_fault("a stopped proof read names its stop"))
+                );
             }
         };
         let Some(proof) = read else {
@@ -651,9 +651,8 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck
         let invalid = match invalid {
             Ok(invalid) => invalid,
             Err(()) => {
-                return Err(stop.unwrap_or_else(|| {
-                    crate::fault::smt_proof("a stopped polynomial check names its stop")
-                }));
+                return Err(stop
+                    .unwrap_or_else(|| proof_fault("a stopped polynomial check names its stop")));
             }
         };
         if let Some(index) = invalid {
@@ -678,7 +677,7 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck
             return Ok(SmtProofCheck::Unencodable { part: part.part });
         }
         let Some((_, query, proof)) = checked.next() else {
-            return Err(crate::fault::smt_proof("every encodable part has a proof"));
+            return Err(proof_fault("every encodable part has a proof"));
         };
         let mut stop = None;
         let outcome = proof.outcome(query, &mut |count| match budget.edges(count) {
@@ -691,9 +690,8 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck
         let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(()) => {
-                return Err(stop.unwrap_or_else(|| {
-                    crate::fault::smt_proof("a stopped polynomial check names its stop")
-                }));
+                return Err(stop
+                    .unwrap_or_else(|| proof_fault("a stopped polynomial check names its stop")));
             }
         };
         if let ProofOutcome::Unverifiable { step } = outcome {
@@ -720,5 +718,13 @@ fn step_rows(request: &RefinementCertificateRequest<'_>) -> Result<u64, Halt> {
                 .is_ok_and(|emission| emission.identity == request.refinement)
         })
         .and_then(|refinement| u64::try_from(refinement.steps().len()).ok())
-        .ok_or_else(|| crate::fault::smt_proof("the request names a refinement of its package"))
+        .ok_or_else(|| proof_fault("the request names a refinement of its package"))
+}
+
+/// Builds an SMT proof-check fault.
+fn proof_fault(invariant: &'static str) -> Halt {
+    Halt::Check(SmtProofCheck::Fault(crate::fault::identity(
+        "smt-proof-check",
+        invariant,
+    )))
 }

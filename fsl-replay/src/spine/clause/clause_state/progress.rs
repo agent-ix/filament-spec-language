@@ -265,8 +265,7 @@ impl ClauseProgress {
                 })
                 .collect(),
         };
-        serde_json::to_vec(&wire)
-            .map_err(|_| crate::fault::clause_state("progress-state-serializes"))
+        serde_json::to_vec(&wire).map_err(|_| super::refusal::fault("progress-state-serializes"))
     }
 
     /// Read the closed metadata checkpoint, subject to its identity capacity.

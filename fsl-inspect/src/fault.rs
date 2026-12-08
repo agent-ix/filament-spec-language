@@ -4,9 +4,7 @@
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::StageFailure;
 
-use crate::render::RenderCause;
-
 /// Builds a fault raised while rendering an inspected value.
-pub(crate) fn render(message: &'static str) -> StageFailure<RenderCause> {
+pub(crate) fn render<R>(message: &'static str) -> StageFailure<R> {
     StageFailure::Fault(InternalFault::new("P", message))
 }

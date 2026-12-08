@@ -413,7 +413,6 @@ baseline	file	fsl-replay/src/refinement/step.rs	-	3161
 baseline	file	fsl-replay/src/spine.rs	-	4981
 baseline	file	fsl-replay/src/spine/call/tests.rs	-	3738
 baseline	file	fsl-replay/src/spine/clause.rs	-	4899
-baseline	file	fsl-replay/src/spine/clause/clause_state.rs	-	3005
 baseline	file	fsl-replay/src/spine/clause/temporal.rs	-	5167
 baseline	file	fsl-replay/src/spine/clause/tests.rs	-	5405
 baseline	file	fsl-replay/src/spine/clause/tests/temporal.rs	-	6558
