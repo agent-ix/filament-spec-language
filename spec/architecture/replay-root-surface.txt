@@ -1202,7 +1202,6 @@ use replay_free_delay_refinement_trace
 use replay_hyper_trace_tuple
 use replay_model_graph
 use replay_model_graph_from_package
-use replay_model_graph_with_cancel
 use replay_model_graph_with_cancel_and_temporal_selections
 use replay_model_graph_with_temporal_selections
 use replay_model_relation_tuple
@@ -1215,7 +1214,6 @@ use replay_model_trace_with_temporal_selections
 use replay_model_wire
 use replay_operator_parity
 use replay_protocol_assumption_witness
-use replay_protocol_trace
 use replay_protocol_trace_from_package
 use replay_protocol_trace_with_temporal_selections
 use replay_protocol_wire

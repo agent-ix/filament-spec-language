@@ -2266,35 +2266,9 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
 /// differs from the recompiled one refuses `stale_dependency`/
 /// `content-mismatch`, and an unfair lasso `invalid_runtime_input`/
 /// `invalid-value`.
-#[implements(
-    "FR-1051-AC-4",
-    "FR-217-AC-1",
-    "FR-217-AC-2",
-    "FR-217-AC-3",
-    "FR-217-AC-10"
-)]
-pub fn replay_protocol_trace<
-    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
->(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<P>,
-    reference_budget: Option<ReferenceBudget>,
-    replay_limits: ReplayLimits,
-) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    replay_protocol_trace_with_temporal_selections(
-        wire,
-        packages,
-        subject,
-        envelope,
-        reference_budget,
-        &[],
-        replay_limits,
-    )
-}
-
-/// Replay a protocol trace while recompiling with explicit temporal clock selections.
+///
+/// `temporal_clock_selections` are the explicit clock configurations the
+/// recompilation reads.
 #[implements(
     "FR-1051-AC-4",
     "FR-217-AC-1",

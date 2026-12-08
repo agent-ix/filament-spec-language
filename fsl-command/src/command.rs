@@ -3097,32 +3097,46 @@ pub struct RunExecution<'a> {
 
 /// One `native-run/1` job: the request file, what the caller supplies beside
 /// it, and how its requirement items are settled (FR-961).
+///
+/// Which entry reads which member:
+///
+/// | Entry | Members read |
+/// | --- | --- |
+/// | [`run`] with `export` unset | every member except `export` |
+/// | [`run`] with `export` set | `path`, `limits`, `overrides`, `export` |
+/// | [`prepare_run`] | `path`, `limits`, `overrides` |
+///
+/// A member an entry does not read is ignored, not refused.
 pub struct RunRequest<'a> {
-    /// The request file. Relative dependent paths use its parent.
+    /// The request file. Relative dependent paths use its parent. Read by
+    /// every entry.
     pub path: &'a Path,
-    /// The request and dependent-file byte ceilings.
+    /// The request and dependent-file byte ceilings. Read by every entry.
     pub limits: RunLimits,
-    /// Request members supplied beside the request file (FR-640).
+    /// Request members supplied beside the request file (FR-640). Read by
+    /// every entry.
     pub overrides: RequestOverrides<'a>,
-    /// Negotiates each requirement item before a provider is called.
-    /// [`prepare_run`] and an export consult no negotiator.
+    /// Negotiates each requirement item before a provider is called. Read by a
+    /// run only; [`prepare_run`] and an export require it and never consult it.
     pub negotiate: &'a dyn Negotiate,
-    /// Providers registered beside the starting registry.
+    /// Providers registered beside the starting registry. Read by a run only.
     pub providers: Vec<fsl_analyze::analyze::Engine>,
     /// The starting registry and the limits every provider request carries.
+    /// Read by a run only.
     pub options: ProviderOptions,
     /// Governs the settlement: once it fires no further request is sent and
-    /// every unsettled item settles `incomplete`. `None` never cancels.
+    /// every unsettled item settles `incomplete`. `None` never cancels. Read by
+    /// a run only: it does not stop [`prepare_run`] or an export.
     pub cancel: Option<&'a filament_exact::Cancel>,
     /// A caller-selected execution backend. The choice is written to the
     /// checked call, and only that backend is made available to the spine; an
-    /// unsupported entry remains a typed refusal.
+    /// unsupported entry remains a typed refusal. Read by a run only.
     pub execution: Option<RunExecution<'a>>,
     /// Require this export selection and execute the export in place of the
-    /// run. An export reads `path`, `limits` and `overrides` alone.
+    /// run. Read by [`run`] only; [`prepare_run`] ignores it.
     pub export: Option<ExportSelection>,
     /// A test-only fault applied to a plan search's certificate or reported
-    /// plan. The request and its wire format are unchanged.
+    /// plan. The request and its wire format are unchanged. Read by a run only.
     #[cfg(feature = "test-support")]
     pub plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }

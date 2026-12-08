@@ -371,7 +371,7 @@ fn settle_model_item_inner(
 
 /// An EN-1 item over a protocol subject (FR-215): the run, the certificate
 /// request that re-admits its subject for the protocol closure checker, and the replay of a counterexample
-/// (FR-217), which in production is `replay_protocol_trace` over the same
+/// (FR-217), which in production is `replay_protocol_trace_with_temporal_selections` over the same
 /// source.
 pub struct ProtocolItem<'a> {
     /// The EN-1 run over the protocol subject.

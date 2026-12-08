@@ -1628,6 +1628,7 @@ note = "spine -> clause; function or constant, body not checked"
 [[item]]
 item = "spine::clause::ClauseRun"
 class = "move-down"
+held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
@@ -1825,6 +1826,7 @@ note = "spine -> clause; function or constant, body not checked"
 [[item]]
 item = "spine::clause::temporal::TemporalBounds"
 class = "move-down"
+held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]

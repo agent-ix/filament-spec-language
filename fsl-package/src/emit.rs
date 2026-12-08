@@ -6920,6 +6920,12 @@ fn emit_placed<P>(
     let fault = |node: &CheckedNodeId| request.fault.and_then(|fault| fault(node));
     #[cfg(not(any(test, feature = "test-support")))]
     let fault = |_: &CheckedNodeId| None;
+    // An injected failure outside a source operation is returned as the fault
+    // wrote it; every other refusal over the output ceiling gets a locus.
+    #[cfg(any(test, feature = "test-support"))]
+    let unlocated = request.fault.is_some() && source_owner.is_none();
+    #[cfg(not(any(test, feature = "test-support")))]
+    let unlocated = false;
     emit_package_inner_with_probe(
         package,
         regions,
@@ -6933,7 +6939,13 @@ fn emit_placed<P>(
         probe,
         source_owner,
     )
-    .map_err(|refusal| locate_output_limit(refusal, graph))
+    .map_err(|refusal| {
+        if unlocated {
+            refusal
+        } else {
+            locate_output_limit(refusal, graph)
+        }
+    })
 }
 
 /// With neither clock selections nor a cancel handle, a package emitted

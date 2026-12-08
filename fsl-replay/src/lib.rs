@@ -421,7 +421,7 @@ pub use model_check::finite_hyper_replay::{
 };
 pub use model_check::graph_evidence_read::{read_item_evidence, ItemEvidenceSubject, ItemOutcome};
 pub use model_check::graph_replay::{
-    replay_model_graph, replay_model_graph_from_package, replay_model_graph_with_cancel,
+    replay_model_graph, replay_model_graph_from_package,
     replay_model_graph_with_cancel_and_temporal_selections,
     replay_model_graph_with_temporal_selections,
 };
@@ -495,7 +495,7 @@ pub use model_check::replay::{
     replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_model_wire,
     replay_protocol_model_subject_from_package,
-    replay_protocol_model_subject_with_temporal_selections, replay_protocol_trace,
+    replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
