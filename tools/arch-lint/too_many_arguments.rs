@@ -40,7 +40,8 @@ fn repository_allow_count(repository: &Path) -> io::Result<usize> {
 fn too_many_arguments_allows_stay_under_the_audited_baseline() {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .expect("arch-lint lives under the repository root");
+        .and_then(Path::parent)
+        .expect("arch-lint's parent directory is the repository root");
     // This counts each `too_many_arguments` token in `.rs` files below each
     // production `src/`, matching `rg -o 'too_many_arguments' --glob '*.rs'
     // <crate>/src | wc -l` for fsl-replay, fsl-eval, fsl-analyze and
