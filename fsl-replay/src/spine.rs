@@ -248,9 +248,8 @@ pub(crate) use call::{run_reading, run_reading_with_policy, CallEmissionPolicy};
 pub(crate) use identity_form::is_effective_form;
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
-    run_package, run_package_with_snapshot_views, run_package_with_sources,
-    run_package_with_sources_and_budget, DomainPackages, EvaluationUsage, PackageCallResult,
-    PackageSourceAttributionFailure,
+    run_package, DomainPackages, EvaluationUsage, PackageCallResult, PackageRun,
+    PackageSourceAttributionFailure, PackageViews,
 };
 pub(crate) use run_value::unit_bound_defect;
 pub use run_value::{

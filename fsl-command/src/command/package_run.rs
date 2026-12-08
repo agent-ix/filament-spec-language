@@ -1767,29 +1767,18 @@ fn execute_inner(
         }
     }
     let cancel = filament_exact::Cancel::new();
-    let called = match &snapshot_views {
-        Some(views) => fsl_replay::spine::run_package_with_snapshot_views(
-            &bare,
-            &call,
-            &objects,
-            views,
-            &mut budget,
-            &sources,
-            &cancel,
-        ),
-        None => fsl_replay::spine::run_package_with_sources_and_budget(
-            &bare,
-            &call,
-            &objects,
-            fsl_replay::spine::DomainPackages {
-                packages: &packages,
-                limits: model_limits,
-            },
-            &mut budget,
-            &sources,
-            &cancel,
-        ),
+    let views = match &snapshot_views {
+        Some(views) => fsl_replay::spine::PackageViews::Snapshot(views),
+        None => fsl_replay::spine::PackageViews::Domain(fsl_replay::spine::DomainPackages {
+            packages: &packages,
+            limits: model_limits,
+        }),
     };
+    let called = fsl_replay::spine::run_package(fsl_replay::spine::PackageRun {
+        joins: Some(&mut budget),
+        sources: &sources,
+        ..fsl_replay::spine::PackageRun::new(&bare, &call, &objects, views, &cancel)
+    });
     if let Some(claim) = claim_selection {
         let report = fsl_replay::spine::package_function_claim_report(
             called,
@@ -2108,7 +2097,10 @@ pub(super) fn execute_value_invariants(
         })
         .map_err(super::analyze::dependency_join_cause)?;
     let cancel = request.cancel.clone();
-    let mut output_owner = output_owner(request.accounting.work_units, request.accounting.projection_bytes);
+    let mut output_owner = output_owner(
+        request.accounting.work_units,
+        request.accounting.projection_bytes,
+    );
     let result = fsl_replay::spine::run_bare_value_invariants(
         &bare,
         &packages,

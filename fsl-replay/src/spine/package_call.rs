@@ -41,29 +41,47 @@ pub struct DomainPackages<'a> {
     pub limits: ModelNormalizationLimits,
 }
 
-/// Call `call`'s named function of the admitted `package` with its
-/// arguments, under `call`'s accounting and supplied-value limits (FR-945).
-/// Returns the outcome the same call over the package's source returns.
-///
-/// `cancel` is the caller's handle (ADR-029): a cancel observed before or
-/// during the call is [`RunRefusal::Cancelled`].
-///
-/// # Errors
-///
-/// [`RunRefusal::MissingDeclaration`] for a `function` that is not one
-/// identifier segment or that no function declaration of the package names;
-/// [`RunRefusal::UnsupportedParameter`] and [`RunRefusal::UnsupportedResult`]
-/// for a type with no run value form, a parameter checked before the result,
-/// before any argument is admitted; the argument refusals of FR-650; and the
-/// call's own failures, as [`super::run`] returns them.
-pub fn run_package(
-    package: &BarePackage<'_>,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    models: DomainPackages<'_>,
-    cancel: &Cancel,
-) -> Result<CallOutcome, Box<RunRefusal>> {
-    run_package_with_sources(package, call, objects, models, &[], cancel).outcome
+/// What one [`run_package`] asks for.
+pub struct PackageRun<'a, 'p> {
+    /// The admitted package.
+    pub package: &'a BarePackage<'p>,
+    /// The function, its arguments, and the call's accounting and
+    /// supplied-value limits.
+    pub call: &'a Call,
+    /// The objects the arguments may reference.
+    pub objects: &'a ObjectEnvironment,
+    /// Where the call reads the package's selected models from.
+    pub views: PackageViews<'a>,
+    /// The caller's cumulative native allowance, which enum form lookup
+    /// spends too.
+    pub joins: Option<&'a mut filament_contract_model::NativeJoinBudget>,
+    /// Caller-admitted rendering sources. Source paths and text supply no
+    /// package semantics or authentication.
+    pub sources: &'a [fsl_foundation::Source],
+    /// The caller's handle (ADR-029): a cancel observed before or during the
+    /// call is [`RunRefusal::Cancelled`].
+    pub cancel: &'a Cancel,
+}
+
+impl<'a, 'p> PackageRun<'a, 'p> {
+    /// A run with no native allowance and no rendering sources.
+    pub fn new(
+        package: &'a BarePackage<'p>,
+        call: &'a Call,
+        objects: &'a ObjectEnvironment,
+        views: PackageViews<'a>,
+        cancel: &'a Cancel,
+    ) -> Self {
+        Self {
+            package,
+            call,
+            objects,
+            views,
+            joins: None,
+            sources: &[],
+            cancel,
+        }
+    }
 }
 
 /// A package call's original result beside any unavailable source attribution.
@@ -99,84 +117,40 @@ pub struct PackageSourceAttributionFailure {
     pub budget_context: Option<fsl_foundation::diagnostic::BudgetDenial>,
 }
 
-/// Run the admitted package with caller-admitted rendering sources. Source
-/// paths and text supply no package semantics or authentication.
-pub fn run_package_with_sources(
-    package: &BarePackage<'_>,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    models: DomainPackages<'_>,
-    sources: &[fsl_foundation::Source],
-    cancel: &Cancel,
-) -> PackageCallResult {
-    let attribution = std::cell::RefCell::new(None);
-    let usage = std::cell::RefCell::new(None);
-    let outcome = run_package_resolving(
+/// Call the named function of the admitted package with its arguments, under
+/// the call's accounting and supplied-value limits (FR-945). The outcome is
+/// the one the same call over the package's source returns.
+///
+/// With [`PackageViews::Snapshot`], population arguments bind against those
+/// same views, preserving their declared maxima without normalizing the
+/// selected models again.
+///
+/// # Errors
+///
+/// In [`PackageCallResult::outcome`]: [`RunRefusal::MissingDeclaration`] for a
+/// `function` that is not one identifier segment or that no function
+/// declaration of the package names; [`RunRefusal::UnsupportedParameter`] and
+/// [`RunRefusal::UnsupportedResult`] for a type with no run value form, a
+/// parameter checked before the result, before any argument is admitted; the
+/// argument refusals of FR-650; and the call's own failures, as [`super::run`]
+/// returns them.
+pub fn run_package(request: PackageRun<'_, '_>) -> PackageCallResult {
+    let PackageRun {
         package,
         call,
         objects,
-        (ViewSource::Domain(models), None),
+        views,
+        joins,
         sources,
         cancel,
-        &attribution,
-        &usage,
-    );
-    PackageCallResult {
-        outcome,
-        attribution: attribution.into_inner(),
-        evaluation: usage.into_inner(),
-    }
-}
-
-/// Run a package call with the caller's cumulative native allowance, without
-/// requiring snapshot views. Enum form lookup spends this same allowance.
-pub fn run_package_with_sources_and_budget(
-    package: &BarePackage<'_>,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    models: DomainPackages<'_>,
-    joins: &mut filament_contract_model::NativeJoinBudget,
-    sources: &[fsl_foundation::Source],
-    cancel: &Cancel,
-) -> PackageCallResult {
+    } = request;
     let attribution = std::cell::RefCell::new(None);
     let usage = std::cell::RefCell::new(None);
     let outcome = run_package_resolving(
         package,
         call,
         objects,
-        (ViewSource::Domain(models), Some(joins)),
-        sources,
-        cancel,
-        &attribution,
-        &usage,
-    );
-    PackageCallResult {
-        outcome,
-        attribution: attribution.into_inner(),
-        evaluation: usage.into_inner(),
-    }
-}
-
-/// Run a package call using the effective views retained by its snapshot
-/// admission. Population arguments bind against those same views, preserving
-/// their declared maxima without normalizing the selected models again.
-pub fn run_package_with_snapshot_views(
-    package: &BarePackage<'_>,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    views: &[fsl_semantics::model::intake::NormalizedModel],
-    joins: &mut filament_contract_model::NativeJoinBudget,
-    sources: &[fsl_foundation::Source],
-    cancel: &Cancel,
-) -> PackageCallResult {
-    let attribution = std::cell::RefCell::new(None);
-    let usage = std::cell::RefCell::new(None);
-    let outcome = run_package_resolving(
-        package,
-        call,
-        objects,
-        (ViewSource::Snapshot(views), Some(joins)),
+        (views, joins),
         sources,
         cancel,
         &attribution,
@@ -195,7 +169,7 @@ fn run_package_resolving(
     call: &Call,
     objects: &ObjectEnvironment,
     (source, mut joins): (
-        ViewSource<'_>,
+        PackageViews<'_>,
         Option<&mut filament_contract_model::NativeJoinBudget>,
     ),
     sources: &[fsl_foundation::Source],
@@ -204,8 +178,8 @@ fn run_package_resolving(
     usage: &std::cell::RefCell<Option<EvaluationUsage>>,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     let views = match source {
-        ViewSource::Snapshot(views) => Some(views),
-        ViewSource::Domain(_) => None,
+        PackageViews::Snapshot(views) => Some(views),
+        PackageViews::Domain(_) => None,
     };
     // FR-296: a backend the caller did not supply refuses before any stage.
     SuppliedBackends::default()
@@ -484,7 +458,7 @@ fn call_failure(
 
 /// Where a package call reads its selected models from.
 #[derive(Clone, Copy)]
-enum ViewSource<'a> {
+pub enum PackageViews<'a> {
     /// The effective views the call's snapshot admission retained.
     Snapshot(&'a [fsl_semantics::model::intake::NormalizedModel]),
     /// The caller's domain packages, normalized when a bound has to be read.
@@ -496,11 +470,11 @@ enum ViewSource<'a> {
 #[implements("FR-650-AC-25")]
 fn unit_bounds(
     package: &BarePackage<'_>,
-    source: ViewSource<'_>,
+    source: PackageViews<'_>,
 ) -> Result<CompositeBounds, Box<RunRefusal>> {
     match source {
-        ViewSource::Snapshot(views) => Ok(CompositeBounds::of(views.iter().map(|m| m.view()))),
-        ViewSource::Domain(models) => composite_bounds(
+        PackageViews::Snapshot(views) => Ok(CompositeBounds::of(views.iter().map(|m| m.view()))),
+        PackageViews::Domain(models) => composite_bounds(
             package.model_selections().as_slice(),
             models.packages,
             models.limits,
@@ -625,16 +599,21 @@ mod tests {
             matches!(&source_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::UnboundParameter { .. })),
             "source route: {source_result:?}"
         );
-        let package_result = run_package(
-            &bare,
-            &call,
-            &ObjectEnvironment::default(),
-            DomainPackages {
-                packages: &models,
-                limits: limits.model,
-            },
-            &cancel,
-        );
+        let no_objects = ObjectEnvironment::default();
+        let package_run = |package| {
+            run_package(PackageRun::new(
+                package,
+                &call,
+                &no_objects,
+                PackageViews::Domain(DomainPackages {
+                    packages: &models,
+                    limits: limits.model,
+                }),
+                &cancel,
+            ))
+            .outcome
+        };
+        let package_result = package_run(&bare);
         assert!(
             matches!(&package_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::PackageProjection(view) if view.reason() == &fsl_package::UnsupportedReason::MissingEqualityWitness)),
             "package route: {package_result:?}"
@@ -666,16 +645,7 @@ mod tests {
                 &mut aligned_budget,
             )
             .expect("the emitted equality witness joins");
-        let aligned_result = run_package(
-            &aligned_bare,
-            &call,
-            &ObjectEnvironment::default(),
-            DomainPackages {
-                packages: &models,
-                limits: limits.model,
-            },
-            &cancel,
-        );
+        let aligned_result = package_run(&aligned_bare);
         assert!(
             matches!(&aligned_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::UnboundParameter { .. })),
             "package route with the producer equality witness: {aligned_result:?}"

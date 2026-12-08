@@ -144,16 +144,17 @@ impl PackageRead {
             CALL_LIMITS,
             SuppliedLimits::default(),
         );
-        let outcome = spine::run_package(
+        let outcome = spine::run_package(spine::PackageRun::new(
             &bare,
             &call,
             &ObjectEnvironment::default(),
-            DomainPackages {
+            spine::PackageViews::Domain(DomainPackages {
                 packages: &seed.documents,
                 limits: SpineLimits::default().model,
-            },
+            }),
             &Cancel::new(),
-        );
+        ))
+        .outcome;
         if let Err(refusal) = &outcome {
             assert_ne!(
                 refusal.code(),
