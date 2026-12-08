@@ -36,9 +36,9 @@ fn shipped_tool_edge(package: &Value, tools: &[&str]) -> Option<String> {
         })
 }
 
-/// FR-567-AC-15: the graph guard rejects a shipped package with a normal or
+/// FR-567-AC-16: the graph guard rejects a shipped package with a normal or
 /// build edge to `xtask`, while allowing that edge in the dev-only graph.
-#[trace("FR-567-AC-15")]
+#[trace("FR-567-AC-16")]
 #[test]
 fn dependency_guard_rejects_a_shipped_xtask_edge_fixture() {
     let tools = ["xtask"];

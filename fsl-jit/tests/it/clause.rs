@@ -12,7 +12,7 @@ use filament_exact::{
     Value,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_conformance::{
+use fsl_qualification::{
     run_parity_with_reference, ParityClauseCase, ParityInputs, ParityLimits, SourceFile,
 };
 use fsl_eval::execution::{
