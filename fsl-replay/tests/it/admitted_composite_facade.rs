@@ -313,10 +313,14 @@ fn emitted_union_rows_carry_the_admitted_composites_sealed_members_and_payloads(
     let text = format!("{HEADER}{UNIT}");
     let admitted = admit(&text, &DependencyInput::default());
     let rows = with_spine_package(&text, |package| {
-        fsl_package::emit_checked_for_fixture(package, fsl_package::EmitLimits::fixture())
-            .expect("the package emits")
-            .selected_source_union_rows()
-            .to_vec()
+        fsl_package::emit(
+            package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+                .through_original_operation(),
+        )
+        .expect("the package emits")
+        .selected_source_union_rows()
+        .to_vec()
     });
     let unions: Vec<_> = admitted
         .context()

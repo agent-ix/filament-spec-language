@@ -44,7 +44,9 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         let emission = world
             .package
             .original_source_operation()
-            .and_then(|mut operation| operation.emit_checked(EmitLimits::fixture()))
+            .and_then(|mut operation| {
+                operation.emit(&fsl_package::EmitRequest::new(EmitLimits::fixture()))
+            })
             .expect("emit");
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
@@ -181,8 +183,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
             limits.accounting = request.meter;
             limits.emit = request.emit;
-            let mut output_owner =
-                crate::analyze_cli_support::output_admission_for_limits(&limits);
+            let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
             let subject = PackageClauseSubject::new(
                 &input,
                 emission.package().bytes(),
@@ -581,7 +582,9 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
     let emission = world
         .package
         .original_source_operation()
-        .and_then(|mut operation| operation.emit_checked(EmitLimits::fixture()))
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest::new(EmitLimits::fixture()))
+        })
         .expect("emit");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),

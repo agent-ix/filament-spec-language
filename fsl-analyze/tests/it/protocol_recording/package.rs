@@ -53,12 +53,11 @@ fn both_case(
             )
         })
         .collect::<Vec<_>>();
-    let emitted = fsl_package::emit_checked(
+    let emitted = fsl_package::emit(
         &case.checked,
-        fsl_package::EmitRequest {
-            limits: EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
             temporal_selections: Some(&clocks),
-            cancel: None,
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
         },
     )
     .unwrap();

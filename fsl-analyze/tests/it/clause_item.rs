@@ -677,8 +677,11 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         TerminalValue::Refuted
     ));
     let binding = world.binding(&["c"]);
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the package emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package emits");
     let bytes = emission.package().bytes().to_vec();
     let admitted =
         fsl_package::admit_checked_package(&bytes, binding.packages, V2ReadLimits::fixture())
@@ -767,8 +770,11 @@ fn over_package_route(
 ) {
     use fsl_package::{BarePackage, BareSupply, V2ReadLimits};
     let binding = world.binding(&["c"]);
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the package emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package emits");
     let bytes = emission.package().bytes().to_vec();
     let admitted =
         fsl_package::admit_checked_package(&bytes, binding.packages, V2ReadLimits::fixture())

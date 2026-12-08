@@ -224,8 +224,11 @@ fn the_emitted_clause_node_carries_its_on_each_activation() {
         let (package, _) = crate::counter::package_with_activated_clause(
             &model, CONTRACT, "Clause", activation, formula,
         );
-        let emission =
-            fsl_package::emit_checked(&package, EmitLimits::fixture()).expect("the package emits");
+        let emission = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("the package emits");
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
             &domain,

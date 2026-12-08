@@ -104,6 +104,25 @@ pub trait EmitProbe {
     fn event(&mut self, event: EmitProbeEvent<'_>);
 }
 
+/// A borrowed observer observes as the one it borrows.
+impl<T: EmitProbe + ?Sized> EmitProbe for &mut T {
+    fn repeated_operand_rewrite(&self) -> bool {
+        (**self).repeated_operand_rewrite()
+    }
+    fn repeated_read_index_rewrite(&self) -> bool {
+        (**self).repeated_read_index_rewrite()
+    }
+    fn repeated_compile_index_rewrites(&self) -> bool {
+        (**self).repeated_compile_index_rewrites()
+    }
+    fn use_location_spend(&mut self, work: u64, storage: u64) {
+        (**self).use_location_spend(work, storage);
+    }
+    fn event(&mut self, event: EmitProbeEvent<'_>) {
+        (**self).event(event);
+    }
+}
+
 pub(crate) struct NoopEmitProbe;
 impl EmitProbe for NoopEmitProbe {
     fn event(&mut self, _event: EmitProbeEvent<'_>) {}
@@ -233,7 +252,7 @@ pub enum EmitRefusal {
     },
     /// The graph has protocol-local refusals, so only its per-protocol result
     /// API may expose the successful protocol nodes.
-    #[error("per-protocol refusals require emit_protocol_results")]
+    #[error("per-protocol refusals require a protocol-results emission")]
     ProtocolResultsRequired,
     /// Interval-bearing source emission requires its original prepared owner.
     #[error("source emission requires its original prepared source-use owner")]
@@ -2101,7 +2120,7 @@ fn admitted_key(keys: &mut StructuralKeys, id: &CheckedNodeId) -> Result<NodeKey
     keys.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)
 }
 
-/// The Contract IR occurrence `origin` names, as [`emit_checked`] writes it
+/// The Contract IR occurrence `origin` names, as [`emit`] writes it
 /// on a node. `None` for a role FR-322 does not name.
 pub fn checked_occurrence(origin: &Origin) -> Option<CheckedOccurrence> {
     Some(CheckedOccurrence {
@@ -6589,9 +6608,18 @@ fn source_emission_cancel(
     Ok(Cancel::new())
 }
 
-/// What one emission of a checked package asks for (FR-322).
-#[derive(Clone, Copy, Debug)]
-pub struct EmitRequest<'a> {
+/// Places each occurrence `check` recorded at a source region.
+pub type RegionResolver<'a> = dyn Fn(&Location) -> Option<SourceRegion> + 'a;
+
+/// Forces the node it names to fail in place of being written, in graph order
+/// (FR-105-AC-6): the proof that node emission is all-or-nothing.
+#[cfg(any(test, feature = "test-support"))]
+pub type NodeFault<'a> = dyn Fn(&CheckedNodeId) -> Option<EmitRefusal> + 'a;
+
+/// What one [`emit`] of a checked package asks for (FR-322). The purpose `P`
+/// fixes what the emission returns.
+#[derive(Clone, Copy)]
+pub struct EmitRequest<'a, P = Package<'a>> {
     /// The caller's ceiling on the package's canonical bytes
     /// (`emit.output_bytes`).
     pub limits: EmitLimits,
@@ -6601,36 +6629,313 @@ pub struct EmitRequest<'a> {
     /// declaration byte span. The checked clause supplies the clock name, and
     /// the emitter supplies its final structural declaration ID.
     ///
-    /// `Some`, even of an empty table, makes the selections part of this
-    /// emission's identity: it neither reads nor populates the package's
-    /// remembered emission.
+    /// In a [`Package`] emission `Some`, even of an empty table, makes the
+    /// selections part of this emission's identity: it neither reads nor
+    /// populates the package's remembered emission. Other purposes read an
+    /// absent table as the empty one.
     pub temporal_selections: Option<&'a [TemporalClockSelection]>,
     /// The caller's cancellation handle, polled once at entry and at every
-    /// node written (FR-276). `None` leaves the emission uncancelled.
+    /// node written (FR-276). `None` leaves the emission uncancelled; within a
+    /// [`SourceEmissionOperation`] it is the operation's own handle, and a
+    /// supplied one must be that exact handle.
     pub cancel: Option<&'a Cancel>,
+    /// What the emission is for.
+    pub purpose: P,
+    /// Test support: a node-write failure to inject into a [`Package`] or
+    /// [`Dependency`] emission.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fault: Option<&'a NodeFault<'a>>,
+    /// Test support: the observer of a [`Package`], [`Dependency`] or
+    /// [`ProtocolResults`] emission.
+    #[cfg(any(test, feature = "test-support"))]
+    pub probe: Option<&'a std::cell::RefCell<dyn EmitProbe + 'a>>,
+    /// Test support: emit through the package's retained original source
+    /// operation when it has one. A package that carries a source-use owner
+    /// otherwise refuses (FSpec FR-322-AC-666).
+    #[cfg(any(test, feature = "test-support"))]
+    pub through_original_operation: bool,
+}
+
+/// The package's `filament.checked-package/v2` bytes. [`emit`] returns
+/// `Result<Emission, EmitRefusal>`.
+#[derive(Clone, Copy, Default)]
+pub struct Package<'a> {
+    /// Places each occurrence, for a package built from forms that carry no
+    /// spans. `None` places them at the regions of the checked unit
+    /// (`CheckedGraph::region`, FR-096).
+    pub regions: Option<&'a RegionResolver<'a>>,
+}
+
+/// A library unit a request compiles with its program (FR-099): emitted under
+/// the request's selections and remembered. The request's clock selections
+/// (FR-640) serve its library units too, so the emission under them is the
+/// library's one package: its importers link these bytes. [`emit`] returns
+/// `Result<Emission, EmitRefusal>`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Dependency;
+
+/// The emission of the library `identity` that the package linked
+/// ([`CheckedPackage::dependency_emission`]), held to the request's ceiling
+/// as a remembered one is; it reads no other member. [`emit`] returns
+/// `Option<Result<Emission, EmitRefusal>>`, `None` when `identity` is not in
+/// the closure the package linked.
+#[derive(Clone, Copy, Debug)]
+pub struct Linked<'a> {
+    /// The linked library's name.
+    pub identity: &'a fsl_semantics::library::LibraryName,
+}
+
+/// An analysis emission, which retains a complete canonical node graph when
+/// only configured temporal clock selections are missing (FR-621). The
+/// retained graph supports identity conversion and supplies no byte facts.
+/// [`emit`] returns [`crate::AnalysisEmission`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Analysis;
+
+/// Each checked protocol's own result, retained when another protocol was
+/// refused by S3 (FR-383 AC-18, AC-28, AC-29). [`emit`] returns
+/// `Result<ProtocolEmission, EmitRefusal>`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ProtocolResults;
+
+impl std::fmt::Debug for Package<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Package")
+            .field("regions", &self.regions.is_some())
+            .finish()
+    }
+}
+
+impl<P: std::fmt::Debug> std::fmt::Debug for EmitRequest<'_, P> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EmitRequest")
+            .field("limits", &self.limits)
+            .field("temporal_selections", &self.temporal_selections)
+            .field("cancel", &self.cancel)
+            .field("purpose", &self.purpose)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> EmitRequest<'a> {
-    /// A request for `limits` with no clock selections and no cancel handle.
+    /// A [`Package`] request for `limits` with no clock selections and no
+    /// cancel handle.
     pub fn new(limits: EmitLimits) -> Self {
         Self {
             limits,
             temporal_selections: None,
             cancel: None,
+            purpose: Package::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            fault: None,
+            #[cfg(any(test, feature = "test-support"))]
+            probe: None,
+            #[cfg(any(test, feature = "test-support"))]
+            through_original_operation: false,
+        }
+    }
+
+    /// With caller-placed occurrences.
+    #[must_use]
+    pub fn regions(mut self, regions: &'a RegionResolver<'a>) -> Self {
+        self.purpose.regions = Some(regions);
+        self
+    }
+}
+
+impl<'a, P> EmitRequest<'a, P> {
+    /// With explicit clock selections.
+    #[must_use]
+    pub fn selections(mut self, selections: &'a [TemporalClockSelection]) -> Self {
+        self.temporal_selections = Some(selections);
+        self
+    }
+
+    /// With the caller's cancellation handle.
+    #[must_use]
+    pub fn cancel(mut self, cancel: &'a Cancel) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+
+    /// The same request for another purpose.
+    fn for_purpose<Q>(self, purpose: Q) -> EmitRequest<'a, Q> {
+        EmitRequest {
+            limits: self.limits,
+            temporal_selections: self.temporal_selections,
+            cancel: self.cancel,
+            purpose,
+            #[cfg(any(test, feature = "test-support"))]
+            fault: self.fault,
+            #[cfg(any(test, feature = "test-support"))]
+            probe: self.probe,
+            #[cfg(any(test, feature = "test-support"))]
+            through_original_operation: self.through_original_operation,
+        }
+    }
+
+    /// The same request as a [`Dependency`] emission.
+    #[must_use]
+    pub fn dependency(self) -> EmitRequest<'a, Dependency> {
+        self.for_purpose(Dependency)
+    }
+
+    /// The same request for the [`Linked`] library `identity`.
+    #[must_use]
+    pub fn linked(
+        self,
+        identity: &'a fsl_semantics::library::LibraryName,
+    ) -> EmitRequest<'a, Linked<'a>> {
+        self.for_purpose(Linked { identity })
+    }
+
+    /// The same request as an [`Analysis`] emission.
+    #[must_use]
+    pub fn analysis(self) -> EmitRequest<'a, Analysis> {
+        self.for_purpose(Analysis)
+    }
+
+    /// The same request for [`ProtocolResults`].
+    #[must_use]
+    pub fn protocol_results(self) -> EmitRequest<'a, ProtocolResults> {
+        self.for_purpose(ProtocolResults)
+    }
+
+    /// Test support: with an injected node-write failure.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn fault(mut self, fault: &'a NodeFault<'a>) -> Self {
+        self.fault = Some(fault);
+        self
+    }
+
+    /// Test support: with an emission observer.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn probe(mut self, probe: &'a std::cell::RefCell<dyn EmitProbe + 'a>) -> Self {
+        self.probe = Some(probe);
+        self
+    }
+
+    /// Test support: emit through the package's original source operation when
+    /// it has one.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn through_original_operation(mut self) -> Self {
+        self.through_original_operation = true;
+        self
+    }
+
+    /// Whether the request replaces or observes the node writes, so a
+    /// remembered emission cannot answer it.
+    fn overrides_writes(&self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.fault.is_some() || self.probe.is_some()
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            false
         }
     }
 }
 
-impl From<EmitLimits> for EmitRequest<'_> {
-    fn from(limits: EmitLimits) -> Self {
-        Self::new(limits)
+mod purpose {
+    #[cfg(any(test, feature = "test-support"))]
+    use super::EmitRefusal;
+    use super::{CheckedPackage, EmitRequest, SourceEmissionOperation};
+
+    /// How one purpose emits. Private, so the purposes are the ones declared
+    /// beside [`super::emit`].
+    pub trait Run: Sized {
+        type Output<'p>;
+        /// The emission of `package` itself.
+        fn over<'p>(
+            request: &EmitRequest<'_, Self>,
+            package: &'p CheckedPackage,
+        ) -> Self::Output<'p>;
+        /// The emission within an explicit source operation.
+        fn within<'p>(
+            request: &EmitRequest<'_, Self>,
+            operation: &mut SourceEmissionOperation<'p>,
+        ) -> Self::Output<'p>;
+        /// `refusal` as this purpose reports it.
+        #[cfg(any(test, feature = "test-support"))]
+        fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p>;
     }
 }
 
-/// Emit `package` as `filament.checked-package/v2` bytes (FR-322), placing each
-/// occurrence at the region of the checked unit its location names
-/// (`CheckedGraph::region`, FR-096).
-///
+/// A purpose of an [`EmitRequest`]: [`Package`], [`Dependency`], [`Linked`],
+/// [`Analysis`] or [`ProtocolResults`].
+pub trait EmitPurpose: purpose::Run {}
+
+impl EmitPurpose for Package<'_> {}
+impl EmitPurpose for Dependency {}
+impl EmitPurpose for Linked<'_> {}
+impl EmitPurpose for Analysis {}
+impl EmitPurpose for ProtocolResults {}
+
+/// Emit `package` for the request's purpose. The one emission entry point;
+/// a package that carries a source-use owner emits within a
+/// [`SourceEmissionOperation`] instead.
+pub fn emit<'p, P: EmitPurpose>(
+    package: &'p CheckedPackage,
+    request: &EmitRequest<'_, P>,
+) -> P::Output<'p> {
+    #[cfg(any(test, feature = "test-support"))]
+    if request.through_original_operation && package.has_original_source_operation() {
+        return match package.original_source_operation() {
+            Ok(mut operation) => <P as purpose::Run>::within(request, &mut operation),
+            Err(refusal) => <P as purpose::Run>::refused(refusal),
+        };
+    }
+    <P as purpose::Run>::over(request, package)
+}
+
+/// One pass over `package` as `request` places and observes it, charging
+/// `source_owner` when an explicit operation runs it.
+fn emit_placed<P>(
+    package: &CheckedPackage,
+    request: &EmitRequest<'_, P>,
+    regions: Option<&RegionResolver<'_>>,
+    cancel: &Cancel,
+    source_owner: Option<&mut UseEmissionBudget>,
+) -> Result<Emission, EmitRefusal> {
+    let graph = package.graph();
+    let own_regions = |location: &Location| graph.region(location);
+    let regions = regions.unwrap_or(&own_regions);
+    let mut noop = NoopEmitProbe;
+    #[cfg(any(test, feature = "test-support"))]
+    let mut observer = request.probe.map(std::cell::RefCell::borrow_mut);
+    #[cfg(any(test, feature = "test-support"))]
+    let probe: &mut dyn EmitProbe = match observer.as_mut() {
+        Some(observer) => &mut **observer,
+        None => &mut noop,
+    };
+    #[cfg(not(any(test, feature = "test-support")))]
+    let probe: &mut dyn EmitProbe = &mut noop;
+    #[cfg(any(test, feature = "test-support"))]
+    let fault = |node: &CheckedNodeId| request.fault.and_then(|fault| fault(node));
+    #[cfg(not(any(test, feature = "test-support")))]
+    let fault = |_: &CheckedNodeId| None;
+    emit_package_inner_with_probe(
+        package,
+        regions,
+        fault,
+        cancel,
+        EmitPackagePlan {
+            decodes: &ir_decodes,
+            temporal_selections: request.temporal_selections.unwrap_or_default(),
+            limits: request.limits,
+        },
+        probe,
+        source_owner,
+    )
+    .map_err(|refusal| locate_output_limit(refusal, graph))
+}
+
 /// With neither clock selections nor a cancel handle, a package emitted
 /// before returns its remembered emission, so a dependency reached again, or
 /// a caller that emits what the lifecycle already emitted, does not emit it
@@ -6643,102 +6948,222 @@ impl From<EmitLimits> for EmitRequest<'_> {
 /// polled, and remembers the emission. A cancelled handle stops the emitter
 /// with [`EmitRefusal::Cancelled`] and writes no bytes.
 ///
-/// With selections it emits under them and leaves the remembered emission
-/// alone.
-pub fn emit_checked<'a>(
-    package: &CheckedPackage,
-    request: impl Into<EmitRequest<'a>>,
-) -> Result<Emission, EmitRefusal> {
-    let EmitRequest {
-        limits,
-        temporal_selections,
-        cancel,
-    } = request.into();
-    if let Some(selections) = temporal_selections {
+/// With selections or caller-placed regions it emits under them and neither
+/// reads nor populates the remembered emission.
+///
+/// Within a source operation it never reads a remembered emission; a complete
+/// emission without selections or caller-placed regions is remembered for the
+/// package's importers.
+impl purpose::Run for Package<'_> {
+    type Output<'p> = Result<Emission, EmitRefusal>;
+
+    fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
+        let limits = request.limits;
+        let regions = request.purpose.regions;
+        let placed = regions.is_some() || request.overrides_writes();
+        let remembers = !placed && request.temporal_selections.is_none();
+        if placed {
+            require_protocol_results_for_refusals(package)?;
+        }
         let own;
-        let cancel = match cancel {
+        let cancel = match request.cancel {
             Some(cancel) => cancel,
             None => {
+                if remembers {
+                    require_protocol_results_for_refusals(package)?;
+                    if let Some(emission) = package.remembered_emission() {
+                        return remembered_within(&emission, limits, package.graph());
+                    }
+                }
                 own = source_emission_cancel(package, limits)?;
                 &own
             }
         };
         require_protocol_results_for_refusals(package)?;
-        let graph = package.graph();
-        return emit_package_inner(
-            package,
-            |location| graph.region(location),
-            |_| None,
-            cancel,
-            &ir_decodes,
-            selections,
-            limits,
-        )
-        .map_err(|refusal| locate_output_limit(refusal, graph));
-    }
-    require_protocol_results_for_refusals(package)?;
-    let own;
-    let cancel = match cancel {
-        Some(cancel) => cancel,
-        None => {
-            if let Some(emission) = package.remembered_emission() {
-                return remembered_within(&emission, limits, package.graph());
-            }
-            own = source_emission_cancel(package, limits)?;
-            &own
+        let emission = emit_placed(package, request, regions, cancel, None)?;
+        if remembers {
+            package.remember_emission(&emission);
         }
-    };
-    let emission = emit_checked_uncached(package, cancel, limits)?;
-    package.remember_emission(&emission);
-    Ok(emission)
+        Ok(emission)
+    }
+
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
+    fn within<'p>(
+        request: &EmitRequest<'_, Self>,
+        operation: &mut SourceEmissionOperation<'p>,
+    ) -> Self::Output<'p> {
+        let regions = request.purpose.regions;
+        let emission = operation.pass(request, regions)?;
+        if regions.is_none()
+            && !request.overrides_writes()
+            && request.temporal_selections.is_none()
+            && emission.omitted.is_empty()
+        {
+            operation.package.remember_emission(&emission);
+        }
+        Ok(emission)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
+        Err(refusal)
+    }
 }
 
-/// Emit an analysis request while retaining a complete canonical node graph
-/// when only configured temporal clock selections are missing (FR-621).
-/// The retained graph supports identity conversion and supplies no byte facts.
-/// Absent selections are the empty table.
-#[implements("FR-621-AC-31", "FR-277-AC-16")]
-pub fn emit_checked_for_analysis<'a>(
-    package: &CheckedPackage,
-    request: impl Into<EmitRequest<'a>>,
-) -> crate::AnalysisEmission {
-    let EmitRequest {
-        limits,
-        temporal_selections,
-        cancel,
-    } = request.into();
-    let own;
-    let cancel = match cancel {
-        Some(cancel) => cancel,
-        None => match source_emission_cancel(package, limits) {
-            Ok(created) => {
-                own = created;
-                &own
-            }
-            Err(refusal) => return crate::AnalysisEmission::Refused(refusal),
-        },
+impl purpose::Run for Dependency {
+    type Output<'p> = Result<Emission, EmitRefusal>;
+
+    fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
+        let mut selected = request.for_purpose(Package::default());
+        selected.temporal_selections = Some(request.temporal_selections.unwrap_or_default());
+        let emission = <Package<'_> as purpose::Run>::over(&selected, package)?;
+        package.remember_emission(&emission);
+        Ok(emission)
+    }
+
+    #[implements("FR-640-AC-17", "FSpec-FR-322-AC-666")]
+    fn within<'p>(
+        request: &EmitRequest<'_, Self>,
+        operation: &mut SourceEmissionOperation<'p>,
+    ) -> Self::Output<'p> {
+        let emission = operation.pass(request, None)?;
+        if emission.omitted.is_empty() {
+            operation.package.remember_emission(&emission);
+        }
+        Ok(emission)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
+        Err(refusal)
+    }
+}
+
+impl purpose::Run for Linked<'_> {
+    type Output<'p> = Option<Result<Emission, EmitRefusal>>;
+
+    #[implements("FR-640-AC-17")]
+    fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
+        let (graph, emission) = package.linked_dependency(request.purpose.identity)?;
+        Some(remembered_within(emission, request.limits, graph))
+    }
+
+    fn within<'p>(
+        request: &EmitRequest<'_, Self>,
+        operation: &mut SourceEmissionOperation<'p>,
+    ) -> Self::Output<'p> {
+        Self::over(request, operation.package)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
+        Some(Err(refusal))
+    }
+}
+
+impl purpose::Run for Analysis {
+    type Output<'p> = crate::AnalysisEmission;
+
+    #[implements("FR-621-AC-31", "FR-277-AC-16")]
+    fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
+        let own;
+        let cancel = match request.cancel {
+            Some(cancel) => cancel,
+            None => match source_emission_cancel(package, request.limits) {
+                Ok(created) => {
+                    own = created;
+                    &own
+                }
+                Err(refusal) => return crate::AnalysisEmission::Refused(refusal),
+            },
+        };
+        emit_checked_for_analysis_impl(
+            package,
+            request.temporal_selections.unwrap_or_default(),
+            cancel,
+            request.limits,
+            None,
+        )
+    }
+
+    #[implements("FR-621-AC-31", "FSpec-FR-322-AC-666")]
+    fn within<'p>(
+        request: &EmitRequest<'_, Self>,
+        operation: &mut SourceEmissionOperation<'p>,
+    ) -> Self::Output<'p> {
+        let cancel = operation.cancel_for(request.cancel);
+        let package = operation.package;
+        emit_checked_for_analysis_impl(
+            package,
+            request.temporal_selections.unwrap_or_default(),
+            &cancel,
+            request.limits,
+            Some(operation.budget()),
+        )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
+        crate::AnalysisEmission::Refused(refusal)
+    }
+}
+
+/// The protocol results of `package` as `request` selects and observes them.
+fn emit_protocol_pass<'p>(
+    package: &'p CheckedPackage,
+    request: &EmitRequest<'_, ProtocolResults>,
+    cancel: &Cancel,
+    source_owner: Option<&mut UseEmissionBudget>,
+) -> Result<ProtocolEmission<'p>, EmitRefusal> {
+    let mut noop = NoopEmitProbe;
+    #[cfg(any(test, feature = "test-support"))]
+    let mut observer = request.probe.map(std::cell::RefCell::borrow_mut);
+    #[cfg(any(test, feature = "test-support"))]
+    let probe: &mut dyn EmitProbe = match observer.as_mut() {
+        Some(observer) => &mut **observer,
+        None => &mut noop,
     };
-    emit_checked_for_analysis_impl(
+    #[cfg(not(any(test, feature = "test-support")))]
+    let probe: &mut dyn EmitProbe = &mut noop;
+    emit_checked_protocol_results_impl(
         package,
-        temporal_selections.unwrap_or_default(),
+        request.temporal_selections.unwrap_or_default(),
         cancel,
-        limits,
-        None,
+        request.limits,
+        probe,
+        source_owner,
     )
 }
 
-/// The emission of the library `identity` that `package` linked
-/// ([`CheckedPackage::dependency_emission`]), held to `limits` as
-/// [`emit_checked`] holds a remembered one; `None` when `identity` is not in
-/// the closure `package` linked.
-#[implements("FR-640-AC-17")]
-pub fn emit_linked_dependency(
-    package: &CheckedPackage,
-    identity: &fsl_semantics::library::LibraryName,
-    limits: EmitLimits,
-) -> Option<Result<Emission, EmitRefusal>> {
-    let (graph, emission) = package.linked_dependency(identity)?;
-    Some(remembered_within(emission, limits, graph))
+impl purpose::Run for ProtocolResults {
+    type Output<'p> = Result<ProtocolEmission<'p>, EmitRefusal>;
+
+    fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
+        let own;
+        let cancel = match request.cancel {
+            Some(cancel) => cancel,
+            None => {
+                own = source_emission_cancel(package, request.limits)?;
+                &own
+            }
+        };
+        emit_protocol_pass(package, request, cancel, None)
+    }
+
+    #[implements("FR-869-AC-10", "FSpec-FR-322-AC-666")]
+    fn within<'p>(
+        request: &EmitRequest<'_, Self>,
+        operation: &mut SourceEmissionOperation<'p>,
+    ) -> Self::Output<'p> {
+        let cancel = operation.cancel_for(request.cancel);
+        let package = operation.package;
+        emit_protocol_pass(package, request, &cancel, Some(operation.budget()))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
+        Err(refusal)
+    }
 }
 
 /// A remembered `emission`, when its canonical bytes fit `limits`.
@@ -6755,44 +7180,6 @@ fn remembered_within(
         ));
     }
     Ok(emission.clone())
-}
-
-/// Emit the checked graph without reading or populating `CheckedPackage`'s
-/// remembered emission. Per-protocol results use this before deciding
-/// whether the aggregate is admissible.
-fn emit_checked_uncached(
-    package: &CheckedPackage,
-    cancel: &Cancel,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    let graph = package.graph();
-    emit_package_inner(
-        package,
-        |location| graph.region(location),
-        |_| None,
-        cancel,
-        &ir_decodes,
-        &[],
-        limits,
-    )
-    .map_err(|refusal| locate_output_limit(refusal, graph))
-}
-
-/// Fixture emission of protocol results: through the package's retained
-/// original source operation when it has one, else under a handle of its own.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn emit_checked_with_protocol_results_for_fixture(
-    package: &CheckedPackage,
-    limits: EmitLimits,
-) -> Result<ProtocolEmission<'_>, EmitRefusal> {
-    if package.has_original_source_operation() {
-        let mut operation = package.original_source_operation()?;
-        operation.emit_protocol_results(limits)
-    } else {
-        let cancel = source_emission_cancel(package, limits)?;
-        emit_checked_protocol_results_impl(package, &[], &cancel, limits, &mut NoopEmitProbe, None)
-    }
 }
 
 /// Emit checked protocols independently and retain each protocol's result
@@ -6928,21 +7315,6 @@ fn emit_checked_protocol_results_impl<'a>(
     })
 }
 
-/// Fixture emission of `package`: through its original source operation when
-/// it carries a source-use owner, else as a plain link emits. A package that
-/// carries an owner refuses raw [`emit_checked`] (FSpec FR-322-AC-666).
-#[cfg(feature = "test-support")]
-pub fn emit_checked_for_fixture<'a>(
-    package: &CheckedPackage,
-    request: impl Into<EmitRequest<'a>>,
-) -> Result<Emission, EmitRefusal> {
-    if package.has_original_source_operation() {
-        package.original_source_operation()?.emit_checked(request)
-    } else {
-        emit_checked(package, request)
-    }
-}
-
 fn emit_checked_for_analysis_impl(
     package: &CheckedPackage,
     selections: &[TemporalClockSelection],
@@ -6993,29 +7365,6 @@ struct AnalysisGraphCapture {
     graph: Option<crate::EmissionGraph>,
     refusal: Option<EmitRefusal>,
     unavailable: BTreeMap<NodeKey, EmitRefusal>,
-}
-
-/// [`emit_checked`] under selections and the caller's handle for a library unit a
-/// request compiles with its program (FR-099), remembering the emission. The
-/// request's clock selections (FR-640) serve its library units too, so the
-/// emission under them is the library's one package: its importers link
-/// these bytes, and a later [`emit_checked`] of it returns them.
-pub fn emit_dependency_with_temporal_selections_and_cancel(
-    package: &CheckedPackage,
-    selections: &[TemporalClockSelection],
-    cancel: &Cancel,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    let emission = emit_checked(
-        package,
-        EmitRequest {
-            limits,
-            temporal_selections: Some(selections),
-            cancel: Some(cancel),
-        },
-    )?;
-    package.remember_emission(&emission);
-    Ok(emission)
 }
 
 /// The metadata of a timed clause node with one `expression` occurrence,
@@ -8877,107 +9226,10 @@ pub fn emit_timed_models(
     .with_identity_row_selection(&[]))
 }
 
-/// Emit a checked package while sending test observations to this explicit
-/// per-emission probe. Available only to test-support dependents.
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-pub fn emit_checked_with_probe(
-    package: &CheckedPackage,
-    limits: EmitLimits,
-    probe: &mut crate::test_support::EmissionProbe,
-) -> Result<Emission, EmitRefusal> {
-    require_protocol_results_for_refusals(package)?;
-    let graph = package.graph();
-    emit_package_inner_with_probe(
-        package,
-        |location| graph.region(location),
-        |_| None,
-        &source_emission_cancel(package, limits)?,
-        EmitPackagePlan {
-            decodes: &ir_decodes,
-            temporal_selections: &[],
-            limits,
-        },
-        probe,
-        None,
-    )
-    .map_err(|refusal| locate_output_limit(refusal, graph))
-}
-
-/// Emit `package` as `filament.checked-package/v2` bytes (FR-322). `regions`
-/// places each occurrence `check` recorded (see the module doc). The entry
-/// point for a package built from forms that carry no spans, whose caller
-/// places every occurrence itself.
-///
-/// Explicit clock selections are joined to the checked source and declaration
-/// spans before any bytes are encoded. The remembered emission is neither
-/// read nor populated.
-pub fn emit_package<'a>(
-    package: &CheckedPackage,
-    regions: impl Fn(&Location) -> Option<SourceRegion>,
-    request: impl Into<EmitRequest<'a>>,
-) -> Result<Emission, EmitRefusal> {
-    let EmitRequest {
-        limits,
-        temporal_selections,
-        cancel,
-    } = request.into();
-    require_protocol_results_for_refusals(package)?;
-    let graph = package.graph();
-    let own;
-    let cancel = match cancel {
-        Some(cancel) => cancel,
-        None => {
-            own = source_emission_cancel(package, limits)?;
-            &own
-        }
-    };
-    emit_package_inner(
-        package,
-        regions,
-        |_| None,
-        cancel,
-        &ir_decodes,
-        temporal_selections.unwrap_or_default(),
-        limits,
-    )
-    .map_err(|refusal| locate_output_limit(refusal, graph))
-}
-
-/// As [`emit_package`], but lets a caller force a specific node's wire
-/// encoding to fail in place of writing it, in graph order
-/// ([`emit_package_inner`]'s `nodes` step): the injectable failure point
-/// FR-105-AC-6 requires to prove that node emission is all-or-nothing.
-/// No non-test caller exists; this compiles into no non-test
-/// build (`#[cfg(any(test, feature = "test-support"))]`), and
-/// `emit_package`/`emit_checked` never pass a `fault` that fires. Only this
-/// module's own tests call it directly; a dependent crate's tests go through
-/// [`emit_checked_with_fault`], the `test-support`-gated public wrapper
-/// below, so a private `fn` is enough here.
-#[cfg(any(test, feature = "test-support"))]
-fn emit_package_with_fault(
-    package: &CheckedPackage,
-    regions: impl Fn(&Location) -> Option<SourceRegion>,
-    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    require_protocol_results_for_refusals(package)?;
-    emit_package_inner(
-        package,
-        regions,
-        fault,
-        &source_emission_cancel(package, limits)?,
-        &ir_decodes,
-        &[],
-        limits,
-    )
-}
-
-/// As [`emit_package`], but against an IR whose v2 vocabulary `decodes`
-/// describes in place of the one this build links: a node whose tag and form
-/// it refuses is omitted with [`OmissionCause::UnsupportedForm`], together
-/// with every node that names it (FR-320-AC-2). Only this module's own tests
-/// call it.
+/// [`emit`] against an IR whose v2 vocabulary `decodes` describes in place of
+/// the one this build links: a node whose tag and form it refuses is omitted
+/// with [`OmissionCause::UnsupportedForm`], together with every node that
+/// names it (FR-320-AC-2). Only this module's own tests call it.
 #[cfg(test)]
 fn emit_package_decoding(
     package: &CheckedPackage,
@@ -8985,59 +9237,26 @@ fn emit_package_decoding(
     decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
     limits: EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    emit_package_inner(
+    emit_package_inner_with_probe(
         package,
         regions,
         |_| None,
         &source_emission_cancel(package, limits)?,
-        decodes,
-        &[],
-        limits,
+        EmitPackagePlan {
+            decodes,
+            temporal_selections: &[],
+            limits,
+        },
+        &mut NoopEmitProbe,
+        None,
     )
 }
 
-/// As [`emit_checked`], but lets a caller force a specific node's wire
-/// encoding to fail, by [`CheckedNodeId`] (FR-105-AC-6). Public only
-/// under `test-support`, so it never reaches a shipped build: a dependent
-/// crate's own tests (e.g. fsl-replay's frame-node fixtures) enable the
-/// feature only from a `[dev-dependencies]` edge, which
-/// `no_shipped_dependency_enables_test_support` checks.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn emit_checked_with_fault(
-    package: &CheckedPackage,
-    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    require_protocol_results_for_refusals(package)?;
-    let graph = package.graph();
-    emit_package_with_fault(package, |location| graph.region(location), fault, limits)
-}
-
-/// Fixture emission for [`emit_checked_with_fault`], using the retained
-/// original source operation when the checked package has one.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn emit_checked_with_fault_for_fixture(
-    package: &CheckedPackage,
-    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    if package.has_original_source_operation() {
-        package
-            .original_source_operation()?
-            .emit_checked_with_fault(fault, limits)
-    } else {
-        emit_checked_with_fault(package, fault, limits)
-    }
-}
-
-/// The [`CheckedNodeId`] [`emit_checked_with_fault`]'s `fault` closure
-/// receives for the graph node `key` names ([`node_id`]'s own conversion),
-/// so a dependent crate's test can target one specific node (e.g. a
-/// `frame` node found via [`fsl_semantics::check::SemanticNode::key`])
-/// without reimplementing the conversion. Public only under `test-support`;
-/// see [`emit_checked_with_fault`].
+/// The [`CheckedNodeId`] a request's `fault` closure receives for the graph
+/// node `key` names ([`node_id`]'s own conversion), so a dependent crate's
+/// test can target one specific node (e.g. a `frame` node found via
+/// [`fsl_semantics::check::SemanticNode::key`]) without reimplementing the
+/// conversion. Public only under `test-support`.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn checked_node_id_of(key: &NodeKey) -> CheckedNodeId {
@@ -9364,36 +9583,6 @@ fn is_compensation_node(node: &CheckedSemanticNodeV2) -> bool {
         == Some(CheckedNodeKind::Protocol(ProtocolForm::Compensation))
 }
 
-/// The body shared by [`emit_package`] and [`emit_package_with_fault`].
-/// `fault` runs against each node's id, in graph order, just before that
-/// node would be written; every production call site is `emit_package`,
-/// which passes `|_| None`, so this behaves exactly as `emit_package`
-/// always has for every non-test caller.
-fn emit_package_inner(
-    package: &CheckedPackage,
-    regions: impl Fn(&Location) -> Option<SourceRegion>,
-    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
-    cancel: &Cancel,
-    decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
-    temporal_selections: &[TemporalClockSelection],
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    let mut probe = NoopEmitProbe;
-    emit_package_inner_with_probe(
-        package,
-        regions,
-        fault,
-        cancel,
-        EmitPackagePlan {
-            decodes,
-            temporal_selections,
-            limits,
-        },
-        &mut probe,
-        None,
-    )
-}
-
 #[derive(Clone, Copy)]
 struct EmitPackagePlan<'a> {
     decodes: &'a dyn Fn(CheckedNodeTag, &str) -> bool,
@@ -9428,7 +9617,7 @@ fn emit_package_inner_with_probe(
 }
 
 /// The emitted graph's typed nodes, with document-held operand indices, as
-/// [`emit_checked`] encodes them. Only tests read typed nodes beside the
+/// [`emit`] encodes them. Only tests read typed nodes beside the
 /// bytes; an [`Emission`] does not retain them.
 #[cfg(test)]
 pub(crate) fn emitted_document_nodes(
@@ -9458,7 +9647,7 @@ pub(crate) fn emitted_document_nodes(
     .map(|(_, nodes)| nodes)
 }
 
-/// [`emit_package_inner`], also returning the typed graph nodes with
+/// [`emit_package_inner_with_probe`], also returning the typed graph nodes with
 /// document-held operand indices when `keep_nodes` is set (empty otherwise).
 /// The emission itself never holds them: a caller that reads typed nodes
 /// (the per-protocol results) takes them here and drops them when done.
@@ -14156,7 +14345,7 @@ impl ForeignNodes {
         for identity in package.dependencies().keys() {
             // Every direct dependency has a selection and emitted snapshot
             // before link_with constructs the importing package.
-            let emission = emit_linked_dependency(package, identity, limits)
+            let emission = emit(package, &EmitRequest::new(limits).linked(identity))
                 .ok_or(EmitRefusal::SourceMapInvariant)??;
             // Read the dependency's wire order from its own bytes, held by the
             // link-time emission to `limits.output_bytes`.
@@ -14223,7 +14412,7 @@ impl ForeignNodes {
             if !package.dependencies().contains_key(identity) {
                 return Err(EmitRefusal::SourceMapInvariant);
             }
-            let emission = emit_linked_dependency(package, identity, limits)
+            let emission = emit(package, &EmitRequest::new(limits).linked(identity))
                 .ok_or(EmitRefusal::SourceMapInvariant)??;
             let graph_bytes = emission.package().bytes();
             let graph_source_bytes =

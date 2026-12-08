@@ -1228,10 +1228,10 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     let emission = package
         .source_emission_operation(&mut owner)
         .expect("the prepared source owns its emission")
-        .emit_checked(fsl_package::EmitRequest {
-            limits: SpineLimits::default().package.emit(),
+        .emit(&fsl_package::EmitRequest {
             temporal_selections: Some(&world.window.selections),
             cancel: Some(&cancel),
+            ..fsl_package::EmitRequest::new(SpineLimits::default().package.emit())
         })
         .expect("the selected model emits before testing invalid registries");
     let wire: serde_json::Value =

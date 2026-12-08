@@ -699,12 +699,11 @@ pub(crate) fn replay_unit_result(
     for bytes in unit.snapshots.values() {
         documents.push(bytes.clone());
     }
-    let emission = fsl_package::emit_checked(
+    let emission = fsl_package::emit(
         unit.checked,
-        fsl_package::EmitRequest {
-            limits: fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
             temporal_selections: Some(&unit.temporal_clock_selections),
-            cancel: None,
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
         },
     )
     .expect("the original checked reduction package emits");

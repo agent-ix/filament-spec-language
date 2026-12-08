@@ -2312,14 +2312,18 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
 #[test]
 fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
     use crate::spine::ProtocolResult;
-    use fsl_package::{emit_checked_with_protocol_results_for_fixture, ProtocolEmissionResult};
+    use fsl_package::{emit, ProtocolEmissionResult};
 
     let source = |protocols: &str| format!("{HEADER}model M = \"acme/orders\";\n{protocols}");
     let standalone_nodes = |name: &str| {
         let checked = checked_protocol_source(source(&protocol_source(name, true)).as_bytes());
-        let emission =
-            emit_checked_with_protocol_results_for_fixture(&checked.package, EmitLimits::fixture())
-                .expect("a standalone protocol emits");
+        let emission = emit(
+            &checked.package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture())
+                .through_original_operation()
+                .protocol_results(),
+        )
+        .expect("a standalone protocol emits");
         let [ProtocolEmissionResult::Emitted { nodes, .. }] = emission.results() else {
             panic!("one standalone protocol emits: {:?}", emission.results());
         };
@@ -3725,9 +3729,11 @@ fn read_back(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     identity: &str,
 ) {
-    let emission =
-        fsl_package::emit_checked_for_fixture(chain.checked.package(), EmitLimits::fixture())
-            .expect("the package emits");
+    let emission = fsl_package::emit(
+        chain.checked.package(),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("the package emits");
     assert_eq!(emission.package(), chain.emitted.package());
     read_import_view(
         chain.checked.package(),

@@ -175,9 +175,10 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         function f2 using v(x: Int[0, 9]): Boolean pure { g2(x + 1) and h2(x + 1) }\n\
         function sq using v(x: Int[0, 9]): Integer pure { (x + 1) * (x + 1) }\n";
     let checked = checked_unit(source);
-    let emitted = fsl_package::emit_checked_for_fixture(
+    let emitted = fsl_package::emit(
         checked.package(),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .expect("the unit emits");
     let empty_domains = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
@@ -1049,9 +1050,10 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
     .expect("the checked package admits all query functions")
     .into_value();
 
-    let emitted = fsl_package::emit_checked_for_fixture(
+    let emitted = fsl_package::emit(
         checked.package(),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .expect("query package emits");
     let wire: serde_json::Value =

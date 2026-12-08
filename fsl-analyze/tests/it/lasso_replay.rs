@@ -102,8 +102,11 @@ where
     P: fsl_replay::FamilyPayload + Borrow<TemporalCounterexample>,
 {
     let cancel = filament_exact::Cancel::new();
-    let emission = fsl_package::emit_checked(&fixture.package, fsl_package::EmitLimits::fixture())
-        .expect("the package emits");
+    let emission = fsl_package::emit(
+        &fixture.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &fixture.documents.packages,

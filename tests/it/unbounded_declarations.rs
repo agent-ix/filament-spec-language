@@ -87,9 +87,9 @@ fn has_collection_bounds(graph: &CheckedGraph) -> bool {
 
 /// The S4 document, including its structural node ids.
 fn emitted(graph: CheckedGraph) -> serde_json::Value {
-    let emission = fsl_package::emit_checked(
+    let emission = fsl_package::emit(
         &CheckedPackage::link(graph),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the checked unit emits");
     assert!(emission.omitted().is_empty(), "every fixture node emits");

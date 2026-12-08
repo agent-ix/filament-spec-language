@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
 use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation, QualifiedName};
-use fsl_package::emit_checked;
+use fsl_package::emit;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::footprint::{derive_footprint, SymbolicLocation};
 use fsl_semantics::check::FormulaNode;
@@ -927,8 +927,11 @@ fn a_named_lookup_finds_a_member_and_an_uncovered_type_is_incomplete() {
 /// The `relation`/`population` nodes of an emitted package, as the node's
 /// owning declaration identity.
 fn population_references(unit: &Unit) -> Vec<String> {
-    let emission =
-        emit_checked(&unit.package, fsl_package::EmitLimits::fixture()).expect("the package emits");
+    let emission = emit(
+        &unit.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package emits");
     assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
     let wire: Json = serde_json::from_slice(emission.package().bytes()).expect("the wire is JSON");
     let mut owners: Vec<String> = wire["semantic_graph"]["nodes"]

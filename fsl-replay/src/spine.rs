@@ -7,7 +7,7 @@
 //! unit's `import`s against the dependency input (ADR-015 D-1, FR-099), the
 //! FR-091 assembler, S3 (`PackageDeclarations::check`), E4
 //! (`CheckedPackage::link_with`) and the v2 emitter
-//! (`fsl_package::emit_checked`). This module calls them and makes no
+//! (`fsl_package::emit`). This module calls them and makes no
 //! semantic decision. They are published as four typed operations,
 //! [`parse`], [`select`], [`check`] and [`package`], each over a
 //! caller-owned [`Cancel`](filament_exact::Cancel) handle (FR-275, FR-276,
@@ -104,8 +104,8 @@ pub use lifecycle::{
     ProtocolCheckSite, TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
 };
 pub(crate) use lifecycle::{
-    check_for_continuation, check_units_controlled, parse_for_continuation,
-    CheckControls, ExternalPackageBytes,
+    check_for_continuation, check_units_controlled, parse_for_continuation, CheckControls,
+    ExternalPackageBytes,
 };
 pub use protocol_structure::{
     arena_names, replay_protocol_analysis, ProtocolReplayRefusal, StructureError,

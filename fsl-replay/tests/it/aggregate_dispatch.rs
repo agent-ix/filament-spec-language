@@ -436,18 +436,22 @@ fn split_pre_clauses_link_independently_of_request_order() {
     assert_eq!(forward[1].source().identity().identity.as_str(), "ac1:b");
     assert_eq!(reverse[0].source().identity().identity.as_str(), "ac1:a");
     assert_eq!(reverse[1].source().identity().identity.as_str(), "ac1:b");
-    let forward_bytes =
-        fsl_package::emit_checked_for_fixture(forward[0].package(), EmitLimits::fixture())
-            .expect("forward aggregate emits")
-            .package()
-            .bytes()
-            .to_vec();
-    let reverse_bytes =
-        fsl_package::emit_checked_for_fixture(reverse[0].package(), EmitLimits::fixture())
-            .expect("reverse aggregate emits")
-            .package()
-            .bytes()
-            .to_vec();
+    let forward_bytes = fsl_package::emit(
+        forward[0].package(),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("forward aggregate emits")
+    .package()
+    .bytes()
+    .to_vec();
+    let reverse_bytes = fsl_package::emit(
+        reverse[0].package(),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("reverse aggregate emits")
+    .package()
+    .bytes()
+    .to_vec();
     assert_eq!(
         forward_bytes, reverse_bytes,
         "canonical package bytes are order-independent"
@@ -477,14 +481,16 @@ fn split_d10_clauses_match_the_single_order_oracle_in_every_link_order() {
                     first, single_unit_oracle,
                     "split D10 differs from its single-unit result/charges"
                 );
-                let first_emission = fsl_package::emit_checked_for_fixture(
+                let first_emission = fsl_package::emit(
                     checked[0].package(),
-                    EmitLimits::fixture(),
+                    &fsl_package::EmitRequest::new(EmitLimits::fixture())
+                        .through_original_operation(),
                 )
                 .expect("D10 package emits");
-                let second_emission = fsl_package::emit_checked_for_fixture(
+                let second_emission = fsl_package::emit(
                     opposite[0].package(),
-                    EmitLimits::fixture(),
+                    &fsl_package::EmitRequest::new(EmitLimits::fixture())
+                        .through_original_operation(),
                 )
                 .expect("D10 package emits in opposite order");
                 let mut first_wire: Value =

@@ -147,9 +147,10 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
         names::ON_WATERMARK,
         names::ON_GAP,
     ];
-    let base = fsl_package::emit_checked_for_fixture(
+    let base = fsl_package::emit(
         root.checked_unit().package(),
-        SpineLimits::default().package.emit(),
+        &fsl_package::EmitRequest::new(SpineLimits::default().package.emit())
+            .through_original_operation(),
     )
     .expect("the same combined checked unit emits its base package");
     let base_json: serde_json::Value = serde_json::from_slice(base.package().bytes()).unwrap();
@@ -1570,8 +1571,11 @@ fn reach_model_type(reached: ReachedModelType) {
     )
     .unwrap()
     .into_value();
-    let base =
-        fsl_package::emit_checked_for_fixture(checked.package(), limits.package.emit()).unwrap();
+    let base = fsl_package::emit(
+        checked.package(),
+        &fsl_package::EmitRequest::new(limits.package.emit()).through_original_operation(),
+    )
+    .unwrap();
     let mut evidence = base.evidence().clone();
     for (identity, document) in packages.iter() {
         evidence

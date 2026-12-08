@@ -590,7 +590,11 @@ mod tests {
         } else {
             crate::emit::tests::package_from_text(body).1
         };
-        let emission = crate::emit_checked(&checked, crate::EmitLimits::fixture()).unwrap();
+        let emission = crate::emit(
+            &checked,
+            &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+        )
+        .unwrap();
         let wire: serde_json::Value = serde_json::from_slice(emission.package.bytes()).unwrap();
         for feature in wire["lock"]["required_features"].as_array().unwrap() {
             evidence.support_feature(feature.as_str().unwrap());

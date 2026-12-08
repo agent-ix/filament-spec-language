@@ -202,7 +202,7 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                 .package
                 .original_source_operation()
                 .unwrap()
-                .emit_checked(crate::EmitLimits::fixture())
+                .emit(&crate::EmitRequest::new(crate::EmitLimits::fixture()))
                 .unwrap();
             let admitted = crate::admit_checked_package(emission.package().bytes(), &fixture.documents,
                 crate::V2ReadLimits::fixture())
@@ -288,16 +288,15 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
         "equal causes do not establish owner identity"
     );
     assert!(matches!(
-        operation(&fixture).emit_checked(crate::EmitRequest {
-            limits: crate::EmitLimits::fixture(),
-            temporal_selections: None,
-            cancel: Some(&foreign)
+        operation(&fixture).emit(&crate::EmitRequest {
+            cancel: Some(&foreign),
+            ..crate::EmitRequest::new(crate::EmitLimits::fixture())
         }),
         Err(crate::EmitRefusal::SourceUseContextChanged)
     ));
     let changed = crate::EmitLimits::fixture().with_use_location_limits(prefix.0, prefix.1);
     assert!(matches!(
-        operation(&fixture).emit_checked(changed),
+        operation(&fixture).emit(&crate::EmitRequest::new(changed)),
         Err(crate::EmitRefusal::SourceUseContextChanged)
     ));
     assert_eq!(
@@ -306,19 +305,17 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
         "context refusals neither reset nor spend"
     );
     let first = operation(&fixture)
-        .emit_checked(crate::EmitRequest {
-            limits: crate::EmitLimits::fixture(),
-            temporal_selections: None,
+        .emit(&crate::EmitRequest {
             cancel: Some(&original.clone()),
+            ..crate::EmitRequest::new(crate::EmitLimits::fixture())
         })
         .unwrap();
     let after_first = owner.lock().unwrap().consumed();
     assert!(after_first.0 > prefix.0 && after_first.1 > prefix.1);
     let second = operation(&fixture)
-        .emit_checked(crate::EmitRequest {
-            limits: crate::EmitLimits::fixture(),
-            temporal_selections: None,
+        .emit(&crate::EmitRequest {
             cancel: Some(&original.clone()),
+            ..crate::EmitRequest::new(crate::EmitLimits::fixture())
         })
         .unwrap();
     let after_second = owner.lock().unwrap().consumed();
@@ -329,10 +326,9 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
     );
     original.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
-        operation(&fixture).emit_checked(crate::EmitRequest {
-            limits: crate::EmitLimits::fixture(),
-            temporal_selections: None,
-            cancel: Some(&original)
+        operation(&fixture).emit(&crate::EmitRequest {
+            cancel: Some(&original),
+            ..crate::EmitRequest::new(crate::EmitLimits::fixture())
         }),
         Err(crate::EmitRefusal::Cancelled {
             cause: filament_exact::CancelCause::Requested
@@ -358,8 +354,11 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
     );
     // Main captures authored intervals in lowering, so a plain link needs no owner.
     let graph_only = CheckedPackage::link(fixture.package.graph().clone());
-    let plain = crate::emit_checked(&graph_only, crate::EmitLimits::fixture())
-        .expect("a plain-linked package emits without an owner");
+    let plain = crate::emit(
+        &graph_only,
+        &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+    )
+    .expect("a plain-linked package emits without an owner");
     let admitted = crate::admit_checked_package(
         plain.package().bytes(),
         &fixture.documents,
@@ -394,7 +393,10 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
     );
     assert!(
         matches!(
-            crate::emit_checked(&fixture.package, crate::EmitLimits::fixture()),
+            crate::emit(
+                &fixture.package,
+                &crate::EmitRequest::new(crate::EmitLimits::fixture())
+            ),
             Err(crate::EmitRefusal::SourceUseOwnerRequired)
         ),
         "raw emission of a package that carries an owner refuses"
@@ -429,7 +431,7 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
         .unwrap()
         .consumed();
     let expected = operation(&fixture)
-        .emit_checked(crate::EmitLimits::fixture())
+        .emit(&crate::EmitRequest::new(crate::EmitLimits::fixture()))
         .unwrap();
     let after_original = fixture
         .package
@@ -447,7 +449,7 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
         .package
         .source_emission_operation(&mut first)
         .unwrap()
-        .emit_checked(crate::EmitLimits::fixture())
+        .emit(&crate::EmitRequest::new(crate::EmitLimits::fixture()))
         .unwrap();
     // A larger valid allowance and another Cancel are another independent request.
     let larger = crate::EmitLimits::fixture().with_use_location_limits(
@@ -460,7 +462,7 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
         .package
         .source_emission_operation(&mut second)
         .unwrap()
-        .emit_checked(larger)
+        .emit(&crate::EmitRequest::new(larger))
         .unwrap();
     assert_eq!(first_bytes.package().bytes(), expected.package().bytes());
     assert_eq!(second_bytes.package().bytes(), expected.package().bytes());
@@ -490,7 +492,7 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
         .package
         .source_emission_operation(&mut first)
         .unwrap()
-        .emit_checked(crate::EmitLimits::fixture())
+        .emit(&crate::EmitRequest::new(crate::EmitLimits::fixture()))
         .unwrap();
     assert_eq!(again.package().bytes(), expected.package().bytes());
     assert!(
@@ -541,14 +543,14 @@ fn a_denied_explicit_owner_keeps_its_first_denial_and_reuses_no_partial_output()
         .package
         .source_emission_operation(&mut owner)
         .unwrap()
-        .emit_checked(tiny)
+        .emit(&crate::EmitRequest::new(tiny))
         .expect_err("the explicit allowance is too small");
     let spent = owner.consumed();
     let second = fixture
         .package
         .source_emission_operation(&mut owner)
         .unwrap()
-        .emit_checked(tiny)
+        .emit(&crate::EmitRequest::new(tiny))
         .expect_err("the same denied owner stays denied");
     assert_eq!(first.to_string(), second.to_string());
     assert_eq!(

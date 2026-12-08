@@ -121,7 +121,7 @@ pub struct MonitorLimits {
   refused condition's locus and names a record's atom from them (Behavior).
 - `temporal_selections`: the FR-050 `TemporalClockSelection`s, one per
   temporal declaration whose profile requires a clock configuration, that
-  `monitor` emits `package` with (`emit_checked` with the request's temporal selections)
+  `monitor` emits `package` with (`emit` with the request's temporal selections)
   to obtain the `profile_selections` and `temporal_bindings` rows a
   `Progressed` or `Timestamped` trace's `binding` is authenticated against
   (FR-522). That emission covers the whole package, so it needs the

@@ -1654,7 +1654,11 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 
         let package = world.clause_text("M::Dog", activation, formula);
-        let emission = fsl_package::emit_checked(&package, EmitLimits::fixture()).expect("emits");
+        let emission = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits");
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
             &world.packages,

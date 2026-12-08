@@ -1428,8 +1428,11 @@ fn relation_emission_retains_exact_execution_clause_joins() {
         .iter()
         .chain(&constraints)
         .all(|key| !actual.contains(key)));
-    let emission = fsl_package::emit_checked(&source, fsl_package::EmitLimits::fixture())
-        .expect("genuine source emits");
+    let emission = fsl_package::emit(
+        &source,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("genuine source emits");
     let wire: Value = serde_json::from_slice(emission.package().bytes()).expect("emitted JSON");
     let relation = wire["semantic_graph"]["nodes"]
         .as_array()

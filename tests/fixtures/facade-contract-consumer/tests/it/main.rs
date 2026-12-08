@@ -620,8 +620,11 @@ function increment using v(x: Integer): Integer pure { x + 1 }\n";
                 )
                 .expect("library checks"),
         );
-        let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::new(1 << 20))
-            .expect("library emits");
+        let emission = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 20)),
+        )
+        .expect("library emits");
         let identity = fsl_replay::LibraryName::new("test/math").expect("library name");
         let view = fsl_package::read_import_view(
             &package,

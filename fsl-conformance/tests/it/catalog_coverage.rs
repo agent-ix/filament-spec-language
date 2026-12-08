@@ -792,15 +792,14 @@ fn try_compile_supplied_inspecting(
         .original_source_operation()
         .map_err(|error| Refusal::new("admit", error))?;
     let emission = if supplies.clocks.is_empty() {
-        source_operation.emit_checked(emit_limits())
+        source_operation.emit(&fsl_package::EmitRequest::new(emit_limits()))
     } else {
         let selections = request_clocks(supplies.clocks)
             .package_selections(&checked, &[&parsed])
             .map_err(|error| Refusal::new("admit", error))?;
-        source_operation.emit_checked(fsl_package::EmitRequest {
-            limits: emit_limits(),
+        source_operation.emit(&fsl_package::EmitRequest {
             temporal_selections: Some(&selections),
-            cancel: None,
+            ..fsl_package::EmitRequest::new(emit_limits())
         })
     }
     .map_err(|error| Refusal::new("admit", error))?;

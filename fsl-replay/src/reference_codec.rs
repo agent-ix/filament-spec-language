@@ -2909,8 +2909,12 @@ mod tests {
             universes(),
         ))
         .expect("actual source model system");
-        let emission = fsl_package::emit_checked_for_fixture(checked, EmitLimits::new(16_777_216))
-            .expect("genuine source emission");
+        let emission = fsl_package::emit(
+            checked,
+            &fsl_package::EmitRequest::new(EmitLimits::new(16_777_216))
+                .through_original_operation(),
+        )
+        .expect("genuine source emission");
         let read = fsl_package::read_evaluation_emission(
             checked,
             &emission,
@@ -4027,8 +4031,12 @@ mod tests {
             Err(ReferenceCatalogError::Denied(_))
         ));
 
-        let emission =
-            fsl_package::emit_checked_for_fixture(checked, EmitLimits::new(16_777_216)).unwrap();
+        let emission = fsl_package::emit(
+            checked,
+            &fsl_package::EmitRequest::new(EmitLimits::new(16_777_216))
+                .through_original_operation(),
+        )
+        .unwrap();
         let read = fsl_package::read_evaluation_emission(
             checked,
             &emission,
@@ -4472,18 +4480,11 @@ mod ordinary_item_number_tests {
                 output_bytes: u64::MAX,
             },
         );
-        let item = crate::OutcomeItem::from_state_graph_using(
-            &mut terminal,
-            &record,
-            &mut output_owner,
-        )
-        .expect("the test owner admits the ordinary state-graph item");
-        let document = crate::OutcomeDocument::settled(
-            crate::Operation::Analyze,
-            None,
-            vec![item],
-        )
-        .with_empty_analyze_members();
+        let item =
+            crate::OutcomeItem::from_state_graph_using(&mut terminal, &record, &mut output_owner)
+                .expect("the test owner admits the ordinary state-graph item");
+        let document = crate::OutcomeDocument::settled(crate::Operation::Analyze, None, vec![item])
+            .with_empty_analyze_members();
         let original: Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
         let mut candidate = original.clone();
         candidate["items"][0]["ordinary_detail"] =

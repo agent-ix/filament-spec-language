@@ -71,9 +71,9 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
     let emission = checked_package
         .source_emission_operation(&mut emission_owner)
         .and_then(|mut operation| {
-            operation.emit_package(
-                |location| checked_package.graph().region(location),
-                emit_limits,
+            operation.emit(
+                &fsl_package::EmitRequest::new(emit_limits)
+                    .regions(&|location| checked_package.graph().region(location)),
             )
         })
         .map_err(|error| format!("package emission: {error:?}"))?;

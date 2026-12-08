@@ -86,10 +86,9 @@ fn with_routes<R>(
     let emission = package
         .original_source_operation()
         .and_then(|mut operation| {
-            operation.emit_checked(fsl_package::EmitRequest {
-                limits: fsl_package::EmitLimits::fixture(),
+            operation.emit(&fsl_package::EmitRequest {
                 temporal_selections: Some(&selection),
-                cancel: None,
+                ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
             })
         })
         .expect("the checked package emits");

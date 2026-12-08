@@ -73,12 +73,11 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
         &fixture.unit,
     );
     wire.byte_provision.clear();
-    let emission = fsl_package::emit_checked(
+    let emission = fsl_package::emit(
         &fixture.package,
-        fsl_package::EmitRequest {
-            limits: fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
             temporal_selections: Some(&fixture.temporal_clock_selections),
-            cancel: None,
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
         },
     )
     .expect("the package emits");

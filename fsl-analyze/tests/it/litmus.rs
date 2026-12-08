@@ -825,7 +825,7 @@ pub(crate) fn resulting_document() -> Vec<u8> {
 /// Int[0, 10] pure { x + 1 }`, admitted through its emitted import view as a
 /// real dependency would be.
 pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
-    use fsl_package::{emit_checked, read_import_view, AdmittedPackages, EmitLimits, V2ReadLimits};
+    use fsl_package::{emit, read_import_view, AdmittedPackages, EmitLimits, V2ReadLimits};
     let context = fsl_cst::ParserContext::new();
     let library_text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
@@ -861,7 +861,11 @@ pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
     )
     .expect("the library checks");
     let library = CheckedPackage::link(graph);
-    let emission = emit_checked(&library, EmitLimits::fixture()).expect("the library emits");
+    let emission = emit(
+        &library,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the library emits");
     let identity = fsl_semantics::library::LibraryName::new("test/lib").expect("a library name");
     let view = read_import_view(
         &library,

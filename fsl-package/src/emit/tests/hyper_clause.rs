@@ -2064,24 +2064,22 @@ fn a_substituted_hyper_clause_definition_identity_refuses_at_the_definition_fiel
         })
         .collect();
     let package = CheckedPackage::link(graph);
-    crate::emit::emit_checked(
+    crate::emit(
         &package,
-        crate::EmitRequest {
-            limits: crate::EmitLimits::fixture(),
+        &crate::EmitRequest {
             temporal_selections: Some(&selected),
-            cancel: None,
+            ..crate::EmitRequest::new(crate::EmitLimits::fixture())
         },
     )
     .expect("the selection that names the clause's own law emits");
 
     let mut substituted = selected;
     substituted[0].definition.identity = "filament.temporal.fixed-sample.false-extension/v1".into();
-    let refusal = crate::emit::emit_checked(
+    let refusal = crate::emit(
         &package,
-        crate::EmitRequest {
-            limits: crate::EmitLimits::fixture(),
+        &crate::EmitRequest {
             temporal_selections: Some(&substituted),
-            cancel: None,
+            ..crate::EmitRequest::new(crate::EmitLimits::fixture())
         },
     )
     .expect_err("a substituted definition identity cannot produce a package");

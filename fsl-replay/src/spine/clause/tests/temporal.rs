@@ -5900,13 +5900,13 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
     );
     // The package the re-emit wrote holds the window's bounds in the clock
     // unit: `0` and `300000` of `ms`.
-    let emitted = fsl_package::emit_checked_for_fixture(
+    let emitted = fsl_package::emit(
         package,
-        fsl_package::EmitRequest {
-            limits: fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
             temporal_selections: Some(&selections),
-            cancel: None,
-        },
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        }
+        .through_original_operation(),
     )
     .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"));
     let wire: serde_json::Value =
@@ -6003,13 +6003,13 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
     let [node] = package.graph().temporal_clauses() else {
         panic!("one clause");
     };
-    let size = fsl_package::emit_checked_for_fixture(
+    let size = fsl_package::emit(
         package,
-        fsl_package::EmitRequest {
-            limits: fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
             temporal_selections: Some(&selections),
-            cancel: None,
-        },
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        }
+        .through_original_operation(),
     )
     .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"))
     .package()
@@ -6533,13 +6533,13 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
     )
     .unwrap_or_else(|refusal| panic!("the re-emit resolves the clause: {refusal}"));
     assert!(identity.over().is_some(), "the clause ranges over `e`");
-    let emitted = fsl_package::emit_checked_for_fixture(
+    let emitted = fsl_package::emit(
         package,
-        fsl_package::EmitRequest {
-            limits: fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
             temporal_selections: Some(&selections),
-            cancel: None,
-        },
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        }
+        .through_original_operation(),
     )
     .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"));
     let wire: serde_json::Value =

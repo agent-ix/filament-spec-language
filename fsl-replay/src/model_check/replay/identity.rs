@@ -12,10 +12,10 @@ use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
-    emit_checked_for_analysis, read_import_view, resolve_clause_root, resolve_hyper_root,
-    resolve_state_graph_root, AdmittedPackages, AnalysisEmission, CheckedPackage, CheckedPackageV2,
-    ClauseRootUnresolved, EmissionGraph, EmissionIdentityKind, EmitRefusal, ImportViewRefusal,
-    TemporalClockSelection, V2ReadLimits,
+    read_import_view, resolve_clause_root, resolve_hyper_root, resolve_state_graph_root,
+    AdmittedPackages, AnalysisEmission, CheckedPackage, CheckedPackageV2, ClauseRootUnresolved,
+    EmissionGraph, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
+    V2ReadLimits,
 };
 use fsl_semantics::check::{CheckedHyperClause, CheckedStateGraphClaim};
 use fsl_semantics::library::LibraryName;
@@ -35,23 +35,26 @@ pub(crate) fn emit_owned_for_analysis(
     emit: fsl_package::EmitLimits,
 ) -> AnalysisEmission {
     if !package.has_original_source_operation() {
-        return emit_checked_for_analysis(
+        return fsl_package::emit(
             package,
-            fsl_package::EmitRequest {
-                limits: emit,
+            &fsl_package::EmitRequest {
                 temporal_selections: Some(selections),
                 cancel: Some(cancel),
-            },
+                ..fsl_package::EmitRequest::new(emit)
+            }
+            .analysis(),
         );
     }
     let mut owner = fsl_package::UseEmissionBudget::new(emit, cancel);
     // Bind the result so the operation's borrow of `owner` ends before `owner` drops.
     let emission = match package.source_emission_operation(&mut owner) {
-        Ok(mut operation) => operation.emit_for_analysis(fsl_package::EmitRequest {
-            limits: emit,
-            temporal_selections: Some(selections),
-            cancel: None,
-        }),
+        Ok(mut operation) => operation.emit(
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(selections),
+                ..fsl_package::EmitRequest::new(emit)
+            }
+            .analysis(),
+        ),
         Err(refusal) => AnalysisEmission::Refused(refusal),
     };
     emission

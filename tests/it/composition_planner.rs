@@ -10,8 +10,7 @@ use std::sync::Arc;
 
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::{
-    emit_checked, read_import_view, AdmittedPackages, CheckedPackage, EmitLimits, Import,
-    V2ReadLimits,
+    emit, read_import_view, AdmittedPackages, CheckedPackage, EmitLimits, Import, V2ReadLimits,
 };
 use fsl_replay::planner::{
     interface_mismatch, DeclarationRefusal, MismatchReason, PlannerCause, PlannerDeclaration,
@@ -115,7 +114,11 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
             )
             .expect("the dependency checks"),
     ));
-    let emission = emit_checked(&package, EmitLimits::fixture()).expect("the dependency emits");
+    let emission = emit(
+        &package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the dependency emits");
     let identity = LibraryName::new(identity).expect("a library identity");
     let view = read_import_view(
         &package,

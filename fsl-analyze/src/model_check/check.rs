@@ -6982,7 +6982,11 @@ mod production_capture_lane_tests {
         control(&source, node.clause(), &letters, &claim);
 
         let emit = EmitLimits::fixture();
-        let emission = fsl_package::emit_checked_for_fixture(&package, emit).expect("emission");
+        let emission = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(emit).through_original_operation(),
+        )
+        .expect("emission");
         let limits = V2ReadLimits::bounded(1 << 24);
         let read = fsl_package::read_evaluation_emission(
             &package,

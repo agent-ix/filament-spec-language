@@ -450,8 +450,11 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
 #[test]
 fn witnesses_replay_when_the_package_also_emits_a_mixed_workload() {
     let service = World::with_mixed_workload(&prob_world::service(&p95("Two", 2)));
-    fsl_package::emit_checked(&service.package, fsl_package::EmitLimits::fixture())
-        .expect("the package with Both emits");
+    fsl_package::emit(
+        &service.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package with Both emits");
     let verdict = decide(&service, "Two", StatisticalMethod::Okamoto, 3);
     assert_eq!(verdict.witnesses.len(), 3);
     for witness in &verdict.witnesses {
@@ -470,8 +473,11 @@ fn witnesses_replay_when_the_package_also_emits_a_mixed_workload() {
         false,
         claim,
     ));
-    fsl_package::emit_checked(&health.package, fsl_package::EmitLimits::fixture())
-        .expect("the package with Both emits");
+    fsl_package::emit(
+        &health.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package with Both emits");
     let verdict = decide(&health, "Fault", StatisticalMethod::Sprt, 1);
     assert_eq!(verdict.witnesses.len(), 1);
     assert_replay(
@@ -480,9 +486,9 @@ fn witnesses_replay_when_the_package_also_emits_a_mixed_workload() {
     );
 
     let ordinary_service = World::new(&prob_world::service(&p95("Two", 2)));
-    fsl_package::emit_checked(
+    fsl_package::emit(
         &ordinary_service.package,
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("ordinary Service remains emittable");
 }
@@ -501,8 +507,11 @@ fn the_provider_entry_serves_a_package_with_a_mixed_workload() {
     use fsl_replay::TerminalValue;
 
     let world = World::with_mixed_workload(&prob_world::service(&p95("Two", 2)));
-    let before = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the supplemented unit emits");
+    let before = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the supplemented unit emits");
 
     let serve = || {
         let mut records = serve_items(
@@ -552,8 +561,11 @@ fn the_provider_entry_serves_a_package_with_a_mixed_workload() {
         }
         _ => panic!("replay preserves the measured terminal value"),
     }
-    let after = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the supplemented unit still emits");
+    let after = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the supplemented unit still emits");
     assert_eq!(before.package().bytes(), after.package().bytes());
 }
 

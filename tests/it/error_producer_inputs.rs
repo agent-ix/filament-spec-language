@@ -1985,8 +1985,11 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
     let package = fsl_package::CheckedPackage::link(graph);
     // The ordinary emission entry cannot discard a real per-protocol
     // refusal. Its declared guard names the required result-preserving API.
-    let refusal = fsl_package::emit_checked(&package, fsl_package::EmitLimits::new(1_048_576))
-        .expect_err("per-protocol results are required");
+    let refusal = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1_048_576)),
+    )
+    .expect_err("per-protocol results are required");
     assert!(matches!(
         refusal,
         fsl_package::EmitRefusal::ProtocolResultsRequired
@@ -1995,9 +1998,11 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
     assert_eq!(refusal.code().category().exit_code(), 21);
     // FR-383/FR-503 and FR-105 all-or-nothing: the proper entry retains the
     // actual source defect while admitting no unit package.
-    let result = fsl_package::emit_checked_with_protocol_results_for_fixture(
+    let result = fsl_package::emit(
         &package,
-        fsl_package::EmitLimits::new(1_048_576),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1_048_576))
+            .through_original_operation()
+            .protocol_results(),
     )
     .expect("the result-preserving entry supports refused siblings");
     assert!(result.emission().is_none());

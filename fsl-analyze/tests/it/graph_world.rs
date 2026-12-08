@@ -575,12 +575,11 @@ impl World {
             document,
         );
         let temporal_clock_selections = self.temporal_clock_selections();
-        let emission = fsl_package::emit_checked(
+        let emission = fsl_package::emit(
             &self.package,
-            fsl_package::EmitRequest {
-                limits: fsl_package::EmitLimits::fixture(),
+            &fsl_package::EmitRequest {
                 temporal_selections: Some(&temporal_clock_selections),
-                cancel: None,
+                ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
             },
         )
         .unwrap_or_else(|error| panic!("the original checked graph package emits: {error:?}"));

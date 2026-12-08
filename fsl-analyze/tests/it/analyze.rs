@@ -73,15 +73,35 @@ fn assert_same_measured_record(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     assert_eq!(actual.request_index(), expected.request_index());
-    assert_eq!(actual.protocol_analysis_key(), expected.protocol_analysis_key());
-    assert!(actual.protocol_analysis_root().is_none() && expected.protocol_analysis_root().is_none());
+    assert_eq!(
+        actual.protocol_analysis_key(),
+        expected.protocol_analysis_key()
+    );
+    assert!(
+        actual.protocol_analysis_root().is_none() && expected.protocol_analysis_root().is_none()
+    );
     assert!(actual.exact_certificate().is_none() && expected.exact_certificate().is_none());
-    assert_eq!(actual.exact_certificate_document(), expected.exact_certificate_document());
-    assert_eq!(actual.exact_counterpart_document(), expected.exact_counterpart_document());
+    assert_eq!(
+        actual.exact_certificate_document(),
+        expected.exact_certificate_document()
+    );
+    assert_eq!(
+        actual.exact_counterpart_document(),
+        expected.exact_counterpart_document()
+    );
     assert_eq!(actual.warning_copy_bytes(), expected.warning_copy_bytes());
-    assert_eq!(actual.verdict_cancellation(), expected.verdict_cancellation());
-    assert_eq!(actual.replay_result().is_some(), expected.replay_result().is_some());
-    assert_eq!(actual.settled_by_disposition(), expected.settled_by_disposition());
+    assert_eq!(
+        actual.verdict_cancellation(),
+        expected.verdict_cancellation()
+    );
+    assert_eq!(
+        actual.replay_result().is_some(),
+        expected.replay_result().is_some()
+    );
+    assert_eq!(
+        actual.settled_by_disposition(),
+        expected.settled_by_disposition()
+    );
     assert_eq!(actual.disposition_detail(), expected.disposition_detail());
     let actual_terminal = actual;
     let expected_terminal = expected;
@@ -115,13 +135,16 @@ fn assert_same_limited_value(
 ) {
     assert_eq!(actual.request_index(), expected.request_index());
     assert_eq!(actual.warning_copy_bytes(), expected.warning_copy_bytes());
-    assert_eq!(actual.verdict_cancellation(), expected.verdict_cancellation());
-    assert_eq!(actual.settled_by_disposition(), expected.settled_by_disposition());
-    assert_eq!(actual.disposition_detail(), expected.disposition_detail());
     assert_eq!(
-        actual.backend(),
-        expected.backend()
+        actual.verdict_cancellation(),
+        expected.verdict_cancellation()
     );
+    assert_eq!(
+        actual.settled_by_disposition(),
+        expected.settled_by_disposition()
+    );
+    assert_eq!(actual.disposition_detail(), expected.disposition_detail());
+    assert_eq!(actual.backend(), expected.backend());
     let (
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: actual_limit,
@@ -991,8 +1014,11 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
          { quantile 0.95 of (accumulate duration from holds(s.phase = 1) \
          until holds(s.phase = 2) within 10) <= 2 }\n";
     let world = World::new(&prob_world::service(claim));
-    let before = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("S4 emits Service with its random parameters, reward and workload");
+    let before = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("S4 emits Service with its random parameters, reward and workload");
     assert!(!before.package().bytes().is_empty());
 
     let engines = Engines::fsl().expect("they register");
@@ -1050,8 +1076,11 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
             fsl_replay::statistical::SampledWitnessReplay::Reproduced
         );
     }
-    let after = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("Service still emits after both provider entries settle");
+    let after = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("Service still emits after both provider entries settle");
     assert_eq!(after.package().bytes(), before.package().bytes());
 }
 

@@ -3820,9 +3820,11 @@ mod tests {
                 fixture::Variant::CAS
             };
             let world = fixture::World::with(variant, &text);
-            let emitted =
-                fsl_package::emit_checked(world.package(), fsl_package::EmitLimits::fixture())
-                    .unwrap();
+            let emitted = fsl_package::emit(
+                world.package(),
+                &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+            )
+            .unwrap();
             let read = fsl_package::read_evaluation_emission(
                 world.package(),
                 &emitted,

@@ -1020,35 +1020,33 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
     ));
     for (entrypoint, result) in [
         (
-            "emit_checked, cancel",
-            crate::emit::emit_checked(
+            "emit, cancel",
+            crate::emit(
                 &combined_package,
-                crate::EmitRequest {
-                    limits: ceiling(),
-                    temporal_selections: None,
+                &crate::EmitRequest {
                     cancel: Some(&filament_exact::Cancel::new()),
+                    ..crate::EmitRequest::new(ceiling())
                 },
             ),
         ),
         (
-            "emit_checked, selections",
-            crate::emit::emit_checked(
+            "emit, selections",
+            crate::emit(
                 &combined_package,
-                crate::EmitRequest {
-                    limits: ceiling(),
+                &crate::EmitRequest {
                     temporal_selections: Some(&[]),
-                    cancel: None,
+                    ..crate::EmitRequest::new(ceiling())
                 },
             ),
         ),
         (
-            "emit_checked, selections and cancel",
-            crate::emit::emit_checked(
+            "emit, selections and cancel",
+            crate::emit(
                 &combined_package,
-                crate::EmitRequest {
-                    limits: ceiling(),
+                &crate::EmitRequest {
                     temporal_selections: Some(&[]),
                     cancel: Some(&filament_exact::Cancel::new()),
+                    ..crate::EmitRequest::new(ceiling())
                 },
             ),
         ),
@@ -1104,8 +1102,8 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
 
     let third_good = good.replace("protocol Flow", "protocol ThirdGood");
     let standalone_third_package = CheckedPackage::link(check(&third_good));
-    let standalone_third = protocol_results(&standalone_third_package)
-        .expect("ThirdGood emits alone");
+    let standalone_third =
+        protocol_results(&standalone_third_package).expect("ThirdGood emits alone");
     let ProtocolEmissionResult::Emitted {
         clause_key: third_clause_key,
         nodes: third_baseline,
@@ -1182,8 +1180,8 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
     );
     let padded_without_flow = format!("{}\n{broken}", " ".repeat(good.len()));
     let padded_without_flow_package = CheckedPackage::link(check(&padded_without_flow));
-    let padded_without_flow = protocol_results(&padded_without_flow_package)
-        .expect("Broken refuses without Flow");
+    let padded_without_flow =
+        protocol_results(&padded_without_flow_package).expect("Broken refuses without Flow");
     let ProtocolEmissionResult::Refused {
         source_index: padded_source_index,
         declaration_span: padded_declaration_span,
@@ -1367,8 +1365,7 @@ fn protocol_results_mark_only_budget_exhaustion_incomplete_in_source_order() {
     let exact = checked_protocols_with_budget(&three, empty_budget + protocol_work)
         .expect("the work limit is scoped to its protocols");
     let exact_package = CheckedPackage::link(exact);
-    let exact = protocol_results(&exact_package)
-        .expect("the first protocol's nodes are retained");
+    let exact = protocol_results(&exact_package).expect("the first protocol's nodes are retained");
     assert!(matches!(
         exact.aggregate(),
         ProtocolEmissionAggregate::Incomplete { .. }
@@ -1392,8 +1389,8 @@ fn protocol_results_mark_only_budget_exhaustion_incomplete_in_source_order() {
     let reversed = checked_protocols_with_budget(&reversed_protocols, empty_budget + protocol_work)
         .expect("reordered protocol checks complete as individual results");
     let reversed_package = CheckedPackage::link(reversed);
-    let reversed = protocol_results(&reversed_package)
-        .expect("the first protocol's nodes are retained");
+    let reversed =
+        protocol_results(&reversed_package).expect("the first protocol's nodes are retained");
     assert!(matches!(
         reversed.results(),
         [
@@ -1406,8 +1403,8 @@ fn protocol_results_mark_only_budget_exhaustion_incomplete_in_source_order() {
     let sufficient = checked_protocols_with_budget(&three, empty_budget + 3 * protocol_work)
         .expect("three equal protocols fit three times the measured work");
     let sufficient_package = CheckedPackage::link(sufficient);
-    let sufficient = protocol_results(&sufficient_package)
-        .expect("all protocol results are emitted");
+    let sufficient =
+        protocol_results(&sufficient_package).expect("all protocol results are emitted");
     assert!(matches!(
         sufficient.aggregate(),
         ProtocolEmissionAggregate::Emitted
@@ -1418,8 +1415,8 @@ fn protocol_results_mark_only_budget_exhaustion_incomplete_in_source_order() {
         checked_protocols_with_budget(&reversed_protocols, empty_budget + 3 * protocol_work)
             .expect("three equal protocols fit three times the measured work in either order");
     let reversed_sufficient_package = CheckedPackage::link(reversed_sufficient);
-    let reversed_sufficient = protocol_results(&reversed_sufficient_package)
-        .expect("all reversed results are emitted");
+    let reversed_sufficient =
+        protocol_results(&reversed_sufficient_package).expect("all reversed results are emitted");
     assert!(matches!(
         reversed_sufficient.results(),
         [

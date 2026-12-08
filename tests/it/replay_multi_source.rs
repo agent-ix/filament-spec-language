@@ -350,9 +350,10 @@ fn d10_units(reverse: bool) -> D10Units {
         clause_node.clone(),
         clause.claim().clone(),
     );
-    let package_bytes = fsl_package::emit_checked_for_fixture(
+    let package_bytes = fsl_package::emit(
         checked[0].package(),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .expect("D10 package emits")
     .package()

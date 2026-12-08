@@ -529,9 +529,12 @@ fn timed_document_has_no_component_member() {
     let mut doc = document(&settle(&world, "Deadline"));
     doc["components"] = json!([]);
     assert!(!accepted(&world, "Deadline", &doc));
-    let emission =
-        fsl_package::emit_checked_for_fixture(&world.package, fsl_package::EmitLimits::fixture())
-            .expect("S4 emits the Retx unit");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
+    )
+    .expect("S4 emits the Retx unit");
     let text = String::from_utf8_lossy(emission.package().bytes()).into_owned();
     assert!(!text.contains("timed-product/v1"));
 }

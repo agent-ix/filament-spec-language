@@ -95,8 +95,11 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             &json!({"p": initial_union}),
         );
         let request = world.request();
-        let emission = fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture())
-            .expect("emit source checked package");
+        let emission = fsl_package::emit(
+            &world.package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+        )
+        .expect("emit source checked package");
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
             request.packages,
@@ -271,8 +274,11 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         DIRECT_DENSE,
     );
     let request = world.request();
-    let emission =
-        fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture()).expect("emit");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("emit");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         request.packages,
@@ -405,8 +411,11 @@ fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
             &body,
         );
         let request = world.request();
-        let emission = fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture())
-            .expect("emit");
+        let emission = fsl_package::emit(
+            &world.package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+        )
+        .expect("emit");
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
             request.packages,
@@ -529,8 +538,11 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         ),
     );
     let request = world.request();
-    let emission =
-        fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture()).expect("emit");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("emit");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         request.packages,
@@ -809,7 +821,11 @@ struct Handoff {
 }
 
 fn handoff(package: &CheckedPackage, documents: &Documents) -> Handoff {
-    let emission = fsl_package::emit_checked(package, EmitLimits::fixture()).expect("emits");
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &documents.packages,

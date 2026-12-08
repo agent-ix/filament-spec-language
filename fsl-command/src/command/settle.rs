@@ -253,13 +253,14 @@ pub(super) fn admitted_read_of<'p>(
     cancel: &Cancel,
 ) -> Option<fsl_package::AdmittedPackageRead<'p>> {
     let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name()).ok()?;
-    let fsl_package::AnalysisEmission::Complete(emission) = fsl_package::emit_checked_for_analysis(
+    let fsl_package::AnalysisEmission::Complete(emission) = fsl_package::emit(
         package,
-        fsl_package::EmitRequest {
-            limits: limits.emit,
+        &fsl_package::EmitRequest {
             temporal_selections: Some(selections),
             cancel: Some(cancel),
-        },
+            ..fsl_package::EmitRequest::new(limits.emit)
+        }
+        .analysis(),
     ) else {
         return None;
     };

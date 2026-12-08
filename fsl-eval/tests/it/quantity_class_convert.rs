@@ -951,8 +951,11 @@ fn with_bare<T>(
     use fsl_model_intake::package_input;
     use fsl_semantics::library::LibraryName;
 
-    let emission = fsl_package::emit_checked(package, fsl_package::EmitLimits::fixture())
-        .expect("the checked unit emits");
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked unit emits");
     let no_models =
         fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model inputs");
     let read = fsl_package::read_evaluation_emission(

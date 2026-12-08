@@ -3,7 +3,7 @@
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
 use fsl_bench::{package, widen};
-use fsl_package::{emit_package, read_evaluation_emission, EmitLimits, SourceWitnessSupplier};
+use fsl_package::{emit, read_evaluation_emission, EmitLimits, SourceWitnessSupplier};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use std::hint::black_box;
@@ -31,10 +31,10 @@ fn package_axes(criterion: &mut Criterion) {
         emit_group.bench_function(BenchmarkId::from_parameter(count), |b| {
             b.iter(|| {
                 let checked_package = fixture.checked.package();
-                black_box(emit_package(
+                black_box(emit(
                     checked_package,
-                    |location| checked_package.graph().region(location),
-                    EmitLimits::new(1 << 32),
+                    &fsl_package::EmitRequest::new(EmitLimits::new(1 << 32))
+                        .regions(&|location| checked_package.graph().region(location)),
                 ))
             });
         });

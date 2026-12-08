@@ -5,7 +5,7 @@
 //! This module holds `QualifiedName` (the layer-6 `replay`/[`super::
 //! CheckedPackage::call`] lookup key) and [`ValueFunctionFamily`]'s
 //! [`super::s6a::ReferenceEvaluation`] half. The checked-package producer
-//! FR-065-AC-2 verifies against is `fsl_package::emit_checked` plus its I2
+//! FR-065-AC-2 verifies against is `fsl_package::emit` plus its I2
 //! reader (`fsl-package/src/emit/tests.rs`); S4 linking is
 //! `fsl_package::CheckedPackage::link`, not a step this module repeats.
 //! ADR-011 §7.3 M-5 (FR-068) moved this module's checking-only

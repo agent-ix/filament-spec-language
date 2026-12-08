@@ -87,12 +87,11 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
             })
             .collect::<Vec<_>>();
     let package = fsl_package::CheckedPackage::link(graph);
-    fsl_package::emit_checked(
+    fsl_package::emit(
         &package,
-        fsl_package::EmitRequest {
-            limits: fsl_package::EmitLimits::new(1 << 20),
+        &fsl_package::EmitRequest {
             temporal_selections: Some(&selections),
-            cancel: None,
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 20))
         },
     )
     .expect("protocol package emits")

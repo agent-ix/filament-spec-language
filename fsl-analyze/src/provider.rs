@@ -3470,25 +3470,23 @@ pub(crate) fn emit_selected(
     limits: EmitLimits,
 ) -> Result<fsl_package::Emission, fsl_package::EmitRefusal> {
     if !package.has_original_source_operation() {
-        return fsl_package::emit_checked(
+        return fsl_package::emit(
             package,
-            fsl_package::EmitRequest {
-                limits,
+            &fsl_package::EmitRequest {
                 temporal_selections: Some(selections),
-                cancel: None,
+                ..fsl_package::EmitRequest::new(limits)
             },
         );
     }
     if selections.is_empty() && package.remembered_emission().is_some() {
-        return fsl_package::emit_checked(package, limits);
+        return fsl_package::emit(package, &fsl_package::EmitRequest::new(limits));
     }
     let cancel = Cancel::new();
     let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
     let mut operation = package.source_emission_operation(&mut owner)?;
-    operation.emit_checked(fsl_package::EmitRequest {
-        limits,
+    operation.emit(&fsl_package::EmitRequest {
         temporal_selections: Some(selections),
-        cancel: None,
+        ..fsl_package::EmitRequest::new(limits)
     })
 }
 
@@ -3499,24 +3497,26 @@ pub(crate) fn emit_selected_for_analysis(
     limits: EmitLimits,
 ) -> fsl_package::AnalysisEmission {
     if !package.has_original_source_operation() {
-        return fsl_package::emit_checked_for_analysis(
+        return fsl_package::emit(
             package,
-            fsl_package::EmitRequest {
-                limits,
+            &fsl_package::EmitRequest {
                 temporal_selections: Some(selections),
-                cancel: None,
-            },
+                ..fsl_package::EmitRequest::new(limits)
+            }
+            .analysis(),
         );
     }
     let cancel = Cancel::new();
     let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
     // Bind the result so the operation's borrow of `owner` ends before `owner` drops (E0597).
     let emission = match package.source_emission_operation(&mut owner) {
-        Ok(mut operation) => operation.emit_for_analysis(fsl_package::EmitRequest {
-            limits,
-            temporal_selections: Some(selections),
-            cancel: None,
-        }),
+        Ok(mut operation) => operation.emit(
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(selections),
+                ..fsl_package::EmitRequest::new(limits)
+            }
+            .analysis(),
+        ),
         Err(refusal) => fsl_package::AnalysisEmission::Refused(refusal),
     };
     emission

@@ -197,7 +197,14 @@ fn native_prefix_requires_original_budget_identity_policy_and_cancel_handle() {
         Err(NativeProtocolPrefixRefusal::IdentityPolicy { .. })
     ));
     assert!(matches!(
-        with_producer_native_protocol_prefix(&system, &original_budget, 0, &[], &Cancel::new(), |_| ()),
+        with_producer_native_protocol_prefix(
+            &system,
+            &original_budget,
+            0,
+            &[],
+            &Cancel::new(),
+            |_| ()
+        ),
         Err(NativeProtocolPrefixRefusal::ForeignCancellation)
     ));
     let absent = original(&world, None, Some(&cancel));
@@ -215,7 +222,14 @@ fn native_prefix_requires_original_budget_identity_policy_and_cancel_handle() {
             input_bytes: original_budget.1.input_bytes - 1,
         });
     assert!(matches!(
-        with_producer_native_protocol_prefix(&different_system, &original_budget, 0, &[], &cancel, |_| ()),
+        with_producer_native_protocol_prefix(
+            &different_system,
+            &original_budget,
+            0,
+            &[],
+            &cancel,
+            |_| ()
+        ),
         Err(NativeProtocolPrefixRefusal::IdentityPolicy { .. })
     ));
     let mut subject = world.subject();
@@ -268,10 +282,11 @@ fn native_prefix_preserves_preexisting_unpaid_charge_before_later_cancel() {
         (denied, ledger.consumed())
     };
     cancel.cancel(CancelCause::Deadline);
-    let error = with_producer_native_protocol_prefix(&system, &original_budget, 0, &[], &cancel, |_| {
-        panic!("unpaid prefix unavailable")
-    })
-    .expect_err("original refusal");
+    let error =
+        with_producer_native_protocol_prefix(&system, &original_budget, 0, &[], &cancel, |_| {
+            panic!("unpaid prefix unavailable")
+        })
+        .expect_err("original refusal");
     assert!(
         matches!(error, NativeProtocolPrefixRefusal::Budget { denied: actual, consumed: actual_consumed, locus: Some(actual_locus), .. } if actual == denied && actual_consumed == consumed && actual_locus == locus)
     );
@@ -362,7 +377,8 @@ fn native_prefix_exact_original_limits_and_shared_spend_are_not_reset() {
         let allowance = budget(work, storage);
         let cancel = Cancel::new();
         let system = original(&world, Some(&allowance), Some(&cancel));
-        let result = with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |_| ());
+        let result =
+            with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |_| ());
         if let Some(expected) = expected {
             assert!(
                 matches!(result, Err(NativeProtocolPrefixRefusal::Budget { denied, .. }) if denied.kind == expected)
@@ -409,9 +425,10 @@ fn native_prefix_preconsumed_work_and_storage_remain_spent() {
                 )
                 .expect("spend actual remaining allowance");
         }
-        let result = with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |_| {
-            panic!("spent allowance unavailable")
-        });
+        let result =
+            with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |_| {
+                panic!("spent allowance unavailable")
+            });
         assert!(
             matches!(result, Err(NativeProtocolPrefixRefusal::Budget { denied, .. }) if denied.kind == kind)
         );
@@ -526,8 +543,11 @@ fn with_source_and_genuine_package_native(
     let source_budget = budget(WORK, STORAGE);
     let cancel = Cancel::new();
     let source = original(&world, Some(&source_budget), Some(&cancel));
-    let emission = fsl_package::emit_checked(&world.checked, EmitLimits::fixture())
-        .expect("genuine package emission");
+    let emission = fsl_package::emit(
+        &world.checked,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("genuine package emission");
     let mut native = world.subject();
     let admitted = fsl_package::read_evaluation_emission(
         &world.checked,
@@ -1055,23 +1075,24 @@ fn native_prefix_codec_same_scope_admission_latches_cancel_before_capacity() {
     let allowance = budget(WORK, STORAGE);
     let cancel = Cancel::new();
     let system = original(&world, Some(&allowance), Some(&cancel));
-    let result = with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |prefix| {
-        let mut list = Vec::<u64>::new();
-        cancel.cancel(CancelCause::Requested);
-        assert!(matches!(
-            prefix.reserve_items(&mut list, 1),
-            Err(NativeProtocolPrefixRefusal::Cancelled(
-                CancelCause::Requested
-            ))
-        ));
-        assert_eq!(list.capacity(), 0, "no allocation after original stop");
-        assert!(matches!(
-            prefix.admit_owned_storage(1),
-            Err(NativeProtocolPrefixRefusal::Cancelled(
-                CancelCause::Requested
-            ))
-        ));
-    });
+    let result =
+        with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |prefix| {
+            let mut list = Vec::<u64>::new();
+            cancel.cancel(CancelCause::Requested);
+            assert!(matches!(
+                prefix.reserve_items(&mut list, 1),
+                Err(NativeProtocolPrefixRefusal::Cancelled(
+                    CancelCause::Requested
+                ))
+            ));
+            assert_eq!(list.capacity(), 0, "no allocation after original stop");
+            assert!(matches!(
+                prefix.admit_owned_storage(1),
+                Err(NativeProtocolPrefixRefusal::Cancelled(
+                    CancelCause::Requested
+                ))
+            ));
+        });
     assert!(
         matches!(
             result,
@@ -1364,23 +1385,15 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         source: NativeJoinLocusSource::AdapterRow(8),
         form: "recording-retained-json",
     };
-    admit_native_protocol_json_ownership(
-        &system, &allowance, &cancel, &payload, locus,
-    )
-    .expect("original pre-prefix logical payload ownership");
+    admit_native_protocol_json_ownership(&system, &allowance, &cancel, &payload, locus)
+        .expect("original pre-prefix logical payload ownership");
     let before_read = allowance
         .0
         .lock()
         .expect("original private session ledger")
         .consumed();
-    admit_recording_read_charge(
-        &allowance,
-        &cancel,
-        NativeJoinChargeKind::Work,
-        1,
-        locus,
-    )
-    .expect("resource-only contextual read requires no reconstructed system");
+    admit_recording_read_charge(&allowance, &cancel, NativeJoinChargeKind::Work, 1, locus)
+        .expect("resource-only contextual read requires no reconstructed system");
     let after_read = allowance
         .0
         .lock()
@@ -1419,14 +1432,9 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
     ] {
         let short = budget(work, storage);
         let short_system = original(&world, Some(&short), Some(&cancel));
-        let denied = admit_native_protocol_json_ownership(
-            &short_system,
-            &short,
-            &cancel,
-            &payload,
-            locus,
-        )
-        .expect_err("original owner allowance bounds payload inspection/transfer");
+        let denied =
+            admit_native_protocol_json_ownership(&short_system, &short, &cancel, &payload, locus)
+                .expect_err("original owner allowance bounds payload inspection/transfer");
         assert!(
             matches!(denied, NativeProtocolPrefixRefusal::Budget { denied, locus: Some(actual), .. } if denied.kind == expected && actual == locus)
         );
@@ -1436,28 +1444,18 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
     }
     let foreign = budget(WORK, STORAGE);
     assert_eq!(
-        admit_native_protocol_json_ownership(
-            &system, &foreign, &cancel, &payload, locus
-        ),
+        admit_native_protocol_json_ownership(&system, &foreign, &cancel, &payload, locus),
         Err(NativeProtocolPrefixRefusal::ForeignBudget)
     );
     cancel.cancel(CancelCause::Deadline);
     assert!(matches!(
-        admit_recording_read_charge(
-            &allowance,
-            &cancel,
-            NativeJoinChargeKind::Work,
-            1,
-            locus
-        ),
+        admit_recording_read_charge(&allowance, &cancel, NativeJoinChargeKind::Work, 1, locus),
         Err(NativeProtocolPrefixRefusal::Cancelled(
             CancelCause::Deadline
         ))
     ));
     assert!(matches!(
-        admit_native_protocol_json_ownership(
-            &system, &allowance, &cancel, &payload, locus
-        ),
+        admit_native_protocol_json_ownership(&system, &allowance, &cancel, &payload, locus),
         Err(NativeProtocolPrefixRefusal::Cancelled(
             CancelCause::Deadline
         ))
@@ -1634,8 +1632,13 @@ fn native_prefix_supplied_value_bridge_keeps_original_work_storage_and_cancel() 
                 .reference_model()
                 .type_identity(&crate::fill::key("Cell"))
                 .expect("original type");
-            let result =
-                with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |prefix| {
+            let result = with_producer_native_protocol_prefix(
+                &system,
+                &allowance,
+                0,
+                &[],
+                &cancel,
+                |prefix| {
                     if stop < 2 {
                         let mut ledger = allowance.0.lock().expect("released original ledger");
                         let consumed = ledger.consumed();
@@ -1681,7 +1684,8 @@ fn native_prefix_supplied_value_bridge_keeps_original_work_storage_and_cancel() 
                             .supplied_value_matches(node, &filament_exact::Value::Boolean(true))
                             .is_err());
                     }
-                });
+                },
+            );
             match stop {
                 0 => assert!(
                     matches!(result, Err(NativeProtocolPrefixRefusal::Budget { denied, .. }) if denied.kind == NativeJoinChargeKind::Work)
@@ -1953,12 +1957,10 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                     source: NativeJoinLocusSource::AdapterRow(11),
                     form: "recording-caller-root-witness",
                 };
-                assert!(
-                    native_protocol_recording_root_matches(
-                        system, allowance, cancel, &reference, locus
-                    )
-                    .unwrap()
-                );
+                assert!(native_protocol_recording_root_matches(
+                    system, allowance, cancel, &reference, locus
+                )
+                .unwrap());
                 let mut original_node = None;
                 for observed in &world.initial {
                     // This is actual caller input authoring from the existing

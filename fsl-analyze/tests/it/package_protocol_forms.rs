@@ -109,12 +109,11 @@ pub(crate) fn with_routes<'c>(
             )
         })
         .collect::<Vec<_>>();
-    let emission = fsl_package::emit_checked(
+    let emission = fsl_package::emit(
         checked,
-        fsl_package::EmitRequest {
-            limits: EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
             temporal_selections: Some(&clocks),
-            cancel: None,
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
         },
     )
     .expect("the checked protocol emits");

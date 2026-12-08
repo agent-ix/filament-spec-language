@@ -959,11 +959,12 @@ fn drive(
                         // under a handle the stream's cancellation does not reach: a
                         // cancelled emission would remember nothing and the analyze
                         // read would emit without the clock selections.
-                        let _ = fsl_package::emit_dependency_with_temporal_selections_and_cancel(
+                        let _ = fsl_package::emit(
                             checked.package(),
-                            selections,
-                            &Cancel::new(),
-                            routed.limits.emit,
+                            &fsl_package::EmitRequest::new(routed.limits.emit)
+                                .selections(selections)
+                                .cancel(&Cancel::new())
+                                .dependency(),
                         );
                         super::analyze::settle_items(
                             checked.package(),

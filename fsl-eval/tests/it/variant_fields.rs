@@ -130,8 +130,11 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
     for alias in ["M", "Renamed"] {
         let functions = format!("function pick using v(): {alias}::Tier pure {{ {alias}::Tier::Gold }}\nfunction same using v(): Boolean pure {{ pick() = {alias}::Tier::Gold }}\nfunction other using v(): Boolean pure {{ pick() = {alias}::Tier::Standard }}\nfunction different using v(): Boolean pure {{ pick() != {alias}::Tier::Standard }}\nfunction not_same using v(): Boolean pure {{ pick() != {alias}::Tier::Gold }}\nfunction pass using v(t: {alias}::Tier): {alias}::Tier pure {{ t }}\nfunction forwarded using v(): {alias}::Tier pure {{ pass({alias}::Tier::Standard) }}");
         let package = package_functions(&document, alias, &functions);
-        let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-            .expect("selected enums emit");
+        let emission = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("selected enums emit");
         let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
         let read = fsl_package::read_evaluation_emission(
             &package,
@@ -920,8 +923,11 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
         function idle using v(): M::Phase pure { M::Phase::Idle }\n\
         function pass_phase using v(p: M::Phase): M::Phase pure { p }\n";
     let package = package_functions(&document, "M", functions);
-    let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-        .expect("selected unions emit");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("selected unions emit");
     let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
     let read = fsl_package::read_evaluation_emission(
         &package,

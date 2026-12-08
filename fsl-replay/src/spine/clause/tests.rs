@@ -1731,7 +1731,7 @@ fn config_version_domain_document_with_operations(
 /// `state`/`operation_anchor` and `state`/`frame` emission a postcondition
 /// of `attemptUpdate` needs to reach S5: before it, any clause naming the
 /// operation refused `EmitRefusal::UnlocatedOccurrence` at S5
-/// (`fsl_package::emit::emit_checked`), because S4 emitted no `state` node
+/// (`fsl_package::emit`), because S4 emitted no `state` node
 /// at all ("Today FSL emits no `state` node",
 /// `spec/functional/FR-105-emit-state-nodes.md`). `VersionUnchanged` below
 /// is that postcondition, now reachable through `run_clause` end to end.
@@ -4051,7 +4051,7 @@ fn s4_emits_exactly_the_fr_105_state_nodes() {
 /// nodes with no `state`/`frame` node; this test drives it over the real
 /// `frame` node of a compiled state-clause package. It reaches
 /// `fsl-package`'s `test-support`-gated seam
-/// (`emit_checked_with_fault`/`checked_node_id_of`) across the crate
+/// (`EmitRequest::fault`/`checked_node_id_of`) across the crate
 /// boundary, enabled only by this crate's own `[dev-dependencies]` edge
 /// (`fsl-replay/Cargo.toml`; `no_shipped_dependency_enables_test_support`
 /// checks no shipped dependency ever enables it).
@@ -4072,18 +4072,19 @@ fn a_fault_on_the_frame_node_refuses_the_whole_config_version_package() {
     let frame_id = fsl_package::checked_node_id_of(&frame_key);
     let fault_reason = "fault injection (test): forced encoding failure at the frame node";
 
-    let refusal = fsl_package::emit_checked_with_fault_for_fixture(
+    let refusal = fsl_package::emit(
         &compiled.package,
-        |id| {
-            if *id == frame_id {
-                Some(fsl_package::EmitRefusal::Encoding {
-                    reason: fault_reason.to_owned(),
-                })
-            } else {
-                None
-            }
-        },
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture())
+            .fault(&|id| {
+                if *id == frame_id {
+                    Some(fsl_package::EmitRefusal::Encoding {
+                        reason: fault_reason.to_owned(),
+                    })
+                } else {
+                    None
+                }
+            })
+            .through_original_operation(),
     )
     .expect_err("a fault at the frame node refuses the whole package");
 
@@ -5172,8 +5173,11 @@ fn s4_state_package_reads_back_through_i2() {
     let (_, packages) = config_version_unit_and_packages();
     let first = config_version_compiled();
 
-    let emission = fsl_package::emit_checked_for_fixture(&first.package, EmitLimits::fixture())
-        .unwrap_or_else(|refusal| panic!("emission refused: {refusal:?}"));
+    let emission = fsl_package::emit(
+        &first.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .unwrap_or_else(|refusal| panic!("emission refused: {refusal:?}"));
     let library = LibraryName::new("fixture".to_owned()).unwrap();
     let mut admitted = fsl_package::AdmittedPackages::default();
     let view = fsl_package::read_import_view(

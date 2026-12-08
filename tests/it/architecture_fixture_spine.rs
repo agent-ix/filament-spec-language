@@ -298,9 +298,10 @@ fn architecture_fixture_binds_references_through_spine_i2() {
             .is_some(),
         "the field read binds to the selected Pump.id domain key"
     );
-    let emitted = fsl_package::emit_checked_for_fixture(
+    let emitted = fsl_package::emit(
         checked.package(),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .expect("checked unit emits");
     assert!(

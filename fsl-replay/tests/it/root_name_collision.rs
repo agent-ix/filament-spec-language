@@ -93,8 +93,11 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
             )
             .expect("the unit checks"),
     );
-    let emission: Emission =
-        fsl_package::emit_checked(&checked, EmitLimits::fixture()).expect("the unit emits");
+    let emission: Emission = fsl_package::emit(
+        &checked,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the unit emits");
     let admitted: CheckedPackageV2 = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),

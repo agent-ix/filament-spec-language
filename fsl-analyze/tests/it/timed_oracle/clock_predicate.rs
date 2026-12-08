@@ -255,8 +255,11 @@ fn with_bare_package<T>(
     world: &crate::timed_world::World,
     read: impl FnOnce(&CheckedPackageV2, &BarePackage<'_>) -> T,
 ) -> T {
-    let emission = fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture())
-        .expect("the package emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("the package emits");
     let domain = fsl_model_intake::package_input([document().as_slice()])
         .expect("the domain package admits");
     let admitted = fsl_package::admit_checked_package(
@@ -645,8 +648,11 @@ fn claim_occurrences_in(document: &[u8], predicate: &str) -> (OccurrenceKey, Occ
          {{ expected elapsed until holds({predicate}) <= 3 ms }}\n"
     );
     let world = timed_world::world(document, PROFILES, &body(&claim));
-    let emission = fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture())
-        .expect("the package emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("the package emits");
     let domain = fsl_model_intake::package_input([document]).expect("the domain package admits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
@@ -759,8 +765,11 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
     let claim = "probabilistic E using inf on M over (c: M::Call) under every scheduler on origin \
                  { expected elapsed until holds(c.x >= 2 ms) <= 3 ms }\n";
     let world = timed_world::world(&document(), PROFILES, &body(claim));
-    let emission = fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture())
-        .expect("the package emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("the package emits");
     let domain = fsl_model_intake::package_input([document().as_slice()])
         .expect("the domain package admits");
     let admitted = fsl_package::admit_checked_package(

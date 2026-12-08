@@ -38,8 +38,11 @@ fn both_views_read_equal_facts_for_the_counter_package() {
         EmitLimits::fixture(),
     )
     .expect("the strict reader admits the package's own emission");
-    let emission =
-        fsl_package::emit_checked(&package, EmitLimits::fixture()).expect("the package emits");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the package emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &domain,

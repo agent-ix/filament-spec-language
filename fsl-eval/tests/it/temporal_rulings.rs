@@ -1329,10 +1329,9 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     let emission = package
         .original_source_operation()
         .and_then(|mut operation| {
-            operation.emit_checked(fsl_package::EmitRequest {
-                limits: fsl_package::EmitLimits::fixture(),
+            operation.emit(&fsl_package::EmitRequest {
                 temporal_selections: Some(&selections),
-                cancel: None,
+                ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
             })
         })
         .expect("the package emits");

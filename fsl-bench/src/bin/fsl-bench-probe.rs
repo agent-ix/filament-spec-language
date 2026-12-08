@@ -278,10 +278,10 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
     let parse_calls: Option<u64> = None;
     let checked_package = fixture.checked.package();
     let succeeded = match axis {
-        PackageAxis::Emit => fsl_package::emit_package(
+        PackageAxis::Emit => fsl_package::emit(
             checked_package,
-            |location| checked_package.graph().region(location),
-            fsl_package::EmitLimits::new(1 << 32),
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 32))
+                .regions(&|location| checked_package.graph().region(location)),
         )
         .is_ok(),
         PackageAxis::Read => fsl_package::read_evaluation_emission(

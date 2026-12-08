@@ -638,8 +638,11 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
         );
     }
 
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the checked claims emit");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked claims emit");
     let admitted = match filament_contract_model::CheckedPackageV2::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),

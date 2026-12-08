@@ -2836,7 +2836,7 @@ fn the_transfer_unit_emits_and_strict_reads_its_package() {
     let emit = fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT);
     let emitted = package
         .original_source_operation()
-        .and_then(|mut operation| operation.emit_checked(emit));
+        .and_then(|mut operation| operation.emit(&fsl_package::EmitRequest::new(emit)));
     if let Err(refusal) = emitted {
         panic!("the transfer unit's package is not emitted: {refusal:?}");
     }

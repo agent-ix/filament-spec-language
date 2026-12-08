@@ -2469,15 +2469,16 @@ fn package_with_temporal_selections_impl(
                 // retained source captures, and pays its own traversal.
                 let mut operation = checked.package.source_emission_operation(&mut owner)?;
                 let request = pkg::EmitRequest {
-                    limits: limits.emit(),
                     temporal_selections: Some(&own),
                     cancel: Some(cancel),
+                    ..pkg::EmitRequest::new(limits.emit())
                 };
                 #[cfg(feature = "test-support")]
                 if let Some(probe) = probe {
-                    return operation.emit_protocol_results_with_probe(request, probe);
+                    let probe = std::cell::RefCell::new(probe);
+                    return operation.emit(&request.probe(&probe).protocol_results());
                 }
-                operation.emit_protocol_results(request)
+                operation.emit(&request.protocol_results())
             })
             .map_err(emit_refusal)?;
             let results = merge_emission_results(
@@ -3404,7 +3405,14 @@ fn emit_unit(
 ) -> Result<Emission, Box<CompileRefusal>> {
     let emission = package
         .original_source_operation()
-        .and_then(|mut operation| operation.emit_dependency(selections, cancel, limits.emit()))
+        .and_then(|mut operation| {
+            operation.emit(
+                &fsl_package::EmitRequest::new(limits.emit())
+                    .selections(selections)
+                    .cancel(cancel)
+                    .dependency(),
+            )
+        })
         .map_err(emit_refusal)?;
     if !emission.omitted().is_empty() {
         return Err(Box::new(CompileRefusal::Omitted(

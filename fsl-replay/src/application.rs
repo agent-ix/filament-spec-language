@@ -2751,8 +2751,11 @@ mod tests {
             .iter()
             .next()
             .expect("dependency package");
-        let independent = fsl_package::emit_checked(dependency, fsl_package::EmitLimits::fixture())
-            .expect("independent emission");
+        let independent = fsl_package::emit(
+            dependency,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("independent emission");
         assert_eq!(bytes, independent.package().bytes());
         assert!(!bytes.is_empty());
         let clone = handle.clone();

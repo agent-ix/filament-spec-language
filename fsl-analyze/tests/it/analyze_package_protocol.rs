@@ -235,8 +235,11 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
         capacities,
         memory: crate::fill::source_memory(compiled.checked(), "Flow"),
     };
-    let emission = fsl_package::emit_checked_for_fixture(compiled.checked(), EmitLimits::fixture())
-        .expect("emission");
+    let emission = fsl_package::emit(
+        compiled.checked(),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("emission");
     let admitted = compiled.admitted();
     let identities = emission
         .identity_rows(admitted, &mut V2ReadLimits::fixture().native_join_budget())
@@ -2175,8 +2178,7 @@ fn typed_model_subject_protocol_replay_does_not_require_function_inputs_on_eithe
         let ws = Workspace::new(&format!("model-subject-{item_kind}"));
         let path = channel_send_request(&ws, 1, "block", "at-least-once", "", "false");
         let mut request: Value =
-            serde_json::from_slice(&std::fs::read(&path).expect("request"))
-                .expect("request JSON");
+            serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
         request["request"]["items"][0]["temporal"]["item_kind"] = json!(item_kind);
         request["request"]
             .as_object_mut()
@@ -2418,8 +2420,11 @@ fn with_capacity_subjects(
             model: crate::fill::PACKAGE.to_owned(),
         })
         .collect();
-    let emission = fsl_package::emit_checked_for_fixture(compiled.checked(), EmitLimits::fixture())
-        .expect("emission");
+    let emission = fsl_package::emit(
+        compiled.checked(),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("emission");
     let identities = emission
         .identity_rows(
             compiled.admitted(),
@@ -3070,9 +3075,10 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                     &ws.path(crate::analyze_cli_support::HANDOFF),
                 )
                 .expect("the original mixed fixture compiles");
-                let emission = fsl_package::emit_checked_for_fixture(
+                let emission = fsl_package::emit(
                     compiled.checked(),
-                    EmitLimits::fixture(),
+                    &fsl_package::EmitRequest::new(EmitLimits::fixture())
+                        .through_original_operation(),
                 )
                 .expect("genuine mixed emission");
                 let identities = emission
@@ -4390,8 +4396,11 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
         model: MemoryModelName::Tso,
     }];
     let source = documents.subject(compiled.checked(), "SB", &selection);
-    let emission = fsl_package::emit_checked_for_fixture(compiled.checked(), EmitLimits::fixture())
-        .expect("the helper-call package emits");
+    let emission = fsl_package::emit(
+        compiled.checked(),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("the helper-call package emits");
     let admitted = compiled.admitted();
     let identities = emission
         .identity_rows(admitted, &mut V2ReadLimits::fixture().native_join_budget())
