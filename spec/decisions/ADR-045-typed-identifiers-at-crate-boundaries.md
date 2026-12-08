@@ -12,7 +12,7 @@ relationships:
 
 ## Status
 
-Proposed, 2026-12-08. Changes no wire byte, map order, verdict, refusal or
+Accepted, 2026-12-08. Changes no wire byte, map order, verdict, refusal or
 work accounting. Interning and memory layout are out of scope; they belong to
 the optimization phase, and this record only makes them possible later
 without a signature change.
