@@ -1266,7 +1266,7 @@ impl<'a> MonitorSession<'a> {
                     }
                     slot.progress = Some(progress);
                 }
-                slot.settlement = Some(Settlement {
+                slot.settlement = Some(MonitorSettlement {
                     step,
                     trigger,
                     reading,
@@ -1441,7 +1441,7 @@ impl<'a> MonitorSession<'a> {
             .slots
             .iter()
             .map(|slot| {
-                slot.settlement.clone().unwrap_or(Settlement {
+                slot.settlement.clone().unwrap_or(MonitorSettlement {
                     step: seen,
                     trigger: SettleTrigger::Finish,
                     reading: None,
@@ -1495,7 +1495,7 @@ impl<'a> MonitorSession<'a> {
                 &slot.record.clause,
                 report,
             )?);
-            settlements.push(Settlement {
+            settlements.push(MonitorSettlement {
                 step,
                 trigger: SettleTrigger::Cancelled(cause),
                 reading: None,
@@ -1800,7 +1800,7 @@ impl<'a> MonitorSession<'a> {
                     )?;
                     slot.limited = Some(METER_LIMIT);
                     slot.state = None;
-                    slot.settlement = Some(Settlement {
+                    slot.settlement = Some(MonitorSettlement {
                         step: step.ok_or_else(state_mismatch)?,
                         trigger: SettleTrigger::Limit,
                         reading: None,
@@ -1826,7 +1826,7 @@ impl<'a> MonitorSession<'a> {
                     )?;
                     slot.limited = Some(setting);
                     slot.state = None;
-                    slot.settlement = Some(Settlement {
+                    slot.settlement = Some(MonitorSettlement {
                         step: step.ok_or_else(state_mismatch)?,
                         trigger: SettleTrigger::Limit,
                         reading: None,
@@ -1866,7 +1866,7 @@ impl<'a> MonitorSession<'a> {
                     )?;
                     slot.decided_state = Some(bytes.as_bytes().to_vec());
                     slot.state = None;
-                    slot.settlement = Some(Settlement {
+                    slot.settlement = Some(MonitorSettlement {
                         step: step.ok_or_else(state_mismatch)?,
                         trigger: SettleTrigger::Decided,
                         reading: Some(reading),

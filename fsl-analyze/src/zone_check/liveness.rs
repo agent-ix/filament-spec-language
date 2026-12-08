@@ -429,7 +429,7 @@ impl Run<'_, '_, '_> {
                 found @ Found::NotConcretised => InstanceVerdict::NotProved(found),
                 found @ Found::Nothing(_) => InstanceVerdict::Proved(found),
             };
-            if fold.push(verdict) == InstanceRecordInstanceRecordStep::Stop {
+            if fold.push(verdict) == InstanceRecordStep::Stop {
                 break;
             }
         }

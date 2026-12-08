@@ -4462,10 +4462,10 @@ impl AnalyzeRecord {
     fn of(request_index: RequestIndex, settlement: AnalysisSettlement) -> Self {
         let settled_by = match &settlement {
             AnalysisSettlement::Disposed(_) => {
-                fsl_replay::outcome::accounting::AccountingSettlement::RouteDisposition
+                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
             }
             AnalysisSettlement::Terminal(record) if record.settled_by_disposition() => {
-                fsl_replay::outcome::accounting::AccountingSettlement::RouteDisposition
+                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
             }
             AnalysisSettlement::Terminal(_) => {
                 fsl_replay::outcome::accounting::AccountingSettlement::Result

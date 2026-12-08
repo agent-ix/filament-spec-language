@@ -800,7 +800,7 @@ impl Built<'_, '_> {
             Self::Projected(product) => product.key(state),
         }
     }
-    fn take_halt(&self) -> Option<Halt> {
+    fn take_halt(&self) -> Option<HyperProductHalt> {
         match self {
             Self::Universal(product) => product.take_halt(),
             Self::Witness(product) => product.take_halt(),
@@ -1802,7 +1802,7 @@ impl<'a> Run<'_, 'a> {
     }
 
     /// The ending a product's recorded halt settles.
-    fn halt_ending(&self, halt: Halt) -> Result<Ending, ModelCheckRefusal> {
+    fn halt_ending(&self, halt: HyperProductHalt) -> Result<Ending, ModelCheckRefusal> {
         Ok(match halt {
             HyperProductHalt::Expansion { component, stop } => self.expansion_ending(Some(component), stop)?,
             HyperProductHalt::Meter(counter) => Ending::Stopped(
@@ -1966,7 +1966,7 @@ impl<'a> Run<'_, 'a> {
         group: &SymmetryGroup,
         cap: Option<usize>,
         totals: &Totals,
-        take_halt: impl FnOnce() -> Option<Halt>,
+        take_halt: impl FnOnce() -> Option<HyperProductHalt>,
     ) -> Result<
         GraphExploration<HyperState, HyperTransition, HyperFinding, HyperReconstruction>,
         ModelCheckRefusal,

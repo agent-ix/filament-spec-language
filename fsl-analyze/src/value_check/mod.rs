@@ -608,8 +608,8 @@ pub(crate) fn settle(
                 index,
                 backend,
                 InconclusiveCause::ReplayParity(DisagreementCause::Verdicts {
-                    proved: ValueCheckVerdict::from_category(Category::Violation),
-                    replayed: ValueCheckVerdict::from_category(Category::Success),
+                    proved: fsl_replay::ReplayResultVerdict::from_category(Category::Violation),
+                    replayed: fsl_replay::ReplayResultVerdict::from_category(Category::Success),
                 }),
             ),
             None,
