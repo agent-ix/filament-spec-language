@@ -26,6 +26,30 @@ use super::{
     ModelSystem, SymbolicLocation,
 };
 
+enum OperationFootprintRoute<'a> {
+    Source(&'a fsl_package::CheckedPackage),
+    Package {
+        world: &'a fsl_package::BareWorld,
+        clauses: &'a [crate::value::ProjectedClause],
+    },
+}
+
+enum NodeReadsRoute<'a> {
+    Source {
+        name: &'a str,
+        package: &'a fsl_package::CheckedPackage,
+        protocol: &'a CheckedProtocol,
+        body: &'a CheckedBody,
+    },
+    Package {
+        name: &'a str,
+        world: &'a fsl_package::BareWorld,
+        slot: &'a fsl_package::BareSlot,
+        projection: &'a fsl_package::ReaderProtocolProjection,
+        over_key: &'a NodeKey,
+    },
+}
+
 impl ModelSystem<'_> {
     #[implements("FR-226-AC-13")]
     fn with_diagnostic_footprint<T>(
@@ -119,7 +143,40 @@ impl ModelSystem<'_> {
             .ok_or(DiagnosticFootprintError::Fault(
                 super::super::input::SOURCE_FORM,
             ))?;
+        self.diagnostic_operation_footprint_for_route(
+            operation,
+            receiver,
+            arguments,
+            selected,
+            OperationFootprintRoute::Source(package),
+            construct,
+        )
+    }
+
+    #[implements("FR-155-AC-2", "FR-155-AC-4", "FR-226-AC-13")]
+    fn diagnostic_operation_footprint_for_route(
+        &self,
+        operation: &OperationRef<'_>,
+        receiver: &ObjectReference,
+        arguments: &[(String, Value)],
+        selected: Option<&BTreeSet<NodeKey>>,
+        route: OperationFootprintRoute<'_>,
+        construct: &DiagnosticValueConstructor<'_>,
+    ) -> Result<Footprint, DiagnosticFootprintError> {
         self.with_diagnostic_footprint(construct, &mut |values| {
+            if let OperationFootprintRoute::Package { world, .. } = &route {
+                work(values, 1)?;
+                if !self
+                    .input
+                    .package_owner()
+                    .is_some_and(|owner| std::ptr::eq(*world, owner.refinement_world()))
+                {
+                    return Err(FootprintBuildError::Fault(InternalFault::new(
+                        "FR-533",
+                        "native-footprint-world-is-the-original-prepared-model-world",
+                    )));
+                }
+            }
             let application = self.footprint_application(operation, receiver, values)?;
             let types = argument_types(arguments, values)?;
             let literals = self.footprint_literals(values)?;
@@ -127,21 +184,47 @@ impl ModelSystem<'_> {
             let receiver_type = values.required(receiver_type)?;
             let declaring = values.effective_copy(&application.declaring);
             let declaring = values.required(declaring)?;
-            let symbolic =
-                fsl_semantics::source::footprint::derive_footprint_selecting_with_budget(
-                    package.graph(),
-                    &self.model,
-                    &self.fields,
-                    PackageOperation {
-                        receiver_type,
-                        declaring,
-                        operation: &application.declaration,
-                        arguments: &types,
-                    },
-                    &literals,
-                    selected,
-                    values.budget,
-                )?;
+            let operation = PackageOperation {
+                receiver_type,
+                declaring,
+                operation: &application.declaration,
+                arguments: &types,
+            };
+            let symbolic = match route {
+                OperationFootprintRoute::Source(package) => {
+                    fsl_semantics::source::footprint::derive_footprint_selecting_with_budget(
+                        package.graph(),
+                        &self.model,
+                        &self.fields,
+                        operation,
+                        &literals,
+                        selected,
+                        values.budget,
+                    )?
+                }
+                OperationFootprintRoute::Package { world, clauses } => match selected {
+                    Some(selected) => crate::value::package_operation_footprint_diagnostic(
+                        world.types(),
+                        &self.model,
+                        clauses,
+                        &self.fields,
+                        &literals,
+                        operation,
+                        selected,
+                        values.budget,
+                    ),
+                    None => crate::value::package_operation_footprint_diagnostic_selecting(
+                        world.types(),
+                        &self.model,
+                        clauses,
+                        &self.fields,
+                        &literals,
+                        operation,
+                        None,
+                        values.budget,
+                    ),
+                }?,
+            };
             super::instantiate_diagnostic(&symbolic, receiver, arguments, values)
         })
     }
@@ -192,55 +275,14 @@ impl ModelSystem<'_> {
         _identity: IdentityLimits,
         construct: &DiagnosticValueConstructor<'_>,
     ) -> Result<Footprint, DiagnosticFootprintError> {
-        self.with_diagnostic_footprint(construct, &mut |values| {
-            work(values, 1)?;
-            if !self
-                .input
-                .package_owner()
-                .is_some_and(|owner| std::ptr::eq(world, owner.refinement_world()))
-            {
-                return Err(FootprintBuildError::Fault(InternalFault::new(
-                    "FR-533",
-                    "native-footprint-world-is-the-original-prepared-model-world",
-                )));
-            }
-            let application = self.footprint_application(operation, receiver, values)?;
-            let types = argument_types(arguments, values)?;
-            let literals = self.footprint_literals(values)?;
-            let receiver_type = values.effective_copy(receiver.object_type());
-            let receiver_type = values.required(receiver_type)?;
-            let declaring = values.effective_copy(&application.declaring);
-            let declaring = values.required(declaring)?;
-            let operation = PackageOperation {
-                receiver_type,
-                declaring,
-                operation: &application.declaration,
-                arguments: &types,
-            };
-            let symbolic = match selected {
-                Some(selected) => crate::value::package_operation_footprint_diagnostic(
-                    world.types(),
-                    &self.model,
-                    clauses,
-                    &self.fields,
-                    &literals,
-                    operation,
-                    selected,
-                    values.budget,
-                ),
-                None => crate::value::package_operation_footprint_diagnostic_selecting(
-                    world.types(),
-                    &self.model,
-                    clauses,
-                    &self.fields,
-                    &literals,
-                    operation,
-                    None,
-                    values.budget,
-                ),
-            }?;
-            super::instantiate_diagnostic(&symbolic, receiver, arguments, values)
-        })
+        self.diagnostic_operation_footprint_for_route(
+            operation,
+            receiver,
+            arguments,
+            selected,
+            OperationFootprintRoute::Package { world, clauses },
+            construct,
+        )
     }
 
     #[implements("FR-226-AC-13")]
@@ -258,32 +300,17 @@ impl ModelSystem<'_> {
             .ok_or(DiagnosticFootprintError::Fault(
                 super::super::input::SOURCE_FORM,
             ))?;
-        self.with_diagnostic_footprint(construct, &mut |values| {
-            let mut parameters = Vec::new();
-            for binder in &protocol.slots.binders {
-                work(values, 1)?;
-                push(
-                    values,
-                    &mut parameters,
-                    (binder.name.as_str(), &binder.value_type),
-                )?;
-            }
-            let reads = fsl_semantics::source::footprint::derive_node_reads_over_with_budget(
-                package.graph().evaluator_scope().types(),
-                &self.model,
-                Some(package.graph()),
+        self.diagnostic_node_reads_for_route(
+            NodeReadsRoute::Source {
                 name,
-                &parameters,
-                &[0],
-                body.root(),
-                values.budget,
-            )?;
-            let literals = fsl_semantics::source::footprint::reference_literals_of_with_budget(
-                body.root(),
-                values.budget,
-            )?;
-            self.node_locations_diagnostic(BodyReads { reads, literals }, over, identity, values)
-        })
+                package,
+                protocol,
+                body,
+            },
+            over,
+            identity,
+            construct,
+        )
     }
 
     #[allow(
@@ -302,31 +329,95 @@ impl ModelSystem<'_> {
         identity: IdentityLimits,
         construct: &DiagnosticValueConstructor<'_>,
     ) -> Result<Option<BTreeSet<Location>>, DiagnosticFootprintError> {
+        self.diagnostic_node_reads_for_route(
+            NodeReadsRoute::Package {
+                name,
+                world,
+                slot,
+                projection,
+                over_key,
+            },
+            over,
+            identity,
+            construct,
+        )
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn diagnostic_node_reads_for_route(
+        &self,
+        route: NodeReadsRoute<'_>,
+        over: Option<&ObjectReference>,
+        identity: IdentityLimits,
+        construct: &DiagnosticValueConstructor<'_>,
+    ) -> Result<Option<BTreeSet<Location>>, DiagnosticFootprintError> {
         self.with_diagnostic_footprint(construct, &mut |values| {
-            work(values, 1)?;
-            if !self
-                .input
-                .package_owner()
-                .is_some_and(|owner| std::ptr::eq(world, owner.refinement_world()))
-            {
-                return Err(FootprintBuildError::Fault(InternalFault::new(
-                    "FR-533",
-                    "native-footprint-world-is-the-original-prepared-model-world",
-                )));
-            }
-            let reads = self
-                .evaluator()
-                .package_protocol_node_reads_diagnostic(
-                    &self.model,
+            let body = match route {
+                NodeReadsRoute::Source {
+                    name,
+                    package,
+                    protocol,
+                    body,
+                } => {
+                    let mut parameters = Vec::new();
+                    for binder in &protocol.slots.binders {
+                        work(values, 1)?;
+                        push(
+                            values,
+                            &mut parameters,
+                            (binder.name.as_str(), &binder.value_type),
+                        )?;
+                    }
+                    let reads =
+                        fsl_semantics::source::footprint::derive_node_reads_over_with_budget(
+                            package.graph().evaluator_scope().types(),
+                            &self.model,
+                            Some(package.graph()),
+                            name,
+                            &parameters,
+                            &[0],
+                            body.root(),
+                            values.budget,
+                        )?;
+                    let literals =
+                        fsl_semantics::source::footprint::reference_literals_of_with_budget(
+                            body.root(),
+                            values.budget,
+                        )?;
+                    BodyReads { reads, literals }
+                }
+                NodeReadsRoute::Package {
                     name,
                     world,
                     slot,
                     projection,
                     over_key,
-                    values.budget,
-                )
-                .map_err(FootprintBuildError::Fault)??;
-            self.node_locations_diagnostic(reads, over, identity, values)
+                } => {
+                    work(values, 1)?;
+                    if !self
+                        .input
+                        .package_owner()
+                        .is_some_and(|owner| std::ptr::eq(world, owner.refinement_world()))
+                    {
+                        return Err(FootprintBuildError::Fault(InternalFault::new(
+                            "FR-533",
+                            "native-footprint-world-is-the-original-prepared-model-world",
+                        )));
+                    }
+                    self.evaluator()
+                        .package_protocol_node_reads_diagnostic(
+                            &self.model,
+                            name,
+                            world,
+                            slot,
+                            projection,
+                            over_key,
+                            values.budget,
+                        )
+                        .map_err(FootprintBuildError::Fault)??
+                }
+            };
+            self.node_locations_diagnostic(body, over, identity, values)
         })
     }
 

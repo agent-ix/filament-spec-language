@@ -26,7 +26,29 @@ pub struct ModelRelationDescriptor {
     parameters: Vec<(String, filament_exact::ValueType)>,
 }
 
+struct RelationDescriptorParts {
+    occurrence: OccurrenceKey,
+    name: String,
+    executions: Vec<(String, OperationKey)>,
+    execution_aliases: Vec<String>,
+    aliases: Vec<String>,
+    identities: BTreeMap<String, String>,
+    parameters: Vec<(String, filament_exact::ValueType)>,
+}
+
 impl ModelRelationDescriptor {
+    fn from_parts(parts: RelationDescriptorParts) -> Self {
+        Self {
+            occurrence: parts.occurrence,
+            name: parts.name,
+            executions: parts.executions,
+            execution_aliases: parts.execution_aliases,
+            aliases: parts.aliases,
+            identities: parts.identities,
+            parameters: parts.parameters,
+        }
+    }
+
     /// Read the source claim's assembled identity and selected alias identities.
     ///
     /// # Errors
@@ -64,7 +86,7 @@ impl ModelRelationDescriptor {
                     .ok_or_else(fault)
             })
             .collect::<Result<_, _>>()?;
-        Ok(Self {
+        Ok(Self::from_parts(RelationDescriptorParts {
             occurrence: selected.occurrence().cloned().ok_or_else(fault)?,
             name: selected.name().to_owned(),
             executions: selected.executions().to_vec(),
@@ -72,7 +94,7 @@ impl ModelRelationDescriptor {
             aliases: selected.aliases().to_vec(),
             identities,
             parameters: selected.body_parameters().to_vec(),
-        })
+        }))
     }
 
     /// Cross-check source execution facts against the run's one admitted view.
@@ -133,7 +155,7 @@ impl ModelRelationDescriptor {
         form: &fsl_package::PackageModelRelationForm,
     ) -> Result<Self, fsl_package::BareSelectionFailure> {
         let projected = package.project_model_relation(form)?;
-        Ok(Self {
+        Ok(Self::from_parts(RelationDescriptorParts {
             occurrence: form.occurrence().clone(),
             name: form.name().to_owned(),
             executions: projected.executions().to_vec(),
@@ -154,7 +176,7 @@ impl ModelRelationDescriptor {
                 .map(|subject| (subject.alias.clone(), subject.identity.clone()))
                 .collect(),
             parameters: projected.parameters().to_vec(),
-        })
+        }))
     }
 
     /// Receiver, result and argument types in execution-slot order.
