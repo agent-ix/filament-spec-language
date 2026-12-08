@@ -198,7 +198,7 @@ fn each_selection_refuses_missing_evidence_or_failure() {
 #[test]
 fn child_output_is_echoed_and_captured() {
     let child =
-        b"   Compiling fsl-package v0.3.0\nBlocking waiting for file lock on build directory\n";
+        b"   Compiling fsl-package v0.2.4\nBlocking waiting for file lock on build directory\n";
     let mut echoed = Vec::new();
     let captured = super::echo_and_capture(&child[..], &mut echoed).unwrap();
     assert_eq!(echoed, child);

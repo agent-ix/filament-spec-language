@@ -42,7 +42,7 @@ agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data",
 
 [package]
 name = "filament-spec-language"
-version = "0.3.0"
+version = "0.2.4"
 publish = false
 edition = "2021"
 rust-version = "1.98"
