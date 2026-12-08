@@ -264,7 +264,7 @@ impl GeneralLongRunControl {
             Self::from_node_with_scope(parsed.root(), scope)?;
             Ok(bytes)
         })?;
-        serde_json::from_slice(&bytes).map_err(|_| crate::fault::malformed_probability_document())
+        serde_json::from_slice(&bytes).map_err(|_| ProbabilityDocumentError::Malformed)
     }
 
     /// Read a closed General monitor using the caller's existing byte limits.
@@ -450,7 +450,7 @@ fn with_default_admission<T>(
     };
     let result = operation(&ModelKeyScope::new(identity, &mut admission, &cancel));
     result.map_err(|error| match error {
-        ModelKeyError::Unsupported(_) => crate::fault::malformed_probability_document(),
+        ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Malformed,
         other => admission.refusal(other),
     })
 }

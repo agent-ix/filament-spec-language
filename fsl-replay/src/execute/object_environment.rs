@@ -17,8 +17,8 @@ use fsl_semantics::model::observation::{
     ObservationRole, ResolveBundle,
 };
 
+use super::refusal::fault;
 use super::{Declaring, Recompiled, ReplayRefusal};
-use crate::fault::fault;
 use crate::request::ReplayRequest;
 
 /// Why a reference argument is not held by the environment (FR-364 `resolve`).

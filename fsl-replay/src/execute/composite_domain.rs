@@ -24,8 +24,8 @@ use fsl_package::CheckedPackage;
 use ix_trace_rs::implements;
 
 use super::argument::{declaration_of, enum_declarations};
+use super::refusal::fault;
 use super::ReplayRefusal;
-use crate::fault::fault;
 use crate::identity::DeclaredDomain;
 
 /// What a request, a claim or a derivation got wrong about a claim's
