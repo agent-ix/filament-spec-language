@@ -31,71 +31,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::checked_v2::wire_graph;
 
-mod carried;
-pub(crate) mod fault {
-    use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
-    use filament_semantic_value::catalog::InternalFault;
-
-    use super::{IdentityFileRefusal, IdentityMember};
-    use crate::bare_slot::BareSelectionFailure;
-
-    pub(crate) fn malformed(member: IdentityMember) -> IdentityFileRefusal {
-        IdentityFileRefusal::Malformed { member }
-    }
-
-    /// Builds a clock-declaration projection fault.
-    pub(crate) fn clock_authority(invariant: &'static str) -> BareSelectionFailure {
-        BareSelectionFailure::from(crate::protocol_selection::SlotSelectionFailure::Fault(
-            InternalFault::new("clock-declaration-projection", invariant),
-        ))
-    }
-
-    /// Turns an absent selected slot into its typed malformed refusal.
-    pub(crate) fn malformed_slot(
-        package: &CheckedPackageV2,
-        declaration: &CheckedNodeId,
-    ) -> BareSelectionFailure {
-        use crate::protocol_selection::SlotSelectionFailure;
-
-        let key = crate::checked_v2::wire_graph(package)
-            .ok()
-            .and_then(|graph| graph.key(declaration).ok());
-        match key {
-            Some(key) => SlotSelectionFailure::MalformedNode(key).into(),
-            None => BareSelectionFailure::from(SlotSelectionFailure::Fault(InternalFault::new(
-                "bare-synthesis",
-                "bare-package-has-structural-keys",
-            ))),
-        }
-    }
-
-    /// Builds the typed refusal for a missing hyper-clause identity.
-    pub(crate) fn malformed_hyper(
-        claim: &filament_semantic_value::provenance::OccurrenceKey,
-    ) -> crate::BareClauseRefusal {
-        crate::BareSelectionFailure::from(
-            crate::protocol_selection::SlotSelectionFailure::MalformedNode(claim.node().clone()),
-        )
-        .into()
-    }
-
-    /// Builds the typed refusal for a missing protocol-view member.
-    pub(crate) fn malformed_protocol_view(
-        node: &CheckedNodeId,
-        member: &'static str,
-    ) -> crate::protocol_view::ViewRefusal {
-        crate::protocol_view::ViewRefusal::MalformedMember {
-            node: node.clone(),
-            member,
-        }
-    }
-}
-mod model_enum;
-mod model_tuple;
-mod model_union;
-mod observation;
-pub use observation::PreparedProtocolModel;
-mod source_enum;
 #[cfg(test)]
 mod world_agreement_tests;
 use crate::equality_file::OriginalValueType;
@@ -2619,4 +2554,17 @@ fn effective_id(
         );
     }
     Ok(id)
+}
+
+mod carried;
+mod model_enum;
+mod model_tuple;
+mod model_union;
+mod observation;
+pub use observation::PreparedProtocolModel;
+mod source_enum;
+
+/// Builds the identity file's malformed-member refusal.
+pub(crate) fn malformed(member: IdentityMember) -> IdentityFileRefusal {
+    IdentityFileRefusal::Malformed { member }
 }

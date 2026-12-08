@@ -46,7 +46,6 @@
 //! ```
 
 mod corpus;
-mod fault;
 mod inventory;
 mod selection;
 mod tree;
