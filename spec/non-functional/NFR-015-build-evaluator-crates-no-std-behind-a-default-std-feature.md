@@ -156,7 +156,7 @@ Every public export of `fsl-package`, by module:
 | --- | --- | --- |
 | `checked` | `CheckedPackage` with `link`, `bind_abstraction`, `bind_abstraction_at`, `abstraction`, `graph`, `shared_graph`, `dependencies`, `dependency_selections`; `ResolvedDependency` | `CheckedPackage::link_with` and the remembered emission; `Import`, the input only `link_with` takes; `LinkRefusal`, which only `link_with` returns; `EmittedPackage` |
 | `export` | `export_bindings`, `BoundItem`, `ExportRefusal`, `UnboundElement` | none |
-| `emit` | none | the whole module: `emit_checked`, `emit_checked_with_cancel`, `emit_package`, `checked_node_id`, `checked_occurrence`, `Emission`, `EmitRefusal`, `OmissionCause`, `OmittedNode`, and the `test-support` items `checked_node_id_of` and `emit_checked_with_fault` |
+| `emit` | none | the whole module: `emit_checked`, `emit_package`, `checked_node_id`, `checked_occurrence`, `Emission`, `EmitRefusal`, `OmissionCause`, `OmittedNode`, and the `test-support` items `checked_node_id_of` and `emit_checked_with_fault` |
 | `checked_v2` | none | the whole module: `read_import_view`, `supply_closure`, `clause_roots`, `resolve_clause_root`, `AdmittedPackages`, `ClauseRoot`, `ClauseRootUnresolved`, `ImportViewRefusal`, `SourceMapDefect`, `UnsupportedWire`, `V2ReadLimits`, `V2ReadRefusal` |
 
 `bind_abstraction` and `bind_abstraction_at` behave the same with `std`

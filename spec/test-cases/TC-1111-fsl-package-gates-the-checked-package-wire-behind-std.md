@@ -31,7 +31,7 @@ NFR-015-AC-4 to NFR-015-AC-7, NFR-015-AC-9 and NFR-015-AC-10.
    one compile-fail case per export, name each export in its "Behind `std`"
    column: `CheckedPackage::link_with`, `CheckedPackage::emitted_package_name`,
    `Import`, `LinkRefusal`, `EmittedPackage`; `emit_checked`,
-   `emit_checked_with_cancel`, `emit_package`, `checked_node_id`,
+   `emit_package`, `checked_node_id`,
    `checked_occurrence`, `Emission`, `EmitRefusal`, `OmissionCause`,
    `OmittedNode`; `read_import_view`, `supply_closure`, `clause_roots`,
    `resolve_clause_root`, `AdmittedPackages`, `ClauseRoot`,
