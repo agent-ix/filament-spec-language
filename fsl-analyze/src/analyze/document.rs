@@ -3386,7 +3386,10 @@ fn resolve_derived(
             )),
         });
     }
-    let derived = derived_items(package, subject, registry, binding, &[], 0)
+    // A named derived item is anchored at the selected model alias, even when
+    // authored temporal items route the request subject through another read.
+    let selected = BTreeSet::from([identity]);
+    let derived = derived_items_for_selections(package, subject, registry, &[], 0, &selected)
         .into_iter()
         .find_map(|resolved| match resolved {
             ResolvedItem::Claim(claim)

@@ -5751,6 +5751,17 @@ fn causal_topological_order(
             }
         }
     }
+    // A causal cycle is itself an observed violation. Keep a deterministic
+    // total walk for downstream checks that need every observation; the
+    // causal-order obligations still report the cycle independently.
+    if ordered.len() < document.observations.len() {
+        let seen: BTreeSet<_> = ordered.iter().copied().collect();
+        let mut cyclic: Vec<_> = (0..document.observations.len())
+            .filter(|position| !seen.contains(position))
+            .collect();
+        cyclic.sort_by_key(|position| sort_key(*position));
+        ordered.extend(cyclic);
+    }
     ordered
 }
 
