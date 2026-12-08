@@ -11,7 +11,7 @@ use fsl_eval::simulation::protocol::{
     live_instance_bound, ProtocolRefusal, ProtocolSystem, ProtocolTransition, Ra, Sc, StepKind,
     SubjectMemory, Tso,
 };
-use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{ExpansionStop, SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::outcome::ProtocolConformanceOutput;
@@ -2833,30 +2833,38 @@ fn pending_finish_counterexample(
     max_messages: Option<u64>,
     max_live_instances: Option<u64>,
     cancel: &Cancel,
-) -> Option<TemporalCounterexample<ProtocolTransition>> {
+) -> Result<Option<TemporalCounterexample<ProtocolTransition>>, ExpansionStop> {
     let live = live_instance_bound(max_live_instances);
-    let model = ModelSystem::new(subject.model.simulation.clone()).ok()?;
+    let Ok(model) = ModelSystem::new(subject.model.simulation.clone()) else {
+        return Ok(None);
+    };
     let message_bound =
         max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
     match SubjectMemory::of(&subject.memory, None, None) {
         SubjectMemory::Sc => {
-            let system = conformance_system(model, subject, Sc)
-                .ok()?
+            let Ok(system) = conformance_system(model, subject, Sc) else {
+                return Ok(None);
+            };
+            let system = system
                 .with_channel_message_bound(message_bound)
                 .with_max_live_instances(live);
             pending_finish_in::<Sc>(&system, limits, cancel)
         }
         SubjectMemory::Tso(memory) => {
-            let system = conformance_system(model, subject, memory)
-                .ok()?
+            let Ok(system) = conformance_system(model, subject, memory) else {
+                return Ok(None);
+            };
+            let system = system
                 .with_channel_message_bound(message_bound)
                 .with_max_live_instances(live);
             pending_finish_in::<Tso>(&system, limits, cancel)
         }
         SubjectMemory::Ra(memory) => {
             let channel_bound = memory.max_messages();
-            let system = conformance_system(model, subject, memory)
-                .ok()?
+            let Ok(system) = conformance_system(model, subject, memory) else {
+                return Ok(None);
+            };
+            let system = system
                 .with_channel_message_bound(channel_bound)
                 .with_max_live_instances(live);
             pending_finish_in::<Ra>(&system, limits, cancel)
@@ -2888,11 +2896,19 @@ fn conformance_system<'a, M: fsl_eval::simulation::protocol::MemoryModel>(
     }
 }
 
+/// The first state, breadth first, that offers `finish` while an
+/// exactly-once-premise delivery is pending, as a deadlock counterexample.
+///
+/// # Errors
+///
+/// The [`ExpansionStop`] of the first state the search cannot expand: it
+/// says nothing about the states past that one.
+#[implements("FR-896-AC-13")]
 fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     limits: fsl_replay::ModelCheckLimits,
     cancel: &Cancel,
-) -> Option<TemporalCounterexample<ProtocolTransition>> {
+) -> Result<Option<TemporalCounterexample<ProtocolTransition>>, ExpansionStop> {
     use std::collections::{BTreeSet, VecDeque};
 
     struct Pending<M: fsl_eval::simulation::protocol::MemoryModel> {
@@ -2904,8 +2920,12 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     let mut queue = VecDeque::new();
     let mut seen = BTreeSet::new();
     for (initial_state, state) in system.initial_iter().enumerate() {
-        let state = state.ok()?;
-        let (bytes, _) = system.state_key(&state).ok()?;
+        let Ok(state) = state else {
+            return Ok(None);
+        };
+        let Ok((bytes, _)) = system.state_key(&state) else {
+            return Ok(None);
+        };
         if seen.insert((initial_state, bytes)) {
             queue.push_back(Pending {
                 initial_state,
@@ -2923,20 +2943,24 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     }) = queue.pop_front()
     {
         if cancel.cause().is_some() {
-            return None;
+            return Ok(None);
         }
         if expanded >= u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX) {
-            return None;
+            return Ok(None);
         }
         expanded += 1;
-        let (expansion, _) = system.successors_bounded(&state).ok()?;
+        let result = system.successors_bounded(&state);
+        #[cfg(test)]
+        let result =
+            crate::model_check::scripted::apply(system.atom_state(&state).as_ref(), result);
+        let (expansion, _) = result?;
         if system.has_pending_exactly_once_delivery(&state)
             && expansion
                 .successors
                 .iter()
                 .any(|(transition, _)| transition.kind() == StepKind::Finish)
         {
-            return Some(TemporalCounterexample {
+            return Ok(Some(TemporalCounterexample {
                 initial_state,
                 prefix,
                 over_binding: None,
@@ -2947,14 +2971,16 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
                 refinement: None,
                 final_delay: None,
                 closure_stutters: Vec::new(),
-            });
+            }));
         }
         for (transition, next) in expansion.successors {
             if transitions >= u64::try_from(limits.limits.max_transitions).unwrap_or(u64::MAX) {
-                return None;
+                return Ok(None);
             }
             transitions += 1;
-            let (bytes, key) = system.state_key(&next).ok()?;
+            let Ok((bytes, key)) = system.state_key(&next) else {
+                return Ok(None);
+            };
             if seen.insert((initial_state, bytes)) {
                 let mut next_prefix = prefix.clone();
                 next_prefix.push(fsl_replay::ModelStep {
@@ -2970,7 +2996,42 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
             }
         }
     }
-    None
+    Ok(None)
+}
+
+/// The model check's outcome joined with the pending-delivery search's.
+///
+/// # Errors
+///
+/// The search's [`ExpansionStop`], when the check found no violation and
+/// would report the item as holding: the search did not cover its states.
+#[implements("FR-896-AC-13")]
+fn with_pending_finish(
+    outcome: fsl_replay::ModelCheckOutcome<ProtocolTransition>,
+    search: Result<Option<TemporalCounterexample<ProtocolTransition>>, ExpansionStop>,
+) -> Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ExpansionStop> {
+    use fsl_replay::ModelCheckOutcome as Outcome;
+    match search {
+        Ok(Some(counterexample)) => Ok(Outcome::Violated {
+            counterexample: Box::new(counterexample),
+            stats: outcome.stats(),
+        }),
+        Ok(None) => Ok(outcome),
+        Err(stop) => match outcome {
+            Outcome::Holds { .. }
+            | Outcome::HoldsReduced { .. }
+            | Outcome::FingerprintComplete { .. }
+            | Outcome::BoundReached { .. } => Err(stop),
+            Outcome::Reduction { .. }
+            | Outcome::Memory { .. }
+            | Outcome::RecoveryView { .. }
+            | Outcome::Violated { .. }
+            | Outcome::RefutedIgnoringConstraints { .. }
+            | Outcome::Undecided { .. }
+            | Outcome::Stopped { .. }
+            | Outcome::StoppedShared { .. } => Ok(outcome),
+        },
+    }
 }
 
 #[implements("FR-896-AC-11", "FR-255-AC-49")]
@@ -3067,12 +3128,13 @@ fn every_behavior_result(
         form.max_live_instances,
         cancel,
     );
-    let outcome = match pending_delivery {
-        Some(counterexample) => fsl_replay::ModelCheckOutcome::Violated {
-            counterexample: Box::new(counterexample),
-            stats: outcome.stats(),
-        },
-        None => outcome,
+    let outcome = match with_pending_finish(outcome, pending_delivery) {
+        Ok(outcome) => outcome,
+        Err(stop) => {
+            return Ok(crate::analyze::EngineReport::Refused(
+                crate::analyze::items::native_construction(stop),
+            ))
+        }
     };
     let replay = |counterexample: &TemporalCounterexample<ProtocolTransition>,
                   _output_owner: &mut OutputAdmission| {
@@ -4063,6 +4125,80 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    /// FR-896-AC-13: a stopped expansion is the search's error with its
+    /// cause; a holding check is refused with it, and a check that already
+    /// reports a violation or a stop keeps its outcome.
+    #[trace("TC-2532", "FR-896-AC-13")]
+    #[test]
+    fn a_stopped_pending_delivery_search_reports_its_cause() {
+        use crate::model_check::scripted::{Script, Scripted};
+
+        let document = crate::counter::symmetric_document();
+        let package = crate::counter::package_with_profiles(
+            &document,
+            "profile p = \"filament.protocol.finite-global/v1\";\n",
+            "protocol Flow using p over (input: M::Counter) on origin {\n\
+                 role R on M::Counter;\n\
+                 run sequence Main { event Started by R as (started: Boolean) { true }; }\n\
+                 finish End as (outcome: Boolean) { true };\n\
+             }\n",
+        );
+        let mut documents = crate::counter::Documents::new(document);
+        let initial = vec![documents.start("pending-search", &[("a", 0)])];
+        let model = crate::counter::subject(
+            &package,
+            &documents,
+            initial,
+            &["a"],
+            crate::counter::UNLIMITED,
+        );
+        let subject = crate::protocol_analysis::protocol_subject_from_input(
+            model,
+            "Flow".to_owned(),
+            fsl_eval::model_subject::ModelInstance {
+                population: crate::counter::key("counters"),
+                key: "a".to_owned(),
+            },
+            vec![fsl_eval::model_subject::RoleBinding {
+                role: "R".to_owned(),
+                model: crate::counter::PACKAGE.to_owned(),
+            }],
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("the protocol subject builds");
+        let search = || {
+            pending_finish_counterexample(
+                &subject,
+                fsl_replay::ModelCheckLimits::default(),
+                None,
+                None,
+                &Cancel::new(),
+            )
+        };
+        assert!(matches!(search(), Ok(None)));
+
+        let stop = ExpansionStop::allocation(64);
+        let _scripted = Scripted::install(move |_| Some(Script::Stop(stop)));
+        assert_eq!(search().expect_err("the expansion stops"), stop);
+
+        let stats = fsl_replay::RunStats::default();
+        let bounded = fsl_replay::ModelCheckOutcome::BoundReached { depth: 1, stats };
+        assert_eq!(
+            with_pending_finish(bounded, search()).expect_err("no holding verdict"),
+            stop
+        );
+        let stopped = fsl_replay::ModelCheckOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: None,
+            stats,
+        };
+        assert!(matches!(
+            with_pending_finish(stopped, search()),
+            Ok(fsl_replay::ModelCheckOutcome::Stopped { .. })
+        ));
+    }
 
     #[trace("FR-621-AC-37")]
     #[test]

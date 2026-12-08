@@ -2983,3 +2983,123 @@ fn fr852_gap_digital_clocks_declines_with_invalid_input_for_all_sources() {
         );
     }
 }
+
+/// A covered successor is stored nowhere, so a state or byte budget the
+/// graph fills exactly still accepts it; one fewer stops the exploration.
+#[trace("TC-694", "FR-239-AC-16")]
+#[test]
+fn a_full_budget_accepts_a_covered_successor() {
+    use filament_exact::Cancel;
+    use fsl_analyze::zone_check::{
+        explore_timed_state_graph, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckRefusal, ZoneStop,
+    };
+    use fsl_eval::simulation::model::TimedSystem;
+
+    let source = unit(true);
+    let body = source
+        .split_once("model M = \"test/timed\";\n")
+        .map(|(_, body)| body)
+        .expect("the timed fixture has a model declaration");
+    let world = crate::timed_world::world(
+        &crate::zone_search::rpc_document(),
+        crate::zone_search::TIMED,
+        body,
+    );
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("timed subject");
+    let explore = |limits| explore_timed_state_graph(&timed, limits, &Cancel::new());
+    let full = explore(ZoneCheckLimits::default()).expect("closed graph");
+    let states = full.stats.symbolic_states;
+    let bytes = full.stats.zone_bytes;
+    // Breadth first, the last stored node is expanded with every node stored,
+    // so a step out of it is a covered successor met at the full budget.
+    let last = full.nodes.len() - 1;
+    assert!(full.edges.iter().any(|edge| edge.from == last), "{full:?}");
+
+    let at = ZoneCheckLimits {
+        max_symbolic_states: states,
+        max_zone_bytes: bytes,
+        ..ZoneCheckLimits::default()
+    };
+    let fitted = explore(at).expect("the covered successor is accepted");
+    assert_eq!(fitted.stats, full.stats);
+    for (limits, limit) in [
+        (
+            ZoneCheckLimits {
+                max_symbolic_states: states - 1,
+                ..at
+            },
+            ZoneCheckLimit::MaxSymbolicStates(states - 1),
+        ),
+        (
+            ZoneCheckLimits {
+                max_zone_bytes: bytes - 1,
+                ..at
+            },
+            ZoneCheckLimit::MaxZoneBytes(bytes - 1),
+        ),
+    ] {
+        let stopped = explore(limits);
+        assert!(
+            matches!(
+                &stopped,
+                Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(actual))) if *actual == limit
+            ),
+            "{limit:?}: {stopped:?}"
+        );
+    }
+}
+
+/// A terminal reading that exhausts the evaluation meter returns no graph,
+/// naming the stop, and never a graph that reads the state as defined.
+#[trace("TC-2412", "FR-852-AC-35")]
+#[test]
+fn a_stopped_terminal_reading_refuses_the_graph() {
+    use filament_exact::{Cancel, ScalarLimits};
+    use fsl_analyze::zone_check::{explore_timed_state_graph, ZoneCheckLimits, ZoneCheckRefusal};
+    use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
+
+    // Every conjunct is true, so the whole predicate is read at each
+    // terminal state, at far more work than any guard or invariant.
+    let costly = vec!["self.phase >= 0"; 64].join(" and ");
+    let terminal = format!("\nterminal Done using v on M when {{ {costly} }};\n");
+    let explore = |declarations: &str, work_units| {
+        let source = unit(false) + declarations;
+        let body = source
+            .split_once("model M = \"test/timed\";\n")
+            .map(|(_, body)| body)
+            .expect("the timed fixture has a model declaration");
+        let world = crate::timed_world::world(
+            &crate::zone_search::rpc_document(),
+            crate::zone_search::TIMED,
+            body,
+        );
+        let system = ModelSystem::new(ModelSimulationRequest {
+            meter: ScalarLimits {
+                work_units,
+                ..crate::timed_world::METER
+            },
+            ..world.request()
+        })
+        .expect("the system admits");
+        let timed = TimedSystem::new(&system, "M").expect("timed subject");
+        explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
+            .map(|graph| graph.nodes.len())
+    };
+    assert!(explore(&terminal, crate::timed_world::METER.work_units).is_ok());
+    // The budget covers the subject without the declaration, so the stop
+    // below is the terminal reading's.
+    assert!(explore("", COSTLY_TERMINAL_BUDGET).is_ok());
+    let refused = explore(&terminal, COSTLY_TERMINAL_BUDGET);
+    let Err(ZoneCheckRefusal::NativeConstruction(stop)) = &refused else {
+        panic!("the stopped reading refuses the exploration: {refused:?}");
+    };
+    assert_eq!(
+        stop.cause.to_string(),
+        "resource_exhausted/insufficient-next-charge"
+    );
+}
+
+/// Work units that cover every step of the subject above but not its terminal
+/// predicate.
+const COSTLY_TERMINAL_BUDGET: u64 = 100;
