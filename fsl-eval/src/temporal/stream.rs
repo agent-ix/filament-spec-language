@@ -44,9 +44,8 @@ use std::collections::VecDeque;
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_exact::{Charge, ChargePoint, Meter};
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_foundation::walk::{
-    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
-};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
 use super::engine::{PositionReader, PositionStop, Stop, Tri};

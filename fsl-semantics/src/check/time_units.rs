@@ -11,7 +11,7 @@
 //! then its composed offset is zero. FR-233 reads an interval bound through
 //! it; the `time` member's own reading waits on FR-230's facet gate.
 
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeValueMap, ValueMap, With,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -695,7 +695,7 @@ pub struct TimeScale {
     nominal_nodes: Vec<TimeNominalNode>,
 }
 
-fsl_foundation::debug_with_struct!(TimeScale, "TimeScale" { reciprocal: plain, dimension: plain, unit: plain, nominal_nodes: with });
+filament_semantic_value::debug_with_struct!(TimeScale, "TimeScale" { reciprocal: plain, dimension: plain, unit: plain, nominal_nodes: with });
 
 impl TimeScale {
     /// The unit's nominal dimension node.

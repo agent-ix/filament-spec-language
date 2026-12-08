@@ -5,7 +5,7 @@
 //! from the refinement's authored step rows. Its node association remains an
 //! S3 identity until S4 lowers the corresponding declaration to a node key.
 
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList,
 };
 use std::collections::BTreeMap;
@@ -264,7 +264,7 @@ pub struct KeyedClassCatalog {
     pub(crate) abstract_side: Vec<KeyedCatalogClass>,
 }
 
-fsl_foundation::debug_with_struct!(KeyedClassCatalog, "KeyedClassCatalog" { concrete: with, abstract_side: with });
+filament_semantic_value::debug_with_struct!(KeyedClassCatalog, "KeyedClassCatalog" { concrete: with, abstract_side: with });
 
 impl KeyedClassCatalog {
     /// Concrete classes.

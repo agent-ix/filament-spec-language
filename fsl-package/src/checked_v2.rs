@@ -19,11 +19,11 @@ use filament_contract_model::{
 };
 
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
+use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{
     Code, JsonPointer, LimitExceeded, Locus, RefusalRecord, StageFailure, Staged,
 };
-use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::{
     InvalidProvenance, PackageSourceMap, RawSourceRef, SourceRegion,
 };

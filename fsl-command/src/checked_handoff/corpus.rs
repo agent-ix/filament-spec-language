@@ -1098,7 +1098,7 @@ mod tests {
                     inner = &items[0];
                 }
                 let leaf = inner.clone();
-                fsl_foundation::walk::drop_children(&mut value, |value, pending| match value {
+                filament_walk::drop_children(&mut value, |value, pending| match value {
                     Value::Array(items) => pending.append(items),
                     Value::Object(members) => {
                         pending.extend(std::mem::take(members).into_iter().map(|(_, v)| v));

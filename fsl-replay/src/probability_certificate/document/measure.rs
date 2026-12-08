@@ -88,7 +88,7 @@ impl Drop for MeasureProbabilityDocument {
     /// (FR-356-AC-8).
     #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, |document, out| {
+        filament_walk::drop_children(self, |document, out| {
             if let Some(conditional) = document.conditional.take() {
                 if let Conditional::Ratio(numerator, denominator) = *conditional {
                     out.push(*numerator);

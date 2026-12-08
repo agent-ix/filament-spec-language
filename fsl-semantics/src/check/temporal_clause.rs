@@ -49,7 +49,7 @@
 //! v2 temporal clause node.
 
 use crate::check::Edge;
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::fault::temporal_clause as fault;

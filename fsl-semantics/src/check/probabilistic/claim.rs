@@ -45,6 +45,7 @@ use filament_semantic_value::quantity::{
 };
 use filament_semantic_value::selection::DefinitionRef;
 use filament_semantic_value::temporal::{StateClauseKind, TemporalNodeId, TemporalOperator};
+use filament_walk::drop_children;
 use fsl_forms::{
     ActivationForm, BoundOp, ClauseKind, EventForm, ExactValueForm, ExactValueKind,
     ExpectedQuantity, ExprNode, ExpressionForm, FractionForm, HorizonForm, MeasureForm,
@@ -52,7 +53,6 @@ use fsl_forms::{
     TemporalNodeForm, TemporalOperatorForm, WeightingForm,
 };
 use fsl_foundation::bound::DomainKind;
-use fsl_foundation::walk::drop_children;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 

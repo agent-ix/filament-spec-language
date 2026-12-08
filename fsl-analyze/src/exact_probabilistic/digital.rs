@@ -26,6 +26,7 @@ use filament_exact::{
     ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
+use filament_walk::drop_children;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
     same_rewards, Action, ClockValuation, GuardedStep, ModelKeyBudget, ModelKeyError,
@@ -33,7 +34,7 @@ use fsl_eval::simulation::model::{
     TimedState, TimedStop, TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_replay::{
     ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
     DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
@@ -10703,11 +10704,9 @@ mod current_ready_tests {
                         value: 19,
                     })),
                 ) => {}
-                (
-                    1,
-                    Halt::Refusal(ProductRefusal::PredicateRefused(outcome)),
-                ) => {
-                    let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                (1, Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
+                    let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome
+                    else {
                         panic!("the original work limit outcome is retained")
                     };
                     assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
@@ -11117,11 +11116,10 @@ mod potential_enabled_tests {
                             CancelCause::Deadline,
                         )))),
                     ) => {}
-                    (
-                        1,
-                        Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome))),
-                    ) => {
-                        let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                    (1, Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome)))) => {
+                        let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) =
+                            *outcome
+                        else {
                             panic!("the original work limit outcome is retained")
                         };
                         assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
@@ -11139,7 +11137,9 @@ mod potential_enabled_tests {
                 if case == 1 {
                     match builder.validate_current_posts(initial.discrete(), c) {
                         Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
-                            let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                            let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) =
+                                *outcome
+                            else {
                                 panic!("the original work limit outcome is retained")
                             };
                             assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)

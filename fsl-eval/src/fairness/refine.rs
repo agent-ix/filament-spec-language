@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use filament_exact::Cancel;
-use fsl_foundation::walk::drop_children;
+use filament_walk::drop_children;
 use ix_trace_rs::implements;
 
 use crate::fairness::constraint::{Constraint, Obligation, Strength};

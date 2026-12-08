@@ -300,13 +300,13 @@ use filament_exact::Identifier;
 
 use crate::family::FamilyContract;
 use filament_exact::{Cancel, ValueType};
-use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
-use fsl_foundation::diagnostic::{Locus, StageFailure};
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     scoped, standalone, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, NodeMap,
     NodeValueMap, Seq, ValueMap, With,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
+use fsl_foundation::diagnostic::{Locus, StageFailure};
 use fsl_foundation::source::provenance::SourceRegion;
 
 pub use lowering::use_capture::{

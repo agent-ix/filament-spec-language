@@ -43,8 +43,8 @@ use filament_contract_model::{
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
@@ -6784,7 +6784,7 @@ fn emit_checked_protocol_results_impl<'a>(
                 declaration: declaration.clone(),
                 source_index: refused.source_index,
                 declaration_span: refused.declaration_span,
-            refusal,
+                refusal,
             });
             continue;
         }
@@ -9630,7 +9630,14 @@ fn emit_package_nodes(
             )
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
-    induction::append(ids, graph, &emitted_keys, &mut nodes, &mut source_map, &mut sources)?;
+    induction::append(
+        ids,
+        graph,
+        &emitted_keys,
+        &mut nodes,
+        &mut source_map,
+        &mut sources,
+    )?;
     let clock_union_reset_projection =
         project_clock_union_resets(graph, &mut nodes, &source_map, &order, &mut use_budget)?;
     for node in &mut nodes {

@@ -17,7 +17,7 @@ filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "d4
 filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3", default-features = false }
 # ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1 item 2),
 # its own repository so IR, RT and CG depend on it without the FSL repo.
-filament-walk = { git = "https://github.com/agent-ix/filament-walk", tag = "v0.1.1" }
+filament-walk = { git = "https://github.com/agent-ix/filament-walk", rev = "c8d7004ebeaa9344fb22b02cfce5d9224608931e" }
 # ADR-011 §6.1 layer C: the checked terms the evaluator reads (FR-400), its own
 # repository so IR, RT and CG depend on it without the FSL repo. Only
 # `fsl-semantics` requests `construct` in its manifest; Cargo unifies the
