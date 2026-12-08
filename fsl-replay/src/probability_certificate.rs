@@ -3336,6 +3336,7 @@ fn timed_has_deadline(key: &ProbabilityProductKey) -> bool {
         == Some("deadline")
 }
 
+#[implements("FR-921-AC-23")]
 fn restricted_components(
     allowed: &BTreeSet<usize>,
     adjacency: &[Vec<usize>],
@@ -3349,8 +3350,8 @@ fn restricted_components(
         ComponentVisit::OrderRoot
         | ComponentVisit::OrderStep
         | ComponentVisit::AssignmentRoot
-        | ComponentVisit::AssignmentNode
-        | ComponentVisit::AssignmentEdge => poll_cancel(cancel),
+        | ComponentVisit::AssignmentNode => poll_cancel(cancel),
+        ComponentVisit::AssignmentEdge => Ok(()),
         ComponentVisit::OrderNode | ComponentVisit::TarjanStep => Ok(()),
     };
     let (_, components) = crate::certificate::scc::component_assignment_with_visits(
@@ -4729,6 +4730,51 @@ mod tests {
             )
             .err()
         });
+    }
+
+    /// FR-921-AC-23: restricted SCC traversal polls for roots and popped
+    /// nodes, but does not add cancellation polls while scanning predecessor
+    /// edges.
+    #[trace("FR-921-AC-23")]
+    #[test]
+    fn restricted_components_preserve_cancellation_poll_cadence() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::{Arc, OnceLock};
+
+        let allowed = BTreeSet::from([0, 1]);
+        let adjacency = vec![vec![1], vec![0]];
+        let reverse = vec![vec![1], vec![0]];
+        let run = |cancel: &Cancel| restricted_components(&allowed, &adjacency, &reverse, cancel);
+        let live = Cancel::new();
+        let _counting = live.count_charges();
+        assert_eq!(run(&live), Ok(vec![BTreeSet::from([0, 1])]));
+        assert_eq!(live.charges(), 10);
+
+        for at in 1..=10 {
+            let slot = Arc::new(OnceLock::<Cancel>::new());
+            let weak = Arc::downgrade(&slot);
+            let seen = Arc::new(AtomicU32::new(0));
+            let count = Arc::clone(&seen);
+            let cancel = Cancel::observing(move || {
+                if count.fetch_add(1, Ordering::Relaxed) + 1 == at {
+                    weak.upgrade()
+                        .expect("the run owns the slot")
+                        .get()
+                        .expect("the slot is initialized")
+                        .cancel(CancelCause::Requested);
+                }
+            });
+            slot.set(cancel.clone())
+                .expect("the slot is initialized once");
+            assert_eq!(
+                run(&cancel),
+                Err(ExactProbabilityGraphError::Cancelled(
+                    CancelCause::Requested
+                )),
+                "restricted SCC cancellation poll {at}/10 must stop traversal"
+            );
+            assert_eq!(seen.load(Ordering::Relaxed), at);
+        }
     }
 
     /// FR-204 "Zero-delay cycles" by hand: the component `{0}` with the

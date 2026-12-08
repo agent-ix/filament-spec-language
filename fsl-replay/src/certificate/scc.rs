@@ -119,6 +119,7 @@ pub(crate) fn component_assignment<E>(
 /// Iterative Kosaraju assignment with caller-owned accounting at the original
 /// traversal points. The assignment and component ordering match
 /// [`component_assignment`].
+#[implements("FR-921-AC-23")]
 pub(crate) fn component_assignment_with_visits<E>(
     edges: &[Vec<usize>],
     reverse: &[Vec<usize>],
@@ -129,6 +130,7 @@ pub(crate) fn component_assignment_with_visits<E>(
     component_assignment_impl(edges, reverse, selected, visit, &mut |_| Ok(()), malformed)
 }
 
+#[implements("FR-921-AC-23")]
 fn component_assignment_impl<E>(
     edges: &[Vec<usize>],
     reverse: &[Vec<usize>],
@@ -206,6 +208,7 @@ fn component_assignment_impl<E>(
 
 /// Iterative Tarjan decomposition over a graph whose node indexes are bounded
 /// by `count`.
+#[implements("FR-201-AC-67")]
 pub(crate) fn tarjan_components<E>(
     roots: &[usize],
     edges: &[Vec<usize>],
