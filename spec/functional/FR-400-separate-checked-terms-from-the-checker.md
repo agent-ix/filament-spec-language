@@ -71,7 +71,8 @@ after the move.
 1. `filament-checked` SHALL be a crate of the repository `agent-ix/filament-eval`,
    which depends only on repositories below it. Its `[dependencies]` SHALL
    name only `filament-semantic-value` (SV), `filament-exact` (K), `filament-walk`
-   (W), `filament-canonical`, `serde` and `thiserror`, each without `std`. It
+   (W), `filament-canonical`, `serde` and `thiserror`, each without `std`, and
+   `ix-trace-rs`, the procedural-macro crate of the trace attributes. It
    SHALL NOT depend on any crate of the FSL repository, in any dependency
    table, so FSL's dependency on it closes no repository cycle (FB-11).
 2. `filament-checked` SHALL be `#![no_std]` with `alloc`, with a `std` feature
@@ -138,10 +139,10 @@ each.
   `check::abstraction`, whose declaration forms stay), `check::Capability`,
   `model::domain_package::DomainPackageRef` and `model::key::DeclarationKey`
   as a value. The semantic-graph projection is what the evaluator reads of
-  `lowering::SemanticGraph`: resolving a `WireNodeId` to its `NodeKey`, and
-  a `NodeKey`'s `BodyTerm`. `SemanticGraph` and `SemanticNode`, whose nominal
-  nodes hold `value::enumeration` and `value::unit` preimages, stay with the
-  checker for emission.
+  `lowering::SemanticGraph`: a structural `NodeKey`'s `BodyTerm`.
+  `SemanticGraph` and `SemanticNode`, whose nominal nodes hold
+  `value::enumeration` and `value::unit` preimages, stay with the checker for
+  emission.
 
 `CheckedGraph` splits. Its evaluation-visible content moves: functions,
 dispatch tables, the scope view, the occurrence map, parameter occurrences,
@@ -181,7 +182,7 @@ applied recursively to the types its fields hold:
    moved record carries and that `fsl-foundation` or `fsl-forms` defines
    moves down into SV in the same change and leaves no copy or re-export
    behind. The known set is
-   `AbsenceMode`, `WireNodeId`, `OccurrenceKey`,
+   `AbsenceMode`, `OccurrenceKey`,
    `IdentityLimits`, `DomainKey`, `DomainKind`, `MemoryModelName`,
    `TemporalInterval`, `TimedInterval`, `ProfileSelection` and
    `DefinitionRef` from F, and `StateClauseKind` and the protocol premises
@@ -390,11 +391,40 @@ change that moves an item repoints every caller at once (ADR-011 §7.2). The
 move MAY land in steps, in this order: expression terms; clause records;
 `CheckedGraph`; each step leaves the workspace green.
 
+### What a moved record offers
+
+A moved record SHALL offer every value and read that the checker and the
+evaluator took from the `check` type it replaces. Facts that only the
+checker reads (refusals, normal forms, source regions, slot names, lowering
+metadata) stay in checker-side tables.
+
+**Body identity.** A `CheckedBody` SHALL carry a process-local identity: an
+allocation-backed token, not a counter, minted only by `construct` and passed
+to the body's constructor, so that the checker can key its tables by it
+before it publishes the body. A clone keeps the token. The token is no part
+of a body's equality or `Debug` text and no part of any structural identity.
+A fact keyed by body identity and `NodeId` SHALL NOT depend on a node's
+location, because bodies that share a token may be relocated differently.
+
+**Aggregate comparison.** `CheckedAggregate` carries `filament-checked`'s one
+five-way comparison enum, the one its clock constraints carry; the checker
+converts the `fsl-forms` comparison to it. Closure rule 2 does not move the
+`fsl-forms` type.
+
+**Hyper identity equality.** A moved `HyperIdentity` compares the model
+aliases, the object parameters (name, alias and object type), the quantifier
+prefix, both `match` conjunctions' normal bytes, the `align skip`
+operations, the body bytes and the package-form steps. An object parameter's
+overlapping populations are a checker-side fact and no part of it.
+
+**Debug text.** A moved record whose `Debug` text goes through the shared
+node table before the move SHALL print the same text after it.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-400-AC-1 | `filament-checked`'s manifest names only `filament-semantic-value`, `filament-exact`, `filament-walk`, `filament-canonical`, `serde` and `thiserror` as normal dependencies, each with default features off, and names no FSL crate in any table. In FSL, TC-390's table check asserts that `fsl-semantics` is the only crate that enables `filament-checked`'s `construct` feature; a fixture manifest in which `fsl-eval` enables it fails the check, naming the crate and the table. | Test |
+| FR-400-AC-1 | `filament-checked`'s manifest names only `filament-semantic-value`, `filament-exact`, `filament-walk`, `filament-canonical`, `serde`, `thiserror` and `ix-trace-rs` as normal dependencies, each but `ix-trace-rs` with default features off, and names no FSL crate in any table. In FSL, TC-390's table check asserts that `fsl-semantics` is the only crate that enables `filament-checked`'s `construct` feature; a fixture manifest in which `fsl-eval` enables it fails the check, naming the crate and the table. | Test |
 | FR-400-AC-2 | The import-direction check reports, in the shipped (non-`#[cfg(test)]`) modules of `fsl-eval`, no `fsl_forms` item and no `fsl_semantics::check` item other than `ValueFunctionFamily` and `ProtocolClauseFamily`; `fsl-eval` names `WrongSnapshotCause` at `filament_semantic_value::call`. A fixture shipped `fsl-eval` module that imports `fsl_semantics::check::PackageDeclarations` is reported with its file and line. | Test |
 | FR-400-AC-3 | Run on the FSL tree, rule T12-G reports `passing`. A fixture call to a `filament_checked::construct` function from `fsl-eval`, `fsl-package` or `fsl-semantics`' `model` reports `failing` with the call site's file, line and module, and so does an `AdmittedIntegerDivision` constructor call from `model`. FR-059's check reports an RT graph whose `filament-checked` dependency enables `construct` as one FB-05 violation, and the same graph without the feature as clean. | Test |
 | FR-400-AC-4 | In FSL, outside `filament-checked`, a struct literal of `CheckedGraph`, `CheckedBody`, `Node` or `OperationSelection` and a write to a `Node` field each fail to compile, and each paired `no_run` block naming the same type compiles. In `agent-ix/filament-eval`'s own gate, a doctest of `filament-checked` built with default features, where `construct` is off, shows that a call to a `construct` function fails to compile; FSL cannot run that clause, because feature unification turns `construct` on for its workspace. | Test |
@@ -417,6 +447,40 @@ move MAY land in steps, in this order: expression terms; clause records;
 | FR-400-AC-21 | `filament-checked`'s `DeclarationKey` has no `identity` method; a call to it from another crate fails to compile. | Test |
 | FR-400-AC-22 | `filament-checked`'s `DeclarationKey` has no `validate_derivation` method; a call to it from another crate fails to compile. | Test |
 | FR-400-AC-23 | No `filament-checked` item names `ModelRefusalCause`. | Test |
+| FR-400-AC-24 | A clone of a `CheckedBody` answers that its identity is the same token as its source's, and the two give equal lookup keys. | Test |
+| FR-400-AC-25 | Two bodies constructed from equal nodes with two separately minted identities compare equal and print equal `Debug` text, while their identities answer that they differ and give unequal lookup keys. | Test |
+| FR-400-AC-26 | With `construct` off, minting a body identity fails to compile, and no public item replaces the identity of a constructed body; the paired block that reads a body's identity compiles. | Test |
+| FR-400-AC-27 | The body identity token implements none of `PartialOrd`, `Ord` and `Hash`, and no public item returns an address or an integer from the token or from its lookup key. | Test |
+| FR-400-AC-28 | A body and a relocated copy of it, constructed with one identity token and different node locations, give equal lookup keys, so a fact recorded under that key and a `NodeId` before relocation is read through either body. | Test |
+| FR-400-AC-29 | For every `NodeKind` variant, a checked node's child iterator taken from the front yields the children `try_for_each_child` visits, in that order, taken from the back yields them reversed, and reports their exact remaining count, including when the two ends are consumed alternately. Its allocation bound is NFR-141-AC-6. | Test |
+| FR-400-AC-30 | Over a body that holds a node unreachable from its root, the location traversal and the node traversal of a `CheckedBody` each visit every node once in index order with `len + 2` work calls of one unit (one before the iterator is taken, one before each advance); when any work call fails, the traversal returns that error and visits no further node. | Test |
+| FR-400-AC-31 | A `CheckedExpression` returns the formed units it was constructed with. | Test |
+| FR-400-AC-32 | A `CheckedProtocolNodeKeys` returns every run-tree node key, channel key, role key, terminal key and expression binding (location and binders) it was constructed with. | Test |
+| FR-400-AC-33 | A `CheckedControl` constructed with any of the `ProtocolNodeKind` variants returns that same variant, `Effect` and `Commit` included. | Test |
+| FR-400-AC-34 | `CheckedControl::step` returns the event step for `Effect`, `Event` and `Commit`, and for every other `ProtocolNodeKind` the step of the same construct. | Test |
+| FR-400-AC-35 | A `CheckedModelRelation` returns the component reads it was constructed with: for each location, the execution index and observation. | Test |
+| FR-400-AC-36 | A probabilistic-claim `CheckedPredicate` admitted from a package returns the claim occurrence it was constructed with, and a source or clock-reading predicate returns none. | Test |
+| FR-400-AC-37 | A clock-reading `CheckedPredicate` returns its clock parts in order, each with its optional data predicate and its clock constraints, and has no body and no package node; a predicate over the discrete state returns no clock parts. | Test |
+| FR-400-AC-38 | On a thread with a 512 KiB stack, a `CheckedPredicate` whose clock parts' data predicates nest 100,000 deep is cloned, compares equal to its clone, compares unequal to a nest that differs only at the deepest level, formats with `Debug` and drops. | Test |
+| FR-400-AC-39 | `CheckedStateClause` and `CheckedOperationClause` each return a borrowed map from location to observation that holds exactly the observations they were constructed with. | Test |
+| FR-400-AC-40 | Two `HyperIdentity` values that differ only in the universal `match` conjunction bytes compare unequal, and so do two that differ only in the existential ones. | Test |
+| FR-400-AC-41 | A probabilistic-claim `CheckedPredicate` read as a `StatePredicate` answers its own body, claim occurrence, package node and slot count. | Test |
+| FR-400-AC-42 | A `CheckedOperationClause` read as a `StatePredicate` answers its body and slot count, and no claim occurrence, package node or package expression. | Test |
+| FR-400-AC-43 | A `CheckedTimedPredicate` read as a `StatePredicate` answers its body, package expression and slot count as constructed. | Test |
+| FR-400-AC-44 | A `CheckedTemporalClause` returns, by formula node index, each window aggregate's kind, window, minimum count and comparison it was constructed with; a duration window returns its bounds and unit node. | Test |
+| FR-400-AC-45 | A `CheckedTemporalClause` returns the property form it was constructed with, including none. | Test |
+| FR-400-AC-46 | A `CheckedTemporalClause` under the timed profile returns the FR-234 timed property form of its formula and activation, with one case for each of `TimedInvariant`, `BoundedWindow` (with its horizon), `TimedSafety` and `TimedLiveness`; a clause that is not timed returns none. | Test |
+| FR-400-AC-47 | `filament-checked` declares one five-way comparison enum, and both its clock constraints and its window aggregates carry that type. | Test |
+| FR-400-AC-48 | A checked temporal clause node answers that an atom reads a capture exactly when its `holds` condition, or its aggregate's value, filter, predicate or threshold expression, reads a local in a capture slot (the captures follow the `over` slot and the trigger binder's slot, when there is one). | Test |
+| FR-400-AC-49 | A checked temporal clause node returns the indices of the captures its `holds` conditions read, ascending and each once, and as its captured read the first of them, or none. | Test |
+| FR-400-AC-50 | A checked temporal clause node returns as dead exactly the captures that its `holds` conditions read and whose every read there is a direct operand of an equality or inequality whose other operand reads a step identity and no capture; one other read of a capture keeps it out. | Test |
+| FR-400-AC-51 | A hyper `ObjectParameter` returns the model alias it was constructed with, and two parameters that differ only in alias compare unequal. | Test |
+| FR-400-AC-52 | A `CheckedRefinement` returns the concrete model's object types it was constructed with, in order. | Test |
+| FR-400-AC-53 | A checked time source reference returns the time source kind, with a tick source's operation and period, and the optional tick operation declaration key it was constructed with. | Test |
+| FR-400-AC-54 | A checked probabilistic claim returns its subject as the model alias and the domain package reference it was constructed with. | Test |
+| FR-400-AC-55 | A claim subject answers that it owns an operation, a workload or an alias and package pair exactly when both the alias and the package identity equal its own; the same alias on another package is not owned. | Test |
+| FR-400-AC-56 | A `Workload` returns the identity of the domain package its model alias is bound to, also when it carries no model declaration key. | Test |
+| FR-400-AC-57 | For a moved record that holds one `NodeKey` in several places, `Debug` output under the shared node table writes the key's segments once and each use as its table position, equals the `check` type's text for the same values, and over a chain of nested keys grows linearly with depth. | Test |
 
 ## Dependencies
 
