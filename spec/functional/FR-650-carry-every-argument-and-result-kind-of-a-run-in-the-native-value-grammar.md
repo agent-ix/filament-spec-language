@@ -123,7 +123,7 @@ allocation admission.
 The native forms below remain the internal admission representation and
 the contract of the separately exposed spine and clause readers. They are
 not additional accepted forms at the public run command boundary. The
-driver SHALL call `run_with_limits_and_overrides` (or its provider-aware
+driver SHALL call `run` (or its provider-aware
 variant) so the existing verification-plan and multi-selection coordinators
 receive their selections; a function-only preparation API does not execute
 those coordinators.

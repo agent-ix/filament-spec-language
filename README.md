@@ -259,7 +259,7 @@ let result = command::run(std::path::Path::new("/tmp/config-version/healthy-pare
 println!("exit {}", result.exit_code);
 ```
 
-`command::run_with_limits` takes the request-file and dependent-file byte
+`command::run` takes the request-file and dependent-file byte
 ceilings, and a refusal is a `RunError` whose `category().exit_code()` is the
 code and whose `value()` is the refusal envelope. The test
 `walkthrough_requests_reproduce_the_documented_exit_codes` in

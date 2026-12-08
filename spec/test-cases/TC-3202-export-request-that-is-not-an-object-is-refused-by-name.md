@@ -14,7 +14,7 @@ Verify the export entry's refusal of a non-object request. Scope: FR-1047-AC-9.
 
 ## Test Procedure
 
-1. Call `export_with_limits_and_overrides` with `ExportSelection::Ordinary` over `{"format":"native-run/1","request":3}`.
+1. Call `run` with `RunRequest::export` `ExportSelection::Ordinary` over `{"format":"native-run/1","request":3}`.
 
 ## Expected Results
 
