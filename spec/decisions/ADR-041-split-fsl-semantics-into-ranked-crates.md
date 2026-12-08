@@ -7,6 +7,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/ADR-039
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-400
+    type: depends_on
 ---
 # ADR-041: Split fsl-semantics into value, model, library and check crates behind one facade
 
@@ -78,7 +80,7 @@ A crate may refer only to crates of a lower rank.
 
 | Rank | Crate | Holds | Lines today |
 | --- | --- | --- | --- |
-| 0 | `fsl-semantics-value` | `value` without `model_query`; the node identity vocabulary from `check` (`node_path.rs`, and from `node_key/mod.rs` `NodeTag`, `NodeRef`, `PlaceholderId`, `SourceOwner`, `InvalidSourceOwner`, `Owner`, `ModelOwner`, `ModelRootOwner`); the unlimited scalar-limit constant; the primitive fault constructor | about 4,500 |
+| 0 | `fsl-semantics-value` | `value` without `model_query`; the node identity vocabulary from `check` (`node_path.rs`, and from `node_key/mod.rs` `NodeTag`, `NodeRef` unless QSL-4412 moves it to `filament-checked` (FR-400), `PlaceholderId`, `SourceOwner`, `InvalidSourceOwner`, `Owner`, `ModelOwner`, `ModelRootOwner`); the unlimited scalar-limit constant; the primitive fault constructor | about 4,500 |
 | 1 | `fsl-semantics-model` | `model`, `value::model_query`, and the items moved down by cuts C-1 to C-5 and C-6a | about 68,500 |
 | 2 | `fsl-semantics-library` | `library` | 2,776 |
 | 3 | `fsl-semantics-check` | `check`, `family`, `source.rs`, the check-side fault builders, and the items moved up by cuts C-6b and C-7 | about 201,000 before QSL-4412 |
@@ -102,6 +104,8 @@ fsl-eval, fsl-package, fsl-analyze, fsl-replay, driver, codegen
 
 Each lower crate keeps the external dependencies it uses today and no more.
 `filament-checked` with `construct` stays on the check crate only (FB-14).
+The model crate depends on `filament-checked` without `construct`, as
+FR-400 allows for layer-3 `model`.
 This record names no temporal-logic owner: none of the four member crates
 takes `tl-syntax`, `tl-mltl` or `filament-mltl`, so TL lowering does not
 move into them.
@@ -115,10 +119,10 @@ is left behind.
 
 | Cut | Items (defined in) | Refs, used in | Decision |
 | --- | --- | --- | --- |
-| C-1 | `FootprintBudget` trait (`check/footprint.rs`) | 17 via `crate::source::footprint`, in `model/{clock_reference, clock_reference/membership, observation, observation/initial, observation/initial/origins, observation/initial/provision, observation/relationships, object_environment/overlay, state}` | Move down: the trait only (its supertrait and arguments are `filament-exact` types). The footprint derivation, which reads `StateModel` and the checked graph, stays in `check` |
+| C-1 | `FootprintBudget` trait (`check/footprint.rs`) | 17 via `crate::source::footprint`, in `model/{clock_reference, clock_reference/membership, observation, observation/initial, observation/initial/origins, observation/initial/provision, observation/relationships, object_environment/overlay, state}` | Move down, trait and derivation. FR-400 ("Two `check` modules are runtime analyses") requires the footprint derivation (`check/footprint.rs` and `footprint/read_node.rs`, 4,528 lines) in `model`, reading checked terms from `filament-checked`. After QSL-4412 moves `check::ir` there, its other `check` reference is `observation::location_equal_with_work` (4 refs), a work-charged equality over the SV `Location`, which moves down with it. `fsl-eval` reaches the derivation through the model crate, not through `check` |
 | C-2 | `record_node_key`, `model_declaration_key`, `record_form` (`check/lowering/model.rs`); `node_path::source_object_node_key` (`check/node_path.rs`); `clock_reference_target`, `clock_reference_type` (`check/mod.rs`) | 7 + 1 + 3, in `model/{state, observation/encode, observation/document, key, clock_reference, intake}` | Move down. `node_path` goes to the value crate with the identity vocabulary; the record key functions go to `model::key`. They read only `DomainPackageRecord` and `filament-exact` |
-| C-3 | `PlaceStep`, `CollectionShape`, `PlaceRow` (`check/lowering/model.rs`); `ClockField` (`check/timed_model.rs`) | 8, in `model/clock_reference/{path, normalization}` | Move down to `model::clock_reference`. Their fields are strings, integers, `EffectiveId`, `DeclarationKey` and each other |
-| C-4 | `SourceOwner`, `Owner` (`check/node_key/mod.rs`) | 3, in `model/clock_reference/normalization` | Move down with the identity vocabulary (rank 0). `NodeRef` and `node_path` are what `value` names (3 refs), so the same move removes `value -> check` |
+| C-3 | `PlaceStep`, `CollectionShape`, `PlaceRow` (`check/lowering/model.rs`); `ClockField` (`check/timed_model.rs`) | 8, in `model/clock_reference/{path, normalization}` | Use the `filament-checked` types; define none in FSL. `filament_checked::model::timed::ClockPlaceStep` and `ClockCollectionShape` have the same variants and fields as `PlaceStep` and `CollectionShape`, and `CheckedClockField` holds `ClockField`'s owner, field, path, name and presence bit. `model` only reads these (matches and field reads, `model/clock_reference/path.rs`), so it uses their accessors without `construct`. The check-side copies are replaced in QSL-4412 or in this cut; `ClockField`'s `aliases` stay a check-side read. `PlaceRow`, which `filament-checked` does not hold (strings and keys only), moves down to `model::clock_reference` |
+| C-4 | `SourceOwner`, `Owner` (`check/node_key/mod.rs`) | 3, in `model/clock_reference/normalization` | Move down with the identity vocabulary (rank 0). `node_path` and `NodeRef` are what `value` names (3 refs). FR-400 lists `NodeRef` among the identities that move to `filament-checked`: if QSL-4412 has moved it, `value` names the `filament-checked` item and it is not moved to rank 0. `NodeTag` and the owner types go to rank 0 and keep no `check` reference, so FR-400's later graph step can move them to `filament-checked` as a path change |
 | C-5 | `variant_type_declarations`, `VariantTypeFault` (`check/assemble.rs`); `VariantTypeDeclaration`, `VariantCaseDeclaration` (`check/check.rs`); `UNBOUNDED_SCALAR_LIMITS` (`check/family.rs` `SCALAR_LIMITS_UNLIMITED`) | 4 + 3, in `model/observation/{encode, document}` | Move down. The function reads one `EffectiveView` and C-2's key function; the constant is a `ScalarLimits` literal and goes to rank 0 |
 | C-6a | The population and model-identity reads of `StateModel` (`model/state.rs`): `covering_population`, `population_domain_key`, `overlapping_populations`, `direct_dense_model_context` | 11, naming `lowering::AdmittedModel::from_view` and its accessors `object_types`, `object_type_model_node_keys`, `model_node_key`, `population_domains`, `populations_of`, `populations_overlapping` (`check/lowering/model.rs`); `PopulationDomain`, `state_clause::{population_of, populations_overlapping}` (`check/state_clause.rs`) | Move down; the methods stay on `StateModel`. These are data reads, see "C-6 in detail" |
 | C-6b | The S3 assembly methods of `StateModel`: `read_dense_data_types`, `read_state_object_types`, `require_object_attributes`, `direct_dense_model`, `operation_table`, and `StateObjectTypesFailure` | 19, naming `AssemblyRefusal`, `AssemblyError`, `AssemblyCause`, `ModelTimeSource`, `AdmittedModel`, `dense_model_data_environment`, `state_object_environment`, `model_operation_table`, `TimedModel::direct_dense` | The caller runs the assembly: the methods move up into the check crate, and `fsl-package`, which already calls the checker, runs them and hands `fsl-eval` the results. See "C-6 in detail" |
@@ -242,7 +246,8 @@ Each public module path of today (`fsl_semantics::model::state`,
 explicitly, generated from and checked against the root-surface file.
 `pub use fsl_semantics_model as model` and `pub use
 fsl_semantics_model::state::*` are not allowed, so the items widened for the
-split do not become `fsl_semantics::model::...` paths. Module paths such as
+split do not become `fsl_semantics::model::...` paths. It re-exports no item
+that QSL-4412 moves to `filament-checked` (FR-400-AC-5). Module paths such as
 `fsl_semantics::model::state::StateModel` keep working. Workspace crates may
 later depend on a member crate directly when that narrows their build; no
 crate is required to. No member crate depends on the facade. Features
