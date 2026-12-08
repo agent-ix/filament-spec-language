@@ -89,7 +89,7 @@ pub const BACKEND_PROVIDER_CONTRACT: &str = "filament.backend-provider/v1";
 /// comparison is `negotiate_*`'s work, after candidates are computed
 /// (FR-075 "Candidate computation matches on capability kind alone"; an
 /// advertised mode never excludes a registrant from a candidate set).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mode {
     /// The backend admits only a finite, bounded domain.
