@@ -3738,9 +3738,11 @@ fn restricted_scc(
 /// The strongly connected components of `adjacency` restricted to `members`,
 /// from the one shared SCC kernel. Members are numbered in ascending order, so
 /// roots are tried in the order a walk of `members` gives; components come in
-/// the kernel's order and list their members ascending. `work` is charged by
-/// the kernel over the restricted edges and once for each edge leaving `members`, so the total
-/// is that of walking `adjacency` itself; the first refusal is returned.
+/// the kernel's order and list their members ascending. `work` is charged once
+/// for each edge leaving `members`, then `6V + 3E` times by the kernel over
+/// the `V` members and the `E` edges between them; the first refusal is
+/// returned.
+#[implements("FR-203-AC-41")]
 fn restricted_scc_with_work(
     members: &std::collections::BTreeSet<usize>,
     adjacency: &[Vec<usize>],
@@ -6128,10 +6130,60 @@ mod tests {
         );
     }
 
+    /// A cancel after any phase of the decomposition, or inside the reverse
+    /// build, stops at that unit with the installed cause and no further
+    /// charge. `0 -> 1 -> 2 -> 0`, `2 -> 3`: `V = 4`, `E = 4`.
+    #[trace("FR-203-AC-41")]
+    #[test]
+    fn the_restricted_decomposition_stops_at_each_cancelled_unit() {
+        let adjacency = vec![vec![1], vec![2], vec![0, 3], Vec::new()];
+        let members = (0..adjacency.len()).collect::<std::collections::BTreeSet<_>>();
+        let (nodes, edges) = (4, 4);
+        let total = 6 * nodes + 3 * edges;
+        // The ends of the first pass, a unit inside the reverse build, the
+        // ends of the reverse build and the second pass, and the last unit.
+        let boundaries = [
+            0,
+            2 * nodes + edges,
+            2 * nodes + edges + 3,
+            3 * nodes + 2 * edges,
+            5 * nodes + 3 * edges,
+            total - 1,
+            total,
+        ];
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            for paid_before in boundaries {
+                let cancel = Cancel::new();
+                let mut meter =
+                    filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX))
+                        .with_cancel(cancel.clone());
+                let mut paid = 0;
+                let result = restricted_scc_with_work(&members, &adjacency, &mut || {
+                    if paid == paid_before {
+                        cancel.cancel(cause);
+                    }
+                    charge_refinement_work(&mut meter, &cancel)?;
+                    paid += 1;
+                    Ok(())
+                });
+                if paid_before == total {
+                    assert_eq!(result, Ok(vec![vec![0, 1, 2], vec![3]]));
+                } else {
+                    assert_eq!(result, Err(UnboundedError::Cancelled(cause)));
+                }
+                assert_eq!(paid, paid_before);
+                assert_eq!(
+                    meter.consumed(filament_exact::LimitKind::WorkUnits),
+                    u64::try_from(paid_before).expect("a small count")
+                );
+            }
+        }
+    }
+
     /// The restricted, metered form agrees with mutual reachability over the
     /// member subgraph, lists members ascending, and returns the first work
     /// refusal; edges leaving the members are not followed but each costs one unit.
-    // Characterisation test: no FR-196 acceptance criterion covers the shared-kernel reuse yet.
+    #[trace("FR-203-AC-41")]
     #[test]
     fn restricted_scc_matches_reachability_over_the_members() {
         let mut seed = 7_u64;
@@ -6189,7 +6241,7 @@ mod tests {
                         .count()
                 })
                 .sum();
-            assert_eq!(charged, 4 * members.len() + 2 * edges + leaving);
+            assert_eq!(charged, 6 * members.len() + 3 * edges + leaving);
             let mut seen = std::collections::BTreeSet::new();
             for group in &groups {
                 assert!(group.windows(2).all(|pair| pair[0] < pair[1]));

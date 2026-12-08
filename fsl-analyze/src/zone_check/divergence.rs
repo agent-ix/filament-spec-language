@@ -25,6 +25,7 @@ use num_bigint::BigInt;
 
 use super::search::{Halt, Run};
 use super::{Bound, Dbm};
+use crate::model_check::try_component_groups;
 
 /// A node of the divergence graph.
 struct Node {
@@ -214,12 +215,7 @@ impl Run<'_, '_, '_> {
             .iter()
             .map(|edges| edges.iter().map(|edge| edge.to).collect())
             .collect();
-        let mut component_of = vec![usize::MAX; nodes.len()];
-        for (index, component) in sccs(&adjacency).into_iter().enumerate() {
-            for member in component {
-                component_of[member] = index;
-            }
-        }
+        let component_of = component_numbers(&adjacency, &mut || self.poll())?;
         let accepting = out.iter().enumerate().find_map(|(from, edges)| {
             edges
                 .iter()
@@ -331,72 +327,40 @@ fn moves_within(
     None
 }
 
-/// The strongly connected components of the graph `out` (node `i`'s edges
-/// lead to `out[i]`), by Tarjan's algorithm run without recursion.
-pub(super) fn sccs(out: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let size = out.len();
-    let mut index = vec![usize::MAX; size];
-    let mut low = vec![0_usize; size];
-    let mut on_stack = vec![false; size];
-    let mut stack = Vec::new();
-    let mut next = 0_usize;
-    let mut found = Vec::new();
-    for root in 0..size {
-        if index[root] != usize::MAX {
-            continue;
-        }
-        let mut frames = vec![(root, 0_usize)];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(&mut (at, ref mut visited)) = frames.last_mut() {
-            if let Some(&to) = out[at].get(*visited) {
-                *visited += 1;
-                if index[to] == usize::MAX {
-                    index[to] = next;
-                    low[to] = next;
-                    next += 1;
-                    stack.push(to);
-                    on_stack[to] = true;
-                    frames.push((to, 0));
-                } else if on_stack[to] {
-                    low[at] = low[at].min(index[to]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(parent, _)) = frames.last() {
-                low[parent] = low[parent].min(low[at]);
-            }
-            if low[at] == index[at] {
-                let mut component = Vec::new();
-                while let Some(member) = stack.pop() {
-                    on_stack[member] = false;
-                    component.push(member);
-                    if member == at {
-                        break;
-                    }
-                }
-                found.push(component);
-            }
+/// The component number of each node of the graph `out` (node `i`'s edges
+/// lead to `out[i]`), from the one SCC kernel, which calls `poll` in every
+/// phase. The divergence readers compare the numbers only for equality.
+pub(super) fn component_numbers<E>(
+    out: &[Vec<usize>],
+    poll: &mut impl FnMut() -> Result<(), E>,
+) -> Result<Vec<usize>, E> {
+    let groups = try_component_groups(out.len(), |node, next| out[node].get(next).copied(), poll)?;
+    let mut component_of = vec![usize::MAX; out.len()];
+    for (index, group) in groups.into_iter().enumerate() {
+        for member in group {
+            component_of[member] = index;
         }
     }
-    found
+    Ok(component_of)
 }
 
 #[cfg(test)]
 mod component_tests {
-    use super::sccs;
+    use std::collections::BTreeMap;
+    use std::convert::Infallible;
+
+    use super::component_numbers;
 
     /// The component partition of `out`, in a canonical order: both divergence
     /// readers compare component membership only for equality.
     fn partition(out: &[Vec<usize>]) -> Vec<Vec<usize>> {
-        let mut components = sccs(out);
-        for component in &mut components {
-            component.sort_unstable();
+        let numbers = component_numbers(out, &mut || Ok::<(), Infallible>(()))
+            .expect("an unmetered walk cannot stop");
+        let mut components = BTreeMap::<usize, Vec<usize>>::new();
+        for (node, number) in numbers.into_iter().enumerate() {
+            components.entry(number).or_default().push(node);
         }
+        let mut components: Vec<_> = components.into_values().collect();
         components.sort();
         components
     }
@@ -421,5 +385,95 @@ mod component_tests {
             ]),
             vec![vec![0, 1, 2], vec![3, 4, 5], vec![6], vec![7]]
         );
+    }
+
+    /// The divergence test's decomposition polls the caller's handle: a cancel
+    /// at any of its polls halts the run as cancelled.
+    #[test]
+    fn a_cancel_inside_the_divergence_decomposition_halts_the_run() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::{Arc, OnceLock};
+
+        use filament_exact::{Cancel, CancelCause};
+        use fsl_eval::simulation::model::TimedSystem;
+
+        use crate::zone_check::search::{Halt, Judged, Run, Searched};
+        use crate::zone_check::{ZoneCheckLimits, ZoneStop};
+
+        let world = crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("first", &["phase", "x"])]),
+            "profile tt = \"filament.temporal.timed/v1\";\n",
+            &format!(
+                "{}\
+                 pre First using v on M::Call::first {{ self.phase = 0 }}\n\
+                 post FirstDone using v on M::Call::first {{ \
+                     self.phase = 1 and self.x = 0 ms }}\n",
+                crate::timed_world::DENSE
+            ),
+        );
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+        // One divergence test from the first node, under a handle cancelled at
+        // its `at`th poll: how it ended, and the polls made before and during
+        // the test.
+        let run = |at: u64| {
+            let slot = Arc::new(OnceLock::<Cancel>::new());
+            let weak = Arc::downgrade(&slot);
+            let polls = Arc::new(AtomicU64::new(0));
+            let observed = Arc::clone(&polls);
+            let cancel = Cancel::observing(move || {
+                if observed.fetch_add(1, Ordering::Relaxed) == at {
+                    weak.upgrade()
+                        .expect("the test owns the cancel slot")
+                        .get()
+                        .expect("the cancel slot is initialized")
+                        .cancel(CancelCause::Requested);
+                }
+            });
+            slot.set(cancel.clone()).expect("initialize once");
+            let mut run = Run::new(
+                &timed,
+                Judged::StateGraph,
+                None,
+                &[],
+                ZoneCheckLimits::default(),
+                &cancel,
+            );
+            assert!(run.search().is_ok(), "the search completes");
+            let before = polls.load(Ordering::Relaxed);
+            let searched = format!("{:?}", run.spent());
+            let ended = run.node_escape(0).map(|escape| escape.diverges);
+            let spent = (searched, format!("{:?}", run.spent()));
+            (ended, before, polls.load(Ordering::Relaxed) - before, spent)
+        };
+        let (complete, before, during, spent) = run(u64::MAX);
+        assert!(matches!(complete, Ok(true)));
+        // The test stores `V` = 5 divergence states and `E` = 7 transitions:
+        // what it adds to the search's two states and one transition.
+        assert_eq!(
+            (spent.0.as_str(), spent.1.as_str()),
+            (
+                "Spent { states: 2, edges: 1, bytes: 128 }",
+                "Spent { states: 7, edges: 8, bytes: 852 }"
+            )
+        );
+        // Seven polls of the divergence graph's construction, then the
+        // kernel's `6V + 3E`; nothing polls after the decomposition.
+        let (nodes, edges) = (5, 7);
+        assert_eq!(during, 7 + 6 * nodes + 3 * edges);
+        for at in before..before + during {
+            let (ended, _, made, _) = run(at);
+            let Err(Halt::Outcome(outcome)) = ended else {
+                panic!("poll {at} halts the run");
+            };
+            assert!(matches!(
+                *outcome,
+                Searched::Stopped {
+                    cause: ZoneStop::Cancelled,
+                    ..
+                }
+            ));
+            assert_eq!(made, at - before + 1);
+        }
     }
 }
