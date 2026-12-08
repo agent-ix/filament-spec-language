@@ -1423,7 +1423,7 @@ mod tests {
             assert_eq!(
                 refusal.to_string(),
                 format!(
-                    "missing_declaration/missing-name: package fixture holds no function {}",
+                    "missing_declaration/missing-name: package fixture declares no function {}",
                     selection.render_dotted()
                 )
             );
@@ -1432,7 +1432,10 @@ mod tests {
                 package,
             } = *refusal
             else {
-                panic!("expected UnknownFunction for {selection}, got {refusal:?}");
+                panic!(
+                    "expected UnknownFunction for {}, got {refusal:?}",
+                    selection.render_dotted()
+                );
             };
             assert_eq!(named, selection);
             assert_eq!(package.as_str(), "fixture");

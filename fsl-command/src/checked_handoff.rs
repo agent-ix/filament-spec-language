@@ -61,7 +61,7 @@ use filament_contract_model::{
 };
 use ix_trace_rs::implements;
 
-use crate::emit_checked_v2::{self, Compiled};
+use crate::emit_checked_v2::{self, EmittedCheckedV2};
 
 pub use corpus::{Expected, ReaderRefusal, Stage};
 pub use inventory::{Inventory, InventoryReadError, InventoryRow, InventorySource};
@@ -394,7 +394,7 @@ pub fn write_with(
 pub(crate) fn write_compiled_from_command(
     request: &CheckedHandoffRequest,
     directory: &Path,
-    compiled: Compiled,
+    compiled: EmittedCheckedV2,
     expected_package: &[u8],
     source_file: &str,
 ) -> Result<(), Error> {
@@ -422,7 +422,7 @@ fn write_compiled(
     request: &CheckedHandoffRequest,
     directory: &Path,
     environment: &dyn Environment,
-    compiled: Compiled,
+    compiled: EmittedCheckedV2,
     command_source_file: Option<&str>,
 ) -> Result<(), Error> {
     let bytes = compiled.emitted.package().bytes().to_vec();
@@ -530,7 +530,7 @@ pub(super) fn admit(read: CheckedPackageDispatchResult) -> Result<Box<CheckedPac
 /// recompiled bytes equal the file.
 #[derive(Debug)]
 pub struct CompiledHandoff {
-    compiled: Compiled,
+    compiled: EmittedCheckedV2,
     admitted: Box<CheckedPackageV2>,
     sources: fsl_analyze::analyze::SourceProvision,
 }
@@ -691,7 +691,7 @@ fn read_catalog_bound(
 
 /// `inventory.json` (FR-517 "The inventory file"): `fsl_inventory` over the
 /// in-process unit, joined to the wire node ids of the emitted `bytes`.
-fn inventory_file(compiled: &Compiled, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+fn inventory_file(compiled: &EmittedCheckedV2, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     let outcome = compiled
         .inventory
         .as_ref()
@@ -705,7 +705,7 @@ fn inventory_file(compiled: &Compiled, bytes: &[u8]) -> Result<Vec<u8>, Error> {
 /// rows of the in-process unit that join the admitted `package`, in the order
 /// the emitter holds them.
 fn identity_file(
-    compiled: &Compiled,
+    compiled: &EmittedCheckedV2,
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package::NativeJoinLimits,
@@ -745,7 +745,7 @@ fn emission_identity_file(
 /// witness rows of the in-process unit, written empty when the unit holds no
 /// equality application, in the order the emitter holds them.
 fn equality_file(
-    compiled: &Compiled,
+    compiled: &EmittedCheckedV2,
     _request: &CheckedHandoffRequest,
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
@@ -774,7 +774,7 @@ fn emission_equality_file(
 /// The exact input bytes under `sources/` and `models/`.
 fn insert_inputs(
     files: &mut tree::Files,
-    compiled: &Compiled,
+    compiled: &EmittedCheckedV2,
     command_source_file: Option<&str>,
 ) -> Result<(), Error> {
     let unit_file = command_source_file.map_or_else(
@@ -804,13 +804,13 @@ pub fn evidence(request: &CheckedHandoffRequest) -> Result<CheckedPackageEvidenc
 
 /// The compiler's evidence, the domain package documents the writer holds,
 /// and the admitted package of every library the unit imports.
-fn read_evidence(compiled: &Compiled) -> Result<CheckedPackageEvidence, Error> {
+fn read_evidence(compiled: &EmittedCheckedV2) -> Result<CheckedPackageEvidence, Error> {
     acquire_evidence(compiled).map(|(evidence, _)| evidence)
 }
 
 #[implements("FR-640-AC-17")]
 fn acquire_evidence(
-    compiled: &Compiled,
+    compiled: &EmittedCheckedV2,
 ) -> Result<(CheckedPackageEvidence, BTreeMap<String, DependencyArtifact>), Error> {
     let documents = fsl_model_intake::package_input(compiled.models.iter().map(Vec::as_slice))
         .map_err(|refused| Error::Unnameable {

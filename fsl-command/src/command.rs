@@ -4335,7 +4335,7 @@ fn read_clause_run_request_bytes(
                 package: binding.package.clone(),
                 body: body_identity,
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         ) {
             Ok(extracted) => extracted,
             Err(error) => return Err(extraction_failure(error)?),
@@ -7476,7 +7476,7 @@ mod tests {
                 package: "example/empty".to_owned(),
                 body: fsl_foundation::SourceIdentity::new("agent-ix", "empty-body"),
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         )
         .expect("an empty fence extracts");
         let envelope = serde_json::json!({"request": {"program": {

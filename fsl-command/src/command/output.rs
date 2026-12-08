@@ -1337,7 +1337,7 @@ mod extraction_tests {
                 package: "agent-ix/spec".to_owned(),
                 body: SourceIdentity::new("agent-ix", "body"),
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         )
         .unwrap()
         .map()

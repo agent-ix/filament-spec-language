@@ -13,8 +13,8 @@ use super::*;
 use crate::{
     ClauseIdentityMismatch, DisagreementCause, EvaluatedValue, FamilyPayload, InputSettlement,
     ObservationForm, ReplayRefusal, ReplayRequestRefusal, ReplayRequestWire, ReplayResult,
-    ReplaySource, ReplayTarget, SnapshotValue, StateClauseCounterexample, StateClauseKind,
-    StateClauseReplayResult, Verdict, WitnessEnvelope, WitnessSettlement,
+    ReplayResultVerdict, ReplaySource, ReplayTarget, SnapshotValue, StateClauseCounterexample,
+    StateClauseKind, StateClauseReplayResult, WitnessEnvelope, WitnessSettlement,
 };
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
@@ -420,7 +420,7 @@ fn assert_reproduces_keeping_identities(case: Case, clause: &str) -> StateClause
     assert_eq!(arm.category(), Category::Violation);
     assert_eq!(arm.value(), Some(EvaluatedValue::Boolean(false)));
     assert_eq!(result.source().identity(), IDENTITY);
-    assert_eq!(result.clause().to_string(), clause);
+    assert_eq!(result.clause().render_double_colon(), clause);
     assert_eq!(result.clause_node().clone(), node);
     assert_eq!(result.occurrence_key(), &occurrence);
     assert_eq!(result.documents(), &read[..]);
@@ -479,7 +479,7 @@ fn an_input_arm_envelope_reproduces_without_a_witness() {
     };
     assert_eq!(arm.settlement(), InputSettlement::ReproducedWithoutWitness);
     assert_eq!(arm.value(), Some(EvaluatedValue::Boolean(false)));
-    assert_eq!(result.clause().to_string(), "VersionUnchanged");
+    assert_eq!(result.clause().render_double_colon(), "VersionUnchanged");
     assert_eq!(result.clause_node().clone(), node);
     assert_eq!(result.occurrence_key(), &occurrence);
     assert_eq!(result.documents(), &read[..]);
@@ -531,8 +531,8 @@ fn assert_inconclusive_by_verdicts(result: &StateClauseReplayResult) {
     assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Success),
         }),
         &mut comparison_owner
     ));
@@ -592,8 +592,8 @@ fn an_exhausted_evaluation_budget_is_inconclusive_with_no_value() {
     assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::NoValue {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Incomplete),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Incomplete),
         }),
         &mut comparison_owner
     ));

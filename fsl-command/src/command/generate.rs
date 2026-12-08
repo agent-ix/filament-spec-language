@@ -3532,10 +3532,10 @@ fn outcome_item(
         GenerateRecord::Backend { backend } => GenerateItemRecord::Backend {
             backend: backend.clone(),
         },
-        GenerateRecord::RouteDisposition { diagnostic } => GenerateItemRecord::RouteDisposition {
+        GenerateRecord::RouteDisposition { diagnostic } => GenerateItemRecord::Disposition {
             diagnostic: diagnostic.as_ref().clone(),
         },
-        GenerateRecord::Diagnostics { first } => GenerateItemRecord::RouteDisposition {
+        GenerateRecord::Diagnostics { first } => GenerateItemRecord::Disposition {
             diagnostic: first.as_ref().clone(),
         },
     };

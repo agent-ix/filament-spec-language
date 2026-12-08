@@ -1399,7 +1399,7 @@ fn tc_444_disagreement_settlement_is_retained_below_the_replay_gate() {
     };
     assert_eq!(result.settlement(), InputSettlement::Inconclusive);
     assert!(
-        matches!(result.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
+        matches!(result.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == crate::ReplayResultVerdict::from_category(Category::Violation) && *replayed == crate::ReplayResultVerdict::from_category(Category::Success))
     );
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(true)));
     function_replay_refuses_without_source_observation(p(5));
@@ -1465,14 +1465,20 @@ fn tc_444_a_selection_naming_no_function_refuses() {
             crate::RequestTargetWire::function(selection.clone(), crate::target::test_key());
         let refused = match function_control(wire) {
             Err(refused) => refused,
-            Ok(_) => panic!("expected an unknown function for {selection}"),
+            Ok(_) => panic!(
+                "expected an unknown function for {}",
+                selection.render_double_colon()
+            ),
         };
         let ReplayRefusal::UnknownFunction {
             selection: named,
             package,
         } = &refused
         else {
-            panic!("expected an unknown function for {selection}, got {refused:?}");
+            panic!(
+                "expected an unknown function for {}, got {refused:?}",
+                selection.render_double_colon()
+            );
         };
         assert_eq!(named, &selection);
         assert_eq!(package, &recompiled);

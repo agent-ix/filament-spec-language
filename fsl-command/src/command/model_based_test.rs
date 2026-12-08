@@ -406,16 +406,16 @@ fn retained_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
 ) -> Option<wire::model_based_test_result::Retained> {
     use fsl_eval::simulation::model::ModelBasedRetainedDisposition as Eval;
-    use wire::model_based_test_result::{Disposition, Minimality, Replay, Retained};
+    use wire::model_based_test_result::{Minimality, ModelBasedTestDisposition, Replay, Retained};
     result.counterexample.as_ref()?;
     Some(Retained {
         minimality: Minimality::OneMinimal,
         replay: Replay::Reproduced,
         disposition: match result.retained? {
-            Eval::PredicateFalse => Disposition::PredicateFalse,
-            Eval::InvariantViolated => Disposition::InvariantViolated,
-            Eval::UndefinedEvaluation => Disposition::UndefinedEvaluation,
-            Eval::ModelCheckFailed => Disposition::ModelCheckFailed,
+            Eval::PredicateFalse => ModelBasedTestDisposition::PredicateFalse,
+            Eval::InvariantViolated => ModelBasedTestDisposition::InvariantViolated,
+            Eval::UndefinedEvaluation => ModelBasedTestDisposition::UndefinedEvaluation,
+            Eval::ModelCheckFailed => ModelBasedTestDisposition::ModelCheckFailed,
         },
     })
 }

@@ -11,8 +11,8 @@ use fsl_replay::spine::SpineStage;
 use fsl_replay::{
     call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, DisagreementCause, Identifier,
     QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequest, ReplayRequestWire,
-    ReplaySource, RequestClocks, RequestTargetWire, SourceIdentity, StateEnvironment, Verdict,
-    WitnessValue,
+    ReplayResultVerdict, ReplaySource, RequestClocks, RequestTargetWire, SourceIdentity,
+    StateEnvironment, WitnessValue,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -160,8 +160,14 @@ fn accounting_work_limit_stops_execution_and_s3_limit_stays_a_stage_refusal() {
     let Some(DisagreementCause::NoValue { proved, replayed }) = result.disagreement() else {
         panic!("accounting exhaustion preserves its no-value disagreement");
     };
-    assert_eq!(*proved, Verdict::from_category(Category::Violation));
-    assert_eq!(*replayed, Verdict::from_category(Category::Incomplete));
+    assert_eq!(
+        *proved,
+        ReplayResultVerdict::from_category(Category::Violation)
+    );
+    assert_eq!(
+        *replayed,
+        ReplayResultVerdict::from_category(Category::Incomplete)
+    );
     let fsl_replay::ReplayResult::Input(input) = &result else {
         panic!("accounting exhaustion returns an input arm, got {result:?}");
     };

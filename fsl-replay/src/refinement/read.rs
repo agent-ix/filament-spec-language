@@ -558,7 +558,7 @@ mod tests {
                 },
                 abstract_protocol_binding: None,
                 limits: crate::ModelCheckLimits {
-                    limits: ExplorationLimits::default()(),
+                    limits: ExplorationLimits::default(),
                     ..crate::ModelCheckLimits::default()
                 },
                 retained: None,
