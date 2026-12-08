@@ -273,7 +273,8 @@ Within this record:
 4. Extraction, one PR (QSL-4417): create `fsl-eval-kernel`, `git mv` the
    files, the re-exports in `fsl-eval`, its `layering.toml` row, its
    qualified-core entry, and the FR-1051 rows and trusted-base data of D-5.
-   It moves the 8 automaton tests that need `construct` (D-2).    Path edits only.
+   Path edits only, except the 8 automaton tests that need `construct`
+   (D-2), which move and build their formulas through the checker.
 5. Stage 2 (D-6), if the census supports it.
 
 ### D-8 Guards
