@@ -2,11 +2,12 @@
 //! QSL-4088: source and package protocol routes apply FR-156 to checked
 //! protocol footprints.
 
+use crate::shared_world::ModelDocuments;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze, package_selection, request_over, Run, Workspace};
-use crate::fill::{document, unit_text, Documents, PACKAGE};
+use crate::fill::{document, unit_text, PACKAGE};
 
 fn binding() -> Value {
     json!({"type": "model-binding", "selection": PACKAGE})
@@ -45,7 +46,7 @@ fn replace_text(value: &mut Value, from: &str, to: &str) {
     }
 }
 
-fn protocol_documents() -> (Documents, Vec<u8>) {
+fn protocol_documents() -> (ModelDocuments, Vec<u8>) {
     let mut package: Value = serde_json::from_slice(&document()).expect("fixture package");
     let cell = package["types"]
         .as_array()
@@ -111,7 +112,8 @@ fn protocol_documents() -> (Documents, Vec<u8>) {
     let reference = fsl_semantics::model::observation::document_reference(&snapshot)
         .expect("snapshot identifies itself");
     (
-        Documents {
+        ModelDocuments {
+            document: package_bytes.clone(),
             packages,
             snapshots: std::collections::BTreeMap::from([(reference, snapshot)]),
         },

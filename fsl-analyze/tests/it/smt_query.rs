@@ -2,21 +2,23 @@
 //! FR-315 through the `fsl-replay` facade: `encode_smt_query` over the
 //! `Counter` subject with the item the engine decides.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::SmtEncodingLimits;
 use fsl_replay::{encode_smt_query, ModelCheckItem, SmtEncodingRefusal, SmtQueryKind};
 use ix_trace_rs::trace;
 
-use crate::counter::{package_with_clauses, subject, Documents, Letters, CONTRACT, UNLIMITED};
+use crate::counter::{package_with_clauses, subject, Letters, CONTRACT, UNLIMITED};
 
 fn world(
     formula: &'static str,
 ) -> (
     fsl_package::CheckedPackage,
     Vec<fsl_semantics::check::CheckedTemporalClause>,
-    Documents,
+    ModelDocuments,
 ) {
-    let documents = Documents::new(crate::counter::document(false));
+    let documents = ModelDocuments::new(crate::counter::document(false));
     let (package, clauses) =
         package_with_clauses(&documents.document, CONTRACT, &[("C", "", formula)]);
     (package, clauses, documents)

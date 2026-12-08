@@ -35,11 +35,11 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_eval::temporal::{AtomReading, LetterStop, TemporalPosition};
 use fsl_replay::{
-    replay_model_trace_with_temporal_selections, settle_model_check, CounterexampleKind,
-    DisagreementCause, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelStep, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue,
-    ProofCertificate, ReachedLimit, ReplayLimits, SmtEncodingLimits, TemporalCounterexample,
-    TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    settle_model_check, CounterexampleKind, DisagreementCause, IncompleteCause, ModelCheckItem,
+    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceSettlement,
+    ModelTraceSubject, ModelTraceValue, ProofCertificate, ReachedLimit, ReplayLimits,
+    SmtEncodingLimits, TemporalCounterexample, TerminalValue, UndefinedEvaluation, UndefinedLocus,
+    UndefinedSite,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -70,7 +70,7 @@ fn run(
     atoms: Vec<Atom>,
     limits: ModelCheckLimits,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let letters = Letters::new(&world.clauses[index], atoms);
+    let letters = Letters::new(&world.extra.clauses[index], atoms);
     run_letters(world, index, keys, &letters, limits)
 }
 
@@ -94,7 +94,7 @@ fn run_letters_with_spill(
     limits: ModelCheckLimits,
     spill_memory_ceiling_bytes: Option<u64>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let clause = &world.clauses[index];
+    let clause = &world.extra.clauses[index];
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     check_model(
         ModelCheckRequest {
@@ -147,7 +147,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let letters = Letters::new(&world.clauses[0], vec![Box::new(|_, _| Some(true))]);
+    let letters = Letters::new(&world.extra.clauses[0], vec![Box::new(|_, _| Some(true))]);
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("valid seed");
     let run = |fingerprint, spill_memory_ceiling_bytes| {
@@ -157,7 +157,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
                 item: ModelCheckItem::Clause {
-                    clause: &world.clauses[0],
+                    clause: &world.extra.clauses[0],
                     letters: &letters,
                 },
                 max_depth: None,
@@ -368,7 +368,7 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
     );
 
     let decide = || {
-        let letters = CountingLetters::new(&world.clauses[0]);
+        let letters = CountingLetters::new(&world.extra.clauses[0]);
         let temporal_clock_selections =
             crate::fill::tcb_01_event_position_selection(&world.package);
         let outcome = check_model(
@@ -379,7 +379,7 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: world.subject(&["a", "b"], UNLIMITED),
                 item: ModelCheckItem::Clause {
-                    clause: &world.clauses[0],
+                    clause: &world.extra.clauses[0],
                     letters: &letters,
                 },
                 max_depth: None,
@@ -452,10 +452,10 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             ("b", json!({"value": {"integer": "0"}})),
         ],
     );
-    let letters = CountingLetters::new(&world.clauses[0]);
+    let letters = CountingLetters::new(&world.extra.clauses[0]);
     let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
         &world.subject(&["a", "b"], UNLIMITED),
-        &world.clauses[0],
+        &world.extra.clauses[0],
     )
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
@@ -467,7 +467,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             temporal_clock_selections: &temporal_clock_selections,
             subject: world.subject(&["a", "b"], UNLIMITED),
             item: ModelCheckItem::Clause {
-                clause: &world.clauses[0],
+                clause: &world.extra.clauses[0],
                 letters: &letters,
             },
             max_depth: None,
@@ -481,7 +481,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             &world.subject(&["a", "b"], UNLIMITED),
             &temporal_clock_selections,
             &ModelCheckItem::Clause {
-                clause: &world.clauses[0],
+                clause: &world.extra.clauses[0],
                 letters: &letters,
             },
             Some(&claim),
@@ -537,7 +537,7 @@ fn values(
     world
         .positions(keys, counterexample)
         .iter()
-        .map(|state| world.domain.integer(state, object, field))
+        .map(|state| world.extra.domain.integer(state, object, field))
         .collect()
 }
 
@@ -598,7 +598,7 @@ impl<L: ModelLetters> fsl_eval::temporal::TemporalLetters for RecordedLetters<'_
 #[test]
 fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
     use fsl_eval::simulation::TransitionSystem;
-    use fsl_eval::temporal::{evaluate, TemporalOutcome, TemporalTrace, UndefinedEvaluation};
+    use fsl_eval::temporal::{evaluate, TemporalOutcome, TemporalTrace};
 
     let read = |profile: &str, formula: &str, trace: TemporalTrace| {
         let world = counter_world(
@@ -625,7 +625,7 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
         }
         let values: Vec<_> = states
             .iter()
-            .map(|state| world.domain.integer(state, "c", "value"))
+            .map(|state| world.extra.domain.integer(state, "c", "value"))
             .collect();
         assert_eq!(values, [0, 1, 2, 3]);
         let node = &world.package.graph().temporal_clauses()[0];
@@ -633,7 +633,7 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
         let mut recorded = RecordedLetters {
             letters: &letters,
             instance: ModelInstance {
-                population: world.domain.key(world.domain.population),
+                population: world.extra.domain.key(world.extra.domain.population),
                 key: "c".to_owned(),
             },
             states: &states,
@@ -735,11 +735,11 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
         system.instances(&clause.over().1).expect("instances"),
         [
             ModelInstance {
-                population: world.domain.key(world.domain.population),
+                population: world.extra.domain.key(world.extra.domain.population),
                 key: "c".to_owned(),
             },
             ModelInstance {
-                population: world.domain.key(world.domain.population),
+                population: world.extra.domain.key(world.extra.domain.population),
                 key: "d".to_owned(),
             },
         ],
@@ -763,9 +763,9 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
             state
                 .state()
                 .populations
-                .get(&world.domain.key(world.domain.population))
+                .get(&world.extra.domain.key(world.extra.domain.population))
                 .and_then(|objects| objects.get("z"))
-                .is_some_and(|_| world.domain.integer(state, "z", "value") == 1)
+                .is_some_and(|_| world.extra.domain.integer(state, "z", "value") == 1)
         });
     assert!(reachable_created_value_one, "make reaches z.value = 1");
 
@@ -822,7 +822,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
         .next()
         .expect("a successor");
     let bound = |key: &str| ModelInstance {
-        population: world.domain.key(world.domain.population),
+        population: world.extra.domain.key(world.extra.domain.population),
         key: key.to_owned(),
     };
     let payload = TemporalCounterexample {
@@ -861,9 +861,9 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
             request(
                 &world.package,
                 &[],
-                world.domain.document.as_slice(),
+                world.extra.domain.document.as_slice(),
                 world.snapshot_bytes(),
-                &world.unit,
+                &world.extra.unit,
             ),
             &subject,
             &envelope_at(payload, node.identity().clone(), occurrence(node)),
@@ -1094,7 +1094,7 @@ fn a_long_interval_materializes_automaton_states_as_the_product_reaches_them() {
     let mut run = 0;
     let mut longest = 0;
     for state in world.positions(&["s"], counterexample) {
-        run = if world.domain.boolean(&state, "s", "healthy") {
+        run = if world.extra.domain.boolean(&state, "s", "healthy") {
             0
         } else {
             run + 1
@@ -1248,7 +1248,7 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
         let node = &world.package.graph().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
         let instance = ModelInstance {
-            population: world.domain.key(world.domain.population),
+            population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned(),
         };
         let start = system
@@ -1283,7 +1283,12 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
             &Cancel::new(),
         )
         .expect("checked");
-        (reading, reads, outcome, world.domain.key("Counter/value"))
+        (
+            reading,
+            reads,
+            outcome,
+            world.extra.domain.key("Counter/value"),
+        )
     };
     let (reading, reads, outcome, value_key) = run("q.value >= 1");
     // The initial value is 0, so the guard is false there.
@@ -1411,7 +1416,10 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
         .map(|atom| fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()))
         .collect();
     let instance = ModelInstance {
-        population: por_world.domain.key(por_world.domain.population),
+        population: por_world
+            .extra
+            .domain
+            .key(por_world.extra.domain.population),
         key: "c".to_owned(),
     };
     let por = Por::new(
@@ -1435,7 +1443,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
         .expect("the initial state expands")
         .successors
         .into_iter()
-        .find(|(_, state)| por_world.domain.integer(state, "c", "value") == 1)
+        .find(|(_, state)| por_world.extra.domain.integer(state, "c", "value") == 1)
         .expect("inc is enabled")
         .0;
     assert!(por
@@ -1446,7 +1454,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
         .expect("the guard has a footprint")
         .contains(&SymbolicLocation::Field {
             object: FootprintObject::Receiver,
-            field: por_world.domain.key("Counter/value"),
+            field: por_world.extra.domain.key("Counter/value"),
         }));
 }
 
@@ -1466,7 +1474,7 @@ fn a_liveness_clause_is_decided_with_or_without_a_guarded_activation() {
                 formula,
             }],
         );
-        let letters = Letters::new(&world.clauses[0], vec![value(|v| Some(v == 3))]);
+        let letters = Letters::new(&world.extra.clauses[0], vec![value(|v| Some(v == 3))]);
         let letters = if guarded {
             letters.guarded(value(|_| Some(true)), crate::units::unread())
         } else {
@@ -1520,7 +1528,7 @@ fn model_tp4_liveness_product_spill_preserves_certificate() {
             formula: "always eventually holds(c.value = 3)",
         }],
     );
-    let letters = Letters::new(&world.clauses[0], vec![value(|v| Some(v == 3))]);
+    let letters = Letters::new(&world.extra.clauses[0], vec![value(|v| Some(v == 3))]);
     let exact = run_letters_with_spill(
         &world,
         0,
@@ -1624,7 +1632,7 @@ fn guarded_run(
     guard: fn(i64) -> Option<bool>,
 ) -> ModelCheckOutcome {
     let letters =
-        Letters::new(&world.clauses[0], atoms).guarded(value(guard), crate::units::unread());
+        Letters::new(&world.extra.clauses[0], atoms).guarded(value(guard), crate::units::unread());
     run_letters(world, 0, &["c"], &letters, ModelCheckLimits::default()).expect("checked")
 }
 
@@ -1711,7 +1719,7 @@ fn a_denied_letter_or_guard_charge_stops_with_the_accounting_setting() {
                 }],
             )
         };
-        let letters = Letters::new(&world.clauses[0], vec![value(|v| Some(v <= 3))]);
+        let letters = Letters::new(&world.extra.clauses[0], vec![value(|v| Some(v <= 3))]);
         let letters = if guarded {
             letters.guarded(value(|_| Some(true)), crate::units::unread())
         } else {
@@ -1739,7 +1747,7 @@ fn a_denied_letter_or_guard_charge_stops_with_the_accounting_setting() {
                 ),
                 subject: world.subject(&["c"], meter),
                 item: ModelCheckItem::Clause {
-                    clause: &world.clauses[0],
+                    clause: &world.extra.clauses[0],
                     letters: &metered,
                 },
                 max_depth: None,
@@ -1834,7 +1842,7 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
         }],
     );
     let letters = Letters::new(
-        &world.clauses[0],
+        &world.extra.clauses[0],
         vec![value(|v| Some(v <= 3)), value(|v| Some(v <= 3))],
     );
     let outcome =
@@ -1848,7 +1856,7 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
     assert!(!certificate.states.is_empty(), "{certificate:?}");
     let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
         &world.subject(&["c"], UNLIMITED),
-        &world.clauses[0],
+        &world.extra.clauses[0],
     )
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
@@ -1856,7 +1864,7 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
         &world.subject(&["c"], UNLIMITED),
         &temporal_clock_selections,
         &ModelCheckItem::Clause {
-            clause: &world.clauses[0],
+            clause: &world.extra.clauses[0],
             letters: &letters,
         },
         Some(&claim),
@@ -2002,7 +2010,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             temporal_clock_selections: &selections,
             subject: built.subject(&keys, UNLIMITED),
             item: ModelCheckItem::Clause {
-                clause: &built.clauses[0],
+                clause: &built.extra.clauses[0],
                 letters: &letters,
             },
             max_depth: None,
@@ -2034,7 +2042,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             .expect("the state expands")
             .successors
             .into_iter()
-            .find(|(_, next)| built.domain.integer(next, "d", "value") == raised)
+            .find(|(_, next)| built.extra.domain.integer(next, "d", "value") == raised)
             .expect("`inc` on `d` is enabled");
         prefix.push(ModelStep {
             transition,
@@ -2050,7 +2058,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
         state = next;
     }
     let bound = |key: &str| ModelInstance {
-        population: built.domain.key(built.domain.population),
+        population: built.extra.domain.key(built.extra.domain.population),
         key: key.to_owned(),
     };
     let claimed = UndefinedEvaluation {
@@ -2149,7 +2157,7 @@ fn a_partial_order_run_reads_the_guards_footprint() {
         }],
     );
     let run = |partial_order: bool, reads: crate::units::Reads| {
-        let letters = Letters::new(&world.clauses[0], vec![Box::new(|_, _| Some(false))])
+        let letters = Letters::new(&world.extra.clauses[0], vec![Box::new(|_, _| Some(false))])
             .guarded(value(|v| Some(v >= 1)), reads);
         check_model(
             ModelCheckRequest {
@@ -2159,7 +2167,7 @@ fn a_partial_order_run_reads_the_guards_footprint() {
                 temporal_clock_selections: &[],
                 subject: world.subject(&["c"], UNLIMITED),
                 item: ModelCheckItem::Clause {
-                    clause: &world.clauses[0],
+                    clause: &world.extra.clauses[0],
                     letters: &letters,
                 },
                 max_depth: None,

@@ -17,6 +17,9 @@ pub(crate) fn replay_with_model_input(
     fsl_replay::replay(wire, &packages, limits, &mut output_owner)
 }
 
+#[path = "../../../fsl-analyze/tests/support/world.rs"]
+mod shared_world;
+
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 

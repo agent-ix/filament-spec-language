@@ -908,7 +908,7 @@ fn a_two_instance_match_divisor_is_refused_at_s3() {
 fn the_first_instances_violation_ends_the_search() {
     for max_depth in [None, Some(5)] {
         let mut world = two_instances(Vault::Secure, &[(0, 0)], "");
-        world.max_depth = max_depth;
+        world.extra.max_depth = max_depth;
         // The initial product state and its three successors, one for each of
         // `(1, 0)`, `(0, 1)` and the unchanged `(0, 0)`, decide instance `v`.
         for max_states in [4, 6, 9] {
@@ -1286,7 +1286,7 @@ fn a_horizon_cuts_the_witness_set_search_before_its_lasso() {
     let mut world = leaky();
     let unbounded = refuted(run(&world, ModelCheckLimits::default()));
     for depth in [0, 1] {
-        world.max_depth = Some(depth);
+        world.extra.max_depth = Some(depth);
         let HyperOutcome::BoundReached {
             depth: reached,
             covers,
@@ -1300,7 +1300,7 @@ fn a_horizon_cuts_the_witness_set_search_before_its_lasso() {
             (depth as u64, fsl_replay::BoundCovers::ProductDepth)
         );
     }
-    world.max_depth = Some(2);
+    world.extra.max_depth = Some(2);
     assert_eq!(refuted(run(&world, ModelCheckLimits::default())), unbounded);
 }
 
@@ -1310,12 +1310,12 @@ fn a_horizon_cuts_the_witness_set_search_before_its_lasso() {
 #[test]
 fn a_witness_set_run_that_completes_inside_its_horizon_holds() {
     let mut world = secure();
-    world.max_depth = Some(64);
+    world.extra.max_depth = Some(64);
     assert!(matches!(
         run(&world, ModelCheckLimits::default()),
         HyperOutcome::Holds { .. }
     ));
-    world.max_depth = Some(1);
+    world.extra.max_depth = Some(1);
     assert!(matches!(
         run(&world, ModelCheckLimits::default()),
         HyperOutcome::BoundReached { depth: 1, .. }

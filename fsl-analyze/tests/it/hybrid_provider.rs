@@ -7,6 +7,7 @@
 mod false_claim;
 mod reference_class;
 
+use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -16,7 +17,7 @@ use fsl_analyze::analyze::{
     ItemForm, ItemOptions, NegotiatedItem, SourceProvision, SubjectBinding,
 };
 use fsl_analyze::provider::{self, HybridAnswer, HybridVerdict, UnsupportedConstruct};
-use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     CauseCodecError, DecidingElement, DisagreementCause, ExpressionSite, HybridTraceDisagreement,
@@ -24,10 +25,7 @@ use fsl_replay::{
     UnavailabilityCause, Verdict, WitnessFailure,
 };
 use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
-use fsl_semantics::check::{Capability, ModeIndex, PackageDeclarations, VariableIndex};
-use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
-use fsl_semantics::model::observation::DocumentProvision;
+use fsl_semantics::check::{Capability, ModeIndex, VariableIndex};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -48,44 +46,31 @@ const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
      temporal Positive using p over (h: Braking) clock \"model-time\" \
      on origin { always [0, 12] holds(h.v > 0) }\n";
 
-/// The checked hybrid package, its empty model input and snapshots, and the
-/// provision of its one source.
-struct World {
-    package: CheckedPackage,
-    packages: ModelPackageInput,
-    snapshots: DocumentProvision,
+/// What this file holds next to the shared world.
+pub(crate) struct HybridExtra {
     provision: SourceProvision,
 }
+
+/// The checked hybrid package, its empty model input and snapshots, and the
+/// provision of its one source.
+pub(crate) type World = crate::shared_world::World<HybridExtra>;
 
 fn world() -> World {
     world_of(UNIT)
 }
 
 fn world_of(unit_text: &str) -> World {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model documents");
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        SourceIdentity::new("agent-ix", "test:hybrid-provider"),
-        "hybrid.native",
-        unit_text.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 reads the unit");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &unit.selections().models,
-        &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("no model selection");
-    let graph = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "fixture".to_owned(),
-        unit,
-        models,
+    let documents = ModelDocuments::without_models();
+    let graph = shared_world::declarations(
+        unit_text,
+        &UnitSource {
+            authority: "agent-ix",
+            identity: "test:hybrid-provider",
+            path: "hybrid.native",
+        },
+        "fixture",
+        &documents.packages,
+        OperationClauses::Unparsed,
         Vec::new(),
     )
     .expect("the unit assembles")
@@ -95,19 +80,20 @@ fn world_of(unit_text: &str) -> World {
         &fsl_eval::value::S6aRewardEvaluator,
     )
     .expect("the unit checks");
+    let provision = SourceProvision::single(graph.source(), unit_text.as_bytes());
     World {
-        provision: SourceProvision::single(graph.source(), unit_text.as_bytes()),
         package: CheckedPackage::link(graph),
-        packages,
-        snapshots: DocumentProvision::new(),
+        documents,
+        initial: Vec::new(),
+        extra: HybridExtra { provision },
     }
 }
 
 impl World {
     fn binding(&self) -> SubjectBinding<'_> {
         SubjectBinding {
-            packages: &self.packages,
-            snapshots: &self.snapshots,
+            packages: &self.documents.packages,
+            snapshots: &self.documents.snapshots,
             initial: Vec::new(),
             universes: Vec::new(),
         }
@@ -167,7 +153,7 @@ impl World {
             &self.package,
             &AnalyzeRequest {
                 binding: self.binding(),
-                provision: self.provision.clone(),
+                provision: self.extra.provision.clone(),
                 items: vec![item.clone()],
                 certification: Default::default(),
                 invocation: None,
@@ -183,7 +169,7 @@ impl World {
         let through_run = provider::run(
             &self.package,
             &self.binding(),
-            &self.provision,
+            &self.extra.provision,
             &[item],
             engines,
             limits,

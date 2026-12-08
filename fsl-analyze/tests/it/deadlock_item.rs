@@ -5,6 +5,8 @@
 //! The subject is named here by its universe and its initial document, the
 //! identity a request writer reads; the writer is generic over it.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -14,7 +16,7 @@ use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, package, Documents, CONTRACT, PACKAGE};
+use crate::counter::{document, package, CONTRACT, PACKAGE};
 use crate::derived_request_support::derived_items;
 
 /// The `Counter` subject: universe `{c}`, initial value 0.
@@ -39,7 +41,7 @@ fn occurrence(byte: u8) -> OccurrenceKey {
 fn derived(terminal: &str) -> (Vec<ItemObligation<Subject>>, Vec<ItemObligation<Subject>>) {
     let document = document(false);
     let checked = package(&document, &format!("{CONTRACT}{terminal}"));
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let subject = Subject {
         universe: vec!["c"],
         initial: documents.start("c0", &[("c", 0)]),
@@ -111,7 +113,7 @@ fn one_deadlock_freedom_item_per_subject_unless_any_terminal_is_intended() {
 fn state_graph_items_share_the_subject_deadlock_item() {
     let document = document(false);
     let checked = package(&document, CONTRACT);
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let subject = Subject {
         universe: vec!["c"],
         initial: documents.start("c0", &[("c", 0)]),

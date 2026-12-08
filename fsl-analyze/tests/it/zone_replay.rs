@@ -343,9 +343,9 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
             crate::model_settle_support::request(
                 &world.package,
                 &[],
-                &world.document,
-                world.snapshots.iter(),
-                &world.unit,
+                &world.documents.document,
+                world.documents.snapshots.iter(),
+                &world.extra.unit,
             ),
             &fsl_replay::ModelTraceSubject {
                 timed: Some(fsl_replay::TimedReplay {

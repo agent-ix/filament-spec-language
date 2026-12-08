@@ -89,7 +89,7 @@ fn through_analyze_with_counterexamples(
         &world.package,
         &AnalyzeRequest {
             binding,
-            provision: world.provision.clone(),
+            provision: world.extra.provision.clone(),
             items: vec![item],
             certification: Default::default(),
             invocation: None,
@@ -116,7 +116,7 @@ fn through_run_with_counterexamples(
     let results = provider::run(
         &world.package,
         &world.binding(&["c"]),
-        &world.provision,
+        &world.extra.provision,
         &[item],
         &Engines::fsl().expect("the layer-A manifests register"),
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
