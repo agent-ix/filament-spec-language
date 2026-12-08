@@ -16,7 +16,7 @@ relationships:
 
 ## Status
 
-Proposed, 2026-12-08. Amends the layer-A row of ADR-011 section 6.1 (D-2a),
+Accepted, 2026-12-08. Amends the layer-A row of ADR-011 section 6.1 (D-2a),
 the `[[crates]]` map of ADR-039 for the replay checkers named in D-4, and
 ADR-039 criterion 3 for this split (D-10). Changes no verdict, code, cause,
 certificate byte or work accounting.
