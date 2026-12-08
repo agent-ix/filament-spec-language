@@ -648,6 +648,20 @@ pub(crate) fn settle(
             TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
             None,
         ),
+        ValueOutcome::Stopped(BudgetStop::Limit(limit)) => (
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::from_setting(limit.setting()).unwrap_or(
+                        ModelCheckLimit::EvaluationMeter { counter: limit.kind() },
+                    ),
+                    value: limit.configured_bound(),
+                    required: None,
+                },
+            ),
+            None,
+        ),
         ValueOutcome::Stopped(BudgetStop::Accounting(incomplete)) => (
             TerminalRecord::incomplete(
                 index,

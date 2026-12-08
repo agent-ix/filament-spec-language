@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use filament_exact::Identifier;
+use ix_trace_rs::implements;
 
 /// A qualified name must contain one or more valid identifier segments.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, thiserror::Error)]
@@ -19,6 +20,7 @@ pub struct QualifiedName(Vec<Identifier>);
 
 impl QualifiedName {
     /// Construct a qualified name from validated identifier segments.
+    #[implements("FR-065-AC-6", "FR-071-AC-3")]
     pub fn new(segments: Vec<Identifier>) -> Result<Self, InvalidQualifiedName> {
         if segments.is_empty() {
             Err(InvalidQualifiedName)
@@ -28,6 +30,7 @@ impl QualifiedName {
     }
 
     /// Parse the source spelling that separates identifiers with `::`.
+    #[implements("FR-065-AC-6")]
     pub fn parse(spelling: &str) -> Result<Self, InvalidQualifiedName> {
         let segments = spelling
             .split("::")
@@ -37,6 +40,7 @@ impl QualifiedName {
     }
 
     /// Construct a one-segment qualified name.
+    #[implements("FR-065-AC-6", "FR-071-AC-3")]
     pub fn unqualified(name: impl AsRef<str>) -> Result<Self, InvalidQualifiedName> {
         Self::new(vec![
             Identifier::new(name.as_ref()).map_err(|_| InvalidQualifiedName)?
@@ -44,11 +48,13 @@ impl QualifiedName {
     }
 
     /// The identifier segments, in declared order.
+    #[implements("FR-071-AC-3")]
     pub fn segments(&self) -> &[Identifier] {
         &self.0
     }
 
     /// This name's segment when it contains exactly one identifier.
+    #[implements("FR-071-AC-3")]
     pub fn as_unqualified(&self) -> Option<&str> {
         match self.0.as_slice() {
             [name] => Some(name.as_str()),
@@ -57,6 +63,7 @@ impl QualifiedName {
     }
 
     /// Render the source spelling with `::` separators.
+    #[implements("FR-065-AC-6")]
     pub fn render_double_colon(&self) -> String {
         self.0
             .iter()
@@ -66,6 +73,7 @@ impl QualifiedName {
     }
 
     /// Render the replay spelling with `.` separators.
+    #[implements("FR-071-AC-3")]
     pub fn render_dotted(&self) -> String {
         self.0
             .iter()
@@ -82,7 +90,7 @@ mod tests {
     use super::{InvalidQualifiedName, QualifiedName};
 
     #[test]
-    #[trace("FR-065-AC-6")]
+    #[trace("FR-065-AC-6", "FR-071-AC-3")]
     fn source_spelling_parses_and_renders_explicitly() {
         let name = QualifiedName::parse("module::function").unwrap();
         assert_eq!(name.render_double_colon(), "module::function");
