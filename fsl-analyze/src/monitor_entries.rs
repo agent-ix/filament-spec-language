@@ -257,15 +257,21 @@ pub struct Thresholds {
     pub guarded: bool,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum EndpointClosure {
+/// Whether one interval endpoint includes its boundary value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EndpointClosure {
+    /// The endpoint value belongs to the interval.
     Closed,
+    /// The endpoint value does not belong to the interval.
     Open,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum PositionAccuracy {
+/// The timing interpretation used to derive tick thresholds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PositionAccuracy {
+    /// Positions are exact instants.
     Exact,
+    /// Positions use the widened uncertainty cover.
     Cover,
 }
 
