@@ -3,6 +3,7 @@
 //! their lexicographic `decreases` obligations.
 
 use filament_checked::node::NodeKind;
+use ix_trace_rs::implements;
 use std::collections::VecDeque;
 
 use super::facts::{ArgumentShape, CallSite, EdgeKind};
@@ -106,34 +107,6 @@ fn elements(member: &TerminationSubject<'_>, measure: CheckedNode<'_>) -> Vec<Op
         .collect()
 }
 
-/// A fixed-size set of member indices, one bit each.
-struct Bits(Vec<u64>);
-
-impl Bits {
-    fn new(len: usize) -> Self {
-        Self(vec![0; len.div_ceil(64)])
-    }
-
-    fn insert(&mut self, index: usize) {
-        if let Some(word) = self.0.get_mut(index / 64) {
-            *word |= 1 << (index % 64);
-        }
-    }
-
-    fn remove(&mut self, index: usize) {
-        if let Some(word) = self.0.get_mut(index / 64) {
-            *word &= !(1 << (index % 64));
-        }
-    }
-
-    /// Whether `index` is in the set; an index past the end is not.
-    fn contains(&self, index: usize) -> bool {
-        self.0
-            .get(index / 64)
-            .is_some_and(|word| word & (1 << (index % 64)) != 0)
-    }
-}
-
 /// The recursive components of the call graph, and the component each
 /// member is in.
 struct Components {
@@ -188,127 +161,6 @@ impl Component<'_> {
     }
 }
 
-/// One member on Tarjan's explicit call stack, with the position of the
-/// next of its calls to follow.
-struct Frame {
-    member: usize,
-    next_call: usize,
-}
-
-/// Tarjan's strongly-connected-component traversal over the call graph.
-struct Tarjan<'m, 'a> {
-    members: &'m [TerminationSubject<'a>],
-    /// Visit order of each member, `None` until visited.
-    order: Vec<Option<usize>>,
-    /// Lowest visit order reachable from each member through the members
-    /// still on `stack`.
-    low: Vec<usize>,
-    on_stack: Bits,
-    stack: Vec<usize>,
-    frames: Vec<Frame>,
-    visited: usize,
-    recursive: Vec<Vec<usize>>,
-}
-
-impl<'m, 'a> Tarjan<'m, 'a> {
-    fn new(members: &'m [TerminationSubject<'a>]) -> Self {
-        let count = members.len();
-        Self {
-            members,
-            order: vec![None; count],
-            low: vec![0; count],
-            on_stack: Bits::new(count),
-            stack: Vec::new(),
-            frames: Vec::new(),
-            visited: 0,
-            recursive: Vec::new(),
-        }
-    }
-
-    fn order_of(&self, member: usize) -> Option<usize> {
-        self.order.get(member).copied().flatten()
-    }
-
-    fn lower(&mut self, member: usize, to: usize) {
-        if let Some(slot) = self.low.get_mut(member) {
-            *slot = (*slot).min(to);
-        }
-    }
-
-    fn visit(&mut self, member: usize) {
-        if let Some(slot) = self.order.get_mut(member) {
-            *slot = Some(self.visited);
-        }
-        if let Some(slot) = self.low.get_mut(member) {
-            *slot = self.visited;
-        }
-        self.visited += 1;
-        self.on_stack.insert(member);
-        self.stack.push(member);
-        self.frames.push(Frame {
-            member,
-            next_call: 0,
-        });
-    }
-
-    /// Visit everything reachable from `root`, emitting each component as
-    /// it closes.
-    fn run(&mut self, root: usize) {
-        let members = self.members;
-        self.visit(root);
-        while let Some(frame) = self.frames.last_mut() {
-            let current = frame.member;
-            let call = members
-                .get(current)
-                .and_then(|member| member.calls.get(frame.next_call));
-            if let Some(call) = call {
-                frame.next_call += 1;
-                let callee = call.callee;
-                if callee >= members.len() {
-                    continue;
-                }
-                match self.order_of(callee) {
-                    None => self.visit(callee),
-                    Some(callee_order) if self.on_stack.contains(callee) => {
-                        self.lower(current, callee_order);
-                    }
-                    Some(_) => {}
-                }
-                continue;
-            }
-            self.frames.pop();
-            let current_low = self.low.get(current).copied().unwrap_or(0);
-            if let Some(parent) = self.frames.last().map(|frame| frame.member) {
-                self.lower(parent, current_low);
-            }
-            if self.order_of(current) == Some(current_low) {
-                self.close(current);
-            }
-        }
-    }
-
-    /// Pop the component rooted at `root` off the stack, keeping it when it
-    /// is recursive.
-    fn close(&mut self, root: usize) {
-        let mut component = Vec::new();
-        while let Some(member) = self.stack.pop() {
-            self.on_stack.remove(member);
-            component.push(member);
-            if member == root {
-                break;
-            }
-        }
-        let calls_itself = || {
-            self.members
-                .get(root)
-                .is_some_and(|member| member.calls.iter().any(|call| call.callee == root))
-        };
-        if component.len() > 1 || calls_itself() {
-            self.recursive.push(component);
-        }
-    }
-}
-
 /// The recursive components of the call graph -- every strongly connected
 /// component with more than one member, or whose single member calls
 /// itself -- each with its members ascending, ordered ascending by first
@@ -318,17 +170,35 @@ impl<'m, 'a> Tarjan<'m, 'a> {
 /// depth does not grow with the length of a call chain: FR-146, "a host
 /// stack overflow is not a Complete-V1 outcome". A callee index with no
 /// member has no calls, so it lies on no cycle and is skipped.
+#[implements("FSpec-FR-146-AC-7")]
 fn recursive_components(members: &[TerminationSubject<'_>]) -> Components {
-    let mut tarjan = Tarjan::new(members);
-    for root in 0..members.len() {
-        if tarjan.order_of(root).is_none() {
-            tarjan.run(root);
-        }
-    }
+    let edges: Vec<Vec<usize>> = members
+        .iter()
+        .map(|member| {
+            member
+                .calls
+                .iter()
+                .map(|call| call.callee)
+                .filter(|callee| *callee < members.len())
+                .collect()
+        })
+        .collect();
+    let mut meter = super::scc::Unmetered;
+    let components = super::scc::components(&edges, &mut meter)
+        .expect("unmetered SCC discovery has no failure source");
+    let recursive = components
+        .into_iter()
+        .filter(|component| {
+            component.len() > 1
+                || component
+                    .first()
+                    .is_some_and(|root| edges[*root].contains(root))
+        })
+        .collect();
     // Tarjan emits components in reverse topological order;
     // `Components::new` puts them in first-declaration order, the order
     // refusals are reported in.
-    Components::new(tarjan.recursive, members.len())
+    Components::new(recursive, members.len())
 }
 
 /// Check every recursive component, in first-declaration order.
