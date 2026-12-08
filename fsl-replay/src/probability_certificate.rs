@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use fsl_package::ObligationIdentity;
 use ix_trace_rs::implements;
 
-use crate::certificate::scc::ComponentPass;
+use crate::certificate::scc::{ComponentPass, ComponentVisit};
 
 /// Whether `claims` is the source claim list `system` was built from, and
 /// names exactly the evaluator claims it admitted, compared through the
@@ -3336,65 +3336,35 @@ fn timed_has_deadline(key: &ProbabilityProductKey) -> bool {
         == Some("deadline")
 }
 
+#[implements("FR-201-AC-63")]
 fn restricted_components(
     allowed: &BTreeSet<usize>,
     adjacency: &[Vec<usize>],
     reverse: &[Vec<usize>],
     cancel: &Cancel,
 ) -> Result<Vec<BTreeSet<usize>>, ExactProbabilityGraphError> {
-    let mut visited = vec![false; adjacency.len()];
-    let mut order = Vec::with_capacity(allowed.len());
-    for root in allowed {
-        poll_cancel(cancel)?;
-        if visited.get(*root).copied().unwrap_or(true) {
-            continue;
-        }
-        if let Some(slot) = visited.get_mut(*root) {
-            *slot = true;
-        }
-        let mut work = vec![(*root, 0_usize)];
-        while let Some((state, cursor)) = work.pop() {
-            poll_cancel(cancel)?;
-            let successors = adjacency
-                .get(state)
-                .ok_or(ExactProbabilityGraphError::MissingSuccessor)?;
-            if let Some(target) = successors.get(cursor).copied() {
-                work.push((state, cursor + 1));
-                if allowed.contains(&target) && !visited[target] {
-                    visited[target] = true;
-                    work.push((target, 0));
-                }
-            } else {
-                order.push(state);
-            }
-        }
-    }
-    visited.fill(false);
-    let mut components = Vec::new();
-    for root in order.into_iter().rev() {
-        poll_cancel(cancel)?;
-        if visited[root] {
-            continue;
-        }
-        visited[root] = true;
-        let mut component = BTreeSet::new();
-        let mut work = vec![root];
-        while let Some(state) = work.pop() {
-            poll_cancel(cancel)?;
-            component.insert(state);
-            for predecessor in reverse
-                .get(state)
-                .ok_or(ExactProbabilityGraphError::MissingSuccessor)?
-            {
-                if allowed.contains(predecessor) && !visited[*predecessor] {
-                    visited[*predecessor] = true;
-                    work.push(*predecessor);
-                }
-            }
-        }
-        components.push(component);
-    }
-    Ok(components)
+    let selected: Vec<_> = (0..adjacency.len())
+        .map(|state| allowed.contains(&state))
+        .collect();
+    let mut account = |event| match event {
+        ComponentVisit::OrderRoot
+        | ComponentVisit::OrderStep
+        | ComponentVisit::AssignmentRoot
+        | ComponentVisit::AssignmentNode => poll_cancel(cancel),
+        ComponentVisit::AssignmentEdge => Ok(()),
+        ComponentVisit::OrderNode | ComponentVisit::TarjanStep => Ok(()),
+    };
+    let (_, components) = crate::certificate::scc::component_assignment_with_visits(
+        adjacency,
+        reverse,
+        Some(&selected),
+        &mut account,
+        || ExactProbabilityGraphError::MissingSuccessor,
+    )?;
+    Ok(components
+        .into_iter()
+        .map(|component| component.into_iter().collect())
+        .collect())
 }
 
 fn poll_cancel(cancel: &Cancel) -> Result<(), ExactProbabilityGraphError> {
@@ -4760,6 +4730,50 @@ mod tests {
             )
             .err()
         });
+    }
+
+    /// FR-201-AC-63: restricted SCC decomposition preserves the typed
+    /// cancellation cause at each caller-observed poll point.
+    #[trace("FR-201-AC-63")]
+    #[test]
+    fn restricted_components_preserve_cancellation_poll_cadence() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::{Arc, OnceLock};
+
+        let allowed = BTreeSet::from([0, 1]);
+        let adjacency = vec![vec![1], vec![0]];
+        let reverse = vec![vec![1], vec![0]];
+        let run = |cancel: &Cancel| restricted_components(&allowed, &adjacency, &reverse, cancel);
+        let live = Cancel::new();
+        let _counting = live.count_charges();
+        assert_eq!(run(&live), Ok(vec![BTreeSet::from([0, 1])]));
+        assert_eq!(live.charges(), 10);
+
+        for at in 1..=10 {
+            let slot = Arc::new(OnceLock::<Cancel>::new());
+            let weak = Arc::downgrade(&slot);
+            let seen = Arc::new(AtomicU32::new(0));
+            let count = Arc::clone(&seen);
+            let cancel = Cancel::observing(move || {
+                if count.fetch_add(1, Ordering::Relaxed) + 1 == at {
+                    weak.upgrade()
+                        .expect("the run owns the slot")
+                        .get()
+                        .expect("the slot is initialized")
+                        .cancel(CancelCause::Requested);
+                }
+            });
+            slot.set(cancel.clone())
+                .expect("the slot is initialized once");
+            assert_eq!(
+                run(&cancel),
+                Err(ExactProbabilityGraphError::Cancelled(
+                    CancelCause::Requested
+                )),
+                "restricted SCC cancellation poll {at}/10 must stop traversal"
+            );
+            assert_eq!(seen.load(Ordering::Relaxed), at);
+        }
     }
 
     /// FR-204 "Zero-delay cycles" by hand: the component `{0}` with the

@@ -135,6 +135,44 @@ fn dev_only_edges_cannot_be_used_as_normal_or_build_dependencies() {
 
 #[trace("FR-059-AC-15")]
 #[test]
+fn checker_cannot_import_the_producer_scc_kernel() {
+    for (table, dependency_kind) in [("dependencies", "normal"), ("dev-dependencies", "dev")] {
+        let dir = fixture();
+        write(
+            dir.path(),
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fsl-replay\", \"fsl-analyze\"]\nresolver = \"2\"\n",
+        );
+        for name in ["fsl-replay", "fsl-analyze"] {
+            write(
+                dir.path(),
+                &format!("{name}/Cargo.toml"),
+                &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+            );
+            write(dir.path(), &format!("{name}/src/lib.rs"), "");
+        }
+        let policy = POLICY
+            .replace("lower", "fsl-replay")
+            .replace("upper", "fsl-analyze")
+            .replace("dev = [\"fsl-analyze\"]", "dev = []");
+        write(dir.path(), "spec/architecture/layering.toml", &policy);
+        edge(
+            dir.path(),
+            "fsl-replay",
+            table,
+            "fsl-analyze",
+            "{ path = \"../fsl-analyze\" }",
+        );
+        assert_result(
+            run(dir.path()),
+            1,
+            &format!("fsl-replay -> fsl-analyze: forbidden {dependency_kind} dependency"),
+        );
+    }
+}
+
+#[trace("FR-059-AC-15")]
+#[test]
 fn optional_target_specific_and_renamed_dependencies_are_not_hidden() {
     for (table, alias, declaration) in [
         (
