@@ -16,9 +16,10 @@ relationships:
 
 ## Status
 
-Proposed, 2026-12-08. Refines the layer-A row of ADR-011 section 6.1 and
-amends the `[[crates]]` map of ADR-039 for the replay checkers named in
-D-4. Changes no verdict, code, cause, certificate byte or work accounting.
+Proposed, 2026-12-08. Amends the layer-A row of ADR-011 section 6.1 (D-2a),
+the `[[crates]]` map of ADR-039 for the replay checkers named in D-4, and
+ADR-039 criterion 3 for this split (D-10). Changes no verdict, code, cause,
+certificate byte or work accounting.
 
 ## Context
 
@@ -79,8 +80,10 @@ separated):
 
 | Part | Home | Rule |
 | --- | --- | --- |
-| Stepping and exploration | `fsl-eval::simulation` (core) | Transition systems, steps, state keys and finite exploration (FR-101): the parts both a producer and a checker may call (FR-1051 B-5 to B-7). It holds no decision procedure of an engine. |
+| Stepping and exploration | `fsl-eval::simulation` (core) | Transition systems, steps and finite exploration (FR-101): the parts both a producer and a checker may call (FR-1051 B-5 to B-7). It holds no decision procedure of an engine. |
+| State key encoding | `fsl-eval-kernel` (ADR-042) | `StateKey`, `Enc` and the canonical encoding tree are defined there and reached through `fsl_eval::simulation`. |
 | Shared producer machinery | `fsl-engine-kernel` (new, layer A) | Code that two or more engine families call and no checker calls: the retained graph, the one producer SCC kernel, products, reduction admission, fair walks, the untimed refinement kernel, and the engine-facing vocabulary (`EngineBounds`, work accounting, `checked_model_subject`, `claim_family`, `fault`, `extent_failure`). |
+| Adapters moved out of `fsl-command` | `fsl-analyze` (A3) | ADR-043 moves plan search, refinement transfer and TL lowering out of `fsl-command`. They name `fsl_analyze::analyze` and settlement types, so they are adapters and go to A3, never into an engine crate. ADR-043's author decides, module by module, whether any of them is pure orchestration and stays in `fsl-command`. |
 | Engine | one `fsl-engine-<family>` crate per family (new, layer A) | The search, the certificate and counterexample writers, the engine's own request and limit types, and its provider manifest. It names no settlement vocabulary and no other family. |
 | Item adapter | `fsl-analyze` (layer A, top) | Request and document decoding, the item adapters (`analyze/*_item.rs`, `analyze/exact.rs`), dispatch across engines, `EngineReport`, the provider and the analyze result document. The only producer crate that names more than one family. |
 | Engine outcome type | `fsl-replay-base` (ADR-039 rank 0) | The type a settlement map reads: as ADR-018 LA-3 already does for EN-1's `ModelCheckOutcome`, every family's outcome, stop and refusal types that settlement reads live in the core. |
@@ -90,6 +93,9 @@ separated):
 A producer and an independent checker share no decision code (ADR-026 CF-6,
 ADR-028 CE-7, FR-1051). The kernel crate is producer code: a checker never
 names it, and the checker keeps its own SCC and graph code.
+`fsl_eval::fairness::scc` is not folded into the producer SCC kernel:
+`fsl-eval-kernel` cannot depend on layer A, and FR-1051 B-12 names fairness
+items that the checker reads.
 
 ### D-2 Crates of the producer side, and their ranks
 
@@ -128,17 +134,46 @@ fsl-command, fsl-inspect, filament-driver
 ```
 
 `fsl-analyze` reaches the checkers only through settlement and the
-check entries FR-1051 lets producer code name. Engine crates depend on
-`fsl-replay-base`, and `fsl-engine-protocol` also on the replay engine rank
-for the protocol arena (D-5). Until ADR-039's crates exist, the edge is to
-`fsl-replay`, and the guards of D-7 hold the narrower rule by path.
+check entries FR-1051 lets producer code name. Engine crates and the kernel
+depend on `fsl-replay-base` only. Until ADR-039's crates exist, the edge is
+to `fsl-replay`, and the guards of D-7 hold the narrower rule by path.
+
+**The protocol arena edge is cut, not accepted.** Today
+`fsl-analyze/src/protocol_analysis/realize.rs:38` and
+`model_check/refinement_kernel/step_view.rs:24` name
+`fsl_replay::protocol_analysis::arena`, which ADR-039 maps to the replay
+engine rank (3). If that edge stayed, the protocol engine and the kernel
+would pull rank 3 into their builds, and through it the checker crate, and
+so would every engine that uses the kernel. The cut: `protocol_analysis::arena`
+(1,527 lines) and the protocol analysis type modules it reads
+(`protocol_analysis.rs`, `strategy.rs`) move to the replay base rank. FR-1051
+B-12 already lists `protocol_analysis` among the replay result-data type
+items. The arena's error type wraps `ReplayRefusal` (`execute.rs:297`, engine
+rank) and `CauseCodecError` (`result/wire.rs:56`, settle rank), so those two
+types move down with it. This cut belongs to the replay lane's ADR-039
+series (QSL-4407). Until it lands, the plan file records both edges as the
+only allowed temporary edges to rank 3.
+
+### D-2a Amendment to ADR-011 layer A
+
+ADR-011 section 6.1 orders layer A as `analyze` < `plan` < `monitor`. This
+record changes that to `fsl-engine-kernel` < `fsl-monitor` < engine families
+< `fsl-analyze`. The runtime monitor library moves below the engines because
+protocol recording assessment (FR-895, `protocol_analysis/recording.rs`)
+calls `monitor::monitor` with `MonitorRequest` and `MonitorLimits`: 12
+references, which would point upward if monitor stayed on top. The
+offline-monitor entry `monitor_root` and the FR-753 plan coordinator `plan`
+stay in `fsl-analyze`, so the monitor entry is still above the dispatch, as
+ADR-011 has it. The `monitor` -> `analyze::refusal_document` references (3)
+are cut by moving that item to the kernel (D-6). The ADR-011 row is
+rewritten in the PR that creates the crates.
 
 ### D-3 Mirrored module pairs and their owners
 
 | Name | `fsl-analyze` (lines) | `fsl-replay` (lines) | Decided owner |
 | --- | --- | --- | --- |
 | `model_check` | 50,346 | 43,757 | Engine: `fsl-engine-explicit` (39,410) and `fsl-engine-kernel` (10,936). Replay side by FR-1051 class: outcome, counterexample, item, identity and limit types to base (5,331); `replay`, `finite_hyper_replay`, `hyper_replay`, `refinement_replay`, `graph_replay`, `graph_hyper`, `graph_evidence_read`, `race_replay` to the checker crate (28,663); the seven `*settle` and `step_safety` files to settle (7,990); `trace_engine`, `digital_state_graph`, `smt_query`, `hyper_smt_query` to the replay engine rank (1,773) |
-| `protocol_analysis` | 27,495 | 7,368 | Engine: `fsl-engine-protocol` (22,145); adapter files to `fsl-analyze` (5,350). Replay side: `settle.rs` (98) to settle; the rest stays in the replay engine rank as ADR-039 maps it (D-5) |
+| `protocol_analysis` | 27,495 | 7,368 | Engine: `fsl-engine-protocol` (22,145); adapter files to `fsl-analyze` (5,350). Replay side: `settle.rs` (98) to settle; `arena.rs` and the type modules it reads to base (D-2); the rest stays in the replay engine rank as ADR-039 maps it (D-5) |
 | `exact_probabilistic` | 60,276 | 821 | Engine: `fsl-engine-probabilistic` (59,927). Both halves of the FR-203 map, `exact_probabilistic/settle.rs` (349) and `settle_exact_prob_build_issue`, go to settle; `ExactProbBuildIssue` and `ExactProbBuildRecord` stay in base |
 | `statistical` | 11,190 | 3,082 | Engine: `fsl-engine-statistical`. Replay side: `settle.rs` (1,381) to settle; `claim` in base; the result types and the sampled-witness replay stay in the replay engine rank (FR-1051 puts `statistical/**` out of scope) |
 | `contract_check` | 2,279 | 2,707 | Engine: `fsl-engine-arms`, its `settle` function to settle. Replay side: checker crate (FR-1051 checker code) |
@@ -160,7 +195,19 @@ checker files name `crate::execute` 13 times and `crate::protocol_analysis`
 twice (text search), which become upward references; FR-1051 B-11 already
 classes the named `execute` items as replay service types, so they move down
 to the spine or base rank. The replay lane applies this remap in its cut
-series; the ratchet is re-measured in the same change.
+series (QSL-4407); the ratchet is re-measured in the same change.
+
+The move of `model_check/replay/**` depends on the package re-emission cut.
+`fsl-replay/src/model_check/replay/identity.rs` emits and reads the package
+itself: `emit_checked_for_analysis_with_cancel` (line 38),
+`source_emission_operation(..)` with `emit_for_analysis` (line 41) and
+`read_import_view` (line 244). `certificate/automaton/subject_context/reading.rs`
+(lines 64 and 92) already does the same from the certificate rank. Under the
+revised ADR-043, certified items carry the emitted package bytes, and the
+checker crate depends only on the package base and reader crates. These
+sites move with that cut (QSL-4442, agreed on QSL-4425). The D-4 remap of
+these files lands after it, or in the same ADR-039 series change, so that
+the certificate crate's `layering.toml` row never names the package writer.
 
 ### D-5 Sites that stay, with the reason
 
@@ -169,7 +216,8 @@ series; the ratchet is re-measured in the same change.
   decision, protocol analysis has no FR-282 checker and settles
   `uncertified` (FR-1051 "These six paths"), and ADR-036 shares the arena
   reading (`fsl_replay::protocol_analysis::arena`) between the engine and
-  its PA-20 replay arm on purpose. `replay_counterexample` (line 886)
+  its PA-20 replay arm on purpose; the arena moves to the replay base rank
+  (D-2), where both can read it. `replay_counterexample` (line 886)
   already calls the replay arm. `replay_strategy` (line 844) has test
   callers only and becomes `test-support`.
 - `zone_check/certificate.rs`, `live_certificate.rs`,
@@ -199,33 +247,46 @@ lower bound) and how each is cut:
 | monitor -> analyze | 4 | `refusal_document` moves to the kernel; `monitor_root` stays in A3 |
 | kernel -> any | 8 | the referencing items stay in their engine |
 
-The arch-lint tool of D-7 replaces these text counts with resolved ones
-before the first cut.
+The guard tool of D-7 replaces these text counts with resolved ones before
+the first cut.
 
 ### D-7 Guards, one per boundary
 
+The guard tool is the one tool every split record uses:
+`arch-lint crate-split <plan file>`, generalised from today's
+`replay-split` by QSL-4435. `replay-split.toml` is one of its plan files.
+This record adds the plan file `spec/architecture/engine-homes.toml`. The
+extra rules below are tables in that plan file, not separate subcommands.
+
 | Boundary | Guard | When it lands |
 | --- | --- | --- |
-| kernel / families / adapter (A0 to A3) | `arch-lint analyze-split`: the `replay_split` tool, generalised to take a map file, over `spec/architecture/analyze-split.toml` with a `[ratchet]` that may only fall. After extraction, Cargo itself and one `layering.toml` row per crate (FR-059-AC-12 to AC-15) hold it | before the first cut |
-| producer / checker | `arch-lint trusted-base` (FR-1051): it fails on a workspace crate in no class, so each new crate joins the producer row of `trusted_base/data.rs` in the PR that creates it. Engine-crate rows in `layering.toml` list neither `fsl-replay-certificate-check` nor `fsl-replay-settle` | with each crate |
-| engine / settlement | a rule in `analyze-split`: shipped code of an `fsl-engine-*` crate names no item of FR-1051 settling code and none of `TerminalValue`, `ResultLabel`, `SettlementBasis` or `Certification`; zero from the start. The count in `fsl-analyze` (181 lines in 21 files today) is a ratchet | with QSL-4411 |
-| mirrored names | an owner table in `analyze-split.toml`: each name of D-3 maps to its crate and role, and a module of that name in another crate fails | with the extraction |
+| kernel / families / adapter (A0 to A3) | `arch-lint crate-split spec/architecture/engine-homes.toml`: crate map, ranks and a `[ratchet]` that may only fall. After extraction, Cargo itself and one `layering.toml` row per crate (FR-059-AC-12 to AC-15) hold it | before the first cut |
+| producer / checker | `arch-lint trusted-base` (FR-1051): it fails on a workspace crate in no class, so each new crate joins the producer row of `trusted_base/data.rs` in the PR that creates it. Engine-crate and kernel rows in `layering.toml` list neither `fsl-replay-certificate-check` nor `fsl-replay-settle`, nor the replay engine rank once the arena cut (D-2) lands | with each crate |
+| engine / settlement | a settlement-vocabulary table in the plan file: shipped code of an `fsl-engine-*` crate names no item of FR-1051 settling code and none of `TerminalValue`, `ResultLabel`, `SettlementBasis` or `Certification`; zero from the start. The count in `fsl-analyze` (181 lines in 21 files today) is a ratchet | with QSL-4411 |
+| mirrored names | an owner table in the plan file: each name of D-3 maps to its crate and role, and a module of that name in another crate fails | with the extraction |
+| facade surface | `spec/architecture/analyze-root-surface.txt`: the tool fails when `fsl-analyze`'s root surface differs from it, as `replay-root-surface.txt` does for the replay facade | with the extraction |
 | SCC kernels | QSL-4385's guard (no producer SCC routine outside the kernel), re-pointed to `fsl-engine-kernel`; QSL-4386 on the checker side | with those tickets |
 
 ### D-8 Order of pull requests
 
-1. Guards: `analyze-split.toml`, the generalised tool and the settle rule,
-   ratchet at the measured count.
+Across records: QSL-4377, QSL-4412, the fsl-semantics cuts (QSL-4438), then the fsl-eval kernel cuts (QSL-4439); the population typed-identifier PR lands after QSL-4438; ADR-039 stop rule applies to overlapping files.
+
+For this record:
+
+1. QSL-4435: `arch-lint crate-split`; this record adds only its plan file
+   `engine-homes.toml` with the measured ratchet and the tables of D-7.
 2. QSL-4385: one producer SCC kernel.
 3. QSL-4411: settlement out of the engines (D-1, D-3) with the outcome types
    they read; the FR-650 checker per D-9.
-4. Cut series to zero crossings, in-crate moves only (D-6).
+4. QSL-4440: cut series to zero crossings, in-crate moves only (D-6).
 5. QSL-4419: one extraction PR. Path-only moves, the manifests, the
-   `layering.toml` and trusted-base rows, the facade, and the tests: about
-   77,000 test lines name one family only and move with it; the rest stay
-   with `fsl-analyze`.
-6. Replay side: the D-4 remap, in the replay lane's ADR-039 series. Steps 5
-   and 6 are independent.
+   `layering.toml` and trusted-base rows, the facade with its surface file,
+   the ADR-011 row (D-2a), and the tests: about 77,000 test lines name one
+   family only and move with it; the rest stay with `fsl-analyze`.
+6. Replay side, in the replay lane's ADR-039 series (QSL-4407): the D-4
+   remap after the re-emission cut (QSL-4442), and the arena cut (D-2).
+   Steps 5 and 6 are independent, except that the temporary arena edges
+   stay in the plan file until the arena cut lands.
 
 ### D-9 The FR-650 plan certificate checker
 
@@ -235,14 +296,41 @@ That is new checker code, not a move: it needs an FR-282 table row and
 FR-1051 classes, and its verdicts must match today's on the existing tests.
 Until it lands, `check` stays in `fsl-engine-plan`, its documentation
 stops calling it a core checker, and the settle rule records it as the one
-named exception with its ticket.
+named exception with its ticket (QSL-4411).
 
-### Facade
+### D-10 Facade and visibility
 
-`fsl-analyze` keeps every public path that `fsl-command`, `fsl-inspect`,
-the root crate and `filament-driver` name today (about eleven modules) with
-`pub use` lines, the facade form ADR-039 allows. No lower crate depends on
-`fsl-analyze` to recover a path.
+`fsl-analyze` keeps its whole root surface: the 21 `pub mod` paths and the
+root items (`read_package_refinement`, `CATALOG_PAIRS`) of `fsl-analyze/src/lib.rs`.
+They are `pub use` lines of the moved modules, the facade form ADR-039
+allows, extended to `fsl-analyze`. The surface is recorded in
+`spec/architecture/analyze-root-surface.txt` and guarded (D-7). No lower
+crate depends on `fsl-analyze` to recover a path. Consumers of
+`fsl_analyze` paths on main today:
+
+| Consumer | Modules named |
+| --- | --- |
+| `fsl-command` | `analyze`, `model_check`, `monitor`, `monitor_session`, `plan`, `plan_search`, `plan_source`, `protocol_analysis`, `provider`, `value_check`, `read_package_refinement` |
+| `fsl-inspect` | `model_check` |
+| `fsl-conformance` | `analyze`, `exact_probabilistic`, `model_check`, `monitor`, `monitor_plan`, `monitor_root`, `provider` |
+| `fsl-bench` | `analyze`, `model_check`, `provider`, `statistical`, `zone_check` |
+| `xtask`, `tools/` | `analyze`, `exact_probabilistic`, `model_check`, `monitor_root`, `protocol_analysis`, `provider` |
+| root `tests/` | `analyze`, `model_check`, `monitor_root`, `plan_search`, `protocol_analysis`, `provider`, `schedulability` |
+| `filament-driver` | `analyze`, `monitor_root`, `provider` |
+| `filament-contract-codegen` | `analyze`, `model_check`, `provider`, `value_check` |
+| Contract IR test crate `tests/conformance_fsl_ir1384` | `monitor_root` |
+| `filament-integration` | `monitor_root` |
+
+ADR-039 criterion 3 ("no visibility widens") is amended for this split. An
+item that is `pub(crate)` today becomes `pub` only when the extraction puts
+its definition and a user in different crates: for example
+`component_groups`, `try_component_groups`, `false_extension_rejects`,
+`apply_guarded` and `model_constraints` in the kernel, and `stop_cause` and
+`undecided_cause` in the zone engine. The kernel files hold 125
+`pub(crate)` or `pub(super)` items today (text search), and only those named
+across a new crate boundary widen. The plan file lists each widened item,
+and the extraction PR's review checks the list. The root surface of
+`fsl-analyze` does not change.
 
 ## Consequences
 
