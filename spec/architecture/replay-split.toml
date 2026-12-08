@@ -18,6 +18,10 @@
 # `refinement_query`, which only lib.rs re-exports, is owned by the engine.
 
 version = 1
+source = "fsl-replay/src"
+surface = "spec/architecture/replay-root-surface.txt"
+consumers = "spec/architecture/replay-path-consumers.txt"
+items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
 upward = 119
@@ -36,6 +40,7 @@ paths = [
     "witness", "witness_entry_name",
     "exact_probabilistic", "product_action", "reference_codec",
     "task_transition", "timed",
+    "test_support",
     "model_check::counterexample", "model_check::existential_outcome",
     "model_check::hyper_counterexample", "model_check::hyper_outcome",
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
@@ -60,7 +65,7 @@ paths = [
     "refinement_query",
     "composite", "contract_check", "execute", "instance_records",
     "model_check", "monitor_plan", "not_digitisable", "protocol_analysis",
-    "refinement", "scalar", "statistical", "value_check",
+    "refinement", "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_proof", "spine::protocol_structure",
     "spine::native_result::protocol",
 ]

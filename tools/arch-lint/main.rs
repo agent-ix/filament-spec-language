@@ -16,10 +16,10 @@ mod fault_helpers;
 use arch_lint::error;
 mod metadata;
 use arch_lint::layering;
+mod crate_split;
 mod qualified_core;
 mod recursion_scan;
 mod reference_base;
-mod replay_split;
 mod trusted_base;
 
 use arch_lint::graph;
@@ -44,7 +44,7 @@ fn usage() -> Error {
          arch-lint qualified-core --fsl <path>\n\
          arch-lint trusted-base --fsl <path>\n\
          arch-lint recursion-scan --fsl <path>\n\
-         arch-lint replay-split --fsl <path> [--print-surface]",
+         arch-lint crate-split <plan-file> --fsl <path> [--print-surface]",
     )
 }
 
@@ -300,7 +300,7 @@ fn run_trusted_base(mut args: Vec<String>) -> Result<(String, bool)> {
     Ok((outcome.report(), outcome.passed()))
 }
 
-#[implements("FR-059-AC-12")]
+#[implements("FR-059-AC-12", "FR-059-AC-17")]
 fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     let mut args: Vec<String> = arguments
         .iter()
@@ -333,14 +333,16 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             }
             fault_helpers::run(&root, &base)
         }
-        "replay-split" => {
+        "crate-split" => {
             let mut args = args;
+            let plan = args.first().map(PathBuf::from).ok_or_else(usage)?;
+            args.remove(0);
             let root = require(&mut args, "--fsl")?;
             let print = take_bool(&mut args, "--print-surface");
             if !args.is_empty() {
                 return Err(usage());
             }
-            replay_split::run(&root, print)
+            crate_split::run(&root, &plan, print)
         }
         "recursion-scan" => {
             let mut args = args;
