@@ -260,16 +260,49 @@ fn member(
 
 /// Reject an authored target qualified for a different protocol on either
 /// source or admitted-package route (FR-212-AC-3).
+#[implements("FR-212-AC-3")]
 fn require_target_protocol(
-    protocol: &str,
+    protocol: ProtocolRouteName<'_>,
     constraint: &CheckedProtocolFairness,
 ) -> Result<(), ProtocolFairnessError> {
-    if constraint.protocol() == protocol {
+    if constraint.protocol() == protocol.as_str() {
         Ok(())
     } else {
         Err(ProtocolFairnessError::UnknownProtocolTarget {
             name: constraint.protocol().to_owned(),
         })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ProtocolRoute<'a> {
+    Source(&'a CheckedProtocol),
+    Package {
+        view: &'a ProtocolExecutionView<'a>,
+        admitted: Option<&'a fsl_package::CheckedPackageV2>,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ProtocolRouteName<'a> {
+    Source(&'a str),
+    Package(&'a str),
+}
+
+impl<'a> ProtocolRouteName<'a> {
+    fn as_str(self) -> &'a str {
+        match self {
+            Self::Source(name) | Self::Package(name) => name,
+        }
+    }
+}
+
+impl ProtocolRoute<'_> {
+    fn name(&self) -> ProtocolRouteName<'_> {
+        match self {
+            Self::Source(protocol) => ProtocolRouteName::Source(&protocol.name),
+            Self::Package { view, .. } => ProtocolRouteName::Package(&view.name),
+        }
     }
 }
 
@@ -345,37 +378,51 @@ pub(crate) fn fairness_set<M: MemoryModel>(
         ProtocolDefinition::Source(protocol) => {
             operations(&mut members)?;
             for constraint in targets {
-                require_target_protocol(&protocol.name, constraint)?;
                 members.push(member(
                     constraint.kind(),
-                    source_target(protocol, constraint)?,
+                    route_target(ProtocolRoute::Source(protocol), constraint)?,
                     constraint.granularity(),
                     FairnessOrigin::Authored,
                 ));
             }
-            members.extend(source_scheduler(protocol));
+            members.extend(route_scheduler(ProtocolRoute::Source(protocol))?);
             let governing = inputs
                 .memory
                 .governing(protocol)
                 .map_err(|_| unresolved())?;
-            source_branches(protocol, &governing)
+            route_branches(ProtocolRoute::Source(protocol), &governing)
         }
         ProtocolDefinition::Package(view) => {
             operations(&mut members)?;
             for constraint in targets {
                 members.push(member(
                     constraint.kind(),
-                    package_target(view, input.admitted_package(), constraint)?,
+                    route_target(
+                        ProtocolRoute::Package {
+                            view,
+                            admitted: input.admitted_package(),
+                        },
+                        constraint,
+                    )?,
                     constraint.granularity(),
                     FairnessOrigin::Authored,
                 ));
             }
-            members.extend(package_scheduler(view, input.admitted_package())?);
+            members.extend(route_scheduler(ProtocolRoute::Package {
+                view,
+                admitted: input.admitted_package(),
+            })?);
             let governing = inputs
                 .memory
                 .governing_package(view)
                 .map_err(|_| unresolved())?;
-            package_branches(view, &governing)
+            route_branches(
+                ProtocolRoute::Package {
+                    view,
+                    admitted: input.admitted_package(),
+                },
+                &governing,
+            )
         }
     };
     members.extend(system.memory().fairness(&branches));
@@ -389,103 +436,91 @@ pub(crate) fn fairness_set<M: MemoryModel>(
 }
 
 #[implements("FR-212-AC-3", "FR-940-AC-74")]
-fn package_target(
-    view: &ProtocolExecutionView<'_>,
-    admitted: Option<&fsl_package::CheckedPackageV2>,
+fn route_target(
+    route: ProtocolRoute<'_>,
     constraint: &CheckedProtocolFairness,
 ) -> Result<ProtocolTarget, ProtocolFairnessError> {
     let unknown = || ProtocolFairnessError::UnknownProtocolTarget {
         name: constraint.protocol().to_owned(),
     };
-    require_target_protocol(&view.name, constraint)?;
+    require_target_protocol(route.name(), constraint)?;
     Ok(match constraint.target() {
         CheckedProtocolTarget::Root => ProtocolTarget::Root,
         CheckedProtocolTarget::AttemptNode { node } => {
-            let control = view
-                .controls
-                .iter()
-                .find(|control| control.id.0 == node.index())
-                .ok_or_else(unknown)?;
-            if control.operation != fsl_package::protocol_view::ControlOperation::Attempt {
-                return Err(unknown());
+            let control_path = match route {
+                ProtocolRoute::Source(protocol) => protocol
+                    .controls
+                    .control(ProtocolNodeId(node.index()))
+                    .map(|control| control.path.join("/")),
+                ProtocolRoute::Package { view, .. } => {
+                    let control = view
+                        .controls
+                        .iter()
+                        .find(|control| control.id.0 == node.index());
+                    if control.is_some_and(|control| {
+                        control.operation != fsl_package::protocol_view::ControlOperation::Attempt
+                    }) {
+                        return Err(unknown());
+                    }
+                    control.map(|control| control.path.join("/"))
+                }
             }
-            ProtocolTarget::AttemptNode {
-                node: control.path.join("/"),
-            }
+            .ok_or_else(unknown)?;
+            ProtocolTarget::AttemptNode { node: control_path }
         }
         CheckedProtocolTarget::Branch { parallel, branch } => {
-            let control = view
-                .controls
-                .iter()
-                .find(|control| control.id.0 == parallel.index())
-                .ok_or_else(unknown)?;
-            let ControlBody::Parallel { branches, .. } = &control.body else {
-                return Err(unknown());
-            };
-            if !branches.iter().any(|(label, _)| *label == branch) {
-                return Err(unknown());
+            let parallel_path = match route {
+                ProtocolRoute::Source(protocol) => protocol
+                    .controls
+                    .control(ProtocolNodeId(parallel.index()))
+                    .map(|control| control.path.join("/")),
+                ProtocolRoute::Package { view, .. } => {
+                    let control = view
+                        .controls
+                        .iter()
+                        .find(|control| control.id.0 == parallel.index())
+                        .ok_or_else(unknown)?;
+                    let ControlBody::Parallel { branches, .. } = &control.body else {
+                        return Err(unknown());
+                    };
+                    if !branches.iter().any(|(label, _)| *label == branch) {
+                        return Err(unknown());
+                    }
+                    Some(control.path.join("/"))
+                }
             }
-            branch_target(&control.path.join("/"), branch)
+            .ok_or_else(unknown)?;
+            branch_target(&parallel_path, branch)
         }
         CheckedProtocolTarget::CompensationTemplate { index } => {
-            let package = admitted.ok_or_else(unknown)?;
-            let declarations = fsl_package::protocol_view::compensation_declarations(package, view)
-                .map_err(|_| unknown())?;
-            let name = declarations
-                .get(*index)
-                .and_then(|node| node.declaration.as_ref())
-                .and_then(|declaration| declaration.qualified_name.last())
-                .ok_or_else(unknown)?;
-            ProtocolTarget::CompensationTemplate {
-                template: format!("{}::{name}", view.name),
+            let template = match route {
+                ProtocolRoute::Source(protocol) => protocol
+                    .obligations
+                    .compensations
+                    .get(*index)
+                    .map(|compensation| format!("{}::{}", protocol.name, compensation.name)),
+                ProtocolRoute::Package { view, admitted } => {
+                    let package = admitted.ok_or_else(unknown)?;
+                    let declarations =
+                        fsl_package::protocol_view::compensation_declarations(package, view)
+                            .map_err(|_| unknown())?;
+                    let name = declarations
+                        .get(*index)
+                        .and_then(|node| node.declaration.as_ref())
+                        .and_then(|declaration| declaration.qualified_name.last())
+                        .ok_or_else(unknown)?;
+                    Some(format!("{}::{name}", view.name))
+                }
             }
-        }
-    })
-}
-
-/// The target an authored protocol constraint names, as `protocol` resolves it.
-fn source_target(
-    protocol: &CheckedProtocol,
-    constraint: &CheckedProtocolFairness,
-) -> Result<ProtocolTarget, ProtocolFairnessError> {
-    let unresolved = || ProtocolFairnessError::UnknownProtocolTarget {
-        name: constraint.protocol().to_owned(),
-    };
-    require_target_protocol(&protocol.name, constraint)?;
-    Ok(match constraint.target() {
-        CheckedProtocolTarget::Root => ProtocolTarget::Root,
-        CheckedProtocolTarget::AttemptNode { node } => {
-            let control = protocol
-                .controls
-                .control(ProtocolNodeId(node.index()))
-                .ok_or_else(unresolved)?;
-            ProtocolTarget::AttemptNode {
-                node: control.path.join("/"),
-            }
-        }
-        CheckedProtocolTarget::Branch { parallel, branch } => {
-            let control = protocol
-                .controls
-                .control(ProtocolNodeId(parallel.index()))
-                .ok_or_else(unresolved)?;
-            branch_target(&control.path.join("/"), branch)
-        }
-        CheckedProtocolTarget::CompensationTemplate { index } => {
-            let compensation = protocol
-                .obligations
-                .compensations
-                .get(*index)
-                .ok_or_else(unresolved)?;
-            ProtocolTarget::CompensationTemplate {
-                template: format!("{}::{}", protocol.name, compensation.name),
-            }
+            .ok_or_else(unknown)?;
+            ProtocolTarget::CompensationTemplate { template }
         }
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::require_target_protocol;
+    use super::{require_target_protocol, ProtocolRouteName};
     use filament_checked::model::protocol::{CheckedProtocolFairness, CheckedProtocolTarget};
     use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
     use ix_trace_rs::trace;
@@ -502,149 +537,149 @@ mod tests {
     #[test]
     #[trace("FR-212-AC-3")]
     fn authored_protocol_targets_must_match_on_both_routes() {
-        for (route, expected) in [("source", "SourceFlow"), ("package", "PackageFlow")] {
+        for (route, expected) in [
+            (ProtocolRouteName::Source("SourceFlow"), "SourceFlow"),
+            (ProtocolRouteName::Package("PackageFlow"), "PackageFlow"),
+        ] {
             let target = make_target("OtherFlow");
 
             assert!(
-                require_target_protocol(expected, &target).is_err(),
-                "{route} route accepted a target qualified for another protocol"
+                require_target_protocol(route, &target).is_err(),
+                "{route:?} route accepted a target qualified for another protocol"
             );
             let matching = make_target(expected);
             assert!(
-                require_target_protocol(expected, &matching).is_ok(),
-                "{route} route rejected its matching protocol target"
+                require_target_protocol(route, &matching).is_ok(),
+                "{route:?} route rejected its matching protocol target"
             );
         }
     }
 }
 
-/// The scheduler constraints of `protocol`; none under `scheduling
-/// adversarial` (ADR-027 PA-3).
-fn source_scheduler(protocol: &CheckedProtocol) -> Vec<ProtocolFairness> {
-    if protocol.slots.scheduling == CheckedScheduling::Adversarial {
-        return Vec::new();
-    }
-    let tree = &protocol.controls;
-    let mut members = vec![scheduler(ProtocolTarget::Root)];
-    for control in &tree.controls {
-        if control.step() != ControlStep::Parallel {
-            continue;
-        }
-        let parallel = control.path.join("/");
-        for child in control
-            .children
-            .iter()
-            .filter_map(|node| tree.control(*node))
-        {
-            if child.step() == ControlStep::Branch {
-                members.push(scheduler(branch_target(&parallel, &child.name)));
-            }
-        }
-    }
-    for compensation in &protocol.obligations.compensations {
-        members.push(scheduler(ProtocolTarget::CompensationTemplate {
-            template: format!("{}::{}", protocol.name, compensation.name),
-        }));
-    }
-    members
-}
-
-/// Every branch of every `parallel` of `protocol` that `governing` has a model
-/// for, with that model.
-fn source_branches(
-    protocol: &CheckedProtocol,
-    governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
-) -> Vec<MemoryBranch> {
-    let tree = &protocol.controls;
-    let mut branches = Vec::new();
-    for control in &tree.controls {
-        if control.step() != ControlStep::Parallel {
-            continue;
-        }
-        let Some(model) = governing.get(&control.node) else {
-            continue;
-        };
-        let parallel = control.path.join("/");
-        for child in control
-            .children
-            .iter()
-            .filter_map(|node| tree.control(*node))
-        {
-            if child.step() == ControlStep::Branch {
-                branches.push(MemoryBranch {
-                    model: *model,
-                    parallel: parallel.clone(),
-                    branch: child.name.clone(),
-                });
-            }
-        }
-    }
-    branches
-}
-
-/// The scheduler constraints of the package protocol `view`, read from its
-/// admitted controls and compensation declarations.
-fn package_scheduler(
-    view: &ProtocolExecutionView<'_>,
-    admitted: Option<&fsl_package::CheckedPackageV2>,
+/// The source and package scheduler members under the same FR-212 rule.
+fn route_scheduler(
+    route: ProtocolRoute<'_>,
 ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
-    if view.protocol.scheduling() == Some(Scheduling::Adversarial) {
+    let adversarial = match route {
+        ProtocolRoute::Source(protocol) => {
+            protocol.slots.scheduling == CheckedScheduling::Adversarial
+        }
+        ProtocolRoute::Package { view, .. } => {
+            view.protocol.scheduling() == Some(Scheduling::Adversarial)
+        }
+    };
+    if adversarial {
         return Ok(Vec::new());
     }
     let mut members = vec![scheduler(ProtocolTarget::Root)];
-    for control in &view.controls {
-        if let ControlBody::Parallel { branches, .. } = &control.body {
-            let parallel = control.path.join("/");
-            for (label, _) in branches {
-                members.push(scheduler(branch_target(&parallel, label)));
+    match route {
+        ProtocolRoute::Source(protocol) => {
+            let tree = &protocol.controls;
+            for control in &tree.controls {
+                if control.step() != ControlStep::Parallel {
+                    continue;
+                }
+                let parallel = control.path.join("/");
+                for child in control
+                    .children
+                    .iter()
+                    .filter_map(|node| tree.control(*node))
+                {
+                    if child.step() == ControlStep::Branch {
+                        members.push(scheduler(branch_target(&parallel, &child.name)));
+                    }
+                }
+            }
+            for compensation in &protocol.obligations.compensations {
+                members.push(scheduler(ProtocolTarget::CompensationTemplate {
+                    template: format!("{}::{}", protocol.name, compensation.name),
+                }));
             }
         }
-    }
-    for compensation in view.protocol.compensations() {
-        let name = admitted
-            .and_then(|package| {
-                package
-                    .resolved_graph()
-                    .nodes
-                    .iter()
-                    .find(|node| &node.node_id == *compensation)
-            })
-            .and_then(|node| node.declaration.as_ref())
-            .and_then(|declaration| declaration.qualified_name.last())
-            .ok_or_else(|| ProtocolFairnessError::UnknownProtocolTarget {
-                name: view.name.clone(),
-            })?;
-        members.push(scheduler(ProtocolTarget::CompensationTemplate {
-            template: format!("{}::{name}", view.name),
-        }));
+        ProtocolRoute::Package { view, admitted } => {
+            for control in &view.controls {
+                if let ControlBody::Parallel { branches, .. } = &control.body {
+                    let parallel = control.path.join("/");
+                    for (label, _) in branches {
+                        members.push(scheduler(branch_target(&parallel, label)));
+                    }
+                }
+            }
+            for compensation in view.protocol.compensations() {
+                let name = admitted
+                    .and_then(|package| {
+                        package
+                            .resolved_graph()
+                            .nodes
+                            .iter()
+                            .find(|node| &node.node_id == *compensation)
+                    })
+                    .and_then(|node| node.declaration.as_ref())
+                    .and_then(|declaration| declaration.qualified_name.last())
+                    .ok_or_else(|| ProtocolFairnessError::UnknownProtocolTarget {
+                        name: view.name.clone(),
+                    })?;
+                members.push(scheduler(ProtocolTarget::CompensationTemplate {
+                    template: format!("{}::{name}", view.name),
+                }));
+            }
+        }
     }
     Ok(members)
 }
 
-/// Every branch of every `parallel` of the package protocol `view` that
-/// `governing` has a model for, with that model.
-fn package_branches(
-    view: &ProtocolExecutionView<'_>,
+/// The source and package branches governed by `memory`, under the same rule.
+fn route_branches(
+    route: ProtocolRoute<'_>,
     governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
 ) -> Vec<MemoryBranch> {
     let mut branches = Vec::new();
-    for control in &view.controls {
-        let (
-            Some(model),
-            ControlBody::Parallel {
-                branches: labels, ..
-            },
-        ) = (governing.get(&control.id), &control.body)
-        else {
-            continue;
-        };
-        let parallel = control.path.join("/");
-        for (label, _) in labels {
-            branches.push(MemoryBranch {
-                model: *model,
-                parallel: parallel.clone(),
-                branch: (*label).to_owned(),
-            });
+    match route {
+        ProtocolRoute::Source(protocol) => {
+            let tree = &protocol.controls;
+            for control in &tree.controls {
+                if control.step() != ControlStep::Parallel {
+                    continue;
+                }
+                let Some(model) = governing.get(&control.node) else {
+                    continue;
+                };
+                let parallel = control.path.join("/");
+                for child in control
+                    .children
+                    .iter()
+                    .filter_map(|node| tree.control(*node))
+                {
+                    if child.step() == ControlStep::Branch {
+                        branches.push(MemoryBranch {
+                            model: *model,
+                            parallel: parallel.clone(),
+                            branch: child.name.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        ProtocolRoute::Package { view, .. } => {
+            for control in &view.controls {
+                let (
+                    Some(model),
+                    ControlBody::Parallel {
+                        branches: labels, ..
+                    },
+                ) = (governing.get(&control.id), &control.body)
+                else {
+                    continue;
+                };
+                let parallel = control.path.join("/");
+                for (label, _) in labels {
+                    branches.push(MemoryBranch {
+                        model: *model,
+                        parallel: parallel.clone(),
+                        branch: (*label).to_owned(),
+                    });
+                }
+            }
         }
     }
     branches
