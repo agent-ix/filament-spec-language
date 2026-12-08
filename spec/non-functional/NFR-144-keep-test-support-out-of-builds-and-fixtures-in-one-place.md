@@ -51,7 +51,7 @@ whenever a compile entry point changes, and copies drift apart.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| NFR-144-AC-1 | The crates named by the commands of `make check-test-support-off` are exactly the workspace members that declare a `test-support` feature, each command checks one crate's library and binaries with no feature selected, and `make ci` includes the target. | unit-testing |
+| NFR-144-AC-1 | The crates named by the commands of `make check-test-support-off` are exactly the workspace members that declare a `test-support` feature, each command checks one crate's library and binaries with `test-support` off, and `make ci` includes the target. | unit-testing |
 | NFR-144-AC-2 | No workspace member enables `test-support` through a default feature, a normal or build dependency, or a feature other than `test-support`. | unit-testing |
 | NFR-144-AC-3 | Every `struct World` in the workspace is listed with the property that gives it its shape; a `World` type alias outside a shared fixture names a shared fixture; and the files that use the `fsl-analyze` fixture hold no state-snapshot format literal and no call that builds parsed forms from a parsed unit. | unit-testing |
 

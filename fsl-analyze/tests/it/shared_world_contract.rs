@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The shared fixture's contract (NFR-144-AC-3): the bytes of its snapshot
-//! writer, which feed document digests, and the stages its pipeline stops at.
+//! The shared fixture's contract: the bytes of its snapshot writer, which
+//! feed document digests, and the stages its pipeline stops at. No acceptance
+//! criterion states either, so these tests carry no trace tag.
 
-use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::shared_world::{
     declarations, ModelDocuments, OperationClauses, UnitFailure, UnitSource,
 };
 
-#[trace("NFR-144-AC-3")]
 #[test]
 fn the_snapshot_writer_provisions_the_exact_envelope_bytes() {
     let mut documents = ModelDocuments::without_models();
@@ -34,7 +33,6 @@ fn the_snapshot_writer_provisions_the_exact_envelope_bytes() {
     );
 }
 
-#[trace("NFR-144-AC-3")]
 #[test]
 fn the_pipeline_names_the_stage_a_unit_stops_at() {
     let documents = ModelDocuments::without_models();
@@ -57,7 +55,10 @@ fn the_pipeline_names_the_stage_a_unit_stops_at() {
     let header = "language \"ix:native\" edition \"1-draft\";\n\
                   profile v = \"filament.value.complete/v1\";\n";
 
-    assert!(matches!(stopped("not a unit"), Some(UnitFailure::Syntax(_))));
+    assert!(matches!(
+        stopped("not a unit"),
+        Some(UnitFailure::Syntax(_))
+    ));
     assert!(matches!(
         stopped(&format!("{header}model M = \"test/absent\";\n")),
         Some(UnitFailure::Admission(_))
