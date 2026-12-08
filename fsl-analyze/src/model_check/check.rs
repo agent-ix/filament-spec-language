@@ -6953,7 +6953,7 @@ mod production_capture_lane_tests {
     use crate::counter;
     use crate::counter::CounterStarts as _;
     use fsl_eval::simulation::model::{ClauseLetters, PackageModelInput};
-    use fsl_package::{EmitLimits, V2ReadLimits};
+    use fsl_package::{EmitLimits, EmitRequest, V2ReadLimits};
     use ix_trace_rs::trace;
 
     fn routes(
@@ -6983,11 +6983,7 @@ mod production_capture_lane_tests {
         control(&source, node.clause(), &letters, &claim);
 
         let emit = EmitLimits::fixture();
-        let emission = fsl_package::emit(
-            &package,
-            &fsl_package::EmitRequest::new(emit).through_original_operation(),
-        )
-        .expect("emission");
+        let emission = fsl_package::emit(&package, &EmitRequest::original(emit)).expect("emission");
         let limits = V2ReadLimits::bounded(1 << 24);
         let read = fsl_package::read_evaluation_emission(
             &package,

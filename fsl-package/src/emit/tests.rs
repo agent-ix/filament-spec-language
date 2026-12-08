@@ -93,6 +93,10 @@ fn node_id(key: impl std::borrow::Borrow<NodeKey>) -> CheckedNodeId {
 use crate::checked_v2::{read_v2, Read, V2ReadLimits};
 
 mod abstraction;
+use emission::{
+    emit_checked, emit_checked_with_limits, emit_checked_with_typed_graph, emit_package,
+    protocol_results,
+};
 mod admission_corpus;
 mod bare_world;
 mod body_location_walk;
@@ -111,6 +115,7 @@ mod decimal_constructors;
 mod deep_bodies;
 mod diamond_root_scale;
 mod dimension_base;
+mod emission;
 mod envelope_adoption;
 mod equality_budget;
 mod golden;
@@ -383,77 +388,6 @@ pub(crate) fn check_linked_prepared(
     let (graph, owner) =
         check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())?;
     Ok(CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"))
-}
-
-/// The entry with the fixture ceiling the caller must state. A package that
-/// carries its original prepared owner emits through that explicit operation.
-fn emit_checked(package: &CheckedPackage) -> Result<Emission, EmitRefusal> {
-    emit_checked_with_limits(package, ceiling())
-}
-
-fn emit_checked_with_typed_graph(
-    package: &CheckedPackage,
-) -> (
-    Emission,
-    (
-        Vec<filament_contract_model::CheckedSemanticNodeV2>,
-        Vec<filament_contract_model::CheckedSourceMapEntry>,
-    ),
-) {
-    let mut typed_graph = None;
-    let mut observer = |event: crate::test_support::EmitProbeEvent<'_>| {
-        if let crate::test_support::EmitProbeEvent::TypedGraph(nodes, map) = event {
-            typed_graph = Some((nodes.to_vec(), map.to_vec()));
-        }
-    };
-    let emission = {
-        let probe = std::cell::RefCell::new(crate::test_support::EmissionProbe::new(&mut observer));
-        crate::emit(package, &crate::EmitRequest::new(ceiling()).probe(&probe))
-            .expect("the package emits")
-    };
-    (
-        emission,
-        typed_graph.expect("the observer received the typed graph"),
-    )
-}
-
-/// The entry with an explicit ceiling for a measured large fixture.
-fn emit_checked_with_limits(
-    package: &CheckedPackage,
-    limits: crate::EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    if package.has_original_source_operation() {
-        package
-            .original_source_operation()?
-            .emit(&crate::EmitRequest::new(limits))
-    } else {
-        crate::emit(package, &crate::EmitRequest::new(limits))
-    }
-}
-
-fn protocol_results(package: &CheckedPackage) -> Result<ProtocolEmission<'_>, EmitRefusal> {
-    crate::emit(
-        package,
-        &crate::EmitRequest::new(ceiling())
-            .through_original_operation()
-            .protocol_results(),
-    )
-}
-
-fn emit_package(
-    package: &CheckedPackage,
-    regions: impl Fn(&Location) -> Option<SourceRegion>,
-) -> Result<Emission, EmitRefusal> {
-    if package.has_original_source_operation() {
-        package
-            .original_source_operation()?
-            .emit(&crate::EmitRequest::new(ceiling()).regions(&regions))
-    } else {
-        crate::emit(
-            package,
-            &crate::EmitRequest::new(ceiling()).regions(&regions),
-        )
-    }
 }
 
 /// `package` emitted with every occurrence placed at the whole of the unit it

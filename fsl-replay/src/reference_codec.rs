@@ -2911,8 +2911,7 @@ mod tests {
         .expect("actual source model system");
         let emission = fsl_package::emit(
             checked,
-            &fsl_package::EmitRequest::new(EmitLimits::new(16_777_216))
-                .through_original_operation(),
+            &fsl_package::EmitRequest::original(EmitLimits::new(16_777_216)),
         )
         .expect("genuine source emission");
         let read = fsl_package::read_evaluation_emission(
@@ -4033,8 +4032,7 @@ mod tests {
 
         let emission = fsl_package::emit(
             checked,
-            &fsl_package::EmitRequest::new(EmitLimits::new(16_777_216))
-                .through_original_operation(),
+            &fsl_package::EmitRequest::original(EmitLimits::new(16_777_216)),
         )
         .unwrap();
         let read = fsl_package::read_evaluation_emission(

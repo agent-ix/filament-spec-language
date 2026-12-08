@@ -24,67 +24,6 @@ use crate::witness::{
     CanonicalAssignment, Witness, WitnessBinding, WitnessValue, WitnessValueType,
 };
 
-fn replay(wire: ReplayRequestWire, limits: ReplayLimits) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
-    let mut owner = test_output_owner(&wire);
-    crate::replay(crate::ReplayJob::new(wire, &packages, limits, &mut owner))
-}
-
-fn test_output_owner(wire: &ReplayRequestWire) -> fsl_foundation::budget::OutputAdmission {
-    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        // Output preparation is funded independently of the replay's kernel
-        // accounting limit. Tests that exercise output exhaustion supply a
-        // deliberately bounded owner at the call site.
-        work_units: u64::MAX,
-        output_bytes: u64::MAX,
-    })
-}
-
-fn replay_with_temporal_selections(
-    wire: ReplayRequestWire,
-    selections: &[fsl_package::TemporalClockSelection],
-    limits: ReplayLimits,
-) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
-    let mut owner = test_output_owner(&wire);
-    crate::replay(crate::ReplayJob {
-        route: crate::ReplayRoute::Source {
-            temporal_selections: selections,
-        },
-        ..crate::ReplayJob::new(wire, &packages, limits, &mut owner)
-    })
-}
-
-fn replay_with_cancel(
-    wire: ReplayRequestWire,
-    limits: ReplayLimits,
-    cancel: &filament_exact::Cancel,
-) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
-    let mut owner = test_output_owner(&wire);
-    crate::replay(crate::ReplayJob {
-        cancel: Some(cancel),
-        ..crate::ReplayJob::new(wire, &packages, limits, &mut owner)
-    })
-}
-
-fn replay_with_cancel_and_temporal_selections(
-    wire: ReplayRequestWire,
-    selections: &[fsl_package::TemporalClockSelection],
-    limits: ReplayLimits,
-    cancel: &filament_exact::Cancel,
-) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
-    let mut owner = test_output_owner(&wire);
-    crate::replay(crate::ReplayJob {
-        route: crate::ReplayRoute::Source {
-            temporal_selections: selections,
-        },
-        cancel: Some(cancel),
-        ..crate::ReplayJob::new(wire, &packages, limits, &mut owner)
-    })
-}
-
 fn replay_operator_parity_with_input(
     wire: ReplayRequestWire,
     claim: crate::OperatorClaim,
@@ -109,11 +48,16 @@ fn replay_value_parity_with_input(
 mod admitted_charge;
 use admitted_charge::admitted_charge_points;
 
+use jobs::{
+    replay, replay_with_cancel, replay_with_cancel_and_temporal_selections,
+    replay_with_temporal_selections, test_output_owner,
+};
 mod application_claim;
 mod child_composite;
 mod complete_package;
 mod composite;
 mod composite_parity;
+mod jobs;
 mod native_scalar;
 pub(crate) mod object_environment;
 mod supplied;

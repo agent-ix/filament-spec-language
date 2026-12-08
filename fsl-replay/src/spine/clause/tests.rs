@@ -4074,17 +4074,15 @@ fn a_fault_on_the_frame_node_refuses_the_whole_config_version_package() {
 
     let refusal = fsl_package::emit(
         &compiled.package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture())
-            .fault(&|id| {
-                if *id == frame_id {
-                    Some(fsl_package::EmitRefusal::Encoding {
-                        reason: fault_reason.to_owned(),
-                    })
-                } else {
-                    None
-                }
-            })
-            .through_original_operation(),
+        &fsl_package::EmitRequest::original(EmitLimits::fixture()).fault(&|id| {
+            if *id == frame_id {
+                Some(fsl_package::EmitRefusal::Encoding {
+                    reason: fault_reason.to_owned(),
+                })
+            } else {
+                None
+            }
+        }),
     )
     .expect_err("a fault at the frame node refuses the whole package");
 
@@ -5173,11 +5171,9 @@ fn s4_state_package_reads_back_through_i2() {
     let (_, packages) = config_version_unit_and_packages();
     let first = config_version_compiled();
 
-    let emission = fsl_package::emit(
-        &first.package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
-    )
-    .unwrap_or_else(|refusal| panic!("emission refused: {refusal:?}"));
+    let request = fsl_package::EmitRequest::original(EmitLimits::fixture());
+    let emission = fsl_package::emit(&first.package, &request)
+        .unwrap_or_else(|refusal| panic!("emission refused: {refusal:?}"));
     let library = LibraryName::new("fixture".to_owned()).unwrap();
     let mut admitted = fsl_package::AdmittedPackages::default();
     let view = fsl_package::read_import_view(

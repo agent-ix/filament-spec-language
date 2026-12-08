@@ -9625,6 +9625,16 @@ mod tests {
         PackageLimits, ParseRequest, SpineLimits,
     };
 
+    /// One unit of the `fixture` package.
+    fn fixture_unit(bytes: &str) -> crate::CompileUnit<'_> {
+        crate::CompileUnit {
+            source: SourceIdentity::new("agent-ix", "test:outcome"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: bytes.as_bytes(),
+        }
+    }
+
     const FIXTURE: &str = include_str!("../../tests/fixtures/spine-compile.native");
     const ILL_TYPED: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
@@ -9832,12 +9842,7 @@ mod tests {
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
         let mut outcome = run(crate::RunRequest::new(
-            crate::CompileUnit {
-                source: SourceIdentity::new("agent-ix", "test:outcome"),
-                package_name: "fixture".to_owned(),
-                path: "unit.native",
-                bytes: FIXTURE.as_bytes(),
-            },
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -11797,12 +11802,7 @@ mod tests {
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
             };
             let mut outcome = run(crate::RunRequest::new(
-                crate::CompileUnit {
-                    source: SourceIdentity::new("agent-ix", "test:outcome"),
-                    package_name: "fixture".to_owned(),
-                    path: "unit.native",
-                    bytes: FIXTURE.as_bytes(),
-                },
+                fixture_unit(FIXTURE),
                 &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
@@ -11848,12 +11848,7 @@ mod tests {
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
         let mut outcome = run(crate::RunRequest::new(
-            crate::CompileUnit {
-                source: SourceIdentity::new("agent-ix", "test:outcome"),
-                package_name: "fixture".to_owned(),
-                path: "unit.native",
-                bytes: FIXTURE.as_bytes(),
-            },
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -11885,12 +11880,7 @@ mod tests {
             ..call
         };
         let mut outcome = run(crate::RunRequest::new(
-            crate::CompileUnit {
-                source: SourceIdentity::new("agent-ix", "test:outcome"),
-                package_name: "fixture".to_owned(),
-                path: "unit.native",
-                bytes: FIXTURE.as_bytes(),
-            },
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -12407,12 +12397,7 @@ mod tests {
         cancel: &Cancel,
     ) -> Result<CallOutcome, Box<RunRefusal>> {
         run(crate::RunRequest::new(
-            crate::CompileUnit {
-                source: SourceIdentity::new("agent-ix", "test:outcome"),
-                package_name: "fixture".to_owned(),
-                path: "unit.native",
-                bytes: text.as_bytes(),
-            },
+            fixture_unit(text),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),

@@ -1627,7 +1627,7 @@ note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
 item = "spine::clause::ClauseRun"
-class = "move-down"
+class = "invert"
 held_by = ["#4555"]
 note = "spine -> clause"
 

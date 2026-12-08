@@ -7903,10 +7903,7 @@ mod order_tests {
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit(&crate::EmitRequest {
-                temporal_selections: Some(&selections),
-                ..crate::EmitRequest::new(crate::EmitLimits::fixture())
-            })
+            .emit(&crate::EmitRequest::fixture().selections(&selections))
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
@@ -8089,10 +8086,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit(&crate::EmitRequest {
-                temporal_selections: Some(&selections),
-                ..crate::EmitRequest::new(crate::EmitLimits::fixture())
-            })
+            .emit(&crate::EmitRequest::fixture().selections(&selections))
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
@@ -8255,10 +8249,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit(&crate::EmitRequest {
-                temporal_selections: Some(&clocks),
-                ..crate::EmitRequest::new(crate::EmitLimits::fixture())
-            })
+            .emit(&crate::EmitRequest::fixture().selections(&clocks))
             .unwrap();
         let mut evidence = emission.evidence().clone();
         evidence
@@ -8444,11 +8435,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let (_, checked) = crate::emit::tests::package_from_text(
             "function f using v(x: Integer): Integer pure { (x + 1) * (x - 2) }\n",
         );
-        let emission = crate::emit::emit(
-            &checked,
-            &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
-        )
-        .unwrap();
+        let request = crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20));
+        let emission = crate::emit(&checked, &request).unwrap();
         let package = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -8495,11 +8483,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let (_, checked) = crate::emit::tests::package_from_text(
             "function f using v(x: Integer): Integer pure { x + 1 }\n",
         );
-        let emission = crate::emit::emit(
-            &checked,
-            &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
-        )
-        .unwrap();
+        let request = crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20));
+        let emission = crate::emit(&checked, &request).unwrap();
         let mut wire: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).unwrap();
         wire["checked_term_data"]["body_locations"][0]["location"]["down"] =

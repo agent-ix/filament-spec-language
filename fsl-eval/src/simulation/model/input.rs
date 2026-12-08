@@ -5449,11 +5449,8 @@ mod tests {
         assert_runtime_catalog_owner(&source, &source_catalog);
         assert!(source_catalog.package().is_none());
 
-        let emission = fsl_package::emit(
-            &checked,
-            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(16_777_216)),
-        )
-        .unwrap();
+        let request = fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(16_777_216));
+        let emission = fsl_package::emit(&checked, &request).unwrap();
         let read = fsl_package::read_evaluation_emission(
             &checked,
             &emission,
@@ -5572,14 +5569,10 @@ mod tests {
             "profile ep = \"filament.temporal.event-position.false-extension/v1\";",
             extra,
         );
-        let fsl_package::AnalysisEmission::GraphOnly { graph, refusal } = fsl_package::emit(
-            &checked,
-            &fsl_package::EmitRequest {
-                temporal_selections: Some(&[]),
-                ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(16_777_216))
-            }
-            .analysis(),
-        ) else {
+        let request = fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(16_777_216));
+        let fsl_package::AnalysisEmission::GraphOnly { graph, refusal } =
+            fsl_package::emit(&checked, &request.selections(&[]).analysis())
+        else {
             panic!("only the unrelated temporal clock selection is unavailable")
         };
         assert_eq!(graph.unavailable().len(), 1);

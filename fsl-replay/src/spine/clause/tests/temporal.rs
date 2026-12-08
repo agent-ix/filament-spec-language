@@ -899,51 +899,6 @@ pub(in crate::spine::clause::tests) fn lasso(
     )
 }
 
-pub(in crate::spine::clause::tests) fn report(request: ClauseRunRequest) -> ClauseRunReport {
-    let temporal_selections = match &request.source {
-        ClauseRunSource::Program {
-            identity,
-            path,
-            bytes,
-        } => temporal_clock_selections(identity, path, bytes),
-        #[cfg(feature = "filament-extraction")]
-        ClauseRunSource::Extracted(extracted) => {
-            let body = extracted.map().body();
-            temporal_clock_selections(body.identity(), body.path(), body.text().as_bytes())
-        }
-    };
-    let mut modes = BTreeMap::new();
-    for name in [
-        "temporal_mod_undefined",
-        "refusingCount",
-        "InUnit",
-        "InUnitAny",
-    ] {
-        let call = format!("{name}(");
-        if request
-            .source
-            .unit()
-            .bytes
-            .windows(call.len())
-            .any(|part| part == call.as_bytes())
-        {
-            modes.insert(
-                name.to_owned(),
-                filament_semantic_value::checking::CheckMode::Kernel,
-            );
-        }
-    }
-    if !modes.is_empty() {
-        return super::super::run_clause_with_function_modes(request, &temporal_selections, &modes)
-            .expect("a well-formed request always reports");
-    }
-    crate::spine::run_clause(crate::spine::ClauseRun {
-        temporal_selections: &temporal_selections,
-        ..crate::spine::ClauseRun::from(request)
-    })
-    .expect("a well-formed request always reports")
-}
-
 fn temporal_clock_selections(
     identity: &fsl_foundation::SourceIdentity,
     path: &str,
@@ -4708,7 +4663,10 @@ mod differential;
 mod fspec_kinds;
 mod progressed;
 mod refused;
+mod requests;
 mod wire;
+use requests::emit_original;
+pub(in crate::spine::clause::tests) use requests::report;
 
 /// FR-502 (per-occurrence binding): two clauses with equal bodies and
 /// different names share one checked clause node, so a binding keyed by the
@@ -5903,15 +5861,8 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
     );
     // The package the re-emit wrote holds the window's bounds in the clock
     // unit: `0` and `300000` of `ms`.
-    let emitted = fsl_package::emit(
-        package,
-        &fsl_package::EmitRequest {
-            temporal_selections: Some(&selections),
-            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
-        }
-        .through_original_operation(),
-    )
-    .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"));
+    let emitted = emit_original(package, &selections)
+        .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"));
     let wire: serde_json::Value =
         serde_json::from_slice(emitted.package().bytes()).expect("the package is JSON");
     let bounds = wire["semantic_graph"]["nodes"]
@@ -6006,18 +5957,11 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
     let [node] = package.graph().temporal_clauses() else {
         panic!("one clause");
     };
-    let size = fsl_package::emit(
-        package,
-        &fsl_package::EmitRequest {
-            temporal_selections: Some(&selections),
-            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
-        }
-        .through_original_operation(),
-    )
-    .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"))
-    .package()
-    .bytes()
-    .len();
+    let size = emit_original(package, &selections)
+        .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"))
+        .package()
+        .bytes()
+        .len();
     let resolve = |artifact_bytes: usize| {
         let read = fsl_package::V2ReadLimits {
             artifact_bytes,
@@ -6542,15 +6486,8 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
     )
     .unwrap_or_else(|refusal| panic!("the re-emit resolves the clause: {refusal}"));
     assert!(identity.over().is_some(), "the clause ranges over `e`");
-    let emitted = fsl_package::emit(
-        package,
-        &fsl_package::EmitRequest {
-            temporal_selections: Some(&selections),
-            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
-        }
-        .through_original_operation(),
-    )
-    .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"));
+    let emitted = emit_original(package, &selections)
+        .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"));
     let wire: serde_json::Value =
         serde_json::from_slice(emitted.package().bytes()).expect("the package is JSON");
     let owners = wire["semantic_graph"]["nodes"]
