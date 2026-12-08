@@ -422,7 +422,11 @@ operations, the body bytes and the package-form steps. An object parameter's
 overlapping populations are a checker-side fact and no part of it.
 
 **Debug text.** A moved record whose `Debug` text goes through the shared
-node table before the move SHALL print the same text after it.
+node table before the move SHALL write the same keys as table references,
+and the fields it keeps in the order that text writes them. The text is not
+identical: checker-only fields do not exist in the moved record. A field
+that text writes with its keys in full MAY stay so; FR-400-AC-61 builds such
+fields with no key.
 
 ## Acceptance Criteria
 
