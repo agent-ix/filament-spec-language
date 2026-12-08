@@ -1922,9 +1922,9 @@ mod tests {
             fs::read_to_string(workspace_root.join("fsl-semantics/src/check/refusal.rs"))
                 .expect("semantic refusal source exists");
         assert!(
-            semantic_refusal
-                .contains("/// filament:canonical\n#[derive(Debug, thiserror::Error)]\n#[error(\"",)
-                && semantic_refusal.contains("pub struct SemanticCheckRefusal"),
+            semantic_refusal.contains(
+                "/// filament:canonical\n#[derive(Debug, thiserror::Error)]\n#[error(\"",
+            ) && semantic_refusal.contains("pub struct SemanticCheckRefusal"),
             "the meaning-specific semantic refusal type retains its canonical marker"
         );
     }
