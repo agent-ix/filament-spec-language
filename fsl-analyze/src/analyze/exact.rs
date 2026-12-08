@@ -982,24 +982,24 @@ fn try_early_bounded_always_refutation(
             Err(_) => return None,
         };
         record_work_checkpoint(ExactWorkPhase::EarlyRefutationSearch, work, true);
-        let report = replay_produced_witness(
-            &system,
-            &checker,
+        let report = replay_produced_witness(ReplayProducedWitness {
+            system: &system,
+            checker: &checker,
             claim,
             product,
-            witness,
-            *initial,
-            reference,
-            Some(witness_monitor),
+            produced: witness,
+            initial: *initial,
+            binding: reference,
+            monitor: Some(witness_monitor),
             limits,
             cancel,
             subject,
             tamper,
-            budget.meter,
-            budget.retained,
+            producer_meter: budget.meter,
+            producer_storage: budget.retained,
             work,
             accounting,
-        );
+        });
         return match report {
             EngineReport::Exact(report)
                 if matches!(
@@ -1661,32 +1661,32 @@ fn run_timed(
             };
             targets.sort();
             targets.dedup();
-            return refute_window_subsystem(
-                &system,
-                &checker,
+            return refute_window_subsystem(RefuteWindowSubsystem {
+                system: &system,
+                checker: &checker,
                 claim,
-                &identity,
-                &product,
+                identity: &identity,
+                product: &product,
                 start,
                 bound,
                 targets,
-                binding.as_ref().map(|binding| &binding.reference),
-                &values,
-                &policy,
-                TimedProbabilityObjective {
+                binding: binding.as_ref().map(|binding| &binding.reference),
+                values: &values,
+                policy: &policy,
+                objective: TimedProbabilityObjective {
                     route,
                     unit: timed.source().unit_node.clone(),
                     scale: certificate_scale,
                     form: TimedProbabilityForm::TimeWindowMeasure,
                     chain: None,
                 },
-                &limits,
+                limits: &limits,
                 cancel,
                 subject,
-                tamper_witness,
-                &work,
+                tamper: tamper_witness,
+                work: &work,
                 accounting,
-            );
+            });
         }
         return replay_timed_refutation(
             &system,
@@ -2232,7 +2232,27 @@ fn window_witness_rows(
 /// chain, or the workload's residual choices optimised for the bound); under
 /// every scheduler the extremum against the bound, with the scheduler rows of
 /// the chain `policy` induces.
-#[allow(clippy::too_many_arguments)]
+struct RefuteWindowSubsystem<'a, 'model> {
+    system: &'a ModelSystem<'model>,
+    checker: &'a ProbabilityCheckSubject<'model>,
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    identity: &'a fsl_package::ObligationIdentity,
+    product: &'a ProbProduct,
+    start: crate::exact_probabilistic::ProbStateId,
+    bound: &'a Bound,
+    targets: Vec<fsl_replay::ProbabilityProductKey>,
+    binding: Option<&'a ObjectReference>,
+    values: &'a [ExtRational],
+    policy: &'a [Option<usize>],
+    objective: TimedProbabilityObjective,
+    limits: &'a crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'a Cancel,
+    subject: SubjectLimits<'model>,
+    tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: &'a WorkScope,
+    accounting: &'a mut accounting::Capture,
+}
+
 #[implements(
     "FR-203-AC-18",
     "FR-203-AC-19",
@@ -2243,26 +2263,27 @@ fn window_witness_rows(
     "FR-204-AC-34"
 )]
 #[implements("FR-621-AC-37")]
-fn refute_window_subsystem(
-    system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    identity: &fsl_package::ObligationIdentity,
-    product: &ProbProduct,
-    start: crate::exact_probabilistic::ProbStateId,
-    bound: &Bound,
-    targets: Vec<fsl_replay::ProbabilityProductKey>,
-    binding: Option<&ObjectReference>,
-    values: &[ExtRational],
-    policy: &[Option<usize>],
-    objective: TimedProbabilityObjective,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
-    subject: SubjectLimits<'_>,
-    tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    work: &WorkScope,
-    accounting: &mut accounting::Capture,
-) -> EngineReport {
+fn refute_window_subsystem(request: RefuteWindowSubsystem<'_, '_>) -> EngineReport {
+    let RefuteWindowSubsystem {
+        system,
+        checker,
+        claim,
+        identity,
+        product,
+        start,
+        bound,
+        targets,
+        binding,
+        values,
+        policy,
+        objective,
+        limits,
+        cancel,
+        subject,
+        tamper,
+        work,
+        accounting,
+    } = request;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let certificate = match certificate_of(
         product,
@@ -5156,25 +5177,25 @@ fn refute<'s>(
         };
         // FR-200, FR-413: replay checks every bottom component of the
         // induced randomized chain, including cyclic subjects.
-        return replay_fair_refutation(
-            &system,
-            &checker,
+        return replay_fair_refutation(ReplayFairRefutation {
+            system: &system,
+            checker: &checker,
             claim,
-            &product,
-            fair_policy,
-            start,
-            &values,
-            &target,
+            product: &product,
+            policy: fair_policy,
+            initial: start,
+            values: &values,
+            target: &target,
             bound,
-            reference,
-            &limits,
+            binding: reference,
+            limits: &limits,
             cancel,
             subject,
-            bounded_monitor.as_ref(),
-            tamper_witness,
-            &work,
+            monitor: bounded_monitor.as_ref(),
+            tamper: tamper_witness,
+            work: &work,
             accounting,
-        );
+        });
     }
     let mut own_budget = candidate::CandidateBudget::new(
         accounting::candidate(accounting, document_limits),
@@ -5226,23 +5247,23 @@ fn refute<'s>(
         Ok(monitor) => monitor,
         Err(report) => return *report,
     };
-    replay_refutation(
-        &system,
-        &checker,
+    replay_refutation(ReplayRefutation {
+        system: &system,
+        checker: &checker,
         claim,
-        &product,
-        &policy,
-        start,
-        &target,
-        reference,
-        bounded_monitor.as_ref(),
-        &limits,
+        product: &product,
+        policy: &policy,
+        initial: start,
+        target: &target,
+        binding: reference,
+        monitor: bounded_monitor.as_ref(),
+        limits: &limits,
         cancel,
         subject,
-        tamper_witness,
-        &work,
+        tamper: tamper_witness,
+        work: &work,
         accounting,
-    )
+    })
 }
 
 /// The proved settlement of a claim the solve ended in an interval for
@@ -6582,26 +6603,44 @@ fn witness_charge(
         })
 }
 
-#[allow(clippy::too_many_arguments)]
+struct ReplayRefutation<'a, 'model> {
+    system: &'a ModelSystem<'model>,
+    checker: &'a ProbabilityCheckSubject<'model>,
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    product: &'a ProbProduct,
+    policy: &'a [Option<usize>],
+    initial: crate::exact_probabilistic::ProbStateId,
+    target: &'a [bool],
+    binding: Option<&'a ObjectReference>,
+    monitor: Option<&'a fsl_eval::automaton::QualifiedBoundedMonitor>,
+    limits: &'a crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'a Cancel,
+    subject: SubjectLimits<'model>,
+    tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: &'a WorkScope,
+    accounting: &'a mut accounting::Capture,
+}
+
 #[implements("FR-203-AC-31")]
 #[implements("FR-621-AC-37")]
-fn replay_refutation(
-    system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    product: &ProbProduct,
-    policy: &[Option<usize>],
-    initial: crate::exact_probabilistic::ProbStateId,
-    target: &[bool],
-    binding: Option<&ObjectReference>,
-    monitor: Option<&fsl_eval::automaton::QualifiedBoundedMonitor>,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
-    subject: SubjectLimits<'_>,
-    tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    work: &WorkScope,
-    accounting: &mut accounting::Capture,
-) -> EngineReport {
+fn replay_refutation(request: ReplayRefutation<'_, '_>) -> EngineReport {
+    let ReplayRefutation {
+        system,
+        checker,
+        claim,
+        product,
+        policy,
+        initial,
+        target,
+        binding,
+        monitor,
+        limits,
+        cancel,
+        subject,
+        tamper,
+        work,
+        accounting,
+    } = request;
     use crate::exact_probabilistic::{
         FormulaState, MonitorState, MonitorVerdict, ProductAction, WitnessScope,
     };
@@ -6847,7 +6886,7 @@ fn replay_refutation(
     };
     record_work_checkpoint(ExactWorkPhase::WitnessProduction, work, true);
     record_work_checkpoint(ExactWorkPhase::WitnessReplay, work, false);
-    let replayed = replay_produced_witness(
+    let replayed = replay_produced_witness(ReplayProducedWitness {
         system,
         checker,
         claim,
@@ -6864,7 +6903,7 @@ fn replay_refutation(
         producer_storage,
         work,
         accounting,
-    );
+    });
     record_work_checkpoint(
         ExactWorkPhase::WitnessReplay,
         work,
@@ -6906,28 +6945,48 @@ fn reach_accepting(product: &ProbProduct, bound: &Bound, target: &[bool]) -> (Ve
 /// Refute an unbounded eventual claim under every scheduler with a fairness
 /// set (FR-200, FR-413): a memoryless randomized fair witness over an acyclic
 /// subject, replayed independently, including the fairness check (FS-9).
-#[allow(clippy::too_many_arguments)]
+struct ReplayFairRefutation<'a, 'model> {
+    system: &'a ModelSystem<'model>,
+    checker: &'a ProbabilityCheckSubject<'model>,
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    product: &'a ProbProduct,
+    policy: &'a [Option<crate::exact_probabilistic::SchedulerChoice>],
+    initial: crate::exact_probabilistic::ProbStateId,
+    values: &'a [ExtRational],
+    target: &'a [bool],
+    bound: &'a Bound,
+    binding: Option<&'a ObjectReference>,
+    limits: &'a crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'a Cancel,
+    subject: SubjectLimits<'model>,
+    monitor: Option<&'a fsl_eval::automaton::QualifiedBoundedMonitor>,
+    tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: &'a WorkScope,
+    accounting: &'a mut accounting::Capture,
+}
+
 #[implements("FR-203-AC-31")]
 #[implements("FR-621-AC-37")]
-fn replay_fair_refutation(
-    system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    product: &ProbProduct,
-    policy: &[Option<crate::exact_probabilistic::SchedulerChoice>],
-    initial: crate::exact_probabilistic::ProbStateId,
-    values: &[ExtRational],
-    target: &[bool],
-    bound: &Bound,
-    binding: Option<&ObjectReference>,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
-    subject: SubjectLimits<'_>,
-    monitor: Option<&fsl_eval::automaton::QualifiedBoundedMonitor>,
-    tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    work: &WorkScope,
-    accounting: &mut accounting::Capture,
-) -> EngineReport {
+fn replay_fair_refutation(request: ReplayFairRefutation<'_, '_>) -> EngineReport {
+    let ReplayFairRefutation {
+        system,
+        checker,
+        claim,
+        product,
+        policy,
+        initial,
+        values,
+        target,
+        bound,
+        binding,
+        limits,
+        cancel,
+        subject,
+        monitor,
+        tamper,
+        work,
+        accounting,
+    } = request;
     let (accepting, past) = reach_accepting(product, bound, target);
     let mut producer_meter = work.meter().with_cancel(cancel.clone());
     let mut producer_storage = 0u64;
@@ -7019,7 +7078,7 @@ fn replay_fair_refutation(
         }
         Err(_) => return broken(),
     };
-    replay_produced_witness(
+    replay_produced_witness(ReplayProducedWitness {
         system,
         checker,
         claim,
@@ -7036,10 +7095,28 @@ fn replay_fair_refutation(
         producer_storage,
         work,
         accounting,
-    )
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
+struct ReplayProducedWitness<'a, 'model> {
+    system: &'a ModelSystem<'model>,
+    checker: &'a ProbabilityCheckSubject<'model>,
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    product: &'a ProbProduct,
+    produced: crate::exact_probabilistic::ProducedRandomizedWitness,
+    initial: crate::exact_probabilistic::ProbStateId,
+    binding: Option<&'a ObjectReference>,
+    monitor: Option<&'a fsl_eval::automaton::QualifiedBoundedMonitor>,
+    limits: &'a crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'a Cancel,
+    subject: SubjectLimits<'model>,
+    tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+    producer_meter: filament_exact::Meter,
+    producer_storage: u64,
+    work: &'a WorkScope,
+    accounting: &'a mut accounting::Capture,
+}
+
 #[implements(
     "FR-203-AC-18",
     "FR-203-AC-19",
@@ -7049,25 +7126,25 @@ fn replay_fair_refutation(
     "FR-204-AC-56"
 )]
 #[implements("FR-621-AC-37")]
-fn replay_produced_witness(
-    system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    product: &ProbProduct,
-    produced: impl Into<crate::exact_probabilistic::ProducedRandomizedWitness>,
-    initial: crate::exact_probabilistic::ProbStateId,
-    binding: Option<&ObjectReference>,
-    monitor: Option<&fsl_eval::automaton::QualifiedBoundedMonitor>,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
-    subject: SubjectLimits<'_>,
-    tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    mut producer_meter: filament_exact::Meter,
-    mut producer_storage: u64,
-    work: &WorkScope,
-    accounting: &mut accounting::Capture,
-) -> EngineReport {
-    let produced = produced.into();
+fn replay_produced_witness(request: ReplayProducedWitness<'_, '_>) -> EngineReport {
+    let ReplayProducedWitness {
+        system,
+        checker,
+        claim,
+        product,
+        produced,
+        initial,
+        binding,
+        monitor,
+        limits,
+        cancel,
+        subject,
+        tamper,
+        mut producer_meter,
+        mut producer_storage,
+        work,
+        accounting,
+    } = request;
     use crate::exact_probabilistic::ProductAction;
     let measure = claim.bounded_measure();
     let item = match claim_subject::claim_identity(claim) {
