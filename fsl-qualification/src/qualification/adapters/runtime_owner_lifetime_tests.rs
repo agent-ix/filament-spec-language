@@ -103,7 +103,7 @@ fn native_authority_refusal_and_original_ledger_survive_full_report_and_projecti
                 |execution, native, budget| {
                     let native = native.expect("the original native refusal is alive");
                     let Err(runtime_authority::OwnerRefusal::Authority(
-                    fsl_conformance::runtime_authority::PlanAuthorityQualificationError::ProgressAdmission(error)
+                    crate::runtime_authority::PlanAuthorityQualificationError::ProgressAdmission(error)
                 )) = native else { panic!("expected the actual independent progress-admission refusal") };
                     let budget = budget.expect("the original native budget is alive");
                     let stage = error.stage();

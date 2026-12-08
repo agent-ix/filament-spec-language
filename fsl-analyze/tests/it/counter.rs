@@ -267,6 +267,19 @@ pub(crate) fn package_with_mode(document: &[u8], body: &str, mode: CheckMode) ->
     CheckedPackage::link(graph)
 }
 
+/// [`package`] of [`unit_text_with_profiles`]'s unit.
+pub(crate) fn package_with_profiles(document: &[u8], profiles: &str, body: &str) -> CheckedPackage {
+    let text = unit_text_with_profiles(PACKAGE, profiles, body);
+    let graph = declarations_from_text(document, text)
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
+    CheckedPackage::link(graph)
+}
+
 /// [`package`] with the temporal profile `filament.temporal.complete/v1`, which
 /// admits a `time` member (FR-230).
 pub(crate) fn timed_package(document: &[u8], body: &str) -> CheckedPackage {

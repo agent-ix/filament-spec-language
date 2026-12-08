@@ -2,9 +2,7 @@
 //! `cargo xtask seam-probe` / `cargo xtask test-suites
 //! <lane> [<cargo test args>]` and `cargo xtask refinement versioning
 //! <corpus>` / `cargo xtask refinement layering <corpus>`: refinement gates.
-//! `cargo xtask
-//! canonical-types [<workspace>]` runs on demand, over this workspace or the
-//! one named. `cargo xtask pin-check` checks Agent-IX git dependency pins;
+//! `cargo xtask pin-check` checks Agent-IX git dependency pins;
 //! `cargo xtask merge-gate-recipe --workspace <path> [--preflight]
 //! <changed-path>...` prints test commands for that workspace.
 #![forbid(unsafe_code)]
@@ -12,15 +10,43 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ix_trace_rs::implements;
 use xtask::{
     backend_agreement, clean_clone, conformance, consumer_facades,
     error::{Error, Result},
-    examples_check, facade_tests, merge_gate_recipe, parity, pin_check, proofs, qualification,
-    refinement, release, seam_probe, test_suites, Outcome,
+    examples_check, facade_tests, merge_gate_recipe, parity, pin_check, proofs, refinement,
+    release, seam_probe, test_suites, Outcome,
 };
+
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11")]
+fn run_qualification(operands: &[OsString]) -> Result<Outcome> {
+    let fspec = xtask::published_fspec::directory("proposals/");
+    let backends: [fsl_qualification::BackendEntry<'_>; 1] = [(
+        filament_eval::ExecutionBackendChoice::Jit,
+        &fsl_jit::Jit,
+        Some(fsl_jit::coverage()),
+    )];
+    let inputs = fsl_qualification::qualify::QualifyInputs {
+        fspec: PathBuf::from(fspec.path()),
+        operands: operands.to_vec(),
+        #[cfg(feature = "test-support")]
+        matrix: None,
+        #[cfg(feature = "test-support")]
+        parity: None,
+        #[cfg(feature = "test-support")]
+        parity_count: None,
+        #[cfg(not(feature = "test-support"))]
+        _marker: std::marker::PhantomData,
+    };
+    let execution = fsl_qualification::qualify::execute_with_backends(&inputs, &backends)?;
+    Ok(Outcome {
+        stdout: execution.outcome.stdout,
+        code: execution.outcome.code,
+    })
+}
 
 const USAGE: &str = "usage: cargo xtask seam-probe\n       \
                      cargo xtask test-suites <lane> [<cargo test args>]\n       \
@@ -56,7 +82,7 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
         return refinement::run(&workspace_root, operands);
     }
     if command == "qualify" {
-        return qualification::run(operands);
+        return run_qualification(operands);
     }
     if command == "parity" {
         return parity::run(operands);

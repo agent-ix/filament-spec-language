@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Workspace `xtask`: `cargo xtask seam-probe`, `cargo xtask test-suites`, the gates
-//! `make ci` runs standalone (the `Makefile` targets of the same names), and
-//! the local `conformance`
-//! vector gate.
+//! Workspace `xtask`: developer process tools and product-backed gates.
+//! Source policy checks live in `tools/arch-lint`; shipped qualification lives
+//! in `fsl-qualification`.
 //! `refinement` holds the refinement gates (`cargo xtask refinement versioning`
 //! and `cargo xtask refinement layering`).
-//! Source policy checks live in `tools/arch-lint`.
+//! `definition_scan` backs its source-check tests.
 #![forbid(unsafe_code)]
 
+pub mod backend_agreement;
 pub mod clean_clone;
 pub mod conformance;
 pub mod consumer_facades;
@@ -21,9 +21,6 @@ pub mod parity;
 pub mod pin_check;
 pub mod proofs;
 pub mod published_fspec;
-pub mod qualification;
-pub use qualification::backend_agreement;
-pub mod qualify;
 pub mod refinement;
 pub mod release;
 pub mod seam_probe;

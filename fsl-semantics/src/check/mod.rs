@@ -87,6 +87,7 @@ mod guarantee;
 mod induction;
 mod numeric_conversion;
 mod rust_syntax;
+mod scc;
 mod type_environment_owner;
 pub use abstraction::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation,
@@ -97,12 +98,12 @@ pub use abstraction::{
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
 pub use clock_order::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 pub use composition::{
-    composition_components, CheckedComponent, CheckedComposition, ClauseRef, ComponentGuaranteeKey,
-    ComponentPackages, ComponentSubject, CompositionClauseFacts, CompositionCycle,
-    CompositionGraphErrorCode, CompositionGraphRefusal, CompositionGuarantee, CompositionItem,
-    CompositionName, CompositionPremise, CompositionRefusal, CompositionSlot, CompositionSlotKey,
-    CompositionSpans, CompositionSupply, ItemPlacement, MalformedMember, ReadClause, ReadComponent,
-    ReadComposition, ReadGuaranteeMember, ReadPremise, ReadSupply,
+    composition_components, strongly_connected_components, CheckedComponent, CheckedComposition,
+    ClauseRef, ComponentGuaranteeKey, ComponentPackages, ComponentSubject, CompositionClauseFacts,
+    CompositionCycle, CompositionGraphErrorCode, CompositionGraphRefusal, CompositionGuarantee,
+    CompositionItem, CompositionName, CompositionPremise, CompositionRefusal, CompositionSlot,
+    CompositionSlotKey, CompositionSpans, CompositionSupply, ItemPlacement, MalformedMember,
+    ReadClause, ReadComponent, ReadComposition, ReadGuaranteeMember, ReadPremise, ReadSupply,
     GUARANTEE_POWERSET_COMPOSITION_PROFILE,
 };
 pub use dispatch_link::PendingLinks;

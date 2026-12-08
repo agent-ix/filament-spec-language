@@ -265,7 +265,10 @@ pub use filament_contract_model::{
 };
 #[cfg(feature = "std")]
 pub use native_row::{NativeRowError, NativeRowErrorCode};
-pub use obligation_identity::{ModelIdentity, ObligationIdentity, ObligationIdentityError};
+pub use obligation_identity::{
+    ModelIdentity, ObligationIdentity, ObligationIdentityCodecError,
+    ObligationIdentityCodecErrorCode, ObligationIdentityError,
+};
 #[cfg(feature = "std")]
 pub use protocol_occurrence::{
     protocol_occurrence_schemas_from_read, CompensationEntry, ControlEntry, ControlOperator,

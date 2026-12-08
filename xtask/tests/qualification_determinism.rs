@@ -12,7 +12,7 @@ fn published_specialized_samples_require_driver_analysis() {
     for number in ["014", "017", "019"] {
         for refusal in [false, true] {
             let fixture =
-                xtask::qualification::specialized_test_fixture::SpecializedFixture::packet(
+                fsl_qualification::qualification::specialized_test_fixture::SpecializedFixture::packet(
                     number, refusal,
                 );
             let error = match fixture.execute(None) {
@@ -25,9 +25,9 @@ fn published_specialized_samples_require_driver_analysis() {
             assert!(
                 matches!(
                     error,
-                    xtask::error::Error::QualificationHostRefusal {
-                        cause: xtask::error::QualificationCause::MissingAnalysisHost,
-                        locus: xtask::error::QualificationLocus::AnalysisHost,
+                    fsl_qualification::error::Error::QualificationHostRefusal {
+                        cause: fsl_qualification::error::QualificationCause::MissingAnalysisHost,
+                        locus: fsl_qualification::error::QualificationLocus::AnalysisHost,
                     }
                 ),
                 "RUN{number} refusal={refusal}: {error:?}"

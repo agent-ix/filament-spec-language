@@ -172,9 +172,9 @@ fn real_native_availability_survives_a_later_point_projection_denial() {
                 input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
             };
             let production = if source {
-                diagnostics.run_source_system(system, identity, session, &mut |_, _, _| Ok(()))
+                diagnostics.run_system(system, identity, session, &mut |_, _, _| Ok(()))
             } else {
-                diagnostics.run_package_system(system, identity, session, &mut |_, _, _| Ok(()))
+                diagnostics.run_system(system, identity, session, &mut |_, _, _| Ok(()))
             };
             let Ok((completion, point)) = production else {
                 panic!("the actual native initial exhaustion supplies its existing completion");
@@ -242,7 +242,10 @@ fn only_actual_native_complete_moves_to_a_causeless_shared_stream() {
             let (stream, calls) = run(system, bytes, 100_000_000, false);
             let usage = stream.usage();
             match stream.try_into_complete::<core::convert::Infallible>() {
-                Ok(DiagnosticWarningStream::Complete { warnings, usage: moved }) => {
+                Ok(DiagnosticWarningStream::Complete {
+                    warnings,
+                    usage: moved,
+                }) => {
                     assert_ne!(bytes, 0);
                     assert!(warnings.is_empty());
                     assert_eq!(moved, usage);

@@ -2,7 +2,7 @@
 //! TC-1388 and TC-1389: the `check` and `package` rows.
 
 use filament_semantic_value::catalog::Category;
-use fsl_conformance::{
+use fsl_qualification::{
     run_case, CaseInput, FrontEndInput, FrontEndLimit, MatrixCase, OutcomeKind, Verb,
 };
 use ix_trace_rs::trace;

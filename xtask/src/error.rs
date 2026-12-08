@@ -6,52 +6,6 @@ use ix_trace_rs::implements;
 
 use crate::refinement::report::Verdict;
 
-/// A stable cause for an FR-353 qualification refusal.
-#[implements("FR-353-AC-5", "FR-353-AC-6")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum QualificationCause {
-    /// The default qualification scope resolved to no capabilities.
-    EmptyScope,
-    /// Native analysis was selected without its production Driver host.
-    MissingAnalysisHost,
-    /// The named I11 fixture requires its actual isolated integration caller.
-    MissingI11Caller,
-}
-
-impl fmt::Display for QualificationCause {
-    #[implements("FR-353-AC-5", "FR-353-AC-6", "FR-1061-AC-6")]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyScope => f.write_str("empty-scope"),
-            Self::MissingAnalysisHost => f.write_str("missing-analysis-host"),
-            Self::MissingI11Caller => f.write_str("missing-i11-caller"),
-        }
-    }
-}
-
-/// The resolved input location associated with an FR-353 qualification refusal.
-#[implements("FR-353-AC-5", "FR-353-AC-6")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum QualificationLocus {
-    /// The capability set selected by the qualification scope resolver.
-    ResolvedScope,
-    /// The production native-analysis operation required by the selected run.
-    AnalysisHost,
-    /// The isolated integration caller required by the named I11 fixture.
-    I11Caller,
-}
-
-impl fmt::Display for QualificationLocus {
-    #[implements("FR-353-AC-5", "FR-353-AC-6", "FR-1061-AC-6")]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ResolvedScope => f.write_str("resolved-scope"),
-            Self::AnalysisHost => f.write_str("analysis-host"),
-            Self::I11Caller => f.write_str("i11-caller"),
-        }
-    }
-}
-
 /// Stable failure category, independent of message prose.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Code {
@@ -453,22 +407,9 @@ pub enum Error {
     /// FR-353: corpus preflight or invocation refused before any vector ran.
     #[error("qualify: {0}")]
     QualificationRefusal(String),
-    /// FR-353-AC-5: the resolved default scope contains no capabilities.
-    #[error("qualify: {cause} at {locus}")]
-    QualificationScopeRefusal {
-        /// The stable reason the scope was refused.
-        cause: QualificationCause,
-        /// The resolved input location to which the refusal applies.
-        locus: QualificationLocus,
-    },
-    /// A selected native analysis operation or I11 fixture has no required host.
-    #[error("qualify: {cause} at {locus}")]
-    QualificationHostRefusal {
-        /// The stable reason qualification cannot execute.
-        cause: QualificationCause,
-        /// The missing production operation.
-        locus: QualificationLocus,
-    },
+    /// A qualification product error, retaining its original display and exit contract.
+    #[error(transparent)]
+    Qualification(#[from] fsl_qualification::error::Error),
 }
 
 impl Error {
@@ -521,9 +462,7 @@ impl Error {
             | Self::RefinementCorpus { .. }
             | Self::RefinementRegistryBuild { .. }
             | Self::LayeringUnexpectedRun { .. } => Code::Refinement,
-            Self::QualificationRefusal(_)
-            | Self::QualificationScopeRefusal { .. }
-            | Self::QualificationHostRefusal { .. } => Code::Qualification,
+            Self::QualificationRefusal(_) | Self::Qualification(_) => Code::Qualification,
             Self::ExamplesCheckUnset { .. } | Self::ExamplesCheckMissing { .. } => {
                 Code::ExamplesCheckInput
             }
@@ -545,6 +484,9 @@ impl Error {
     /// not mistaken for a finding.
     #[implements("FR-353-AC-6")]
     pub fn exit_code(&self) -> u8 {
+        if let Self::Qualification(error) = self {
+            return error.exit_code();
+        }
         if let Self::TestSuitesCargoFailed {
             status: Some(status),
             ..
