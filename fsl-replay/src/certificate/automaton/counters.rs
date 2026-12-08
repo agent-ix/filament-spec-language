@@ -40,6 +40,17 @@ pub struct Expired;
 #[error("an operand was false inside an obligation's window")]
 pub struct Violated;
 
+/// One input to a checker counted future-counter step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CountedStep {
+    /// Whether an obligation opens at this position.
+    pub opens: bool,
+    /// Whether the counter's operand holds at this position.
+    pub operand_holds: bool,
+    /// Whether this position advances the counter's window.
+    pub counted: bool,
+}
+
 /// `eventually[0,b]` and `until[0,b]` over an operand with no interval
 /// operator: the earliest open deadline. An obligation opened at position
 /// `i` needs the operand at some position in `[i, i + b]`.
@@ -89,7 +100,11 @@ impl DeadlineCounter {
     /// [`Expired`] when an open obligation's window closes at this position
     /// with the operand false.
     pub fn step(self, opens: bool, operand_holds: bool) -> Result<Self, Expired> {
-        let next = self.step_counted(opens, operand_holds, true)?;
+        let next = self.step_counted(CountedStep {
+            opens,
+            operand_holds,
+            counted: true,
+        })?;
         if next.slack == Some(0) {
             Err(Expired)
         } else {
@@ -103,12 +118,12 @@ impl DeadlineCounter {
     ///
     /// [`Expired`] when a counted step passes the window of an open
     /// obligation.
-    pub fn step_counted(
-        self,
-        opens: bool,
-        operand_holds: bool,
-        counted: bool,
-    ) -> Result<Self, Expired> {
+    pub fn step_counted(self, step: CountedStep) -> Result<Self, Expired> {
+        let CountedStep {
+            opens,
+            operand_holds,
+            counted,
+        } = step;
         if counted && self.slack == Some(0) {
             return Err(Expired);
         }
@@ -194,7 +209,11 @@ impl ExtentCounter {
     /// [`Violated`] when the operand is false at a position an open
     /// obligation requires.
     pub fn step(self, opens: bool, operand_holds: bool) -> Result<Self, Violated> {
-        let next = self.step_counted(opens, operand_holds, true)?;
+        let next = self.step_counted(CountedStep {
+            opens,
+            operand_holds,
+            counted: true,
+        })?;
         Ok(if next.slack == Some(0) {
             Self {
                 slack: None,
@@ -211,12 +230,12 @@ impl ExtentCounter {
     ///
     /// [`Violated`] when the operand is false at a position an open
     /// obligation requires.
-    pub fn step_counted(
-        self,
-        opens: bool,
-        operand_holds: bool,
-        counted: bool,
-    ) -> Result<Self, Violated> {
+    pub fn step_counted(self, step: CountedStep) -> Result<Self, Violated> {
+        let CountedStep {
+            opens,
+            operand_holds,
+            counted,
+        } = step;
         if self.requires(opens, counted) && !operand_holds {
             return Err(Violated);
         }

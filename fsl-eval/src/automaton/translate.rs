@@ -36,7 +36,7 @@ use filament_checked::model::temporal::{
     Activation, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile,
 };
 
-use crate::automaton::counters::{DeadlineCounter, Expired, ExtentCounter, Violated};
+use crate::automaton::counters::{CountedStep, DeadlineCounter, Expired, ExtentCounter, Violated};
 use crate::automaton::dnf::Dnf;
 use crate::automaton::error::AutomatonError;
 use crate::automaton::formula::{
@@ -1936,7 +1936,11 @@ impl Translator {
                 };
                 let step = |holds: bool| {
                     if exact {
-                        counter.step_counted(opens, holds, counted)
+                        counter.step_counted(CountedStep {
+                            opens,
+                            operand_holds: holds,
+                            counted,
+                        })
                     } else {
                         counter.step(opens, holds)
                     }
@@ -1976,7 +1980,11 @@ impl Translator {
                     return Ok(Progress::Continue(vec![branch]));
                 }
                 let stepped = if exact {
-                    counter.step_counted(opens, true, counted)
+                    counter.step_counted(CountedStep {
+                        opens,
+                        operand_holds: true,
+                        counted,
+                    })
                 } else {
                     counter.step(opens, true)
                 }
