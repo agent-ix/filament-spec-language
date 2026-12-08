@@ -920,7 +920,7 @@ fn a_scratch_build_reports_its_changed_root_package_version() {
     let (package, after_package) = package_and_after
         .split_once("\n[features]")
         .expect("features follow the root package section");
-    let changed_package = package.replace("version = \"0.3.0\"", "version = \"9.9.9\"");
+    let changed_package = package.replace("version = \"0.2.4\"", "version = \"9.9.9\"");
     assert_ne!(
         changed_package, package,
         "the root version is replaced once"
@@ -934,7 +934,7 @@ fn a_scratch_build_reports_its_changed_root_package_version() {
     let lock_path = scratch.path().join("Cargo.lock");
     let lock = std::fs::read_to_string(&lock_path).expect("workspace lockfile");
     let changed_lock = lock.replace(
-        "name = \"filament-spec-language\"\nversion = \"0.3.0\"",
+        "name = \"filament-spec-language\"\nversion = \"0.2.4\"",
         "name = \"filament-spec-language\"\nversion = \"9.9.9\"",
     );
     std::fs::write(&lock_path, changed_lock).expect("scratch lockfile is written");

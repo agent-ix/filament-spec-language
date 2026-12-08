@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "filament-spec-language"
-version = "0.3.0"
+version = "0.2.4"
 dependencies = [
  "agent-ix-extraction-frontend",
  "arch-lint",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-analyze"
-version = "0.3.0"
+version = "0.2.4"
 dependencies = [
  "base64 0.22.1",
  "filament-canonical",
@@ -1381,7 +1381,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-definitional-reference"
-version = "0.3.0"
+version = "0.2.4"
 dependencies = [
  "filament-checked",
  "filament-contract-model",
@@ -1554,7 +1554,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-package"
-version = "0.3.0"
+version = "0.2.4"
 dependencies = [
  "allocation-counter",
  "filament-canonical",
@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-replay"
-version = "0.3.0"
+version = "0.2.4"
 dependencies = [
  "allocation-counter",
  "base64 0.22.1",
