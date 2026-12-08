@@ -22,12 +22,14 @@ filament-checked = { workspace = true }
 # Requests and deadlock rows carry structural node keys.
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
+serde = { workspace = true }
 thiserror = "2.0.20"
 
 [dev-dependencies]
 # `tests/it/route_registry.rs` (TC-205) writes a throwaway manifest for
 # `cargo deny check bans` into a scratch directory.
 tempfile = "3.27.0"
+serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value"] }
 
 [[test]]
 name = "it"
