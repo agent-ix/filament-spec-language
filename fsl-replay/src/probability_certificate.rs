@@ -3336,7 +3336,7 @@ fn timed_has_deadline(key: &ProbabilityProductKey) -> bool {
         == Some("deadline")
 }
 
-#[implements("FR-921-AC-23")]
+#[implements("FR-201-AC-63")]
 fn restricted_components(
     allowed: &BTreeSet<usize>,
     adjacency: &[Vec<usize>],
@@ -4732,10 +4732,9 @@ mod tests {
         });
     }
 
-    /// FR-921-AC-23: restricted SCC traversal polls for roots and popped
-    /// nodes, but does not add cancellation polls while scanning predecessor
-    /// edges.
-    #[trace("FR-921-AC-23")]
+    /// FR-201-AC-63: restricted SCC decomposition preserves the typed
+    /// cancellation cause at each caller-observed poll point.
+    #[trace("FR-201-AC-63")]
     #[test]
     fn restricted_components_preserve_cancellation_poll_cadence() {
         use std::sync::atomic::{AtomicU32, Ordering};

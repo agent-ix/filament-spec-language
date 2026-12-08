@@ -208,7 +208,6 @@ fn component_assignment_impl<E>(
 
 /// Iterative Tarjan decomposition over a graph whose node indexes are bounded
 /// by `count`.
-#[implements("FR-201-AC-67")]
 pub(crate) fn tarjan_components<E>(
     roots: &[usize],
     edges: &[Vec<usize>],
