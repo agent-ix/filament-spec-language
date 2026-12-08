@@ -12,7 +12,7 @@ relationships:
 
 ## Status
 
-Proposed, 2026-12-08. Refines the layer-4 (`package`) and `command` rows of
+Accepted, 2026-12-08. Refines the layer-4 (`package`) and `command` rows of
 ADR-011 section 6.1. `fsl-package` stays the crate that consumers name; its
 body moves into the crates below it, in the manner of ADR-039.
 
