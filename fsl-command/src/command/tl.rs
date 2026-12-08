@@ -8,6 +8,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fsl_package::checked_views::{
+    DirectionPresence as TlDirectionPresence, IntervalExtent as TlIntervalExtent,
+};
 use fsl_replay::spine::{TemporalValuation, TlClosure, TlSupport, TlTarget, TlUnmatched};
 use fsl_semantics::check::{
     BinaryTemporal, CheckedInterval, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
@@ -573,7 +576,8 @@ fn lowering_record(
     form: TraceForm,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
     let nodes = subject.nodes;
-    let (mut future, mut past, mut unclosed) = (false, false, false);
+    let (mut future, mut past) = (TlDirectionPresence::Absent, TlDirectionPresence::Absent);
+    let mut extent = TlIntervalExtent::Closed;
     for node in nodes {
         let interval = match node {
             FormulaNode::Unary {
@@ -586,7 +590,7 @@ fn lowering_record(
                 interval,
                 ..
             } => {
-                future = true;
+                future = TlDirectionPresence::Present;
                 interval
             }
             FormulaNode::Unary {
@@ -599,7 +603,7 @@ fn lowering_record(
                 interval,
                 ..
             } => {
-                past = true;
+                past = TlDirectionPresence::Present;
                 interval
             }
             FormulaNode::Constant(_)
@@ -610,7 +614,9 @@ fn lowering_record(
             | FormulaNode::Or(..)
             | FormulaNode::Implies(..) => continue,
         };
-        unclosed |= !is_closed(interval.as_ref());
+        if !is_closed(interval.as_ref()) {
+            extent = TlIntervalExtent::Unclosed;
+        }
     }
     // FR-931 "The correspondence": the member fixes the closure.
     let surrounding = match named {
@@ -619,7 +625,7 @@ fn lowering_record(
         | None => TlClosure::Complete,
     };
     let support =
-        fsl_replay::spine::tl_support_of(subject.profile, future, past, unclosed, surrounding);
+        fsl_replay::spine::tl_support_of(subject.profile, future, past, extent, surrounding);
     let clause = subject.name.to_owned();
     let classified = match support {
         TlSupport::Unsupported { dimensions } => {
