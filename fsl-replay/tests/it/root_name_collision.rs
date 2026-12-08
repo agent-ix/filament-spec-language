@@ -369,7 +369,7 @@ fn compile(
     let dependencies =
         DependencyInput::new(libraries.to_vec()).expect("the libraries are supplied");
     let text = format!("{HEADER}{}", importing(import));
-    compile_package(
+    compile_package(fsl_replay::CompileRequest::new(
         CompileUnit {
             source: fsl_replay::SourceIdentity::new("fixture", "unit"),
             package_name: root_name.to_owned(),
@@ -380,7 +380,7 @@ fn compile(
         &dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .map(|_| ())
 }
 

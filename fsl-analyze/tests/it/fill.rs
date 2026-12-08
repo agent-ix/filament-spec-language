@@ -857,7 +857,7 @@ pub(crate) fn compiled_with(
     body: &str,
 ) -> Result<fsl_replay::CompiledPackage, fsl_replay::ReplayRefusal> {
     let document = document();
-    fsl_replay::compile_package(
+    fsl_replay::compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("agent-ix", "counter"),
             package_name: "package".to_owned(),
@@ -869,7 +869,7 @@ pub(crate) fn compiled_with(
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
-    )
+    ))
 }
 
 /// One materialized reachable state for tests that inspect protocol payloads.

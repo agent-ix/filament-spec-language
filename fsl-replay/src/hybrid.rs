@@ -383,14 +383,7 @@ impl SolverResult {
         let Some(trace) = self.outcome.trace() else {
             let mut settled = HybridSettlement::without_counterexample(value);
             if let Some(certificate) = certificate {
-                self.certify_proof(
-                    graph,
-                    claim,
-                    certificate,
-                    &mut settled,
-                    output_owner,
-                    meter,
-                )?;
+                self.certify_proof(graph, claim, certificate, &mut settled, output_owner, meter)?;
             }
             return Ok(settled);
         };
@@ -524,13 +517,12 @@ impl SolverResult {
                         Ok(at) => at,
                         Err((locus, failure)) => {
                             let CertificateLocus::CertificatePointer(at) = locus else {
-                                unreachable!("the rejected locus was built as a certificate pointer")
+                                unreachable!(
+                                    "the rejected locus was built as a certificate pointer"
+                                )
                             };
                             return Err(HybridReplayRefusal::CertificateRetention {
-                                rejection: crate::hybrid_replay::Rejection {
-                                    rule,
-                                    at,
-                                },
+                                rejection: crate::hybrid_replay::Rejection { rule, at },
                                 failure,
                             });
                         }
@@ -544,11 +536,8 @@ impl SolverResult {
                     )
                 };
                 settled.value = value;
-                settled.certificate = Some(CertificateRecord::rejected(
-                    certificate,
-                    rule,
-                    record_at,
-                ));
+                settled.certificate =
+                    Some(CertificateRecord::rejected(certificate, rule, record_at));
             }
         }
         Ok(())
@@ -824,9 +813,9 @@ impl HybridSettlement {
                                     certificate,
                                     rule,
                                     at,
-                                    output_owner
-                                        .as_deref_mut()
-                                        .expect("a certificate record retains through its request owner"),
+                                    output_owner.as_deref_mut().expect(
+                                        "a certificate record retains through its request owner",
+                                    ),
                                 )
                             })
                             .transpose()?;
@@ -840,9 +829,9 @@ impl HybridSettlement {
                                     certificate,
                                     HybridCertificateRule::WorkLimit,
                                     at,
-                                    output_owner
-                                        .as_deref_mut()
-                                        .expect("a certificate record retains through its request owner"),
+                                    output_owner.as_deref_mut().expect(
+                                        "a certificate record retains through its request owner",
+                                    ),
                                 )
                             })
                             .transpose()?;
@@ -1783,7 +1772,7 @@ mod tests {
             "{}\ntemporal Two using p over (h: Braking) clock \"model-time\" on origin {{ always [0, 10] holds(h.v < 29) }}",
             NO_INITIAL_STATE_SOURCE.replace("temporal SlowEnough", "temporal One"),
         );
-        let package = crate::compile_package(
+        let package = crate::compile_package(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("test", "hybrid-claim-identity"),
                 package_name: "fixture".into(),
@@ -1794,7 +1783,7 @@ mod tests {
             &crate::spine::DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
-        )
+        ))
         .unwrap();
         let raw: serde_json::Value = serde_json::from_slice(package.bytes()).unwrap();
         let resolved =

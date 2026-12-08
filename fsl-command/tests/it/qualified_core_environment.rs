@@ -214,12 +214,12 @@ fn replay_outcome() -> JsonValue {
             output_bytes: wire.accounting_limits.projection_bytes,
         },
     );
-    let replayed = fsl_replay::replay(
+    let replayed = fsl_replay::replay(fsl_replay::ReplayJob::new(
         wire,
         &ModelPackageInput::new(),
         ReplayLimits::default(),
         &mut output_owner,
-    )
+    ))
     .expect("the fixture counterexample replays");
     serde_json::from_str(
         &replayed

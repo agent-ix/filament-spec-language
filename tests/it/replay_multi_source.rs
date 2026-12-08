@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, PathSegment, ScalarLimits};
+use filament_semantic_value::catalog::Category;
 use fsl_cst::Limits as SourceLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
@@ -16,7 +17,6 @@ use fsl_replay::{
     ReplaySource, ReplayTargetMembers, RequestTargetWire, StateClauseCounterexample,
     StateEnvironment, SuppliedLibrary, Verdict, WitnessEnvelope, WitnessPacket,
 };
-use filament_semantic_value::catalog::Category;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
@@ -879,13 +879,17 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             output_bytes: u64::MAX,
         },
     );
-    let refused = fsl_replay::replay_with_temporal_selections(
-        wire,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &[selection],
-        ReplayLimits::default(),
-        &mut output_owner,
-    )
+    let refused = fsl_replay::replay(fsl_replay::ReplayJob {
+        route: fsl_replay::ReplayRoute::Source {
+            temporal_selections: &[selection],
+        },
+        ..fsl_replay::ReplayJob::new(
+            wire,
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            ReplayLimits::default(),
+            &mut output_owner,
+        )
+    })
     .expect_err("a selection naming no temporal declaration is surplus");
     assert!(
         matches!(refused, ReplayRefusal::Recompile { .. }),

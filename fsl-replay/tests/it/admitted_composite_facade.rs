@@ -61,7 +61,7 @@ fn wire(key: NodeKey) -> NodeKey {
 }
 
 fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: unit_identity(),
             package_name: "fixture".to_owned(),
@@ -72,7 +72,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
         dependencies,
         limits(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the unit compiles")
 }
 
@@ -446,7 +446,7 @@ fn union_members_are_the_producers_minted_variants_in_declared_order() {
 #[test]
 fn a_dependencys_composite_is_foreign() {
     let points = library("test/points", "points", POINTS);
-    let alone = compile_admitted(
+    let alone = compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: points.source.clone(),
             package_name: points.identity.clone(),
@@ -457,7 +457,7 @@ fn a_dependencys_composite_is_foreign() {
         &DependencyInput::default(),
         limits(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the library compiles");
     let found = |name: &str| {
         wire(

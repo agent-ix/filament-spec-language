@@ -70,7 +70,7 @@ fn spine_run(
 }
 
 fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::CompiledPackage, ReplayRefusal> {
-    compile_package(
+    compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -81,7 +81,7 @@ fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::CompiledPackag
         &DependencyInput::default(),
         stages,
         ReplayLimits::default(),
-    )
+    ))
 }
 
 /// FR-092's recursive `List` and `Tree` compile through the facade to the
@@ -134,7 +134,7 @@ fn a_library_with_the_units_owner_refuses() {
         bytes: HEADER.as_bytes().to_vec(),
     };
     let dependencies = DependencyInput::new([library]).unwrap();
-    let refusal = compile_package(
+    let refusal = compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -145,7 +145,7 @@ fn a_library_with_the_units_owner_refuses() {
         &dependencies,
         limits(1 << 20),
         ReplayLimits::default(),
-    );
+    ));
     assert!(matches!(refusal, Err(ReplayRefusal::DependencyInput(_))));
 }
 
@@ -174,7 +174,7 @@ fn a_raised_replay_input_bound_admits_an_s1_limit_the_default_refuses() {
     let text = format!("{HEADER}{LIST}");
     let above = fsl_replay::DEFAULT_REPLAY_INPUT_BYTES * 2;
     let compile_with = |replay: ReplayLimits| {
-        compile_package(
+        compile_package(fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
                 source: identity(),
                 package_name: "fixture".to_owned(),
@@ -185,7 +185,7 @@ fn a_raised_replay_input_bound_admits_an_s1_limit_the_default_refuses() {
             &DependencyInput::default(),
             limits(above),
             replay,
-        )
+        ))
     };
     assert!(matches!(
         compile_with(ReplayLimits::default()),
@@ -211,7 +211,7 @@ fn a_domain_package_is_the_i1_input_as_in_the_spine() {
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n"
     );
     let bytes = spine_run(&text, &packages).expect("the spine compiles the unit");
-    let compiled = compile_package(
+    let compiled = compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -223,7 +223,7 @@ fn a_domain_package_is_the_i1_input_as_in_the_spine() {
         &DependencyInput::default(),
         limits(1 << 20),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the facade compiles the unit");
     assert_eq!(compiled.bytes(), bytes.as_slice());
 

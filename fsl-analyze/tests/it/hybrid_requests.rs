@@ -41,7 +41,12 @@ fn replay(
             output_bytes: u64::MAX,
         },
     );
-    fsl_replay::replay(wire, &packages, limits, &mut output_owner)
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
+        wire,
+        &packages,
+        limits,
+        &mut output_owner,
+    ))
 }
 
 /// FR-447's `Braking` without `t`; `claims` follow the declaration.
@@ -450,7 +455,7 @@ fn hybrid_replay_request_for(
     counterexample: fsl_replay::HybridCounterexample,
 ) -> fsl_replay::ReplayRequestWire {
     let source = SourceIdentity::new("agent-ix", "hybrid-replay");
-    let compiled = fsl_replay::compile_package(
+    let compiled = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: source.clone(),
             package_name: "hybrid-package".to_owned(),
@@ -461,7 +466,7 @@ fn hybrid_replay_request_for(
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
-    )
+    ))
     .expect("the hybrid unit compiles");
     fsl_replay::ReplayRequestWire {
         certificate: None,

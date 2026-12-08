@@ -119,7 +119,7 @@ fn execute_p(text: &str, dependencies: &DependencyInput) -> Result<CallOutcome, 
 
 /// The FR-278 composition's bytes over the same source and inputs.
 fn composed_bytes(text: &str, dependencies: &DependencyInput) -> Vec<u8> {
-    compile_package(
+    compile_package(fsl_replay::CompileRequest::new(
         CompileUnit {
             source: program_identity(),
             package_name: "fixture".to_owned(),
@@ -130,7 +130,7 @@ fn composed_bytes(text: &str, dependencies: &DependencyInput) -> Vec<u8> {
         dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the composition compiles the source")
     .bytes()
     .to_vec()

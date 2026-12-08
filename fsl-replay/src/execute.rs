@@ -269,11 +269,9 @@ fn producer_handoff_join_refusal(
         fsl_package::DependencyJoinRefusal::Name { .. } => {
             ReplayRefusal::PackageRead(PackageReadRefusal::Malformed)
         }
-        fsl_package::DependencyJoinRefusal::Native(failure) => producer_native_join_refusal(
-            failure,
-            budget,
-            "handoff-supply-joins",
-        ),
+        fsl_package::DependencyJoinRefusal::Native(failure) => {
+            producer_native_join_refusal(failure, budget, "handoff-supply-joins")
+        }
     }
 }
 
@@ -1866,42 +1864,84 @@ fn replay_observed_temporal(
     ))
 }
 
-/// FR-098: decode, recompile and replay a typed request. An observed
+/// Which input a [`replay`] evaluates from.
+#[derive(Clone, Copy, Debug)]
+pub enum ReplayRoute<'a> {
+    /// Decode the request and recompile its source (FR-098).
+    Source {
+        /// Explicit clock configurations for checked temporal clauses.
+        temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    },
+    /// Replay a function directly from an admitted checked-v2 package.
+    /// Handoff evidence and dependencies are typed inputs outside the request
+    /// wire; this route does not compile request source or synthesize a
+    /// graph.
+    CheckedPackage(crate::HandoffSupply<'a>),
+}
+
+/// The parser calls one source-route replay made, for benchmarks.
+#[cfg(feature = "bench-counters")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ParseCounts {
+    /// Source documents parsed at the replay spine boundary.
+    pub source: u64,
+    /// Package documents parsed.
+    pub packages: u64,
+}
+
+/// What one [`replay`] reads and spends.
+pub struct ReplayJob<'a> {
+    /// The typed request.
+    pub wire: ReplayRequestWire,
+    /// The admitted domain packages.
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    /// Which input the replay evaluates from.
+    pub route: ReplayRoute<'a>,
+    /// The caller's replay limits.
+    pub limits: ReplayLimits,
+    /// The caller's original [`Cancel`] handle (ADR-029, FR-277); `None`
+    /// leaves the replay uncancelled.
+    ///
+    /// The handle reaches every supplied-value phase and the call: a
+    /// cancellation observed in conversion or admission is
+    /// [`ReplayRefusal::Supplied`] with the original cause and its phase
+    /// context, one observed during the call [`ReplayRefusal::Cancelled`],
+    /// and neither is ever read as a limit.
+    pub cancel: Option<&'a Cancel>,
+    /// The caller's output admission.
+    pub output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
+    /// Caller-owned parser counters for the source route, with no
+    /// process-global instrumentation.
+    #[cfg(feature = "bench-counters")]
+    pub parse_counts: Option<&'a mut ParseCounts>,
+}
+
+impl<'a> ReplayJob<'a> {
+    /// A source-route replay with no clock selections and no cancel handle.
+    pub fn new(
+        wire: ReplayRequestWire,
+        packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+        limits: ReplayLimits,
+        output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
+    ) -> Self {
+        Self {
+            wire,
+            packages,
+            route: ReplayRoute::Source {
+                temporal_selections: &[],
+            },
+            limits,
+            cancel: None,
+            output_owner,
+            #[cfg(feature = "bench-counters")]
+            parse_counts: None,
+        }
+    }
+}
+
+/// FR-098: decode and replay a typed request on the job's route. An observed
 /// temporal counterexample source dispatches to FR-331 after the common
 /// request and package checks.
-pub fn replay(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    replay_limits: ReplayLimits,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<ReplayResult, ReplayRefusal> {
-    replay_with_temporal_selections(wire, packages, &[], replay_limits, output_owner)
-}
-
-/// [`replay`] with explicit clock configurations for checked temporal clauses.
-pub fn replay_with_temporal_selections(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-    replay_limits: ReplayLimits,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<ReplayResult, ReplayRefusal> {
-    replay_with_cancel_and_temporal_selections(
-        wire,
-        packages,
-        temporal_selections,
-        replay_limits,
-        &Cancel::new(),
-        output_owner,
-    )
-}
-
-/// [`replay`] under the caller's original [`Cancel`] handle (ADR-029,
-/// FR-277). The handle reaches every supplied-value phase and the call: a
-/// cancellation observed in conversion or admission is
-/// [`ReplayRefusal::Supplied`] with the original cause and its phase
-/// context, one observed during the call [`ReplayRefusal::Cancelled`], and
-/// neither is ever read as a limit.
 ///
 /// The request's `limits.supplied` ceilings bound the conversion helper work
 /// H and the final admission helper work A as two cumulative budgets across
@@ -1910,88 +1950,55 @@ pub fn replay_with_temporal_selections(
 /// `value_occurrences`) makes no call and settles `inconclusive`/`NoValue`
 /// carrying [`ReplayResult::pre_call_limit`]: zero replay charges, no
 /// `FunctionCall` charge point.
-pub fn replay_with_cancel(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    replay_limits: ReplayLimits,
-    cancel: &Cancel,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<ReplayResult, ReplayRefusal> {
-    replay_with_cancel_and_temporal_selections(
+pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
+    let ReplayJob {
         wire,
         packages,
-        &[],
-        replay_limits,
+        route,
+        limits,
         cancel,
         output_owner,
-    )
-}
-
-/// [`replay_with_cancel`] with explicit clock configurations for checked
-/// temporal clauses.
-pub fn replay_with_cancel_and_temporal_selections(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-    replay_limits: ReplayLimits,
-    cancel: &Cancel,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<ReplayResult, ReplayRefusal> {
-    replay_with_cancel_temporal_selections_and_counter(
-        wire,
-        packages,
-        temporal_selections,
-        replay_limits,
-        cancel,
-        &mut NoopParseCallCounter,
-        output_owner,
-    )
-}
-
-/// Benchmark-only replay entry that counts source-document parse calls in a
-/// caller-owned counter, with no process-global instrumentation.
-#[cfg(feature = "bench-counters")]
-pub fn replay_with_parse_counter(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    replay_limits: ReplayLimits,
-    parse_calls: &mut u64,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<ReplayResult, ReplayRefusal> {
-    replay_with_cancel_temporal_selections_and_counter(
-        wire,
-        packages,
-        &[],
-        replay_limits,
-        &Cancel::new(),
-        &mut CallerParseCallCounter(parse_calls),
-        output_owner,
-    )
-}
-
-/// Benchmark-only replay entry that counts source and package document
-/// parser calls in caller-owned counters.
-#[cfg(feature = "bench-counters")]
-pub fn replay_with_parse_counts(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    replay_limits: ReplayLimits,
-    source_parse_calls: &mut u64,
-    package_parse_calls: &mut u64,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<ReplayResult, ReplayRefusal> {
-    replay_with_cancel_temporal_selections_and_counter(
-        wire,
-        packages,
-        &[],
-        replay_limits,
-        &Cancel::new(),
-        &mut CallerParseCounts {
-            source: source_parse_calls,
-            packages: package_parse_calls,
-        },
-        output_owner,
-    )
+        #[cfg(feature = "bench-counters")]
+        parse_counts,
+    } = job;
+    let uncancelled;
+    let cancel = match cancel {
+        Some(cancel) => cancel,
+        None => {
+            uncancelled = Cancel::new();
+            &uncancelled
+        }
+    };
+    match route {
+        ReplayRoute::Source {
+            temporal_selections,
+        } => {
+            #[cfg(feature = "bench-counters")]
+            if let Some(counts) = parse_counts {
+                return replay_with_cancel_temporal_selections_and_counter(
+                    wire,
+                    packages,
+                    temporal_selections,
+                    limits,
+                    cancel,
+                    &mut CallerParseCounts(counts),
+                    output_owner,
+                );
+            }
+            replay_with_cancel_temporal_selections_and_counter(
+                wire,
+                packages,
+                temporal_selections,
+                limits,
+                cancel,
+                &mut NoopParseCallCounter,
+                output_owner,
+            )
+        }
+        ReplayRoute::CheckedPackage(supply) => {
+            replay_from_checked_package(wire, packages, supply, limits, cancel, output_owner)
+        }
+    }
 }
 
 trait ParseCallCounter {
@@ -2029,38 +2036,21 @@ impl ParseCallCounter for NoopParseCallCounter {
 }
 
 #[cfg(feature = "bench-counters")]
-struct CallerParseCallCounter<'a>(&'a mut u64);
-
-#[cfg(feature = "bench-counters")]
-impl ParseCallCounter for CallerParseCallCounter<'_> {
-    fn record_source_parse(&mut self) {
-        *self.0 = self.0.saturating_add(1);
-    }
-
-    fn record_package_parses(&mut self, _count: usize) {}
-}
-
-#[cfg(feature = "bench-counters")]
-struct CallerParseCounts<'a> {
-    source: &'a mut u64,
-    packages: &'a mut u64,
-}
+struct CallerParseCounts<'a>(&'a mut ParseCounts);
 
 #[cfg(feature = "bench-counters")]
 impl ParseCallCounter for CallerParseCounts<'_> {
     fn record_source_parse(&mut self) {
-        *self.source = self.source.saturating_add(1);
+        self.0.source = self.0.source.saturating_add(1);
     }
 
     fn record_package_parses(&mut self, count: usize) {
         let count = u64::try_from(count).unwrap_or(u64::MAX);
-        *self.packages = self.packages.saturating_add(count);
+        self.0.packages = self.0.packages.saturating_add(count);
     }
 }
 
-/// Replay a function directly from an admitted checked-v2 package. Handoff
-/// evidence and dependencies are typed inputs outside the existing request
-/// wire; this route does not compile request source or synthesize a graph.
+/// The checked-package route of [`replay`].
 #[allow(clippy::too_many_arguments)]
 #[implements(
     "FSpec-FR-197-AC-24",
@@ -2072,7 +2062,7 @@ impl ParseCallCounter for CallerParseCounts<'_> {
     "FSpec-FR-323-AC-51",
     "FSpec-FR-336-AC-21"
 )]
-pub fn replay_checked_package(
+fn replay_from_checked_package(
     wire: ReplayRequestWire,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     supply: crate::HandoffSupply<'_>,
@@ -2119,7 +2109,7 @@ pub fn replay_checked_package(
     )?;
     let root_identities =
         fsl_package::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
-        .map_err(|refusal| producer_handoff_identities_refusal(refusal, &budget))?;
+            .map_err(|refusal| producer_handoff_identities_refusal(refusal, &budget))?;
     let root_equality = supply
         .equality
         .map(|bytes| fsl_package::ReadEqualityRows::read(bytes, &admitted))
@@ -2380,10 +2370,7 @@ fn strict_projection_refusal(
 ) -> ReplayRefusal {
     match failure {
         fsl_package::BareSelectionFailure::NativeJoin(failure) => {
-            producer_handoff_join_refusal(
-                fsl_package::DependencyJoinRefusal::from(failure),
-                budget,
-            )
+            producer_handoff_join_refusal(fsl_package::DependencyJoinRefusal::from(failure), budget)
         }
         fsl_package::BareSelectionFailure::Identity(_)
         | fsl_package::BareSelectionFailure::Equality(_)

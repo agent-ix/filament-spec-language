@@ -241,8 +241,13 @@ fn assert_false_replay(wire: ReplayRequestWire) {
             output_bytes: u64::MAX,
         },
     );
-    let result = fsl_replay::replay(wire, &packages, ReplayLimits::default(), &mut output_owner)
-        .expect("the complete genuine package admits and replays");
+    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+        wire,
+        &packages,
+        ReplayLimits::default(),
+        &mut output_owner,
+    ))
+    .expect("the complete genuine package admits and replays");
     let ReplayResult::Input(input) = result else {
         panic!("an input replay");
     };
@@ -279,8 +284,13 @@ fn unresolved_internal_class_keeps_its_native_cause_and_request_locus() {
             output_bytes: u64::MAX,
         },
     );
-    let error = fsl_replay::replay(wire, &packages, ReplayLimits::default(), &mut output_owner)
-        .unwrap_err();
+    let error = fsl_replay::replay(fsl_replay::ReplayJob::new(
+        wire,
+        &packages,
+        ReplayLimits::default(),
+        &mut output_owner,
+    ))
+    .unwrap_err();
     assert_eq!(error.code(), fsl_foundation::Code::MissingDeclaration);
     assert_eq!(error.cause(), Some("missing-name"));
     assert_eq!(
@@ -330,12 +340,12 @@ fn each_supplied_list_reaches_only_its_root_or_dependency_refinement() {
             output_bytes: u64::MAX,
         },
     );
-    let error = fsl_replay::replay(
+    let error = fsl_replay::replay(fsl_replay::ReplayJob::new(
         misassigned,
         &packages,
         ReplayLimits::default(),
         &mut output_owner,
-    )
+    ))
     .unwrap_err();
     assert_eq!(error.code(), fsl_foundation::Code::MissingDeclaration);
     assert_eq!(error.cause(), Some("missing-name"));

@@ -90,7 +90,7 @@ fn wire(key: NodeKey) -> NodeKey {
 }
 
 fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: unit_identity(),
             package_name: "fixture".to_owned(),
@@ -101,7 +101,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
         dependencies,
         limits(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the unit compiles")
 }
 
@@ -382,7 +382,7 @@ fn unit_lookups_refuse_unknown_and_wrong_kind_ids() {
 #[test]
 fn a_dependencys_unit_is_foreign() {
     let mass = library("test/mass", "mass", LIBRARY);
-    let alone = compile_admitted(
+    let alone = compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: mass.source.clone(),
             package_name: mass.identity.clone(),
@@ -393,7 +393,7 @@ fn a_dependencys_unit_is_foreign() {
         &DependencyInput::default(),
         limits(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the library compiles");
     let kg = alone.context().units().next().expect("the unit");
     let kg_id = wire(kg.node().clone());

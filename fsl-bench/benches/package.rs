@@ -88,12 +88,12 @@ fn package_axes(criterion: &mut Criterion) {
                 output_bytes: u64::MAX,
             },
         );
-        let result = fsl_replay::replay(
+        let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
             request.clone(),
             &fixture.packages,
             limits,
             &mut output_owner,
-        );
+        ));
         assert!(result.is_ok(), "replay probe request succeeds: {result:?}");
         replay_group.bench_function(BenchmarkId::from_parameter(count), |b| {
             b.iter_batched(
@@ -105,12 +105,12 @@ fn package_axes(criterion: &mut Criterion) {
                             output_bytes: u64::MAX,
                         },
                     );
-                    black_box(fsl_replay::replay(
+                    black_box(fsl_replay::replay(fsl_replay::ReplayJob::new(
                         request,
                         &fixture.packages,
                         limits,
                         &mut output_owner,
-                    ))
+                    )))
                 },
                 BatchSize::SmallInput,
             );

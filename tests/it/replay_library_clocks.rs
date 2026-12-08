@@ -186,12 +186,12 @@ fn refused(package: &Value, program: &str, cause: ClockSelectionCause, pointer: 
             output_bytes: u64::MAX,
         },
     );
-    let refusal = replay(
+    let refusal = replay(fsl_replay::ReplayJob::new(
         wire,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
         &mut output_owner,
-    )
+    ))
     .expect_err("the recorded clocks do not serve the library");
     let (refusal, actual_pointer) = match refusal {
         ReplayRefusal::Recompile { refusal, pointer } => (refusal, pointer),
@@ -228,12 +228,12 @@ fn replay_recovers_a_library_only_clock_from_the_proving_package() {
             output_bytes: u64::MAX,
         },
     );
-    let result = replay(
+    let result = replay(fsl_replay::ReplayJob::new(
         wire,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
         &mut output_owner,
-    )
+    ))
     .expect("the library recompiles under the recorded clock");
     let ReplayResult::Input(input) = result else {
         panic!("an input replay");

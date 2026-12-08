@@ -273,7 +273,7 @@ pub(super) fn request(
     documents: &[(DocumentRef, Vec<u8>)],
     target: ReplayTarget,
 ) -> ReplayRequestWire {
-    let package = crate::compile_package(
+    let package = crate::compile_package(crate::CompileRequest::new(
         crate::CompileUnit {
             source: fsl_foundation::SourceIdentity::new(AUTHORITY, IDENTITY),
             package_name: "fixture".to_owned(),
@@ -284,7 +284,7 @@ pub(super) fn request(
         &crate::DependencyInput::default(),
         crate::StageLimits::default(),
         crate::ReplayLimits::default(),
-    )
+    ))
     .expect("actual frame source package");
     request_from_package(
         package.bytes(),

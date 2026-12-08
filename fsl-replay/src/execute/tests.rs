@@ -27,7 +27,7 @@ use crate::witness::{
 fn replay(wire: ReplayRequestWire, limits: ReplayLimits) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
-    crate::replay(wire, &packages, limits, &mut owner)
+    crate::replay(crate::ReplayJob::new(wire, &packages, limits, &mut owner))
 }
 
 fn test_output_owner(wire: &ReplayRequestWire) -> fsl_foundation::budget::OutputAdmission {
@@ -47,7 +47,12 @@ fn replay_with_temporal_selections(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
-    crate::replay_with_temporal_selections(wire, &packages, selections, limits, &mut owner)
+    crate::replay(crate::ReplayJob {
+        route: crate::ReplayRoute::Source {
+            temporal_selections: selections,
+        },
+        ..crate::ReplayJob::new(wire, &packages, limits, &mut owner)
+    })
 }
 
 fn replay_with_cancel(
@@ -57,7 +62,10 @@ fn replay_with_cancel(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
-    crate::replay_with_cancel(wire, &packages, limits, cancel, &mut owner)
+    crate::replay(crate::ReplayJob {
+        cancel: Some(cancel),
+        ..crate::ReplayJob::new(wire, &packages, limits, &mut owner)
+    })
 }
 
 fn replay_with_cancel_and_temporal_selections(
@@ -68,9 +76,13 @@ fn replay_with_cancel_and_temporal_selections(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
-    crate::replay_with_cancel_and_temporal_selections(
-        wire, &packages, selections, limits, cancel, &mut owner,
-    )
+    crate::replay(crate::ReplayJob {
+        route: crate::ReplayRoute::Source {
+            temporal_selections: selections,
+        },
+        cancel: Some(cancel),
+        ..crate::ReplayJob::new(wire, &packages, limits, &mut owner)
+    })
 }
 
 fn replay_operator_parity_with_input(

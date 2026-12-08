@@ -901,7 +901,7 @@ fn a_unit_with_linked_dispatch_emits_a_package() {
          pre c using v on Config::ConfigVersion::probe { self.size() > 0 }\n",
     );
     let emit = || {
-        fsl_replay::compile_package(
+        fsl_replay::compile_package(fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
                 source: SourceIdentity::new("a", "u"),
                 package_name: "fixture".to_owned(),
@@ -913,7 +913,7 @@ fn a_unit_with_linked_dispatch_emits_a_package() {
             &DependencyInput::default(),
             fsl_replay::StageLimits::default(),
             fsl_replay::ReplayLimits::default(),
-        )
+        ))
         .unwrap_or_else(|refusal| panic!("the linked unit emits, got {refusal:?}"))
     };
     let (first, second) = (emit(), emit());
@@ -1682,9 +1682,12 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             fsl_replay::PluginReplayRefusal::NotReplayable { key: key.clone() }
         );
         let settled = refusal.record(fsl_replay::RequestIndex::new(0), plugin.clone());
-        assert!(matches!((settled.value()).native_value(), fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
+        assert!(matches!(
+            (settled.value()).native_value(),
+            fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
                 Code::UnknownRequiredFeature
-            ))));
+            ))
+        ));
     }
     // The unit's own function is replayable.
     for (key, _) in inc {

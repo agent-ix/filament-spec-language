@@ -678,7 +678,7 @@ fn execute(
             let packages = fsl_model_intake::package_input(inputs.models()).map_err(|refusal| {
                 Failure::decode("/input/files", format!("model package intake: {refusal:?}"))
             })?;
-            match fsl_replay::compile_package(
+            match fsl_replay::compile_package(fsl_replay::CompileRequest::new(
                 fsl_replay::CompileUnit {
                     source: fsl_foundation::SourceIdentity::new("agent-ix", &source.path),
                     package_name: "qualification".to_owned(),
@@ -689,7 +689,7 @@ fn execute(
                 &spine::DependencyInput::default(),
                 fsl_replay::StageLimits::from_iter(limits.spine.bounds()),
                 limits.replay,
-            ) {
+            )) {
                 Ok(compiled) => Ok(Execution {
                     actual: Deep::new(
                         serde_json::from_slice(compiled.bytes())

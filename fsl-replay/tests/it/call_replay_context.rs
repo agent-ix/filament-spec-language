@@ -239,7 +239,7 @@ fn the_entry_returns_what_run_with_requirements_returns() {
         keys(result.requirements().members()),
         keys(plain.requirements().members())
     );
-    let compiled = compile_package(
+    let compiled = compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -250,7 +250,7 @@ fn the_entry_returns_what_run_with_requirements_returns() {
         &DependencyInput::default(),
         Default::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("compiles");
     assert_eq!(result.package_id(), compiled.package_id());
 }

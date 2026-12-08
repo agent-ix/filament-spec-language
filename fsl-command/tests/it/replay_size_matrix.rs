@@ -396,12 +396,12 @@ fn assert_command_replay(wire: ReplayRequestWire) {
             output_bytes: wire.accounting_limits.projection_bytes,
         },
     );
-    let in_process = fsl_replay::replay(
+    let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(
         wire.clone(),
         &packages,
         ReplayLimits::default().with_input_bytes(WIDE),
         &mut output_owner,
-    )
+    ))
     .expect("in-process replay completes");
     let expected: Value = serde_json::from_str(
         &in_process

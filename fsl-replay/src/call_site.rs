@@ -1304,7 +1304,7 @@ mod tests {
             identity: "call-site-observation".to_owned(),
         };
         let documents = crate::test_support::function_source_documents(&invocation, &observation);
-        let package = crate::compile_package(
+        let package = crate::compile_package(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("a", "u"),
                 package_name: "fixture".to_owned(),
@@ -1315,7 +1315,7 @@ mod tests {
             &DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
-        )
+        ))
         .expect("actual source package");
         ReplayRequestWire {
             certificate: None,

@@ -2311,7 +2311,7 @@ fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
         protocol_source("X", false),
         protocol_source("Z", true)
     ));
-    let failure = crate::compile::compile_package(
+    let failure = crate::compile::compile_package(crate::CompileRequest::new(
         crate::compile::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -2322,7 +2322,7 @@ fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect_err("X's syntax refusal prevents a unit package");
     assert_eq!(failure.code(), Code::InvalidSyntax);
     let results = failure
@@ -2661,7 +2661,7 @@ fn state_clause_refusal_keeps_protocol_result_cleared() {
         without_payload.code().category().exit_code()
     );
 
-    let compile_failure = crate::compile::compile_package(
+    let compile_failure = crate::compile::compile_package(crate::CompileRequest::new(
         crate::compile::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -2672,7 +2672,7 @@ fn state_clause_refusal_keeps_protocol_result_cleared() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect_err("the state clause prevents a unit package");
     assert_eq!(compile_failure.code(), expected_code);
     assert!(matches!(

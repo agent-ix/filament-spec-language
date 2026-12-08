@@ -1048,13 +1048,12 @@ fn replay_observed(
             output_bytes: u64::MAX,
         },
     );
-    crate::replay_with_temporal_selections(
-        wire,
-        &packages,
-        &temporal_selections,
-        replay_limits,
-        &mut output_owner,
-    )
+    crate::replay(crate::ReplayJob {
+        route: crate::ReplayRoute::Source {
+            temporal_selections: &temporal_selections,
+        },
+        ..crate::ReplayJob::new(wire, &packages, replay_limits, &mut output_owner)
+    })
 }
 
 #[trace("TC-841", "FR-331-AC-1")]

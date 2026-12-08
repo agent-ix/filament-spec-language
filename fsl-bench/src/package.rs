@@ -674,7 +674,12 @@ mod tests {
                     output_bytes: u64::MAX,
                 },
             );
-            let result = fsl_replay::replay(request, &fixture.packages, limits, &mut output_owner);
+            let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+                request,
+                &fixture.packages,
+                limits,
+                &mut output_owner,
+            ));
             assert!(
                 matches!(
                     &result,
@@ -729,7 +734,7 @@ mod tests {
         request
             .stage_limits
             .insert(fsl_foundation::Setting::I2WorkUnits.name().to_owned(), 0);
-        let result = fsl_replay::replay(
+        let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
             request,
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
@@ -739,7 +744,7 @@ mod tests {
                     output_bytes: u64::MAX,
                 },
             ),
-        );
+        ));
         assert!(matches!(
             result,
             Err(fsl_replay::ReplayRefusal::Request(

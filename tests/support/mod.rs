@@ -35,7 +35,12 @@ pub(crate) fn replay_with_model_input(
             output_bytes: u64::MAX,
         },
     );
-    fsl_replay::replay(wire, &packages, limits, &mut output_owner)
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
+        wire,
+        &packages,
+        limits,
+        &mut output_owner,
+    ))
 }
 
 pub(crate) fn replay_model_trace(

@@ -87,7 +87,7 @@ fn dependency_input(dependencies: &[Dependency]) -> Result<DependencyInput, Stri
 /// the `package_id` it declares, or the catalog code of its refusal.
 pub(crate) fn compile(source: &Source, dependencies: &[Dependency]) -> Result<Compiled, String> {
     let input = dependency_input(dependencies)?;
-    let compiled = compile_package(
+    let compiled = compile_package(fsl_replay::CompileRequest::new(
         CompileUnit {
             source: source_identity(source),
             package_name: PACKAGE_NAME.to_owned(),
@@ -98,7 +98,7 @@ pub(crate) fn compile(source: &Source, dependencies: &[Dependency]) -> Result<Co
         &input,
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .map_err(|refusal| refusal.code().as_str().to_owned())?;
     let package_id = compiled.package_id();
     let document: serde_json::Value = serde_json::from_slice(compiled.bytes())
