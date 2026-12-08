@@ -88,6 +88,14 @@ modes, selected by the item.
   FR-636 states. A refutation carries the protocol counterexample (FSpec
   FR-433), which replays. A projection counterexample (FR-574) is reported
   with its projection result beside the verdict.
+- **Pending delivery at finish.** Beside the model check, FSL searches the
+  protocol system for a state that offers `finish` while an
+  `exactly-once-premise` delivery is pending, and refutes the item on one.
+  When that search cannot expand a state it reaches and the model check
+  found no violation, FSL SHALL NOT report the item as holding, within a
+  bound or without one: it SHALL refuse the item with the cause of that
+  stop. A refutation, a stop or an undecided outcome of the model check
+  stands.
 - **Missing implementation.** A role whose binding names no model,
   component or population in the linked package or the protocol subject is
   refused `missing_declaration`/`missing-name` naming the role, before any
@@ -176,6 +184,7 @@ recording, where replay mode reports it as `unexpected`.
 | FR-896-AC-10 | The protocol deadlock item of AC-7's fixture (`claim` `Flow`, `temporal.item_kind` `deadlock-freedom`) with no `subject.protocol` settles `declined` `invalid-input` with `invalid_runtime_input`/`invalid-value` naming `temporal.subject.protocol`. | Test (TC-2532) |
 | FR-896-AC-11 | The order fixture, whose `Order` channel is `exactly-once-premise`, settles `proved`, `uncertified`; with that channel `at-most-once` and no `requires temporal`, `proved`, `certified`. | Test (TC-2532) |
 | FR-896-AC-12 | Source and genuine-package recording-mode global-conformance items admit the caller's exact `assessed_root` object root and retain it in request identity and the separating witness; two roots leave the checked protocol definition key unchanged and change the witness root exactly. Missing root, observation, subject or required object-subject member settles declined invalid-input with invalid_runtime_input/missing-member naming that member. Extra root members, another subject tag and assessed_root on every-behaviour global conformance refuse before consumption; workflow, definition and recording identities cannot replace the caller root. | Test |
+| FR-896-AC-13 | A pending-delivery search whose expansion of one state stops returns that stop with its cause, not the absence of a counterexample; joined with a model check that holds it refuses the item with that cause, and joined with a model check that reports a violation or a stop it leaves that outcome. | Test |
 
 ## Dependencies
 
