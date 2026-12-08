@@ -421,10 +421,6 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-51"],
     ),
     (
-        "fsl_replay::model_check::replay::replay_protocol_trace",
-        &["R-51"],
-    ),
-    (
         "fsl_replay::model_check::replay::replay_protocol_trace_with_temporal_selections",
         &["R-51"],
     ),
@@ -466,10 +462,6 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     ),
     (
         "fsl_replay::model_check::graph_replay::replay_model_graph_with_temporal_selections",
-        &["R-54"],
-    ),
-    (
-        "fsl_replay::model_check::graph_replay::replay_model_graph_with_cancel",
         &["R-54"],
     ),
     (
