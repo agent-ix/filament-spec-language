@@ -433,8 +433,10 @@ pub enum ZoneCheckOutcome<S> {
 /// # Errors
 ///
 /// [`ZoneCheckRefusal`] if the timed subject cannot be explored or the
-/// caller cancels the run.
-#[implements("FR-852-AC-9", "FR-852-AC-10", "FR-852-AC-11")]
+/// caller cancels the run, and [`ZoneCheckRefusal::NativeConstruction`]
+/// when a state of the completed graph cannot be expanded or its terminal
+/// declarations cannot be read.
+#[implements("FR-852-AC-9", "FR-852-AC-10", "FR-852-AC-11", "FR-852-AC-35")]
 pub fn explore_timed_state_graph(
     subject: &TimedSystem<'_, '_>,
     limits: ZoneCheckLimits,
@@ -529,11 +531,9 @@ pub fn explore_timed_state_graph(
         if undefined.iter().any(|found| found.node == node) {
             continue;
         }
-        let Ok(expansion) = model_system.successors(&graph_node.state) else {
-            continue;
-        };
-        let Ok(TerminalClass::Undefined { model, cause }) =
-            model_system.terminal_class(&graph_node.state, !expansion.successors.is_empty())
+        let expansion = model_system.successors(&graph_node.state)?;
+        let TerminalClass::Undefined { model, cause } =
+            model_system.terminal_class(&graph_node.state, !expansion.successors.is_empty())?
         else {
             continue;
         };
@@ -1978,7 +1978,9 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     }
 
     /// [`Self::insert`], naming the covering node when the state is
-    /// covered.
+    /// covered. A covered state is charged to no storage budget, so the
+    /// coverage test comes before the charge.
+    #[implements("FR-239-AC-16")]
     pub(super) fn insert_at(
         &mut self,
         state: ModelSimState,
@@ -3555,31 +3557,4 @@ fn flat_window(
 }
 
 #[cfg(test)]
-mod tests {
-    use ix_trace_rs::trace;
-
-    use super::*;
-
-    /// FR-239-AC-14: the run-level ends are the symbolic-state,
-    /// symbolic-transition and zone-byte budgets, `max_clocks` and
-    /// cancellation; `max_automaton_states` ends its orbit only.
-    #[trace("FR-239-AC-13", "FR-239-AC-14")]
-    #[test]
-    fn only_the_shared_budgets_the_clock_bound_and_cancellation_end_the_run() {
-        for run in [
-            ZoneStop::LimitReached(ZoneCheckLimit::MaxSymbolicStates(1)),
-            ZoneStop::LimitReached(ZoneCheckLimit::MaxSymbolicTransitions(1)),
-            ZoneStop::LimitReached(ZoneCheckLimit::MaxZoneBytes(1)),
-            ZoneStop::LimitReached(ZoneCheckLimit::MaxClocks(1)),
-        ] {
-            assert_eq!(zone_end(&run), End::Run { cancel: false }, "{run:?}");
-        }
-        assert_eq!(zone_end(&ZoneStop::Cancelled), End::Run { cancel: true });
-        assert_eq!(
-            zone_end(&ZoneStop::LimitReached(ZoneCheckLimit::MaxAutomatonStates(
-                1
-            ))),
-            End::Instance
-        );
-    }
-}
+mod tests;

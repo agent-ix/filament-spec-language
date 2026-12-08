@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! O-09: structural identity of one checked obligation.
 
-use alloc::{boxed::Box, string::String};
+use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 use ix_trace_rs::implements;
 
-use alloc::vec::Vec;
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::{NodeKey, Origin, PathSegment, Role};
 use fsl_foundation::bound::ProofBound;
+use serde::{
+    de::Error as _, ser::Error as _, ser::SerializeMap, ser::SerializeSeq, Deserialize,
+    Deserializer, Serialize, Serializer,
+};
+
+const MAX_OBLIGATION_NODE_DEPTH: usize = 32;
 
 /// The identity of the domain package that owns an obligation.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -35,6 +40,39 @@ impl From<&filament_checked::model::domain_package::DomainPackageRef> for ModelI
 /// domain package, and occurrence ordinal.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ObligationIdentity(Box<ObligationParts>);
+
+/// Stable category for a rejected serialized obligation identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObligationIdentityCodecErrorCode {
+    /// A nested node exceeded the supported depth.
+    NestingLimit,
+    /// A node key failed its owning constructor's shape validation.
+    InvalidNode,
+}
+
+/// A typed error from the obligation identity wire codec.
+#[derive(Debug)]
+pub struct ObligationIdentityCodecError {
+    /// Stable failure category.
+    pub code: ObligationIdentityCodecErrorCode,
+    /// Diagnostic detail.
+    detail: String,
+    source: Option<filament_exact::InvalidNodeKey>,
+}
+
+impl fmt::Display for ObligationIdentityCodecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}: {}", self.code, self.detail)
+    }
+}
+
+impl core::error::Error for ObligationIdentityCodecError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        self.source
+            .as_ref()
+            .map(|source| source as &(dyn core::error::Error + 'static))
+    }
+}
 
 /// Why a claim occurrence could not be represented as an obligation identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -188,6 +226,170 @@ impl fmt::Display for ObligationIdentity {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelIdentityWire {
+    identity: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NodeIdentityWire {
+    package: String,
+    path: Vec<NodeSegmentWire>,
+    ordinal: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum NodeSegmentWire {
+    Text(String),
+    Node(NodeIdentityWire),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ObligationIdentityWire {
+    node: NodeIdentityWire,
+    #[serde(default)]
+    model: Option<ModelIdentityWire>,
+    ordinal: u32,
+}
+
+fn node_from_wire(
+    wire: NodeIdentityWire,
+    depth: usize,
+) -> Result<NodeKey, ObligationIdentityCodecError> {
+    if depth > MAX_OBLIGATION_NODE_DEPTH {
+        return Err(ObligationIdentityCodecError {
+            code: ObligationIdentityCodecErrorCode::NestingLimit,
+            detail: "the obligation node nests past the supported depth".into(),
+            source: None,
+        });
+    }
+    let path = wire
+        .path
+        .into_iter()
+        .map(|segment| match segment {
+            NodeSegmentWire::Text(text) => Ok(PathSegment::Text(text)),
+            NodeSegmentWire::Node(node) => node_from_wire(node, depth + 1).map(PathSegment::Node),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    NodeKey::new(wire.package, path, wire.ordinal).map_err(|error| ObligationIdentityCodecError {
+        code: ObligationIdentityCodecErrorCode::InvalidNode,
+        detail: error.to_string(),
+        source: Some(error),
+    })
+}
+
+impl<'de> Deserialize<'de> for ObligationIdentity {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = ObligationIdentityWire::deserialize(deserializer)?;
+        let node = node_from_wire(wire.node, 1).map_err(D::Error::custom)?;
+        Ok(Self::new(
+            node,
+            wire.model.map(|model| ModelIdentity::new(model.identity)),
+            wire.ordinal,
+        ))
+    }
+}
+
+struct NodeIdentityView<'a> {
+    key: &'a NodeKey,
+    depth: usize,
+}
+
+struct NodeSegmentsView<'a> {
+    key: &'a NodeKey,
+    depth: usize,
+}
+
+#[derive(Serialize)]
+struct TextSegmentView<'a> {
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct NodeSegmentView<'a> {
+    node: NodeIdentityView<'a>,
+}
+
+impl Serialize for NodeSegmentsView<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let path = self.key.path();
+        let mut sequence = serializer.serialize_seq(Some(path.len()))?;
+        for segment in &path {
+            match segment {
+                PathSegment::Text(text) => {
+                    sequence.serialize_element(&TextSegmentView { text })?;
+                }
+                PathSegment::Node(key) => sequence.serialize_element(&NodeSegmentView {
+                    node: NodeIdentityView {
+                        key,
+                        depth: self.depth + 1,
+                    },
+                })?,
+            }
+        }
+        sequence.end()
+    }
+}
+
+impl Serialize for NodeIdentityView<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.depth > MAX_OBLIGATION_NODE_DEPTH {
+            return Err(S::Error::custom(
+                "the obligation node nests past the supported depth",
+            ));
+        }
+        let mut map = serializer.serialize_map(Some(3))?;
+        map.serialize_entry("package", self.key.package())?;
+        map.serialize_entry(
+            "path",
+            &NodeSegmentsView {
+                key: self.key,
+                depth: self.depth,
+            },
+        )?;
+        map.serialize_entry("ordinal", &self.key.ordinal())?;
+        map.end()
+    }
+}
+
+#[derive(Serialize)]
+struct ModelIdentityView<'a> {
+    identity: &'a str,
+}
+
+impl Serialize for ObligationIdentity {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.0.process_provider.is_some() {
+            return Err(S::Error::custom(
+                "process-provider identities do not use the state-frame obligation wire form",
+            ));
+        }
+        let model = self.model();
+        let mut map = serializer.serialize_map(Some(2 + usize::from(model.is_some())))?;
+        map.serialize_entry(
+            "node",
+            &NodeIdentityView {
+                key: self.node(),
+                depth: 1,
+            },
+        )?;
+        if let Some(model) = model {
+            map.serialize_entry(
+                "model",
+                &ModelIdentityView {
+                    identity: model.as_str(),
+                },
+            )?;
+        }
+        map.serialize_entry("ordinal", &self.ordinal())?;
+        map.end()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +401,79 @@ mod tests {
 
     fn node(ordinal: u64) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text("claim".to_owned())], ordinal).unwrap()
+    }
+
+    fn nested_wire_node(depth: usize) -> serde_json::Value {
+        let mut node = serde_json::json!({
+            "package": "leaf",
+            "path": [],
+            "ordinal": 0,
+        });
+        for level in 1..depth {
+            node = serde_json::json!({
+                "package": "nested",
+                "path": [{ "node": node }],
+                "ordinal": level,
+            });
+        }
+        node
+    }
+
+    #[trace("FSpec-FR-015-AC-138", "FSpec-FR-015-AC-139")]
+    #[test]
+    fn obligation_identity_serde_keeps_the_state_frame_wire_shape() {
+        let identity = ObligationIdentity::new(
+            NodeKey::new("pkg", vec![PathSegment::Text("claim".to_owned())], 7).unwrap(),
+            Some(ModelIdentity::new("model")),
+            3,
+        );
+        let json = serde_json::to_string(&identity).expect("serialize the identity");
+        assert_eq!(
+            json,
+            r#"{"node":{"package":"pkg","path":[{"text":"claim"}],"ordinal":7},"model":{"identity":"model"},"ordinal":3}"#
+        );
+        let decoded: ObligationIdentity =
+            serde_json::from_str(&json).expect("read the identity through its owner");
+        assert_eq!(decoded, identity);
+    }
+
+    #[trace("FSpec-FR-015-AC-138")]
+    #[test]
+    fn obligation_identity_serde_accepts_the_maximum_nested_node_depth() {
+        let mut node = NodeKey::new("leaf", vec![PathSegment::Text("leaf".into())], 0).unwrap();
+        for ordinal in 1..MAX_OBLIGATION_NODE_DEPTH as u64 {
+            node = NodeKey::new("nested", vec![PathSegment::Node(node)], ordinal).unwrap();
+        }
+        let identity = ObligationIdentity::new(node, None, 0);
+        let json = serde_json::to_string(&identity).expect("serialize the deepest supported key");
+        let decoded: ObligationIdentity =
+            serde_json::from_str(&json).expect("read the deepest supported key");
+        assert_eq!(decoded, identity);
+    }
+
+    #[trace("FSpec-FR-015-AC-138")]
+    #[test]
+    fn obligation_identity_serde_rejects_nodes_past_the_depth_limit() {
+        let value = serde_json::json!({ "node": nested_wire_node(MAX_OBLIGATION_NODE_DEPTH + 1), "ordinal": 0 });
+        let error = serde_json::from_value::<ObligationIdentity>(value)
+            .expect_err("a nested key beyond the limit must be refused");
+        assert!(error.to_string().contains("NestingLimit"));
+    }
+
+    #[trace("FSpec-FR-015-AC-139")]
+    #[test]
+    fn obligation_identity_serde_requires_the_node_and_occurrence_ordinal() {
+        let missing_node = serde_json::json!({ "ordinal": 0 });
+        let error = serde_json::from_value::<ObligationIdentity>(missing_node)
+            .expect_err("the structural node is required");
+        assert!(error.to_string().contains("node"));
+
+        let missing_ordinal = serde_json::json!({
+            "node": nested_wire_node(1),
+        });
+        let error = serde_json::from_value::<ObligationIdentity>(missing_ordinal)
+            .expect_err("the occurrence ordinal is required");
+        assert!(error.to_string().contains("ordinal"));
     }
 
     #[test]

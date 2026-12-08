@@ -445,8 +445,11 @@ pub(super) fn prepare_package_points<'a>(
                 original,
             ))
         })?;
-    let mut points = crate::value::PreparedDiagnosticPoints::package(world, owner)
-        .map_err(super::native::Stop::Frame)?;
+    let mut points = crate::value::PreparedDiagnosticPoints::prepare(
+        crate::value::PreparedDiagnosticPointOwner::Package(world),
+        owner,
+    )
+    .map_err(super::native::Stop::Frame)?;
     super::driver::work(owner, 1)?;
     let mut slots = prepared.0.iter();
     loop {

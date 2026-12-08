@@ -2983,3 +2983,59 @@ fn fr852_gap_digital_clocks_declines_with_invalid_input_for_all_sources() {
         );
     }
 }
+
+/// A terminal reading that exhausts the evaluation meter returns no graph,
+/// naming the stop, and never a graph that reads the state as defined.
+#[trace("TC-2412", "FR-852-AC-35")]
+#[test]
+fn a_stopped_terminal_reading_refuses_the_graph() {
+    use filament_exact::{Cancel, ScalarLimits};
+    use fsl_analyze::zone_check::{explore_timed_state_graph, ZoneCheckLimits, ZoneCheckRefusal};
+    use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
+
+    // Every conjunct is true, so the whole predicate is read at each
+    // terminal state, at far more work than any guard or invariant.
+    let costly = vec!["self.phase >= 0"; 64].join(" and ");
+    let terminal = format!("\nterminal Done using v on M when {{ {costly} }};\n");
+    let explore = |declarations: &str, work_units| {
+        let source = unit(false) + declarations;
+        let body = source
+            .split_once("model M = \"test/timed\";\n")
+            .map(|(_, body)| body)
+            .expect("the timed fixture has a model declaration");
+        let world = crate::timed_world::world(
+            &crate::zone_search::rpc_document(),
+            crate::zone_search::TIMED,
+            body,
+        );
+        let system = ModelSystem::new(ModelSimulationRequest {
+            meter: ScalarLimits {
+                work_units,
+                ..crate::timed_world::METER
+            },
+            ..world.request()
+        })
+        .expect("the system admits");
+        let timed = TimedSystem::new(&system, "M").expect("timed subject");
+        explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
+            .map(|graph| graph.nodes.len())
+            .map_err(Box::new)
+    };
+    assert!(explore(&terminal, crate::timed_world::METER.work_units).is_ok());
+    // The budget covers the subject without the declaration, so the stop
+    // below is the terminal reading's.
+    assert!(explore("", COSTLY_TERMINAL_BUDGET).is_ok());
+    let refused = explore(&terminal, COSTLY_TERMINAL_BUDGET);
+    let Some(ZoneCheckRefusal::NativeConstruction(stop)) = refused.as_ref().err().map(Box::as_ref)
+    else {
+        panic!("the stopped reading refuses the exploration: {refused:?}");
+    };
+    assert_eq!(
+        stop.cause.to_string(),
+        "resource_exhausted/insufficient-next-charge"
+    );
+}
+
+/// Work units that cover every step of the subject above but not its terminal
+/// predicate.
+const COSTLY_TERMINAL_BUDGET: u64 = 100;

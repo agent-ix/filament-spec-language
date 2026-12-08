@@ -1419,7 +1419,8 @@ pub(super) fn maximal_end_components(
 }
 
 /// The components of `adjacent` (edges to nodes outside it are ignored), from
-/// the one shared SCC kernel, charging each of its steps as a tick.
+/// the one shared SCC kernel, charging each of its units as a tick.
+#[implements("FR-203-AC-41")]
 fn strongly_connected(
     adjacent: &BTreeMap<usize, Vec<usize>>,
     cx: &mut Cx<'_>,
@@ -1721,11 +1722,11 @@ mod charge_tests {
     }
 
     /// The end-component split ticks once per state kept, once per action read
-    /// and once per step of the shared SCC kernel (4 per node and 2 per edge),
-    /// and refuses one below. `0 <-> 1` is one component: 2 + 2 + (8 + 4);
+    /// and once per unit of the shared SCC kernel (6 per node and 3 per edge),
+    /// and refuses one below. `0 <-> 1` is one component: 2 + 2 + (12 + 6);
     /// adding the self-loop `2` splits it into `{0, 1}` and `{2}`:
-    /// 3 + 3 + (12 + 6), then 2 + 2 + 12 and 1 + 1 + 6.
-    // Characterisation test: the SCC kernel has no FR-203 acceptance criterion yet.
+    /// 3 + 3 + (18 + 9), then 2 + 2 + (12 + 6) and 1 + 1 + (6 + 3).
+    #[trace("FR-203-AC-41")]
     #[test]
     fn the_end_component_split_charges_the_kernel_steps() {
         let pass = |actions: Vec<Vec<Vec<usize>>>| {
@@ -1734,7 +1735,87 @@ mod charge_tests {
                 maximal_end_components(&actions, universe, &mut |_| true, cx).map(drop)
             }
         };
-        work_limit(16, &pass(vec![vec![vec![1]], vec![vec![0]]]));
-        work_limit(48, &pass(vec![vec![vec![1]], vec![vec![0]], vec![vec![2]]]));
+        work_limit(22, &pass(vec![vec![vec![1]], vec![vec![0]]]));
+        work_limit(66, &pass(vec![vec![vec![1]], vec![vec![0]], vec![vec![2]]]));
+    }
+
+    /// A cancel after any phase of the document's decomposition, or inside the
+    /// reverse build, returns the installed cause with exactly the units paid
+    /// before it. `0 -> 1 -> 2 -> 0`, `2 -> 3`: `V = 4`, `E = 4`.
+    #[trace("FR-203-AC-41")]
+    #[test]
+    fn the_document_decomposition_stops_at_each_cancelled_unit() {
+        use filament_exact::{CancelCause, LimitKind};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::{Arc, OnceLock};
+
+        let adjacent =
+            BTreeMap::from([(0, vec![1]), (1, vec![2]), (2, vec![0, 3]), (3, Vec::new())]);
+        let (nodes, edges) = (4_u64, 4_u64);
+        let total = 6 * nodes + 3 * edges;
+        // One decomposition under a handle that cancels with `cause` at its
+        // `at`th poll: the result, the units consumed and the polls made.
+        let run = |at: u64, cause: CancelCause| {
+            let slot = Arc::new(OnceLock::<Cancel>::new());
+            let weak = Arc::downgrade(&slot);
+            let polls = Arc::new(AtomicU64::new(0));
+            let observed = Arc::clone(&polls);
+            let cancel = Cancel::observing(move || {
+                if observed.fetch_add(1, Ordering::Relaxed) == at {
+                    weak.upgrade()
+                        .expect("the test owns the cancel slot")
+                        .get()
+                        .expect("the cancel slot is initialized")
+                        .cancel(cause);
+                }
+            });
+            slot.set(cancel.clone()).expect("initialize once");
+            let mut cx = Cx::new(
+                ProbabilityDocumentLimits {
+                    bytes: 1_000,
+                    storage_bytes: 1_000,
+                    states: 16,
+                    edges: 16,
+                    scalar_bits: 128,
+                    accounting: fsl_replay::AccountingLimits::default().0,
+                },
+                &cancel,
+                None,
+            );
+            let result = strongly_connected(&adjacent, &mut cx);
+            (
+                result,
+                cx.meter.consumed(LimitKind::WorkUnits),
+                polls.load(Ordering::Relaxed),
+            )
+        };
+        let (complete, consumed, polls) = run(u64::MAX, CancelCause::Requested);
+        assert_eq!(
+            complete.expect("an uncancelled walk completes"),
+            vec![BTreeSet::from([0, 1, 2]), BTreeSet::from([3])]
+        );
+        assert_eq!(consumed, total);
+        assert_eq!(polls % total, 0, "every unit polls alike");
+        let per_unit = polls / total;
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            for paid in [
+                0,
+                2 * nodes + edges,
+                2 * nodes + edges + 3,
+                3 * nodes + 2 * edges,
+                5 * nodes + 3 * edges,
+                total - 1,
+            ] {
+                let (result, consumed, _) = run(paid * per_unit, cause);
+                assert!(
+                    matches!(
+                        result,
+                        Err(ProbabilityDocumentError::Cancelled(found)) if found == cause
+                    ),
+                    "{paid}"
+                );
+                assert_eq!(consumed, paid);
+            }
+        }
     }
 }
