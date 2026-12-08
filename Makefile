@@ -95,9 +95,9 @@ limit-literals:
 trace-ids:
 	cargo run --package xtask -- trace-ids
 
-# QSL-4184: fails when a non-test function in the named crates (default:
-# fsl-semantics and fsl-conformance) spans more than 1,000 lines. No allow-list.
-# In CI_CHECKS and covered by the xtask function_size test.
+# QSL-4399: workspace function (300 lines) and Rust source-file (3,000 lines)
+# limits; current overages are recorded in the shrink-only baseline.
+# In CI_CHECKS and covered by the xtask size_ratchet test.
 function-size:
 	cargo run --package xtask -- function-size
 
