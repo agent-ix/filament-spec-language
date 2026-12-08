@@ -481,6 +481,7 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     }
 }
 
+#[implements("FR-064-AC-6")]
 fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
     let fsl = require(&mut args, "--fsl")?;
     let ir = take_flag(&mut args, "--ir")?;
@@ -593,6 +594,7 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
         .collect::<Vec<_>>();
     let mut report = String::new();
     let mut passed = true;
+    let mut failure_code: Option<(Code, u8)> = None;
     for (name, elapsed, outcome) in outcomes {
         report.push_str(&format!(
             "GUARD-TIME {name} {:.3}s\n",
@@ -610,10 +612,18 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
                 report.push_str(&error.to_string());
                 report.push('\n');
                 passed = false;
+                let exit_code = error.exit_code();
+                if failure_code.is_none_or(|(_, current)| exit_code > current) {
+                    failure_code = Some((error.code, exit_code));
+                }
             }
         }
     }
-    Ok((report, passed))
+    if let Some((code, _)) = failure_code {
+        Err(Error::new(code, report))
+    } else {
+        Ok((report, passed))
+    }
 }
 
 fn main() -> ExitCode {

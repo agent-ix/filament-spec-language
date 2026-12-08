@@ -186,6 +186,12 @@ mod tests {
             Some("\tcargo run --locked -p arch-lint -- guards --fsl . --base $(ARCH_LINT_BASE)"),
             "the recipe must run arch-lint's guard aggregate"
         );
+        let guard_command = fs::read_to_string(workspace_root.join("tools/arch-lint/main.rs"))
+            .expect("the arch-lint command source reads");
+        assert!(
+            guard_command.contains("vec![\"string-edge\", \"--fsl\", &fsl]"),
+            "the guard aggregate must include the string-edge check"
+        );
     }
 
     /// FR-064-AC-6: a `.PHONY` aggregate depending on a prerequisite whose

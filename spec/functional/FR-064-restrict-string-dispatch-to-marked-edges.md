@@ -27,7 +27,7 @@ by a running check rather than by convention alone.
 
 The authoritative scanner SHALL be a standalone Rust library and command
 that consumers can obtain from this repository and run against their own
-crate roots. FSL's `xtask string-edge` SHALL delegate to that library with
+crate roots. FSL's `arch-lint string-edge` SHALL delegate to that library with
 FSL's roots and edge rules.
 
 ## Inputs
@@ -87,7 +87,7 @@ that keeps its own copy of the marker is outside what the scan can detect by pat
 
 ### What the scan reports
 
-`xtask string-edge` SHALL scan every FSL crate's non-test source for:
+`arch-lint string-edge` SHALL scan every FSL crate's non-test source for:
 
 - an equality or ordering comparison between a `&str`/`String` value and a
   string literal or another `&str`/`String` value, and
@@ -111,7 +111,7 @@ allow-list; such an occurrence is refused by making its function an edge,
 marking it `#[string_edge]`, and converting the string once, or by moving
 the dispatch to a closed enum or typed identity.
 
-`xtask string-edge` SHALL reject an allow-list entry whose comparison result
+`arch-lint string-edge` SHALL reject an allow-list entry whose comparison result
 feeds an `if` condition or a `match` scrutinee that selects between
 different code paths, reporting the entry's file and line and refusing to
 treat it as allowed; it SHALL accept an entry only when the comparison's
@@ -129,7 +129,7 @@ than accept it into the allow-list.
 
 ### Gate placement
 
-`xtask string-edge` SHALL run in the lint gate.
+`arch-lint guards` SHALL run the `string-edge` check in the lint gate.
 
 ### Reusable consumer interface
 
@@ -212,7 +212,7 @@ cargo install --git https://github.com/agent-ix/filament-spec-language --branch 
 
 A library consumer SHALL be able to use the same package through a Cargo
 git dependency with `branch = "main"`. Neither route SHALL require copying
-scanner sources, maintaining a scanner fork, or building FSL's `xtask` as
+scanner sources, maintaining a scanner fork, or building FSL's `arch-lint` as
 the consumer command. The documented consumer example SHALL run the
 installed binary from outside FSL against a non-FSL Rust crate, with its
 own rule file, and show both a clean run and an unmarked dispatch failure.
@@ -230,12 +230,12 @@ comparisons, external constants or indirect branch dataflow.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-064-AC-1 | Given an FSL source tree with one string comparison inside a function marked `#[string_edge]` and one string `match` inside an unmarked function, `xtask string-edge` reports exactly the unmarked occurrence, naming its file and line, and does not report the marked occurrence. | Test |
-| FR-064-AC-2 | Given an unmarked occurrence whose location matches an allow-list entry, `xtask string-edge` does not report it; removing that allow-list entry causes the same occurrence to be reported on the next scan, with no change to the source. | Test |
-| FR-064-AC-3 | `xtask string-edge` scans no file under a `tests/` directory and no `#[cfg(test)]` module; a string `match` placed only inside such a module is not reported even when unmarked and not allow-listed. | Test |
-| FR-064-AC-4 | `xtask string-edge` exits non-zero when its report is non-empty and exits zero when its report is empty; a test constructs one fixture tree of each shape and asserts both exit codes. | Test |
-| FR-064-AC-5 | Given one allow-list entry whose comparison result feeds an `if`/`match` condition that selects between two different code paths, and one entry whose comparison result feeds only a logged message, `xtask string-edge` rejects the first (naming its file and line) and accepts the second. A test attempts to add each of the five ADR-010 §4.3 production dispatch sites (named in this requirement's Behavior) as an allow-list entry and asserts the tool rejects all five; a wrong implementation that allow-lists all five to force a clean scan does not satisfy this criterion. | Test |
-| FR-064-AC-6 | The lint gate's own target list (the `Makefile`) names `string-edge` as a prerequisite of the gate it runs in, whose own recipe runs `cargo run --package xtask -- string-edge`, and `xtask string-edge`'s non-zero exit propagates to that gate's own exit through `make`'s ordinary prerequisite-failure semantics -- a `.PHONY` aggregate target depending on a target whose recipe can fail. Both halves are checked directly: a grep-shaped check over the real `Makefile` confirms the prerequisite naming and the recipe, and a minimal fixture `Makefile` of the same aggregate/prerequisite shape demonstrates a failed prerequisite failing the aggregate target (and a succeeding one not failing it). | Test |
+| FR-064-AC-1 | Given an FSL source tree with one string comparison inside a function marked `#[string_edge]` and one string `match` inside an unmarked function, `arch-lint string-edge` reports exactly the unmarked occurrence, naming its file and line, and does not report the marked occurrence. | Test |
+| FR-064-AC-2 | Given an unmarked occurrence whose location matches an allow-list entry, `arch-lint string-edge` does not report it; removing that allow-list entry causes the same occurrence to be reported on the next scan, with no change to the source. | Test |
+| FR-064-AC-3 | `arch-lint string-edge` scans no file under a `tests/` directory and no `#[cfg(test)]` module; a string `match` placed only inside such a module is not reported even when unmarked and not allow-listed. | Test |
+| FR-064-AC-4 | `arch-lint string-edge` exits non-zero when its report is non-empty and exits zero when its report is empty; a test constructs one fixture tree of each shape and asserts both exit codes. | Test |
+| FR-064-AC-5 | Given one allow-list entry whose comparison result feeds an `if`/`match` condition that selects between two different code paths, and one entry whose comparison result feeds only a logged message, `arch-lint string-edge` rejects the first (naming its file and line) and accepts the second. A test attempts to add each of the five ADR-010 §4.3 production dispatch sites (named in this requirement's Behavior) as an allow-list entry and asserts the tool rejects all five; a wrong implementation that allow-lists all five to force a clean scan does not satisfy this criterion. | Test |
+| FR-064-AC-6 | The Makefile includes `arch-lint-guards` in `CI_CHECKS`, and its recipe runs `arch-lint guards`; that command includes `string-edge`, and a scanner violation makes the guard command and Make target fail. Tests inspect the real Makefile and guard-command registration, and a minimal fixture Makefile demonstrates that a failed prerequisite fails its aggregate target while a succeeding prerequisite does not. | Test |
 | FR-064-AC-7 | Given two non-FSL crate source roots and a third unselected crate containing a violation, the library and binary report only occurrences in the selected roots with the same file, one-based line, item, branch classification and ordering. Repeating with equivalent absolute paths from another working directory produces identical occurrences. A named string constant in one selected crate does not classify a same-named non-string constant in the other as string dispatch. | Test |
 | FR-064-AC-8 | Given consumer rules and fixtures for marked intake, test exclusion, an allowed display-only comparison and a branch-gating comparison, the library and binary apply the same marker/exclusion/allow-list results as the FSL adapter. Removing the display entry restores its occurrence. Adding an entry at the branch-gating item causes a rule error, including when that item is marked. | Test |
 | FR-064-AC-9 | Empty, missing, non-directory, duplicate, overlapping or out-of-base roots; a selection with no production Rust files; unreadable or malformed source; malformed rules; and a source link escaping the base or forming a cycle cannot produce a clean result. Each returns a typed library error identifying its input and command exit 2. Rule failures include unknown or missing fields, wrong types, empty reasons and out-of-base entry paths. | Test |
