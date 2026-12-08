@@ -123,7 +123,7 @@ build). None of the five production dispatch sites ADR-010 §4.3 names (the
 `"filament-canonical-json-1"` canonicalization string, the
 `"filament.state.authority-adapter"` adapter string, and the `clock:` prefix)
 can be accepted into the allow-list, because each one gates a branch; where
-a site is not yet converted by its owning family's ticket, `xtask
+a site is not yet converted by its owning family's ticket, `arch-lint
 string-edge` SHALL continue to report it as an unresolved violation rather
 than accept it into the allow-list.
 
