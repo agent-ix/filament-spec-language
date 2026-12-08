@@ -114,10 +114,14 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                 continue;
             };
             called += 1;
-            assert_eq!(result.subject, expected, "{kind}");
-            assert_eq!(result.correspondence, asked.correspondence, "{kind}");
+            assert_eq!(result.result().subject, expected, "{kind}");
             assert_eq!(
-                result.correspondence.authority_revision,
+                result.result().correspondence,
+                asked.correspondence,
+                "{kind}"
+            );
+            assert_eq!(
+                result.result().correspondence.authority_revision,
                 "revision-7".to_owned()
             );
 
@@ -132,14 +136,14 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                 EvidenceCounter::HistorySpan,
                 EvidenceCounter::EvaluationSteps,
             ] {
-                let used = result.usage.get(counter);
+                let used = result.result().usage.get(counter);
                 if used == 0 {
                     let mut zero = asked.clone();
                     zero.limits = TemporalEvidenceLimits::default().with_ceiling(counter, 0);
                     let (zero, _) = run(&package, &clause, &zero);
                     let zero = zero.expect("zero-use dimension remains complete at zero");
-                    assert!(zero.incomplete.is_none(), "{kind} {counter:?}=0");
-                    assert_eq!(zero.usage.get(counter), 0, "{kind} {counter:?}");
+                    assert!(zero.result().incomplete.is_none(), "{kind} {counter:?}=0");
+                    assert_eq!(zero.result().usage.get(counter), 0, "{kind} {counter:?}");
 
                     let ceiling = TemporalEvidenceLimits::default().ceiling(counter);
                     let mut raised = asked.clone();
@@ -147,8 +151,8 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                         .with_ceiling(counter, ceiling.saturating_add(1));
                     let (raised, _) = run(&package, &clause, &raised);
                     let raised = raised.expect("zero-use counter remains complete above default");
-                    assert!(raised.incomplete.is_none(), "{kind} {counter:?}");
-                    assert_eq!(raised.usage.get(counter), 0, "{kind} {counter:?}");
+                    assert!(raised.result().incomplete.is_none(), "{kind} {counter:?}");
+                    assert_eq!(raised.result().usage.get(counter), 0, "{kind} {counter:?}");
                     continue;
                 }
                 let default_ceiling = TemporalEvidenceLimits::default().ceiling(counter);
@@ -159,12 +163,25 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                         TemporalEvidenceLimits::default().with_ceiling(counter, raised_ceiling);
                     let (raised, _) = run(&package, &clause, &raised);
                     let raised = raised.expect("a cap above default yields a complete result");
-                    assert!(raised.incomplete.is_none(), "{kind} {counter:?}");
-                    assert_eq!(raised.truth, result.truth, "{kind} {counter:?}");
-                    assert_eq!(raised.support, result.support, "{kind} {counter:?}");
-                    assert_eq!(raised.subject, result.subject, "{kind} {counter:?}");
+                    assert!(raised.result().incomplete.is_none(), "{kind} {counter:?}");
+                    assert_eq!(
+                        raised.result().truth,
+                        result.result().truth,
+                        "{kind} {counter:?}"
+                    );
+                    assert_eq!(
+                        raised.result().support,
+                        result.result().support,
+                        "{kind} {counter:?}"
+                    );
+                    assert_eq!(
+                        raised.result().subject,
+                        result.result().subject,
+                        "{kind} {counter:?}"
+                    );
                     assert_ne!(
-                        raised.result_identity, result.result_identity,
+                        raised.result().result_identity,
+                        result.result().result_identity,
                         "the changed {counter:?} ceiling participates in result identity"
                     );
                 }
@@ -175,17 +192,26 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                     let (funded, _) = run(&package, &clause, &funded);
                     let funded = funded.expect("funded result");
                     if ceiling == 0 {
-                        let Some(EvidenceIncomplete::Limit(reached)) = &funded.incomplete else {
+                        let Some(EvidenceIncomplete::Limit(reached)) = &funded.result().incomplete
+                        else {
                             panic!("{kind} {counter:?}=0: expected typed stop");
                         };
                         assert_eq!(reached.counter, counter, "{kind}");
-                        assert_eq!(funded.usage.get(counter), 0, "{kind}");
-                        assert!(funded.truth.is_none(), "{kind}");
+                        assert_eq!(funded.result().usage.get(counter), 0, "{kind}");
+                        assert!(funded.result().truth.is_none(), "{kind}");
                     } else {
-                        assert!(funded.incomplete.is_none(), "{kind} {counter:?}={ceiling}");
-                        assert_eq!(funded.truth, result.truth, "{kind} {counter:?}={ceiling}");
+                        assert!(
+                            funded.result().incomplete.is_none(),
+                            "{kind} {counter:?}={ceiling}"
+                        );
                         assert_eq!(
-                            funded.support, result.support,
+                            funded.result().truth,
+                            result.result().truth,
+                            "{kind} {counter:?}={ceiling}"
+                        );
+                        assert_eq!(
+                            funded.result().support,
+                            result.result().support,
                             "{kind} {counter:?}={ceiling}"
                         );
                     }
@@ -194,24 +220,28 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                 stopped.limits = TemporalEvidenceLimits::default().with_ceiling(counter, used - 1);
                 let (stopped, _) = run(&package, &clause, &stopped);
                 let stopped = stopped.expect("an Ok result");
-                let Some(EvidenceIncomplete::Limit(reached)) = &stopped.incomplete else {
+                let Some(EvidenceIncomplete::Limit(reached)) = &stopped.result().incomplete else {
                     panic!(
                         "{kind}: expected a typed counter stop, got {:?}",
-                        stopped.incomplete
+                        stopped.result().incomplete
                     );
                 };
                 assert_eq!(reached.counter, counter, "{kind}");
                 assert_eq!(reached.value, used - 1, "{kind}");
                 if counter.kind() == CounterKind::Cumulative {
-                    assert_eq!(stopped.usage.get(counter), used - 1, "{kind} {counter:?}");
+                    assert_eq!(
+                        stopped.result().usage.get(counter),
+                        used - 1,
+                        "{kind} {counter:?}"
+                    );
                 } else {
                     assert!(
-                        stopped.usage.get(counter) < used,
+                        stopped.result().usage.get(counter) < used,
                         "{kind} {counter:?}: a denied peak charge was retained"
                     );
                 }
-                assert!(stopped.truth.is_none(), "{kind}");
-                assert_eq!(stopped.subject, expected, "{kind}");
+                assert!(stopped.result().truth.is_none(), "{kind}");
+                assert_eq!(stopped.result().subject, expected, "{kind}");
             }
         }
     }
@@ -235,10 +265,10 @@ fn twin_occurrences_return_subjects_that_differ_only_in_occurrence() {
         let (result, _) = run(&package, &node, &asked);
         let result = result.expect("a result");
         assert_eq!(
-            result.subject,
+            result.result().subject,
             expected_subject(read.admitted(), &node, ordinal)
         );
-        subjects.push(result.subject);
+        subjects.push(result.result().subject.clone());
     }
     let [three, seven] = &subjects[..] else {
         panic!("two subjects");
@@ -350,13 +380,22 @@ fn issued_full_result_borrows_preserve_outputs_and_do_not_evaluate_again() {
     let after_correction = format!("{:?}", meter.admitted_charges());
     assert_ne!(after_correction, charged);
 
-    let mut snapshot = original.result().clone();
-    snapshot.truth = Some(Truth::False);
-    snapshot.support.clear();
-    snapshot.settlement = None;
-    snapshot.ledger = corrected.result().ledger.clone();
-    assert_ne!(snapshot.truth, original.result().truth);
-    assert_ne!(snapshot.ledger, original.result().ledger);
+    // `EvidenceResult` holds uncloneable causes, so the caller's snapshot is a
+    // clone of the read members it changes.
+    let mut truth = original.result().truth;
+    let mut support = original.result().support.clone();
+    let mut settlement = original.result().settlement;
+    let mut ledger = original.result().ledger.clone();
+    assert_eq!(truth, original.result().truth);
+    assert_eq!(settlement, original.result().settlement);
+    truth = Some(Truth::False);
+    support.clear();
+    settlement = None;
+    ledger.clone_from(&corrected.result().ledger);
+    assert_ne!(truth, original.result().truth);
+    assert_ne!(support, original.result().support);
+    assert_ne!(settlement, original.result().settlement);
+    assert_ne!(ledger, original.result().ledger);
     assert_eq!(original.result().truth, Some(Truth::True));
     assert_eq!(original.result().support.len(), 2);
     assert_eq!(
@@ -383,8 +422,9 @@ fn two_atoms_of_one_position_are_two_support_entries() {
     let asked = both_request(&package, &clause);
     let (result, _) = run(&package, &clause, &asked);
     let result = result.expect("a result");
-    assert_eq!(result.truth, Some(Truth::True));
+    assert_eq!(result.result().truth, Some(Truth::True));
     let mut entries: Vec<_> = result
+        .result()
         .support
         .iter()
         .map(|entry| (entry.position, entry.atom, entry.observation.clone()))
@@ -397,7 +437,7 @@ fn two_atoms_of_one_position_are_two_support_entries() {
             (0, 1, EvidenceRef::named("obs0")),
         ]
     );
-    assert_support_is_admitted(&asked, &result);
+    assert_support_is_admitted(&asked, result.result());
 }
 
 /// FR-526-AC-23 (TC-1321 row 23): with `b`'s valuation at position 0
@@ -415,8 +455,9 @@ fn no_support_entry_names_a_pair_without_an_admitted_valuation() {
     // With `b` valued the verdict rests on the pair (position 0, `b`) ...
     let (valued, _) = run(&package, &clause, &asked);
     let valued = valued.expect("a result");
-    assert_eq!(valued.truth, Some(Truth::True));
+    assert_eq!(valued.result().truth, Some(Truth::True));
     assert!(valued
+        .result()
         .support
         .iter()
         .any(|entry| entry.position == 0 && entry.atom == 1));
@@ -425,12 +466,13 @@ fn no_support_entry_names_a_pair_without_an_admitted_valuation() {
     asked.positions[0].valuations.remove(&1);
     let (result, _) = run(&package, &clause, &asked);
     let result = result.expect("a result");
-    assert_eq!(result.truth, None);
+    assert_eq!(result.result().truth, None);
     assert!(result
+        .result()
         .support
         .iter()
         .all(|entry| !(entry.position == 0 && entry.atom == 1)));
-    assert_support_is_admitted(&asked, &result);
+    assert_support_is_admitted(&asked, result.result());
 
     // A Missing valuation is no admitted valuation either.
     let mut missing = both_request(&package, &clause);
@@ -439,7 +481,7 @@ fn no_support_entry_names_a_pair_without_an_admitted_valuation() {
         .insert(1, Valuation::Missing);
     let (result, _) = run(&package, &clause, &missing);
     let result = result.expect("a result");
-    assert_support_is_admitted(&missing, &result);
+    assert_support_is_admitted(&missing, result.result());
 }
 
 /// A package whose source map lacks an occurrence's entry is never admitted,

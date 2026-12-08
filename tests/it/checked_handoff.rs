@@ -2894,7 +2894,7 @@ fn a_written_directory_compiles_back_and_a_changed_one_refuses() {
             .collect();
         selected.sort_unstable();
         assert_eq!(clauses, selected, "{kind}");
-        assert!(handoff.packages().contains_key("agent-ix/checked-handoff"));
+        assert!(handoff.packages().get("agent-ix/checked-handoff").is_some());
     }
 
     // The execution points reach the sidecar and the compile: without them
