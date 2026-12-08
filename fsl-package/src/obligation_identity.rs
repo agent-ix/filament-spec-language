@@ -403,6 +403,22 @@ mod tests {
         NodeKey::new("pkg", vec![PathSegment::Text("claim".to_owned())], ordinal).unwrap()
     }
 
+    fn nested_wire_node(depth: usize) -> serde_json::Value {
+        let mut node = serde_json::json!({
+            "package": "leaf",
+            "path": [],
+            "ordinal": 0,
+        });
+        for level in 1..depth {
+            node = serde_json::json!({
+                "package": "nested",
+                "path": [{ "node": node }],
+                "ordinal": level,
+            });
+        }
+        node
+    }
+
     #[trace("FSpec-FR-015-AC-138", "FSpec-FR-015-AC-139")]
     #[test]
     fn obligation_identity_serde_keeps_the_state_frame_wire_shape() {
@@ -419,6 +435,45 @@ mod tests {
         let decoded: ObligationIdentity =
             serde_json::from_str(&json).expect("read the identity through its owner");
         assert_eq!(decoded, identity);
+    }
+
+    #[trace("FSpec-FR-015-AC-138")]
+    #[test]
+    fn obligation_identity_serde_accepts_the_maximum_nested_node_depth() {
+        let mut node = NodeKey::new("leaf", vec![PathSegment::Text("leaf".into())], 0).unwrap();
+        for ordinal in 1..MAX_OBLIGATION_NODE_DEPTH as u64 {
+            node = NodeKey::new("nested", vec![PathSegment::Node(node)], ordinal).unwrap();
+        }
+        let identity = ObligationIdentity::new(node, None, 0);
+        let json = serde_json::to_string(&identity).expect("serialize the deepest supported key");
+        let decoded: ObligationIdentity =
+            serde_json::from_str(&json).expect("read the deepest supported key");
+        assert_eq!(decoded, identity);
+    }
+
+    #[trace("FSpec-FR-015-AC-138")]
+    #[test]
+    fn obligation_identity_serde_rejects_nodes_past_the_depth_limit() {
+        let value = serde_json::json!({ "node": nested_wire_node(MAX_OBLIGATION_NODE_DEPTH + 1), "ordinal": 0 });
+        let error = serde_json::from_value::<ObligationIdentity>(value)
+            .expect_err("a nested key beyond the limit must be refused");
+        assert!(error.to_string().contains("NestingLimit"));
+    }
+
+    #[trace("FSpec-FR-015-AC-139")]
+    #[test]
+    fn obligation_identity_serde_requires_the_node_and_occurrence_ordinal() {
+        let missing_node = serde_json::json!({ "ordinal": 0 });
+        let error = serde_json::from_value::<ObligationIdentity>(missing_node)
+            .expect_err("the structural node is required");
+        assert!(error.to_string().contains("node"));
+
+        let missing_ordinal = serde_json::json!({
+            "node": nested_wire_node(1),
+        });
+        let error = serde_json::from_value::<ObligationIdentity>(missing_ordinal)
+            .expect_err("the occurrence ordinal is required");
+        assert!(error.to_string().contains("ordinal"));
     }
 
     #[test]
