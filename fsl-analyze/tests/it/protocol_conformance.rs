@@ -573,13 +573,12 @@ fn a_limited_run_leaves_obligations_pending_and_closure_incomplete() {
     assert_eq!(item["global"]["complete"], false);
 }
 
-/// The pending-delivery search keys each initial state's states apart, the
-/// model check does not: four equal initial snapshots under `max_states` 4
-/// are covered by the check and not by the search, which therefore leaves no
-/// proof.
-#[trace("TC-2532", "FR-896-AC-14")]
+/// FR-896-AC-15: a state that several initial snapshots reach is searched
+/// once, so `max_states` 4, which covers the protocol system, still finds the
+/// pending delivery over four snapshots of equal content.
+#[trace("TC-2532", "FR-896-AC-15")]
 #[test]
-fn a_pending_delivery_search_cut_by_a_limit_leaves_no_proof() {
+fn equal_initial_states_are_searched_once_for_a_pending_delivery() {
     let base = crate::litmus::Documents::new()
         .snapshots
         .into_values()
@@ -608,10 +607,13 @@ fn a_pending_delivery_search_cut_by_a_limit_leaves_no_proof() {
     };
     let unbounded = item("gc-pending-all", Value::Null);
     assert_eq!(label(&unbounded), "refuted", "{unbounded}");
-    let cut = item("gc-pending-cut", json!({"limits": {"max_states": 4}}));
-    assert_eq!(cut["global"]["label"], "incomplete", "{cut}");
-    assert_eq!(cut["global"]["cause"], "limit-reached", "{cut}");
-    assert_eq!(cut["accounting"]["reached"], json!(["max_states"]), "{cut}");
+    assert!(unbounded["counterexample"].is_object(), "{unbounded}");
+    let bounded = item("gc-pending-four", json!({"limits": {"max_states": 4}}));
+    assert_eq!(label(&bounded), "refuted", "{bounded}");
+    assert_eq!(
+        bounded["counterexample"], unbounded["counterexample"],
+        "{bounded}"
+    );
 }
 
 /// The AC-4 request: `Courier` is implemented on `N::Core`, a model no
