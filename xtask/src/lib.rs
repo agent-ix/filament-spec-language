@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Workspace `xtask`: `cargo xtask seam-probe`, `cargo xtask string-edge`,
-//! `cargo xtask route-lint`, `cargo xtask checked-input` and `cargo xtask
-//! test-suites`, the gates
+//! `cargo xtask checked-input` and `cargo xtask test-suites`, the gates
 //! `make ci` runs standalone (the `Makefile` targets of the same names), and
 //! `cargo xtask canonical-types`, run on demand, and the local `conformance`
 //! vector gate.
@@ -22,7 +21,6 @@ pub mod evaluator_imports;
 pub mod examples_check;
 pub mod facade_tests;
 pub mod feature_scope;
-pub use arch_lint::function_size;
 pub mod import_graph;
 pub mod limit_literals;
 pub mod merge_gate_recipe;
@@ -35,12 +33,9 @@ pub use qualification::backend_agreement;
 pub mod qualify;
 pub mod refinement;
 pub mod release;
-pub mod route_lint;
 pub mod seam_probe;
-pub mod size_ratchet;
 pub mod string_edge;
 pub mod test_suites;
-pub mod trace_ids;
 pub mod typestate_scan;
 
 /// Test helpers shared by the unit tests.

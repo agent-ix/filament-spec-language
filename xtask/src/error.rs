@@ -70,17 +70,9 @@ pub enum Code {
     /// FR-068 TC-172/TC-176's resolved import-graph scan
     /// (`xtask::import_graph`) could not parse a source file.
     ImportGraph,
-    /// FR-080-AC-3: `cargo xtask route-lint` found a `static`,
-    /// `OnceLock` or `thread_local!` item in the `#185` registry module.
-    RouteLint,
     /// FR-255: `cargo xtask limit-literals` found a literal limit the allowlist
     /// does not name, or an allowance no site needs.
     LimitLiterals,
-    /// QSL-4185: `cargo xtask trace-ids` found a cited criterion id no spec
-    /// row defines.
-    TraceIds,
-    /// QSL-4399: the workspace size ratchet found a new or growing size violation.
-    FunctionSize,
     /// FR-270: `cargo xtask checked-input` found a stage entry that takes,
     /// or a stage crate function that rebuilds, a pre-check representation.
     CheckedInput,
@@ -122,10 +114,7 @@ impl Code {
             Self::StringEdge => "string-edge",
             Self::StringEdgeScan => "string-edge-scan",
             Self::ImportGraph => "import-graph",
-            Self::RouteLint => "route-lint",
             Self::LimitLiterals => "limit-literals",
-            Self::TraceIds => "trace-ids",
-            Self::FunctionSize => "function-size",
             Self::CheckedInput => "checked-input",
             Self::CanonicalTypes => "canonical-types",
             Self::Metadata => "metadata",
@@ -353,42 +342,11 @@ pub enum Error {
         #[source]
         source: syn::Error,
     },
-    /// The registry module could not be parsed as Rust source by
-    /// `xtask::route_lint`.
-    #[error("route-lint: cannot parse {path} as Rust source: {source}")]
-    RouteLintParse {
-        /// The file that failed to parse.
-        path: PathBuf,
-        /// The underlying parse failure.
-        #[source]
-        source: syn::Error,
-    },
-    /// `xtask::route_lint` found one or more `static`, `OnceLock` or
-    /// `thread_local!` items in the registry module; `summary` lists them.
-    #[error("{summary}")]
-    RouteLintFound {
-        /// The findings, formatted for display.
-        summary: String,
-    },
     /// `xtask::limit_literals` found a literal limit the allowlist does not
     /// name, or an allowance with no site; `summary` lists them.
     #[error("{summary}")]
     LimitLiteralsFound {
         /// The differences, one per line.
-        summary: String,
-    },
-    /// `xtask::trace_ids` found a cited criterion id that no spec row defines;
-    /// `summary` lists the sites.
-    #[error("{summary}")]
-    TraceIdsFound {
-        /// The sites, one per line, then the count.
-        summary: String,
-    },
-    /// `xtask::function_size` found a non-test function over the line limit,
-    /// or a source that does not parse; `summary` lists them.
-    #[error("{summary}")]
-    FunctionSizeFound {
-        /// The functions, one per line.
         summary: String,
     },
     /// `xtask::checked_input` found one or more `signature` or
@@ -630,10 +588,7 @@ impl Error {
             Self::StringEdgeFound { .. } => Code::StringEdge,
             Self::StringEdgeScan(_) => Code::StringEdgeScan,
             Self::ImportGraphParse { .. } => Code::ImportGraph,
-            Self::RouteLintParse { .. } | Self::RouteLintFound { .. } => Code::RouteLint,
             Self::LimitLiteralsFound { .. } => Code::LimitLiterals,
-            Self::TraceIdsFound { .. } => Code::TraceIds,
-            Self::FunctionSizeFound { .. } => Code::FunctionSize,
             Self::CheckedInputFound { .. } => Code::CheckedInput,
             Self::CanonicalTypesFound { .. } => Code::CanonicalTypes,
             Self::CanonicalTypesSpawn { .. }
@@ -697,10 +652,7 @@ impl Error {
             Code::SeamProbe
             | Code::StringEdge
             | Code::ImportGraph
-            | Code::RouteLint
             | Code::LimitLiterals
-            | Code::TraceIds
-            | Code::FunctionSize
             | Code::CheckedInput
             | Code::CanonicalTypes
             | Code::Conformance

@@ -24,7 +24,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use ix_trace_rs::implements;
 use syn::visit::Visit;
 
 use crate::error::{Error, Result};

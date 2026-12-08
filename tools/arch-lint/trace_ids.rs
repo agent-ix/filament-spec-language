@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `cargo xtask trace-ids` (QSL-4185): fails when a `.rs` file cites an
+//! `arch-lint trace-ids` (QSL-4185): fails when a `.rs` file cites an
 //! acceptance-criterion id as a whole string literal (the id between quotes),
 //! that no `| FR-n-AC-m |` row under `spec/` defines. A standard id carries
 //! the `FSpec-` prefix, is a different literal, and is
@@ -14,7 +14,40 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::error::{Error, Result};
+/// Failure while scanning the workspace's criterion citations.
+#[derive(Debug)]
+pub enum ScanError {
+    /// A directory or source file could not be read.
+    Io {
+        /// The unreadable path.
+        path: PathBuf,
+        /// The filesystem error.
+        source: std::io::Error,
+    },
+    /// A citation has no matching specification row.
+    Dangling {
+        /// The report of dangling sites.
+        summary: String,
+    },
+}
+
+impl std::fmt::Display for ScanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io { path, source } => write!(f, "io: {source} ({})", path.display()),
+            Self::Dangling { summary } => f.write_str(summary),
+        }
+    }
+}
+
+impl std::error::Error for ScanError {}
+
+fn io_error(path: &Path, source: std::io::Error) -> ScanError {
+    ScanError::Io {
+        path: path.to_owned(),
+        source,
+    }
+}
 
 /// One citation of an id that no spec row defines.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -114,14 +147,14 @@ fn files(
     skip: &dyn Fn(&Path) -> bool,
     wanted: &dyn Fn(&Path) -> bool,
     out: &mut Vec<PathBuf>,
-) -> Result<()> {
-    let entries = fs::read_dir(dir).map_err(|source| Error::io(dir, source))?;
+) -> std::result::Result<(), ScanError> {
+    let entries = fs::read_dir(dir).map_err(|source| io_error(dir, source))?;
     for entry in entries {
-        let entry = entry.map_err(|source| Error::io(dir, source))?;
+        let entry = entry.map_err(|source| io_error(dir, source))?;
         let path = entry.path();
         let kind = entry
             .file_type()
-            .map_err(|source| Error::io(&path, source))?;
+            .map_err(|source| io_error(&path, source))?;
         if kind.is_dir() {
             if !skip(&path) {
                 files(&path, skip, wanted, out)?;
@@ -149,7 +182,7 @@ fn has_extension(path: &Path, extension: &str) -> bool {
 /// # Errors
 ///
 /// A directory or file that cannot be read.
-pub fn scan(workspace_root: &Path) -> Result<Vec<Dangling>> {
+pub fn scan(workspace_root: &Path) -> std::result::Result<Vec<Dangling>, ScanError> {
     let spec = workspace_root.join("spec");
     let reviews = spec.join("reviews");
     let mut documents = Vec::new();
@@ -161,7 +194,7 @@ pub fn scan(workspace_root: &Path) -> Result<Vec<Dangling>> {
     )?;
     let mut defined = BTreeSet::new();
     for path in documents {
-        let text = fs::read(&path).map_err(|source| Error::io(&path, source))?;
+        let text = fs::read(&path).map_err(|source| io_error(&path, source))?;
         defined.extend(defined_ids(&String::from_utf8_lossy(&text)));
     }
     let mut sources = Vec::new();
@@ -174,7 +207,7 @@ pub fn scan(workspace_root: &Path) -> Result<Vec<Dangling>> {
     sources.sort();
     let mut cited = BTreeMap::new();
     for path in sources {
-        let text = fs::read(&path).map_err(|source| Error::io(&path, source))?;
+        let text = fs::read(&path).map_err(|source| io_error(&path, source))?;
         let sites = cited_ids(&String::from_utf8_lossy(&text));
         if !sites.is_empty() {
             let shown = path.strip_prefix(workspace_root).unwrap_or(&path);
@@ -189,9 +222,8 @@ pub fn scan(workspace_root: &Path) -> Result<Vec<Dangling>> {
 ///
 /// # Errors
 ///
-/// A file that cannot be read, or [`Error::TraceIdsFound`] when an id is
-/// cited that no spec row defines.
-pub fn run(workspace_root: &Path) -> Result<String> {
+/// A file that cannot be read, or a dangling citation.
+pub fn check(workspace_root: &Path) -> std::result::Result<(String, bool), ScanError> {
     let found = scan(workspace_root)?;
     let mut report = String::new();
     for site in &found {
@@ -205,9 +237,19 @@ pub fn run(workspace_root: &Path) -> Result<String> {
         found.len()
     );
     if found.is_empty() {
+        Ok((report, true))
+    } else {
+        Ok((report, false))
+    }
+}
+
+/// Report dangling citations as a guard failure.
+pub fn run(workspace_root: &Path) -> std::result::Result<String, ScanError> {
+    let (report, passed) = check(workspace_root)?;
+    if passed {
         Ok(report)
     } else {
-        Err(Error::TraceIdsFound { summary: report })
+        Err(ScanError::Dangling { summary: report })
     }
 }
 
@@ -215,8 +257,7 @@ pub fn run(workspace_root: &Path) -> Result<String> {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use super::{cited_ids, dangling, defined_ids, run};
-    use crate::error::Code;
+    use super::{check, cited_ids, dangling, defined_ids};
 
     fn id(prefix: &str, requirement: u32, criterion: u32) -> String {
         format!("{prefix}-{requirement}-AC-{criterion}")
@@ -261,7 +302,7 @@ mod tests {
     #[ix_trace_rs::trace("QSL-4185")]
     #[test]
     fn the_report_lists_sites_and_fails_on_a_dangling_id() {
-        let root = crate::test_support::tempdir();
+        let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("spec/reviews")).unwrap();
         std::fs::create_dir_all(root.path().join("target")).unwrap();
         std::fs::write(root.path().join("spec/FR-1.md"), "| FR-1-AC-1 | text |\n").unwrap();
@@ -276,9 +317,8 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.path().join("target/b.rs"), "\"FR-2-AC-2\"\n").unwrap();
-        let error = run(root.path()).unwrap_err();
-        assert_eq!(error.code(), Code::TraceIds);
-        let text = error.to_string();
+        let (text, passed) = check(root.path()).unwrap();
+        assert!(!passed);
         assert!(text.contains("a.rs:2: FR-1-AC-9"), "{text}");
         assert!(
             text.contains("1 cited ids no spec row defines, at 1 sites"),

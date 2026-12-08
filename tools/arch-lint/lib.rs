@@ -13,5 +13,9 @@ pub mod error;
 pub mod function_size;
 /// Authoritative repository crate policy and its checker.
 pub mod layering;
+/// Registry ambient-state source guard.
+pub mod route_lint;
 mod size_baseline;
 pub mod size_ratchet;
+/// Workspace requirement-citation integrity check.
+pub mod trace_ids;

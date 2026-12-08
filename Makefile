@@ -81,7 +81,7 @@ pre-push:
 # §5.3's registry evidence requires the registry stay an ordinary value,
 # never ambient state.
 route-lint:
-	cargo run --package xtask -- route-lint
+	cargo run --package arch-lint -- route-lint --fsl .
 
 # FR-255 (QSL-3573): fails when production code puts a type's maximum, an
 # `UNLIMITED` constant or `unbounded()` where a limit goes, past what
@@ -93,13 +93,13 @@ limit-literals:
 # `NFR-n-AC-m` id that no `| id |` row under spec/ defines (a standard id
 # carries the `FSpec-` prefix and is not read).
 trace-ids:
-	cargo run --package xtask -- trace-ids
+	cargo run --package arch-lint -- trace-ids --fsl .
 
 # QSL-4399: workspace function (300 lines) and Rust source-file (3,000 lines)
 # limits; current overages are recorded in the shrink-only baseline.
-# In CI_CHECKS and covered by the xtask size_ratchet test.
+# In CI_CHECKS and covered by the arch-lint size_ratchet test.
 function-size:
-	cargo run --package xtask -- function-size
+	cargo run --package arch-lint -- size-ratchet --fsl .
 
 # FR-270 (ADR-032 CK-1 to CK-5): fails when an execution, routing or replay
 # stage entry takes a pre-check representation, or a stage crate calls a

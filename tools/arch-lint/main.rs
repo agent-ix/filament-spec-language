@@ -45,6 +45,8 @@ fn usage() -> Error {
          arch-lint trusted-base --fsl <path>\n\
          arch-lint recursion-scan --fsl <path>\n\
          arch-lint size-ratchet --fsl <path>\n\
+         arch-lint trace-ids --fsl <path>\n\
+         arch-lint route-lint --fsl <path>\n\
          arch-lint guards --fsl <path> --ir <path> --rt <path> --cg <path> --base <revision>\n\
          arch-lint replay-split --fsl <path> [--print-surface]",
     )
@@ -315,6 +317,35 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     let mode = args.remove(0);
     match mode.as_str() {
         "guards" => run_guards(args),
+        "trace-ids" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::trace_ids::check(&root).map_err(|error| match error {
+                arch_lint::trace_ids::ScanError::Io { path, source } => Error::io(&path, source),
+                arch_lint::trace_ids::ScanError::Dangling { .. } => {
+                    unreachable!("check reports findings in its pass flag, not as an error")
+                }
+            })
+        }
+        "route-lint" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::route_lint::check(&root).map_err(|error| match error {
+                arch_lint::route_lint::ScanError::Io { path, source } => Error::io(&path, source),
+                arch_lint::route_lint::ScanError::Parse { path, source } => {
+                    Error::source_parse(&path, source)
+                }
+                arch_lint::route_lint::ScanError::Findings { .. } => {
+                    unreachable!("check reports findings in its pass flag, not as an error")
+                }
+            })
+        }
         "direction" => run_direction(args),
         "api-surface" => run_api_surface(args),
         "layering" => {
@@ -381,7 +412,7 @@ fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
     let rt = rt.display().to_string();
     let cg = cg.display().to_string();
 
-    let commands: [Vec<String>; 9] = [
+    let commands: [Vec<String>; 11] = [
         vec![
             "direction",
             "--fsl",
@@ -425,6 +456,14 @@ fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
             .map(str::to_owned)
             .collect(),
         vec!["size-ratchet", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["trace-ids", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["route-lint", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
             .collect(),
