@@ -2,6 +2,7 @@
 //! FR-578 (TC-1422, TC-1423): the read-only step view of a linked protocol
 //! and the FR-351 record of a protocol refinement decided outside FSL.
 
+use crate::fill::CellStarts as _;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::protocol_analysis::protocol_step_view;
 use fsl_eval::simulation::model::ModelSystem;
@@ -349,7 +350,7 @@ fn undetermined_cut_and_unnamed_steps_refuse_the_view() {
             "d",
         );
     let checked = fill::package_with(fill::PROTOCOL_PROFILE, &body);
-    let mut documents = fill::Documents::new();
+    let mut documents = crate::fill::documents();
     let initial = vec![documents.start("s0", &[("c", 2)])];
     let package = admitted(&checked, fill::PACKAGE, &fill::document());
     let subject = fill::subject(&checked, &documents, initial, "P", "c");

@@ -1,0 +1,59 @@
+[package]
+name = "fsl-qualification"
+version = "0.2.4"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "Product qualification APIs shared by FSL and its driver."
+build = "build.rs"
+
+[features]
+default = []
+test-support = ["dep:serde_json_canonicalizer"]
+
+[dependencies]
+filament-specification = { workspace = true }
+filament-canonical = { workspace = true, features = ["serde_json"] }
+filament-checked = { workspace = true }
+filament-contract-model = { workspace = true }
+filament-eval = { workspace = true }
+filament-exact = { workspace = true }
+filament-observation = { workspace = true }
+filament-semantic-value = { workspace = true }
+filament-walk = { workspace = true }
+fsl-analyze = { path = "../fsl-analyze" }
+fsl-command = { path = "../fsl-command" }
+fsl-cst = { path = "../fsl-cst" }
+fsl-eval = { path = "../fsl-eval" }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-inspect = { path = "../fsl-inspect" }
+fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-package = { path = "../fsl-package" }
+fsl-replay = { path = "../fsl-replay" }
+fsl-route = { path = "../fsl-route" }
+fsl-semantics = { path = "../fsl-semantics" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["raw_value"] }
+logos = "0.16.1"
+tempfile = "3.27.0"
+thiserror = "2.0.20"
+serde_json_canonicalizer = { version = "0.3.2", optional = true }
+
+[dev-dependencies]
+fsl-analyze = { path = "../fsl-analyze", features = ["test-support"] }
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+fsl-replay = { path = "../fsl-replay" }
+
+[build-dependencies]
+toml = "0.8.23"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "deny"

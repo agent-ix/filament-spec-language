@@ -102,20 +102,20 @@ const COMPILE: Input = input(
 /// FR-100-AC-5's `inv`: `1 / x` over an `Int[0, 9]` is `ill_typed`.
 const ILL_TYPED: Input = input(
     "ill-typed.native",
-    include_bytes!("../cases/ill-typed.native"),
+    include_bytes!("../../fsl-conformance/cases/ill-typed.native"),
 );
 
 /// FR-218-AC-5's `repeat` whose body is only a `check`, over the counter
 /// model.
 const REPEAT_NO_PROGRESS: Input = input(
     "repeat-no-progress.native",
-    include_bytes!("../cases/repeat-no-progress.native"),
+    include_bytes!("../../fsl-conformance/cases/repeat-no-progress.native"),
 );
 
 /// The counter model with the temporal clauses `P`, `Q` and `F`.
 const COUNTER_MONITOR: Input = input(
     "counter-monitor.native",
-    include_bytes!("../cases/counter-monitor.native"),
+    include_bytes!("../../fsl-conformance/cases/counter-monitor.native"),
 );
 
 /// The Counter subject (FR-564 "The analyze fixtures"): `model M =
@@ -123,85 +123,88 @@ const COUNTER_MONITOR: Input = input(
 /// breaks at 2.
 const COUNTER_STEP: Input = input(
     "counter-step.native",
-    include_bytes!("../cases/counter-step.native"),
+    include_bytes!("../../fsl-conformance/cases/counter-step.native"),
 );
 const COUNTER_STEP_PACKAGE: Input = input(
     "counter-step-package.json",
-    include_bytes!("../cases/counter-step-package.json"),
+    include_bytes!("../../fsl-conformance/cases/counter-step-package.json"),
 );
 const COUNTER_STEP_V0: Input = input(
     "counter-step-v0.json",
-    include_bytes!("../cases/counter-step-v0.json"),
+    include_bytes!("../../fsl-conformance/cases/counter-step-v0.json"),
 );
 /// FR-281-AC-11's model: `setTo(n: Integer)` modifies an unbounded field.
 const COUNTER_UNBOUNDED: Input = input(
     "counter-unbounded.native",
-    include_bytes!("../cases/counter-unbounded.native"),
+    include_bytes!("../../fsl-conformance/cases/counter-unbounded.native"),
 );
 const COUNTER_UNBOUNDED_PACKAGE: Input = input(
     "counter-unbounded-package.json",
-    include_bytes!("../cases/counter-unbounded-package.json"),
+    include_bytes!("../../fsl-conformance/cases/counter-unbounded-package.json"),
 );
 const COUNTER_UNBOUNDED_V0: Input = input(
     "counter-unbounded-v0.json",
-    include_bytes!("../cases/counter-unbounded-v0.json"),
+    include_bytes!("../../fsl-conformance/cases/counter-unbounded-v0.json"),
 );
 /// The Link subject (ADR-028 §15.4): `probability >= 0.95 [ eventually
 /// holds(m.delivered) ]` under every scheduler.
 const LINK: Input = input(
     "link-unit.native",
-    include_bytes!("../cases/link-unit.native"),
+    include_bytes!("../../fsl-conformance/cases/link-unit.native"),
 );
 const LINK_PACKAGE: Input = input(
     "link-package.json",
-    include_bytes!("../cases/link-package.json"),
+    include_bytes!("../../fsl-conformance/cases/link-package.json"),
 );
-const LINK_S0: Input = input("link-s0.json", include_bytes!("../cases/link-s0.json"));
+const LINK_S0: Input = input(
+    "link-s0.json",
+    include_bytes!("../../fsl-conformance/cases/link-s0.json"),
+);
 
 const COUNTER_PACKAGE: Input = input(
     "counter-package.json",
-    include_bytes!("../cases/counter-package.json"),
+    include_bytes!("../../fsl-conformance/cases/counter-package.json"),
 );
 
 /// The counter snapshots `v0` to `v3`: one counter `c1` with that `value`.
 const COUNTER_SNAPSHOTS: &[Input] = &[
     input(
         "counter-v0.json",
-        include_bytes!("../cases/counter-v0.json"),
+        include_bytes!("../../fsl-conformance/cases/counter-v0.json"),
     ),
     input(
         "counter-v1.json",
-        include_bytes!("../cases/counter-v1.json"),
+        include_bytes!("../../fsl-conformance/cases/counter-v1.json"),
     ),
     input(
         "counter-v2.json",
-        include_bytes!("../cases/counter-v2.json"),
+        include_bytes!("../../fsl-conformance/cases/counter-v2.json"),
     ),
     input(
         "counter-v3.json",
-        include_bytes!("../cases/counter-v3.json"),
+        include_bytes!("../../fsl-conformance/cases/counter-v3.json"),
     ),
     input(
         "counter-out-of-range.json",
-        include_bytes!("../cases/counter-out-of-range.json"),
+        include_bytes!("../../fsl-conformance/cases/counter-out-of-range.json"),
     ),
 ];
 
 /// A three-position finite trace over `v0` to `v2`.
 const TRACE_FINITE: Input = input(
     "trace-finite.json",
-    include_bytes!("../cases/trace-finite.json"),
+    include_bytes!("../../fsl-conformance/cases/trace-finite.json"),
 );
 /// A lasso of the prefix `v0`, `v1` and the loop `v2`, `v3`.
 const TRACE_LASSO: Input = input(
     "trace-lasso.json",
-    include_bytes!("../cases/trace-lasso.json"),
+    include_bytes!("../../fsl-conformance/cases/trace-lasso.json"),
 );
 /// A finite trace whose second position is a snapshot FR-106 admission
 /// refuses: its `value` is 9, outside `Int[0, 3]`.
 const TRACE_OUT_OF_RANGE: Input = input(
     "trace-out-of-range.json",
-    include_bytes!("../cases/trace-out-of-range.json"),
+    include_bytes!("../../fsl-conformance/cases/trace-out-of-range.json"),
 );
 
 /// FR-280-AC-6: a universe naming a population the package does not declare.
@@ -757,7 +760,7 @@ pub fn task_set_case() -> MatrixCase {
             subject: SubjectInput {
                 unit: input(
                     "counter-step-ctl.native",
-                    include_bytes!("../cases/counter-step-ctl.native"),
+                    include_bytes!("../../fsl-conformance/cases/counter-step-ctl.native"),
                 ),
                 ..COUNTER_STEP_SUBJECT
             },

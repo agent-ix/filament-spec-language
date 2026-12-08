@@ -155,7 +155,7 @@ fn config_request<'a>(
         &world.subject(meter),
         &[],
         &ModelCheckItem::Clause {
-            clause: &world.clauses[0],
+            clause: &world.extra.clauses[0],
             letters,
         },
         Some(claim),
@@ -533,7 +533,7 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),

@@ -415,60 +415,12 @@ impl PortGraph {
     /// The strongly connected components of more than one port, by
     /// Tarjan's algorithm on an explicit stack.
     fn cycles(&self) -> Vec<Vec<usize>> {
-        let count = self.ports.len();
-        let mut order = vec![usize::MAX; count];
-        let mut low = vec![0usize; count];
-        let mut on_stack = vec![false; count];
-        let mut stack: Vec<usize> = Vec::new();
-        let mut components = Vec::new();
-        let mut counter = 0usize;
-        for start in 0..count {
-            if order[start] != usize::MAX {
-                continue;
-            }
-            // (port, index of the next successor to visit)
-            let mut work: Vec<(usize, usize)> = vec![(start, 0)];
-            order[start] = counter;
-            low[start] = counter;
-            counter += 1;
-            stack.push(start);
-            on_stack[start] = true;
-            while let Some(top) = work.last_mut() {
-                let port = top.0;
-                if let Some(&to) = self.next[port].get(top.1) {
-                    top.1 += 1;
-                    if order[to] == usize::MAX {
-                        order[to] = counter;
-                        low[to] = counter;
-                        counter += 1;
-                        stack.push(to);
-                        on_stack[to] = true;
-                        work.push((to, 0));
-                    } else if on_stack[to] {
-                        low[port] = low[port].min(order[to]);
-                    }
-                    continue;
-                }
-                work.pop();
-                if let Some(&(parent, _)) = work.last() {
-                    low[parent] = low[parent].min(low[port]);
-                }
-                if low[port] == order[port] {
-                    let mut component = Vec::new();
-                    while let Some(member) = stack.pop() {
-                        on_stack[member] = false;
-                        component.push(member);
-                        if member == port {
-                            break;
-                        }
-                    }
-                    if component.len() > 1 {
-                        components.push(component);
-                    }
-                }
-            }
-        }
-        components
+        let mut meter = super::super::scc::Unmetered;
+        super::super::scc::components(&self.next, &mut meter)
+            .expect("protocol graph adjacency names existing ports")
+            .into_iter()
+            .filter(|component| component.len() > 1)
+            .collect()
     }
 }
 

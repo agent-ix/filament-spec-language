@@ -4,13 +4,15 @@
 //! instance's counterexample, even when a later instance has a shorter one
 //! (ADR-018 §6 states the same rule).
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 use ix_trace_rs::trace;
 
 use crate::counter::{
-    document, instance, package_with_clauses, subject, Documents, Letters, CONTRACT, UNLIMITED,
+    document, instance, package_with_clauses, subject, Letters, CONTRACT, UNLIMITED,
 };
 
 /// Over the Counter subject with `a` at 0 and `b` at 3 and the universe
@@ -86,7 +88,7 @@ fn outcome_with(
     max_depth: Option<usize>,
     reductions: fsl_route::reductions::Reductions,
 ) -> ModelCheckOutcome {
-    let mut documents = Documents::new(document(false));
+    let mut documents = ModelDocuments::new(document(false));
     let initial = vec![documents.start("s0", &[("a", 0), ("b", 3)])];
     let (package, clauses) = package_with_clauses(
         &documents.document,

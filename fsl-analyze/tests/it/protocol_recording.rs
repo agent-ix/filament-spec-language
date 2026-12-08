@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-895: replay-mode reading and obligation assessment of protocol recordings.
 
+use crate::fill::CellStarts as _;
 use fsl_analyze::protocol_analysis::recording::{
     assess_recording, RecordingAssessment, RecordingFact, RecordingGlobalResult, RecordingVerdict,
 };
@@ -482,7 +483,7 @@ fn global_pay_item(name: &str, body: &str, mut recording: Value) -> Value {
     );
     let ws = Workspace::new(name);
     ws.write("recording.json", recording.to_string().as_bytes());
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("start", &[("c", 0)]);
     let snapshots: Vec<_> = documents.snapshots.into_values().collect();
     let mut entries: Vec<Value> = (0..snapshots.len())
@@ -2863,7 +2864,7 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
     ws.write("recording.json", recording.to_string().as_bytes());
     let body =
         crate::protocol_compensation::pay("true").replace("within [0, 10]", "within [0, 120]");
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("s0", &[("c", 0)]);
     let snapshots: Vec<_> = documents.snapshots.into_values().collect();
     let path = request_over(
@@ -2951,7 +2952,7 @@ fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
     recording["observations"][2]["clocks"] = json!({"c":2});
     let ws = Workspace::new("native-await-publication-order");
     ws.write("recording.json", recording.to_string().as_bytes());
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("s0", &[("c", 0)]);
     let snapshots: Vec<_> = documents.snapshots.into_values().collect();
     let path = request_over(

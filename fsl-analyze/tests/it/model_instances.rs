@@ -46,12 +46,13 @@ use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
-use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
+use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
 use crate::counter::{declarations_in, declarations_with_model_profile, unit_text_in, UNLIMITED};
+use crate::shared_world::ModelDocuments;
 
 mod recording_root;
 
@@ -178,14 +179,12 @@ pub(crate) fn document(populations: &[(&str, &[&str])]) -> Vec<u8> {
 /// type)`.
 pub(crate) type Held<'a> = (&'a str, &'a [(&'a str, &'a str)]);
 
+/// This file holds nothing next to the shared world; the type names its
+/// methods.
+pub(crate) struct InstanceExtra;
+
 /// The model, its checked package, and one initial snapshot.
-pub(crate) struct World {
-    pub(crate) document: Vec<u8>,
-    pub(crate) package: CheckedPackage,
-    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
-    pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
-    pub(crate) initial: Vec<DocumentRef>,
-}
+pub(crate) type World = crate::shared_world::World<InstanceExtra>;
 
 pub(crate) fn world(populations: &[(&str, &[&str])], held: &[Held<'_>]) -> World {
     let document = document(populations);
@@ -217,29 +216,13 @@ pub(crate) fn world(populations: &[(&str, &[&str])], held: &[Held<'_>]) -> World
             json!({"population": ident(population), "complete": true, "objects": objects})
         })
         .collect();
-    let snapshot = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": {"authority": "test", "identity": "s0"},
-        "observation": "current",
-        "model": {"identity": PACKAGE},
-        "anchor": {"kind": "initialization", "name": "start"},
-        "populations": populations,
-    })
-    .to_string()
-    .into_bytes();
+    let mut documents = ModelDocuments::new(document);
+    let initial = vec![documents.write("s0", PACKAGE, populations)];
     World {
-        packages: fsl_model_intake::package_input([document.as_slice()]).unwrap(),
-        snapshots: BTreeMap::from([(
-            fsl_semantics::model::observation::document_reference(&snapshot)
-                .expect("a document names itself"),
-            snapshot,
-        )]),
-        initial: vec![DocumentRef {
-            authority: "test".to_owned(),
-            identity: "s0".to_owned(),
-        }],
-        document,
         package,
+        documents,
+        initial,
+        extra: InstanceExtra,
     }
 }
 
@@ -264,9 +247,9 @@ impl World {
             simulation: ModelSimulationRequest {
                 emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(package),
-                packages: &self.packages,
+                packages: &self.documents.packages,
                 normalization: ModelNormalizationLimits::default(),
-                snapshots: &self.snapshots,
+                snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),
                 universes,
                 observation: ObservationLimits::default(),
@@ -285,7 +268,7 @@ impl World {
         let body = format!(
             "temporal C using t0 over (x: M::{over}) clock \"model-steps\" on origin {{ always holds(true) }}\n"
         );
-        let graph = declarations_in(PACKAGE, &self.document, &body)
+        let graph = declarations_in(PACKAGE, &self.documents.document, &body)
             .check(
                 CheckMode::Linked,
                 CheckingLimits::default(),
@@ -402,7 +385,7 @@ impl World {
             crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
         let body = format!("possible Reach using v over (x: M::{over}) {{ true }}\n");
-        let graph = declarations_in(PACKAGE, &self.document, &body)
+        let graph = declarations_in(PACKAGE, &self.documents.document, &body)
             .check(
                 CheckMode::Linked,
                 CheckingLimits::default(),
@@ -757,7 +740,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         forall trace a of M { always holds((v = M::Switch#\"s\") @ a) }\n\
         hyper HLamp using t0 over behaviours (v: M::Lamp) \
         forall trace a of M { always holds((v = v) @ a) }\n";
-    let graph = declarations_in(PACKAGE, &world.document, body)
+    let graph = declarations_in(PACKAGE, &world.documents.document, body)
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
@@ -835,7 +818,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     // checks, and its parameter holds no population.
     let unrelated = "hyper HUnrelated using t0 over behaviours (v: M::Other) \
         forall trace a of M { always holds((v = v) @ a) }\n";
-    let graph = declarations_in(PACKAGE, &world.document, unrelated)
+    let graph = declarations_in(PACKAGE, &world.documents.document, unrelated)
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
@@ -961,34 +944,21 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
         };
         if split {
             let identity = "s1";
-            let second = serde_json::json!({
-                "format": "filament.state.snapshot/v1",
-                "identity": {"authority": "test", "identity": identity},
-                "observation": "current",
-                "model": {"identity": PACKAGE},
-                "anchor": {"kind": "initialization", "name": "start"},
-                "populations": [
-                    {"population": ident("animals"), "complete": true, "objects": []},
-                    {"population": ident("dogs"), "complete": true,
-                     "objects": [{"key": "c", "type": ident("Dog"),
-                                 "fields": {
-                                     "age": {"integer": "5"},
-                                     "weight": {"kind": "float64", "bits": "3ff0000000000000"}
-                                 }}]}
-                ]
-            })
-            .to_string()
-            .into_bytes();
-            let reference = fsl_semantics::model::observation::document_reference(&second)
-                .expect("snapshot identifies itself");
-            world.snapshots.insert(reference.clone(), second);
-            world.initial = vec![
-                world.initial[0].clone(),
-                DocumentRef {
-                    authority: "test".into(),
-                    identity: identity.into(),
-                },
-            ];
+            let second = world.documents.write(
+                identity,
+                PACKAGE,
+                vec![
+                    serde_json::json!({"population": ident("animals"), "complete": true,
+                        "objects": []}),
+                    serde_json::json!({"population": ident("dogs"), "complete": true,
+                    "objects": [{"key": "c", "type": ident("Dog"),
+                        "fields": {
+                            "age": {"integer": "5"},
+                            "weight": {"kind": "float64", "bits": "3ff0000000000000"}
+                        }}]}),
+                ],
+            );
+            world.initial = vec![world.initial[0].clone(), second];
         }
         world.run(
             "Animal",
@@ -1073,13 +1043,14 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
     let identity = differing.initial[0].clone();
     let mut snapshot: Json = serde_json::from_slice(
         differing
+            .documents
             .snapshots
             .get(&identity)
             .expect("initial snapshot"),
     )
     .expect("snapshot JSON");
     snapshot["populations"][1]["objects"][0]["fields"]["age"] = json!({"integer": "6"});
-    differing.snapshots.insert(
+    differing.documents.snapshots.insert(
         identity,
         serde_json::to_vec(&snapshot).expect("snapshot JSON"),
     );
@@ -1152,6 +1123,7 @@ fn model_instancing_compares_shared_float_fields_by_wire_bits() {
     let identity = differing.initial[0].clone();
     let mut snapshot: Json = serde_json::from_slice(
         differing
+            .documents
             .snapshots
             .get(&identity)
             .expect("initial snapshot"),
@@ -1159,7 +1131,7 @@ fn model_instancing_compares_shared_float_fields_by_wire_bits() {
     .expect("snapshot JSON");
     snapshot["populations"][1]["objects"][0]["fields"]["weight"]["bits"] =
         json!("3ff0000000000001");
-    differing.snapshots.insert(
+    differing.documents.snapshots.insert(
         identity,
         serde_json::to_vec(&snapshot).expect("snapshot JSON"),
     );
@@ -1301,7 +1273,7 @@ impl World {
         let body = format!(
             "temporal C using t0 over (x: {over}) clock \"{clock}\" {activation} {{ {formula} }}\n"
         );
-        let graph = declarations_in(PACKAGE, &self.document, &body)
+        let graph = declarations_in(PACKAGE, &self.documents.document, &body)
             .check(
                 CheckMode::Linked,
                 CheckingLimits::default(),
@@ -1657,7 +1629,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         let emission = fsl_package::emit_checked(&package, EmitLimits::fixture()).expect("emits");
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
-            &world.packages,
+            &world.documents.packages,
             V2ReadLimits::fixture(),
         )
         .expect("the written package admits");
@@ -1676,9 +1648,12 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                 &mut V2ReadLimits::fixture().native_join_budget(),
             )
             .expect("the handoff admits");
-        let input =
-            PackageModelInput::of(&bare, &world.packages, ModelNormalizationLimits::default())
-                .expect("the model input rebuilds");
+        let input = PackageModelInput::of(
+            &bare,
+            &world.documents.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("the model input rebuilds");
         let source = world.subject(&package, bounded());
         let mut bytes = world.subject(&package, bounded());
         bytes.simulation.input = input.input();
@@ -2051,7 +2026,7 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
             "{helpers}temporal C using t0 over (x: M::Dog) clock \"model-steps\" on origin {{ {formula} }}\n"
         );
         CheckedPackage::link(
-            declarations_with_model_profile(PACKAGE, &world.document, &body)
+            declarations_with_model_profile(PACKAGE, &world.documents.document, &body)
                 .check(
                     CheckMode::Linked,
                     CheckingLimits::default(),
@@ -2169,7 +2144,7 @@ impl World {
             "{declarations}temporal C using t0 over (x: M::Thing) clock \"model-steps\" on origin {{ always holds({condition}) }}\n"
         );
         CheckedPackage::link(
-            declarations_with_model_profile(PACKAGE, &self.document, &body)
+            declarations_with_model_profile(PACKAGE, &self.documents.document, &body)
                 .check(
                     CheckMode::Linked,
                     CheckingLimits::default(),
@@ -2332,14 +2307,19 @@ fn a_state_is_observed_once_for_all_the_reads_of_it() {
 fn two_state_world() -> World {
     let mut first = world(&[P1], &[("P1", &[("l", "Lamp"), ("s", "Switch")])]);
     let second = world(&[P1], &[("P1", &[("l", "Lamp")])]);
-    let (_, bytes) = second.snapshots.into_iter().next().expect("one snapshot");
+    let (_, bytes) = second
+        .documents
+        .snapshots
+        .into_iter()
+        .next()
+        .expect("one snapshot");
     let bytes = String::from_utf8(bytes)
         .expect("utf8")
         .replace("\"s0\"", "\"s1\"")
         .into_bytes();
     let reference = fsl_semantics::model::observation::document_reference(&bytes)
         .expect("a document names itself");
-    first.snapshots.insert(reference.clone(), bytes);
+    first.documents.snapshots.insert(reference.clone(), bytes);
     first.initial.push(reference);
     first
 }
@@ -2506,7 +2486,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
     );
     let body = "hyper H using t0 over behaviours (v: M::Thing) \
         exists trace a of M { always holds((v = v) @ a) }\n";
-    let graph = declarations_in(PACKAGE, &world.document, body)
+    let graph = declarations_in(PACKAGE, &world.documents.document, body)
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
@@ -2650,11 +2630,16 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
 fn analyze_over_pets(name: &str, body: &str, item: Json) -> crate::analyze_cli_support::Run {
     let world = world(&[("pets", &["Dog", "Lamp"])], &[("pets", &[("l", "Lamp")])]);
     let workspace = Workspace::new(name);
-    let snapshot = world.snapshots.values().next().expect("one snapshot");
+    let snapshot = world
+        .documents
+        .snapshots
+        .values()
+        .next()
+        .expect("one snapshot");
     analyze(&request_over(
         &workspace,
         &unit_text_in(PACKAGE, body),
-        &world.document,
+        &world.documents.document,
         std::slice::from_ref(snapshot),
         json!({"items": [item]}),
     ))

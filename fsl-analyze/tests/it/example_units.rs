@@ -124,7 +124,7 @@ fn run(
             temporal_clock_selections: &[],
             subject: world.subject(UNLIMITED),
             item: ModelCheckItem::Clause {
-                clause: &world.clauses[0],
+                clause: &world.extra.clauses[0],
                 letters,
             },
             max_depth,
@@ -410,12 +410,12 @@ fn the_example_requests_give_the_same_answer_twice() {
         ['b', 'b', 'b']
     );
     let config_version = DeclarationKey {
-        package: whole.domain.package.to_owned(),
-        node: format!("ix://{}/ConfigVersion", whole.domain.package),
+        package: whole.extra.domain.package.to_owned(),
+        node: format!("ix://{}/ConfigVersion", whole.extra.domain.package),
     };
     let (effective_type, universe) = declared_type_universe_for(
         whole.package.graph().model_selections(),
-        &whole.packages,
+        &whole.documents.packages,
         ModelNormalizationLimits::default(),
         &config_version,
     )
@@ -568,7 +568,7 @@ pub(crate) struct Versions<'w> {
 impl<'w> Versions<'w> {
     pub(crate) fn new(world: &'w World, reads: Vec<fn(i64) -> Option<bool>>) -> Self {
         let atoms = fsl_eval::automaton::translate(
-            &world.clauses[0].evaluator_view(),
+            &world.extra.clauses[0].evaluator_view(),
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )

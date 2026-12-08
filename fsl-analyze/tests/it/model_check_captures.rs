@@ -13,10 +13,10 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::{CaptureReading, UndefinedCause};
 use fsl_replay::{
-    check_closure, replay_model_trace, CertificateRule, CounterexampleKind, DisagreementCause,
-    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement, ModelTraceSubject,
-    ModelTraceValue, ReplayLimits, SmtEncodingLimits, TemporalCertificateCheck,
-    TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
+    check_closure, CertificateRule, CounterexampleKind, DisagreementCause, ModelCheckItem,
+    ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue,
+    ReplayLimits, SmtEncodingLimits, TemporalCertificateCheck, TemporalCounterexample,
+    UndefinedEvaluation, UndefinedLocus,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -90,7 +90,7 @@ fn prefix(world: &World, outcome: &ModelCheckOutcome) -> Vec<i64> {
     world
         .positions(&["c"], counterexample)
         .iter()
-        .map(|state| world.domain.integer(state, "c", "value"))
+        .map(|state| world.extra.domain.integer(state, "c", "value"))
         .collect()
 }
 
@@ -339,7 +339,7 @@ fn a_capture_initializer_joins_the_activation_footprint() {
         let node = &world.package.graph().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
         let instance = ModelInstance {
-            population: world.domain.key(world.domain.population),
+            population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned(),
         };
         let start = system
@@ -353,7 +353,7 @@ fn a_capture_initializer_joins_the_activation_footprint() {
             assert_eq!(reading, CaptureReading::Fixed);
         }
         let reads = letters.activation_reads().expect("a footprint");
-        (reads, world.domain.key("Counter/value"))
+        (reads, world.extra.domain.key("Counter/value"))
     };
     let (none, _) = reads("");
     assert!(none.is_empty());
@@ -552,7 +552,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
     };
     let claimed = claimed.clone();
 
-    let document = world.domain.document.as_slice();
+    let document = world.extra.domain.document.as_slice();
     let node = &world.package.graph().temporal_clauses()[0];
     let identity = node.identity().clone();
     let occurrence = OccurrenceKey::new(identity.clone(), node.claim().clone());
@@ -572,7 +572,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
                 &[],
                 document,
                 world.snapshot_bytes(),
-                &world.unit,
+                &world.extra.unit,
             ),
             &subject,
             &envelope_at(payload, identity.clone(), occurrence.clone()),
@@ -667,12 +667,12 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         assert_eq!(expected_reads, std::collections::BTreeSet::from([
             SymbolicLocation::Field {
                 object: FootprintObject::Receiver,
-                field: world.domain.key("Counter/value"),
+                field: world.extra.domain.key("Counter/value"),
             },
         ]), "initializer and earlier capture reads use the over receiver");
         assert_eq!(bytes_letters.activation_reads().expect("package reads"), expected_reads,
             "{activation} {captures}");
-        let instance = ModelInstance { population: world.domain.key(world.domain.population),
+        let instance = ModelInstance { population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned() };
         let mut capture_source = source.simulation.clone();
         capture_source.universes.first_mut().expect("Counter universe")
@@ -948,7 +948,7 @@ fn capture_vector_values_preserve_the_identity_byte_limit() {
     let node = &world.package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("production letters");
     let instance = ModelInstance {
-        population: world.domain.key(world.domain.population),
+        population: world.extra.domain.key(world.extra.domain.population),
         key: "c".to_owned(),
     };
     let states = system.initial_states().expect("initial domain");

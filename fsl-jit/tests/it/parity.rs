@@ -3,8 +3,8 @@
 
 use filament_eval::ExecutionBackendChoice;
 use filament_exact::Cancel;
-use fsl_conformance::{run_parity, ParityInputs, ParityLimits};
 use fsl_jit::Jit;
+use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
 
 /// Smoke test, deliberately untagged (TC-1386 verifies the runner itself, in
 /// `fsl-conformance`): the first 200 admitted units at the default seed show no
@@ -36,7 +36,7 @@ fn the_jit_passes_the_parity_gate_over_300_generated_units() {
     );
 }
 
-fn gate(count: u64) -> fsl_conformance::ParityReport {
+fn gate(count: u64) -> fsl_qualification::ParityReport {
     let corpus = tempfile::tempdir().expect("a parity corpus directory");
     std::fs::write(corpus.path().join("complete-v1.json"), "{\"vectors\":[]}")
         .expect("an empty fixture corpus");
@@ -45,7 +45,7 @@ fn gate(count: u64) -> fsl_conformance::ParityReport {
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
             count,
-            seed: fsl_conformance::DEFAULT_PARITY_SEED,
+            seed: fsl_qualification::DEFAULT_PARITY_SEED,
             clauses: Vec::new(),
         },
         &ParityLimits::default(),

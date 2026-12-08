@@ -41,7 +41,6 @@ use fsl_semantics::family::{ClaimExtent, Requirements, UnsupportedItem};
 use ix_trace_rs::trace;
 
 use crate::hyper_projected_support::{aligned, IDLE, MID_OPERATION};
-use crate::hyper_support::refuted;
 use crate::hyper_witness::{ExhaustedExistential, KERNEL_MOD_FUNCTION};
 use crate::hyper_world::{non_interference, opaque, Vault, World, EQUAL_INPUTS, STARTS};
 
@@ -468,11 +467,11 @@ fn a_stopped_run_names_its_limit_its_value_and_its_count() {
 #[test]
 fn a_horizon_settles_inconclusive_and_the_record_states_what_it_covers() {
     let mut lockstep = leaky_lockstep();
-    lockstep.max_depth = Some(1);
+    lockstep.extra.max_depth = Some(1);
     let mut witness = leaky_opaque();
-    witness.max_depth = Some(1);
+    witness.extra.max_depth = Some(1);
     let mut projected = World::busy(Vault::BusyLeaky, &MID_OPERATION, &aligned(&[]));
-    projected.max_depth = Some(1);
+    projected.extra.max_depth = Some(1);
     for (world, covers) in [
         (&lockstep, BoundCovers::JointSteps),
         (&witness, BoundCovers::ProductDepth),
@@ -716,8 +715,8 @@ fn an_other_clause_settles_unsupported_at_negotiation_with_no_run() {
         ),
         (projected, HyperUnsupported::ProjectionOutsideSafety),
     ] {
-        let form = world.clause.form().expect("the clause has a form");
-        assert_eq!(form, &HyperForm::Other { reason }, "{}", world.text);
+        let form = world.extra.clause.form().expect("the clause has a form");
+        assert_eq!(form, &HyperForm::Other { reason }, "{}", world.extra.text);
         let Some(TerminalValue::Unsupported(cause)) = settle_hyper_form(form) else {
             panic!("an HP-4 clause settles unsupported");
         };
@@ -731,8 +730,8 @@ fn an_other_clause_settles_unsupported_at_negotiation_with_no_run() {
         &STARTS,
         &non_interference(EQUAL_INPUTS),
     );
-    assert_eq!(admitted.clause.form(), Some(&HyperForm::Universal));
-    assert!(settle_hyper_form(admitted.clause.form().expect("a form")).is_none());
+    assert_eq!(admitted.extra.clause.form(), Some(&HyperForm::Universal));
+    assert!(settle_hyper_form(admitted.extra.clause.form().expect("a form")).is_none());
 }
 
 /// FR-396-AC-2: the HP-4 request goes through fsl-route, whose typed
@@ -878,7 +877,7 @@ fn an_empty_universe_settles_no_instance_and_a_missing_one_requires_a_bound() {
         &[None],
         &non_interference(EQUAL_INPUTS),
     );
-    empty.universe = Vec::new();
+    empty.extra.universe = Vec::new();
     unsettled(&empty);
 
     let saves_power = "hyper SavesPower using inf over behaviours (d: V::Vault, e: N::Vault) \
@@ -905,13 +904,13 @@ fn an_empty_universe_settles_no_instance_and_a_missing_one_requires_a_bound() {
         &[("v", (0, 0))],
         &non_interference(EQUAL_INPUTS),
     );
-    unbounded.bounded = false;
+    unbounded.extra.bounded = false;
     assert!(matches!(
         unbounded.run(ModelCheckLimits::default(), &Cancel::new()),
         Err(ModelCheckRefusal::RequiresBound(_))
     ));
     let mut power = World::with_second_vaults(Vault::Secure, &vault, &vault, saves_power);
-    power.other_universe = None;
+    power.extra.other_universe = None;
     assert!(matches!(
         power.run_selecting(Reductions::default()),
         Err(ModelCheckRefusal::RequiresBound(_))

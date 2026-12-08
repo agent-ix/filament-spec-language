@@ -23,9 +23,6 @@ pub mod runtime_owner_test_fixture;
 #[cfg(feature = "test-support")]
 pub mod specialized_test_fixture;
 
-#[path = "backend_agreement.rs"]
-pub mod backend_agreement;
-
 const USAGE: &str = "usage: cargo xtask qualify [--corpus <dir>] [--capability <id>]... [--limit <setting>=<value>]... [--text]";
 const CORPUS_FILE: &str = "complete-v1.json";
 const PUBLISHED_CORPUS_DIRECTORY: &str = "proposals/conformance-corpus-v1/fixtures";
@@ -60,7 +57,8 @@ enum CorpusVersion {
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
-enum InputKind {
+#[doc(hidden)]
+pub enum InputKind {
     Source,
     Model,
     Input,
@@ -153,9 +151,10 @@ impl Serialize for Operation {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Corpus {
+#[doc(hidden)]
+pub struct Corpus {
     contract_version: CorpusVersion,
-    vectors: Vec<Vector>,
+    pub vectors: Vec<Vector>,
     results: Vec<CorpusResult>,
     coverage: Coverage,
 }
@@ -212,14 +211,15 @@ struct CapabilityApplicability {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Vector {
-    id: String,
-    capability_id: String,
+#[doc(hidden)]
+pub struct Vector {
+    pub id: String,
+    pub capability_id: String,
     class: String,
     mutation_of: Option<String>,
     subject: Subject,
-    applicability: VectorApplicability,
-    input: Input,
+    pub applicability: VectorApplicability,
+    pub input: Input,
     expected: Expected,
 }
 
@@ -247,21 +247,24 @@ impl Subject {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct VectorApplicability {
-    consumer_types: Vec<ConsumerType>,
+#[doc(hidden)]
+pub struct VectorApplicability {
+    pub consumer_types: Vec<ConsumerType>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Input {
-    files: Vec<InputFile>,
+#[doc(hidden)]
+pub struct Input {
+    pub files: Vec<InputFile>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct InputFile {
-    kind: InputKind,
-    path: String,
+#[doc(hidden)]
+pub struct InputFile {
+    pub kind: InputKind,
+    pub path: String,
 }
 
 /// The corpus's existing independently authored value or refusal disposition.
@@ -512,12 +515,6 @@ struct Report {
     parts: Vec<crate::qualify::PartReport>,
 }
 
-/// Run `cargo xtask qualify` after a full preflight. All corpus reads and
-/// FSL calls occur sequentially on this thread (FR-350-AC-7).
-pub fn run(operands: &[OsString]) -> Result<Outcome> {
-    execute(operands).map(|execution| execution.outcome)
-}
-
 /// A qualification report and the exact public-operation bytes of its passed
 /// vectors. Operation bytes are deliberately separate from the FR-352 report.
 pub struct Execution {
@@ -525,13 +522,6 @@ pub struct Execution {
     pub outcome: Outcome,
     /// Passed vector ids in bytewise order, paired with their operation bytes.
     pub outputs: BTreeMap<String, Vec<u8>>,
-}
-
-/// Execute qualification, retaining successful operation bytes for callers
-/// that compare determinism. The CLI writes only the report.
-pub fn execute(operands: &[OsString]) -> Result<Execution> {
-    let fspec = fspec_dir();
-    execute_with_fspec(fspec.path(), operands)
 }
 
 /// Execute against an explicitly selected FSpec checkout, without changing
@@ -645,7 +635,8 @@ pub(crate) fn corpus_schema(fspec: &Path) -> Result<jsonschema::JSONSchema> {
 
 /// Shared corpus, schema, scope and settings preflight. No vector executes here.
 #[implements("FR-353-AC-5")]
-fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
+#[doc(hidden)]
+pub fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
     let args = parse_args(operands)?;
     let limits = fsl_replay::CallerLimits::from_operands(args.limits.iter().map(String::as_str))
         .map_err(|error| Error::QualificationRefusal(error.to_string()))?;
@@ -762,13 +753,14 @@ fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
     })
 }
 
-struct PreparedCorpus {
-    args: Args,
-    limits: fsl_replay::CallerLimits,
-    corpus_root: PathBuf,
+#[doc(hidden)]
+pub struct PreparedCorpus {
+    pub args: Args,
+    pub limits: fsl_replay::CallerLimits,
+    pub corpus_root: PathBuf,
     adapters: adapters::Schemas,
-    corpus: Corpus,
-    scope_ids: Vec<String>,
+    pub corpus: Corpus,
+    pub scope_ids: Vec<String>,
     default_scope: bool,
 }
 
@@ -776,7 +768,7 @@ struct PreparedCorpus {
 pub(crate) fn execute_with_parts(
     fspec: &Path,
     operands: &[OsString],
-    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    matrix: Option<&[crate::MatrixCell]>,
 ) -> Result<Execution> {
     execute_with_parts_and_parity(fspec, operands, matrix, None)
 }
@@ -790,7 +782,7 @@ pub(crate) type ParityRunner<'a> = &'a dyn Fn(&Path) -> Result<crate::qualify::P
 pub(crate) fn execute_with_parts_and_parity(
     fspec: &Path,
     operands: &[OsString],
-    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    matrix: Option<&[crate::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
 ) -> Result<Execution> {
     execute_with_host(fspec, operands, matrix, parity_runner, None)
@@ -808,7 +800,7 @@ pub(crate) fn execute_with_parts_and_parity(
 pub(crate) fn execute_with_host(
     fspec: &Path,
     operands: &[OsString],
-    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    matrix: Option<&[crate::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution> {
@@ -841,7 +833,7 @@ pub(crate) fn execute_with_host(
 pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     fspec: &Path,
     operands: &[OsString],
-    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    matrix: Option<&[crate::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
     caller: &C,
@@ -920,7 +912,7 @@ fn require_analysis_host(
 )]
 fn execute_prepared(
     prepared: PreparedCorpus,
-    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    matrix: Option<&[crate::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
     mut run_vector: impl FnMut(
         &Vector,
@@ -1046,7 +1038,7 @@ fn execute_prepared(
     });
     let qualified = parts.iter().all(crate::qualify::PartReport::passed);
     let report = Report {
-        fsl_version: filament_spec_language::VERSION,
+        fsl_version: crate::VERSION,
         qualification: default_scope.then_some("complete-v1"),
         scope: scope_ids.clone(),
         verdict: if qualified {
@@ -1081,11 +1073,23 @@ fn execute_prepared(
     })
 }
 
-struct Args {
+#[doc(hidden)]
+pub struct Args {
     corpus: Option<PathBuf>,
     capabilities: Vec<String>,
-    limits: Vec<String>,
-    text: bool,
+    pub limits: Vec<String>,
+    pub text: bool,
+}
+
+/// Translate a compiler front-end refusal through the corpus adapter used by
+/// the repository's backend-agreement command.
+#[doc(hidden)]
+pub fn gate_front_end_failure(
+    failure: fsl_replay::spine::FrontEndFailure,
+) -> std::result::Result<serde_json::Value, serde_json::Value> {
+    adapters::front_end_failure(failure)
+        .map(|execution| execution.actual.into_inner())
+        .map_err(|error| serde_json::to_value(error).unwrap_or(serde_json::Value::Null))
 }
 
 fn parse_args(operands: &[OsString]) -> Result<Args> {
@@ -1135,8 +1139,15 @@ fn parse_args(operands: &[OsString]) -> Result<Args> {
     })
 }
 
+#[cfg(test)]
 fn fspec_dir() -> tempfile::TempDir {
-    crate::published_fspec::directory("proposals/")
+    crate::test_support::published_files_dir("proposals/")
+}
+
+#[cfg(test)]
+fn execute(operands: &[OsString]) -> Result<Execution> {
+    let fspec = fspec_dir();
+    execute_with_fspec(fspec.path(), operands)
 }
 
 fn validate_semantics(corpus: &Corpus) -> Result<()> {
@@ -2187,7 +2198,7 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(move || {
-                let fspec = crate::published_fspec::directory("proposals/");
+                let fspec = crate::test_support::published_files_dir("proposals/");
                 let mut nested = b"[".repeat(50_000);
                 nested.push(b'0');
                 nested.extend_from_slice(&b"]".repeat(50_000));

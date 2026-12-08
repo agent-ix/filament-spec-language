@@ -16,8 +16,7 @@ fn request<'a>(inputs: &'a Inputs<'_>) -> Result<Option<(&'a InputFile, &'a [u8]
     // This named manifest selects only the host route. Native preparation is
     // the sole descriptor decoder and validates every policy fact afterward.
     if !inputs.files.iter().any(|(file, bytes)| {
-        file.kind == InputKind::Bytes
-            && fsl_conformance::runtime_owner_input::selects_i11_manifest(bytes)
+        file.kind == InputKind::Bytes && crate::runtime_owner_input::selects_i11_manifest(bytes)
     }) {
         return Ok(None);
     }

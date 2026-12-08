@@ -32,7 +32,7 @@ test-support = []
 
 [dev-dependencies]
 fsl-jit = { path = ".", features = ["test-support"] }
-fsl-conformance = { path = "../fsl-conformance", features = ["test-support"] }
+fsl-qualification = { path = "../fsl-qualification", features = ["test-support"] }
 tempfile = "3.27.0"
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }

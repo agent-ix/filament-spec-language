@@ -4,6 +4,8 @@
 //! `Fill` and its variants, EN-1 over a protocol subject, and the replay and
 //! settlement of its outcomes.
 
+use crate::fill::CellStarts as _;
+use crate::shared_world::ModelDocuments;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
@@ -31,11 +33,10 @@ use fsl_eval::simulation::{
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::{
-    replay_protocol_trace_with_temporal_selections, settle_protocol_check, CounterexampleKind,
-    InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord,
-    ModelStep, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
-    ProofBasis, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel,
-    TemporalCounterexample, TerminalValue, UndefinedLocus,
+    settle_protocol_check, CounterexampleKind, InconclusiveCause, ModelCheckItem, ModelCheckLimits,
+    ModelCheckOutcome, ModelCheckRecord, ModelStep, ModelTraceRefusal, ModelTraceReplayResult,
+    ModelTraceSettlement, ModelTraceSubject, ProofBasis, ProtocolTraceSubject, ReplayLimits,
+    ReplayRefusal, ResultLabel, TemporalCounterexample, TerminalValue, UndefinedLocus,
 };
 use fsl_route::deadlock::ProtocolTemporalItem;
 use fsl_route::request::ItemKind;
@@ -47,8 +48,7 @@ use crate::derived_request_support::{derived_subjects, protocol_request};
 use crate::fill::{
     attempt, compiled, contracts, document, fill_unit, instance, json_of, package, package_with,
     package_with_documents, package_without_protocol_profile_selection, projections, protocol,
-    reachable, sc_system, subject, unit_text_with, universe, v, Documents, Reached, PACKAGE,
-    PROTOCOL_PROFILE,
+    reachable, sc_system, subject, unit_text_with, universe, v, Reached, PACKAGE, PROTOCOL_PROFILE,
 };
 use crate::model_settle_support::{envelope_at, protocol_anchor, request};
 
@@ -70,7 +70,7 @@ fn branch(label: &str) -> ThreadPath {
 /// checked package.
 pub(crate) struct Case {
     body: String,
-    documents: Documents,
+    documents: ModelDocuments,
     initial: Vec<DocumentRef>,
     pub(crate) checked: CheckedPackage,
     /// The subject's capacity binding (FSpec FR-785).
@@ -92,7 +92,7 @@ impl Case {
 
     /// `body` from one initial snapshot per value of `c.v` in `values`.
     pub(crate) fn new(body: &str, values: &[i64]) -> Self {
-        let mut documents = Documents::new();
+        let mut documents = crate::fill::documents();
         let initial = values
             .iter()
             .enumerate()
@@ -110,7 +110,7 @@ impl Case {
     /// A Kernel remainder function called by the protocol's Linked clauses.
     pub(crate) fn with_kernel_remainder(body: &str, values: &[i64]) -> Self {
         let body = format!("function q using v(x: Integer): Integer pure {{ 6 mod x }}\n{body}");
-        let mut documents = Documents::new();
+        let mut documents = crate::fill::documents();
         let initial = values
             .iter()
             .enumerate()
@@ -132,7 +132,7 @@ impl Case {
 
     /// Build a runtime-only protocol case without selecting its wire profile.
     pub(crate) fn new_without_protocol_profile_selection(body: &str, values: &[i64]) -> Self {
-        let mut documents = Documents::new();
+        let mut documents = crate::fill::documents();
         let initial = values
             .iter()
             .enumerate()
@@ -718,7 +718,7 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
         .replace("test/fill", "test/second")
         .into_bytes();
     let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone(), second.clone()]);
-    let mut documents = Documents::new();
+    let mut documents = crate::fill::documents();
     documents.packages = fsl_model_intake::package_input([first.as_slice(), second.as_slice()])
         .expect("both model aliases admit");
     let initial = vec![documents.start("s0", &[("c", 0)])];
@@ -795,7 +795,7 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
     );
     let first = document();
     let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone()]);
-    let mut documents = Documents::new();
+    let mut documents = crate::fill::documents();
     documents.packages = fsl_model_intake::package_input([first.as_slice()])
         .expect("the model admits once and both aliases select it");
     let initial = vec![documents.start("s0", &[("c", 0)])];
