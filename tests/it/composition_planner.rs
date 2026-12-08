@@ -36,20 +36,12 @@ use crate::planner_chain::{Chain, Failure, PACKAGE};
 )]
 mod fixture;
 
-const MODEL_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
-     profile v = \"filament.model.complete/v1\";\n\
-     profile t = \"filament.temporal.infinite-trace/v1\";\n\
-     model M = \"test/orders\";\n";
+#[path = "../support/composition_pair.rs"]
+mod pair;
 
-const PRODUCER: &str = "temporal Sends using t over (p: M::Producer) clock \"model-steps\" \
-     on origin { fair weak each M::Producer::send; always eventually holds(p.sent) }\n\
-     temporal Counted using t over (p: M::Producer) clock \"model-steps\" \
-     on origin { always holds(p.sent_count >= 0) }\n";
+use pair::{declare, CASE_ONE_MEMBERS, COMPONENTS, CONSUMER, MODEL_HEADER};
 
-const CONSUMER: &str = "temporal Done using t over (c: M::Consumer) clock \"model-steps\" \
-     on origin { always (holds(c.received) implies eventually holds(c.done)) }\n\
-     temporal Bounded using t over (c: M::Consumer) clock \"model-steps\" \
-     on origin { always holds(c.received_count >= 0) }\n";
+type World = pair::World<Dependency>;
 
 /// `PRODUCER` with a safety clause conditional on fairness, and a liveness
 /// clause, both for interface-mismatch ordering.
@@ -60,13 +52,6 @@ const PRODUCER_WITH_FENCE: &str =
      on origin { fair weak each M::Producer::send; always holds(p.sent_count >= 0) }\n\
      temporal Pings using t over (p: M::Producer) clock \"model-steps\" \
      on origin { always eventually holds(p.sent) }\n";
-
-const COMPONENTS: &str = "component Producer from P using M; component Consumer from Q using M; ";
-
-/// FSpec TC-985 case 1's members.
-const CASE_ONE_MEMBERS: &str = "guarantee Producer::Sends; guarantee Consumer::Done; \
-     guarantee Producer::Counted; rely Consumer::Done on Producer::Counted; \
-     depends Consumer::Done on Producer::Sends; supplies fair weak each M::Producer::send; ";
 
 /// The slots of FSpec TC-985 case 1 and their positions.
 const SENDS: usize = 0;
@@ -195,25 +180,13 @@ fn compile(declaration: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
     .expect("the dependency closure links"))
 }
 
-struct World {
-    producer: Dependency,
-    consumer: Dependency,
-}
-
 impl World {
     fn new() -> Self {
-        Self {
-            producer: dependency("test/producer", PRODUCER),
-            consumer: dependency("test/consumer", CONSUMER),
-        }
-    }
-
-    fn declare(&self, rule: &str, members: &str) -> String {
-        format!("compose Sys rule {rule} {{ {COMPONENTS}{members}}}")
+        Self::of(dependency)
     }
 
     fn package(&self, rule: &str, members: &str) -> CheckedPackage {
-        let declaration = self.declare(rule, members);
+        let declaration = declare(rule, members);
         compile(&declaration, &[&self.producer, &self.consumer])
             .unwrap_or_else(|failure| panic!("{declaration}: the unit compiles: {failure:?}"))
     }

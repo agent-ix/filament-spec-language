@@ -31,31 +31,12 @@ mod fixture;
 #[path = "composition_view.rs"]
 mod view_tests;
 
-const MODEL_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
-     profile v = \"filament.model.complete/v1\";\n\
-     profile t = \"filament.temporal.infinite-trace/v1\";\n\
-     model M = \"test/orders\";\n";
+#[path = "../../../../tests/support/composition_pair.rs"]
+mod pair;
 
-/// `Producer`'s package: the liveness guarantee `Sends` under its fairness
-/// and the safety guarantee `Counted`.
-const PRODUCER: &str = "temporal Sends using t over (p: M::Producer) clock \"model-steps\" \
-     on origin { fair weak each M::Producer::send; always eventually holds(p.sent) }\n\
-     temporal Counted using t over (p: M::Producer) clock \"model-steps\" \
-     on origin { always holds(p.sent_count >= 0) }\n";
+use pair::{declare, CASE_ONE_MEMBERS, COMPONENTS, CONSUMER, MODEL_HEADER};
 
-/// `Consumer`'s package: the liveness guarantee `Done` and the safety
-/// guarantee `Bounded`.
-const CONSUMER: &str = "temporal Done using t over (c: M::Consumer) clock \"model-steps\" \
-     on origin { always (holds(c.received) implies eventually holds(c.done)) }\n\
-     temporal Bounded using t over (c: M::Consumer) clock \"model-steps\" \
-     on origin { always holds(c.received_count >= 0) }\n";
-
-const COMPONENTS: &str = "component Producer from P using M; component Consumer from Q using M; ";
-
-/// TC-985 case 1's members.
-const CASE_ONE_MEMBERS: &str = "guarantee Producer::Sends; guarantee Consumer::Done; \
-     guarantee Producer::Counted; rely Consumer::Done on Producer::Counted; \
-     depends Consumer::Done on Producer::Sends; supplies fair weak each M::Producer::send; ";
+type World = pair::World<Dependency>;
 
 /// Why a unit does not compile to a checked package.
 #[derive(Debug)]
@@ -214,30 +195,17 @@ fn compile_with(source: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
     .expect("the dependency closure links"))
 }
 
-struct World {
-    producer: Dependency,
-    consumer: Dependency,
-}
-
 impl World {
     fn new() -> Self {
-        Self {
-            producer: dependency("test/producer", PRODUCER),
-            consumer: dependency("test/consumer", CONSUMER),
-        }
+        Self::of(dependency)
     }
 
     fn compile(&self, declaration: &str) -> Result<CheckedPackage, Failure> {
         compile_with(&unit(declaration), &[&self.producer, &self.consumer])
     }
 
-    /// `compose Sys rule rule { COMPONENTS members }`.
-    fn declare(&self, rule: &str, members: &str) -> String {
-        format!("compose Sys rule {rule} {{ {COMPONENTS}{members}}}")
-    }
-
     fn checked(&self, rule: &str, members: &str) -> CheckedPackage {
-        let declaration = self.declare(rule, members);
+        let declaration = declare(rule, members);
         self.compile(&declaration)
             .unwrap_or_else(|failure| panic!("{declaration}: the unit compiles: {failure:?}"))
     }
@@ -284,9 +252,9 @@ fn text(unit: &str, span: fsl_foundation::Span) -> &str {
 #[test]
 fn a_producer_consumer_declaration_derives_its_slots_in_order() {
     let world = World::new();
-    let source = unit(&world.declare("assume-guarantee", CASE_ONE_MEMBERS));
+    let source = unit(&declare("assume-guarantee", CASE_ONE_MEMBERS));
     let package = world
-        .compile(&world.declare("assume-guarantee", CASE_ONE_MEMBERS))
+        .compile(&declare("assume-guarantee", CASE_ONE_MEMBERS))
         .expect("the unit compiles");
     let composition = sole(&package);
     assert!(composition.cycles().is_empty());
@@ -408,18 +376,18 @@ fn a_declaration_that_does_not_fit_its_packages_refuses() {
         missing(&unknown_subject),
         (CompositionName::Model, "X".to_owned())
     );
-    let unknown_clause = refuse(world.declare("interface", "guarantee Producer::Missing; "));
+    let unknown_clause = refuse(declare("interface", "guarantee Producer::Missing; "));
     assert_eq!(
         missing(&unknown_clause),
         (CompositionName::Clause, "Missing".to_owned())
     );
-    let unknown_component = refuse(world.declare("interface", "guarantee Nobody::Sends; "));
+    let unknown_component = refuse(declare("interface", "guarantee Nobody::Sends; "));
     assert_eq!(
         missing(&unknown_component),
         (CompositionName::Component, "Nobody".to_owned())
     );
     // A clause of the other component's package is no clause of this one.
-    let other_package = refuse(world.declare("interface", "guarantee Producer::Done; "));
+    let other_package = refuse(declare("interface", "guarantee Producer::Done; "));
     assert_eq!(
         missing(&other_package),
         (CompositionName::Clause, "Done".to_owned())
@@ -461,7 +429,7 @@ fn a_declaration_that_does_not_fit_its_packages_refuses() {
 fn a_premise_that_does_not_fit_its_kind_refuses() {
     let world = World::new();
     let malformed = |members: &str| {
-        let declaration = world.declare("interface", members);
+        let declaration = declare("interface", members);
         let refusal = world.refused(&declaration);
         assert_eq!(refusal.code(), fsl_foundation::Code::InvalidModelBinding);
         assert_eq!(refusal.cause(), "malformed-declaration");
@@ -1157,7 +1125,7 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
 #[test]
 fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
     let world = World::new();
-    let declaration = world.declare(
+    let declaration = declare(
         "interface",
         "environment Sched by \"scheduler\" fair weak each M::Producer::send; ",
     );
@@ -1290,7 +1258,7 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
 #[test]
 fn a_composition_without_its_component_packages_is_not_admitted() {
     let world = World::new();
-    let declaration = world.declare("assume-guarantee", CASE_ONE_MEMBERS);
+    let declaration = declare("assume-guarantee", CASE_ONE_MEMBERS);
     let source = unit(&declaration);
     let package = compile_with(&source, &[&world.producer, &world.consumer])
         .expect("the local marker keeps the composition package nonempty");
