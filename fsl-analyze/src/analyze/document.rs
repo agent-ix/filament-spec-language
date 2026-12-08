@@ -3351,10 +3351,11 @@ fn resolve_derived(
         return None;
     }
     let graph = package.graph();
-    let (identity, root) = graph
+    let identity = graph.model_package_identity(name)?;
+    let root = graph
         .model_roots()
-        .find(|(selected, _)| selected.identity == name)?;
-    let root = root;
+        .find(|(selected, _)| selected.identity == identity)
+        .map(|(_, root)| root)?;
     if temporal.max_depth.is_some() {
         // FSpec FR-368-AC-20: a derived item carries no `max_depth`.
         let mut detail = Map::new();
@@ -3387,7 +3388,7 @@ fn resolve_derived(
     }
     // A named derived item is anchored at the selected model alias, even when
     // authored temporal items route the request subject through another read.
-    let selected = BTreeSet::from([identity.identity.as_str()]);
+    let selected = BTreeSet::from([identity]);
     let derived = derived_items_for_selections(package, subject, registry, &[], 0, &selected)
         .into_iter()
         .find_map(|resolved| match resolved {

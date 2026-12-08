@@ -729,15 +729,13 @@ fn retain_bound_recording_read_error(
         .borrow_mut()
         .take()
         .expect("one original acquisition owns its prepared failure storage");
-    let items = match retain_recording_failure_items(
+    let items = retain_recording_failure_items(
         &owner.records,
         &owner.recording_settlements,
         &error,
         storage,
-    ) {
-        Ok(items) => Some(items),
-        Err(_) => None,
-    };
+    )
+    .ok();
     Box::new(RunError {
         cause: RunCause::RecordingResultRead(error),
         sources: sources.clone(),
@@ -828,11 +826,7 @@ impl<'a> AnalyzeReadContext<'a> {
             let request = self
                 .selection
                 .requests()
-                .iter()
-                .find(|request| {
-                    request.get("request_index").and_then(Value::as_u64)
-                        == u64::try_from(index.get()).ok()
-                })
+                .get(index.get())
                 .ok_or(AnalyzeReadError::Context("/request/items/request_index"))?;
             if request.get("recording").is_none() {
                 continue;

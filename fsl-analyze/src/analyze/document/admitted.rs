@@ -354,16 +354,16 @@ impl<'a> AnalyzeSelection<'a> {
             .as_ref()
             .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
         let ordinary_item = |position: usize| {
-            let index = original_json
+            let request_position = original_json
                 .get("items")
                 .and_then(serde_json::Value::as_array)
                 .and_then(|items| items.get(position))
                 .and_then(|item| item.get("request_index"))
-                .and_then(serde_json::Value::as_u64);
-            self.requests.iter().find(|request| {
-                request.get("request_index").and_then(serde_json::Value::as_u64) == index
-            })
-            .is_some_and(|request| request.get("recording").is_none())
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok());
+            request_position
+                .and_then(|index| self.requests.get(index))
+                .is_some_and(|request| request.get("recording").is_none())
         };
         fsl_replay::materialize_recording_read_json_with_ordinary_items(
             original,

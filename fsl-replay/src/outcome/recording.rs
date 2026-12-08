@@ -288,9 +288,7 @@ fn read_with_context(
 
 #[implements("FR-990-AC-20", "FR-621-AC-38", "FR-621-AC-42")]
 pub(crate) fn is_recording_result_entry(entry: &Map<String, Value>) -> bool {
-    entry
-        .keys()
-        .any(|member| member != "recording" && is_recording_result_member(member))
+    entry.contains_key("recording")
         || entry
             .get("closure")
             .and_then(|closure| closure.get("producer"))
@@ -342,13 +340,6 @@ fn read_payload(
         )?;
     }
     let partial = classify_payload(entry, pointer, prefix, carrying, failure_document)?;
-    // An incremental aggregate is represented by its ordered prefix list.
-    // It has no whole-record global/recovery summary until a complete
-    // assessment exists; each prefix is validated separately below.
-    let prefix_aggregate = !prefix
-        && entry.contains_key("prefixes")
-        && !entry.contains_key("global")
-        && !entry.contains_key("instance_recovery");
     if partial {
         let (terminal, terminal_pointer) = terminal(entry, pointer, prefix);
         for member in [
@@ -372,13 +363,13 @@ fn read_payload(
         }
     } else if let Some(summaries) = entry.get("instance_recovery") {
         read_summaries(summaries, &child(pointer, "instance_recovery"))?;
-    } else if !prefix_aggregate {
+    } else if !prefix {
         return Err(failure(
             RecordingResultCause::MissingMember,
             &child(pointer, "instance_recovery"),
         ));
     }
-    if !prefix && !partial && !prefix_aggregate {
+    if !prefix && !partial {
         let global_pointer = child(pointer, "global");
         let global = object(required(entry, "global", pointer)?, &global_pointer)?;
         closed(
