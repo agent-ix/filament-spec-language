@@ -465,7 +465,7 @@ fn composition_preserves_original_requested_and_deadline_stops() {
                     };
                     match cause {
                         fsl_replay::CancelCause::Requested => { execution.cancel().cancel(cause); stopped(); }
-                        fsl_replay::CancelCause::Deadline => super::super::with_deadline(execution.cancel(), Some(0), stopped),
+                        fsl_replay::CancelCause::Deadline => super::super::with_deadline(execution.cancel(), Some(std::time::Duration::ZERO), stopped),
                     }
                     // The same retained request owns both counters and stop; no work is paid after stopping.
                     assert_eq!(execution.admitted.composition_consumed_for_authoring().unwrap(), before);

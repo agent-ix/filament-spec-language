@@ -1085,13 +1085,17 @@ mod charge_tests {
 
     /// Two states read into the action graph; the shared component analysis
     /// takes 2 refinement and 2 adjacency units. The shared two-pass SCC
-    /// kernel takes 2 roots + 4 first-pass stack steps + 2 reverse roots +
-    /// 2 second-pass stack steps + 2 predecessor reads. One candidate and
-    /// two obligations over two states follow.
-    #[trace("FR-203-AC-38")]
+    /// kernel takes 2 roots + 4 first-pass stack steps, 2 reverse-build
+    /// sources + 2 edges, 2 reverse roots + 2 second-pass stack steps +
+    /// 2 predecessor reads and 2 placements. One candidate and two
+    /// obligations over two states follow.
+    #[trace("FR-203-AC-38", "FR-203-AC-41")]
     #[test]
     fn fair_zero_states_charge_reads_candidates_and_obligation_pairs() {
-        work_limit(2 + (2 + 2 + (2 + 4 + 2 + 2 + 2)) + 1 + 2 * 2, &cycle);
+        work_limit(
+            2 + (2 + 2 + (2 + 4 + 2 + 2 + 2 + 2 + 2 + 2)) + 1 + 2 * 2,
+            &cycle,
+        );
     }
 
     /// Two zero-state key copies of one byte each.

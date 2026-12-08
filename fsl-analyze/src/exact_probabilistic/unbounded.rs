@@ -12,6 +12,8 @@ use num_integer::Integer as BigInteger;
 mod general;
 pub(crate) use general::decide_general_delay_long_run_mdp;
 mod proper_terminal;
+#[cfg(test)]
+mod restricted_scc_tests;
 pub(crate) use proper_terminal::solve as decide_proper_terminal;
 
 /// The refinement meter of a caller that supplies none: FR-100's published
@@ -3738,9 +3740,11 @@ fn restricted_scc(
 /// The strongly connected components of `adjacency` restricted to `members`,
 /// from the one shared SCC kernel. Members are numbered in ascending order, so
 /// roots are tried in the order a walk of `members` gives; components come in
-/// the kernel's order and list their members ascending. `work` is charged by
-/// the kernel over the restricted edges and once for each edge leaving `members`, so the total
-/// is that of walking `adjacency` itself; the first refusal is returned.
+/// the kernel's order and list their members ascending. `work` is charged once
+/// for each edge leaving `members`, then `6V + 3E` times by the kernel over
+/// the `V` members and the `E` edges between them; the first refusal is
+/// returned.
+#[implements("FR-203-AC-41")]
 fn restricted_scc_with_work(
     members: &std::collections::BTreeSet<usize>,
     adjacency: &[Vec<usize>],
@@ -6126,97 +6130,5 @@ mod tests {
             .map(|_| ()),
             Err(UnboundedError::Cancelled(CancelCause::Requested))
         );
-    }
-
-    /// The restricted, metered form agrees with mutual reachability over the
-    /// member subgraph, lists members ascending, and returns the first work
-    /// refusal; edges leaving the members are not followed but each costs one unit.
-    // Characterisation test: no FR-196 acceptance criterion covers the shared-kernel reuse yet.
-    #[test]
-    fn restricted_scc_matches_reachability_over_the_members() {
-        let mut seed = 7_u64;
-        let mut next = || {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            usize::try_from(seed >> 33).unwrap_or(0)
-        };
-        for _ in 0..200 {
-            let count = next() % 8 + 1;
-            let adjacency = (0..count)
-                .map(|_| (0..next() % 4).map(|_| next() % count).collect::<Vec<_>>())
-                .collect::<Vec<_>>();
-            let members = (0..count)
-                .filter(|_| next() % 3 != 0)
-                .collect::<std::collections::BTreeSet<_>>();
-            let mut reach = vec![vec![false; count]; count];
-            for from in &members {
-                reach[*from][*from] = true;
-                for to in adjacency[*from].iter().filter(|to| members.contains(to)) {
-                    reach[*from][*to] = true;
-                }
-            }
-            for via in 0..count {
-                for from in 0..count {
-                    for to in 0..count {
-                        if reach[from][via] && reach[via][to] {
-                            reach[from][to] = true;
-                        }
-                    }
-                }
-            }
-            let mut charged = 0_usize;
-            let groups = restricted_scc_with_work(&members, &adjacency, &mut || {
-                charged += 1;
-                Ok(())
-            })
-            .expect("an unmetered walk cannot stop");
-            let edges: usize = members
-                .iter()
-                .map(|state| {
-                    adjacency[*state]
-                        .iter()
-                        .filter(|to| members.contains(to))
-                        .count()
-                })
-                .sum();
-            let leaving: usize = members
-                .iter()
-                .map(|state| {
-                    adjacency[*state]
-                        .iter()
-                        .filter(|to| !members.contains(to))
-                        .count()
-                })
-                .sum();
-            assert_eq!(charged, 4 * members.len() + 2 * edges + leaving);
-            let mut seen = std::collections::BTreeSet::new();
-            for group in &groups {
-                assert!(group.windows(2).all(|pair| pair[0] < pair[1]));
-                for a in group {
-                    assert!(seen.insert(*a));
-                    for b in &members {
-                        assert_eq!(
-                            group.contains(b),
-                            reach[*a][*b] && reach[*b][*a],
-                            "{a} and {b}"
-                        );
-                    }
-                }
-            }
-            assert_eq!(seen, members);
-            if charged > 0 {
-                let mut left = charged - 1;
-                let refused = restricted_scc_with_work(&members, &adjacency, &mut || {
-                    if left == 0 {
-                        Err(UnboundedError::WorkLimit)
-                    } else {
-                        left -= 1;
-                        Ok(())
-                    }
-                });
-                assert!(matches!(refused, Err(UnboundedError::WorkLimit)));
-            }
-        }
     }
 }

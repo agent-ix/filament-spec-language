@@ -35,6 +35,8 @@ pub mod refinement;
 pub mod release;
 pub mod route_lint;
 pub mod seam_probe;
+mod size_baseline;
+pub mod size_ratchet;
 pub mod string_edge;
 pub mod test_suites;
 pub mod trace_ids;

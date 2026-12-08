@@ -5,7 +5,7 @@
 //! <corpus>` / `cargo xtask refinement layering <corpus>`: refinement gates.
 //! `cargo xtask limit-literals` reports literal limits.
 //! `cargo xtask trace-ids` fails on a cited AC id no spec row defines.
-//! `cargo xtask function-size [<crate-dir>...]` fails on a non-test function over 1,000 lines.
+//! `cargo xtask function-size` checks workspace function and source-file sizes.
 //! `cargo xtask
 //! canonical-types [<workspace>]` runs on demand, over this workspace or the
 //! one named. `cargo xtask pin-check` checks Agent-IX git dependency pins;
@@ -23,9 +23,9 @@ use ix_trace_rs::implements;
 use xtask::{
     backend_agreement, canonical_types, checked_input, clean_clone, conformance, consumer_facades,
     error::{Error, Result},
-    examples_check, facade_tests, function_size, limit_literals, merge_gate_recipe, parity,
-    pin_check, proofs, refinement, release, route_lint, seam_probe, string_edge, test_suites,
-    trace_ids, Outcome,
+    examples_check, facade_tests, limit_literals, merge_gate_recipe, parity, pin_check, proofs,
+    refinement, release, route_lint, seam_probe, size_ratchet, string_edge, test_suites, trace_ids,
+    Outcome,
 };
 
 #[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11")]
@@ -56,7 +56,7 @@ fn run_qualification(operands: &[OsString]) -> Result<Outcome> {
 }
 
 const USAGE: &str = "usage: cargo xtask seam-probe\n       cargo xtask string-edge\n       \
-                     cargo xtask route-lint\n       cargo xtask limit-literals\n       cargo xtask trace-ids\n       cargo xtask function-size [<crate-dir>...]\n       cargo xtask checked-input\n       \
+                     cargo xtask route-lint\n       cargo xtask limit-literals\n       cargo xtask trace-ids\n       cargo xtask function-size\n       cargo xtask checked-input\n       \
                      cargo xtask test-suites <lane> [<cargo test args>]\n       \
                      cargo xtask conformance\n       cargo xtask backend-agreement --corpus <dir> [--capability <id>]... [--limit <setting>=<value>]... [--text]\n       \
                      cargo xtask ci\n       cargo xtask examples-check\n       cargo xtask refinement versioning <corpus>\n       \
@@ -109,12 +109,10 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
         return consumer_facades::run(&workspace_root, operands);
     }
     if command == "function-size" {
-        let crates: Option<Vec<String>> = operands
-            .iter()
-            .map(|operand| operand.to_str().map(str::to_owned))
-            .collect();
-        let crates = crates.ok_or(Error::Usage(USAGE))?;
-        return function_size::run(&workspace_root, &crates).map(Outcome::success);
+        if !operands.is_empty() {
+            return Err(Error::Usage(USAGE));
+        }
+        return size_ratchet::run(&workspace_root).map(Outcome::success);
     }
     if command == "merge-gate-recipe" {
         return merge_gate_recipe::run(&workspace_root, operands).map(Outcome::success);

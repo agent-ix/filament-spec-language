@@ -573,6 +573,49 @@ fn a_limited_run_leaves_obligations_pending_and_closure_incomplete() {
     assert_eq!(item["global"]["complete"], false);
 }
 
+/// FR-896-AC-15: a state that several initial snapshots reach is searched
+/// once, so `max_states` 4, which covers the protocol system, still finds the
+/// pending delivery over four snapshots of equal content.
+#[trace("TC-2532", "FR-896-AC-15")]
+#[test]
+fn equal_initial_states_are_searched_once_for_a_pending_delivery() {
+    let base = crate::litmus::Documents::new()
+        .snapshots
+        .into_values()
+        .next()
+        .expect("the litmus snapshot");
+    let snapshots: Vec<Vec<u8>> = (0..4)
+        .map(|copy| {
+            let mut snapshot: Value = serde_json::from_slice(&base).expect("a JSON snapshot");
+            snapshot["identity"]["identity"] = json!(format!("copy-{copy}"));
+            snapshot.to_string().into_bytes()
+        })
+        .collect();
+    let item = |name: &str, temporal: Value| {
+        let mut item = json!({"claim": "Flow", "kind": "global-conformance"});
+        if !temporal.is_null() {
+            item["temporal"] = temporal;
+        }
+        analyze(&request_over(
+            &Workspace::new(name),
+            &crate::litmus::unit_text(&order_protocol(false)),
+            &crate::litmus::resulting_document(),
+            &snapshots,
+            json!({"items": [item]}),
+        ))
+        .item(0)
+    };
+    let unbounded = item("gc-pending-all", Value::Null);
+    assert_eq!(label(&unbounded), "refuted", "{unbounded}");
+    assert!(unbounded["counterexample"].is_object(), "{unbounded}");
+    let bounded = item("gc-pending-four", json!({"limits": {"max_states": 4}}));
+    assert_eq!(label(&bounded), "refuted", "{bounded}");
+    assert_eq!(
+        bounded["counterexample"], unbounded["counterexample"],
+        "{bounded}"
+    );
+}
+
 /// The AC-4 request: `Courier` is implemented on `N::Core`, a model no
 /// population of the subject covers, and `subject` is the request's subject.
 fn missing_role_run(name: &str, protocol: &str, subject: Option<Value>) -> Run {
