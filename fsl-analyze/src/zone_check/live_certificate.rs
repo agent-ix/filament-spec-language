@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Integer, Rational};
-use fsl_eval::fairness::{Analysis, Outcome, FairnessRefinementStep};
+use fsl_eval::fairness::{Analysis, FairnessRefinementStep, Outcome};
 use fsl_eval::simulation::model::states_non_zeno;
 use fsl_replay::{
     AcceptanceSet, CertEdge, CertNode, ComponentReason, Components, DivergenceWitness,

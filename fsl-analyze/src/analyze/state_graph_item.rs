@@ -29,12 +29,12 @@ use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
     CertificateChecker, CertificateRule, CertifiedItem, Combined, GraphEvidence,
-    GraphEvidenceEnvelope, GraphReplayResult, GraphReplaySettlement, InstanceFold, InstanceVerdict,
-    ModelTraceSubject, ProfileSelection, ReplayRefusal, ReplayRequestWire, ReplayResult,
-    ReplaySource, RequestTargetWire, StateGraphCertificateDecision, StateGraphCertificateForm,
-    StateGraphInstanceOutcome, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, InstanceRecordStep,
-    SubjectIdentity, TerminalValue, TrapClosure, WitnessPath, ZoneCertificateRequest,
-    ZoneCertificateVerdict,
+    GraphEvidenceEnvelope, GraphReplayResult, GraphReplaySettlement, InstanceFold,
+    InstanceRecordStep, InstanceVerdict, ModelTraceSubject, ProfileSelection, ReplayRefusal,
+    ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
+    StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphInstanceOutcome,
+    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, SubjectIdentity, TerminalValue,
+    TrapClosure, WitnessPath, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;

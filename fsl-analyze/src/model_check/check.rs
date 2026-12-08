@@ -128,11 +128,12 @@ use fsl_foundation::Setting;
 use fsl_package::TemporalClockSelection;
 use fsl_replay::{
     AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
-    IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceVerdict, ItemRefusal, Lasso,
-    MemoryBound, MemoryBoundMember, MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelStep, ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit,
-    ReductionCause, RunStats, InstanceRecordStep as FoldStep, SymmetryRefusal, TemporalCounterexample,
-    Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceRecordStep as FoldStep,
+    InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
+    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep,
+    ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
+    SymmetryRefusal, TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{
     Activation, CaptureSite, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile,

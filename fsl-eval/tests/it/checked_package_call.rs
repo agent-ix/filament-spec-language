@@ -549,7 +549,9 @@ fn h1_an_undeclared_name_is_refused_by_the_spelling_given() {
         .unwrap();
         assert_eq!(
             refused_call(&package, &function),
-            CallFailure::Input(InputRefusal::UnknownFunction(function.render_double_colon())),
+            CallFailure::Input(InputRefusal::UnknownFunction(
+                function.render_double_colon()
+            )),
             "{segments:?}"
         );
     }

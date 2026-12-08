@@ -16,7 +16,7 @@ use fsl_package::{
     emit_verification_plans, read_verification_plan, CheckedPackage, VerificationPlan,
     VerificationPlanEdge, VerificationPlanNodeIdentity, VerificationPlanRefusal,
 };
-use fsl_route::{routing::Disposition, CandidateOutcome};
+use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::trace;
@@ -107,10 +107,10 @@ impl Negotiate for SingleCandidate {
         self.calls.borrow_mut().push(item.request_index.get());
         match candidates {
             CandidateOutcome::Candidates(set) => match set.candidates() {
-                [candidate] => (Disposition::Supported(candidate.clone()), None),
-                _ => (Disposition::Unsupported, None),
+                [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
+                _ => (RouteDisposition::Unsupported, None),
             },
-            CandidateOutcome::UnknownBackend(_) => (Disposition::Unsupported, None),
+            CandidateOutcome::UnknownBackend(_) => (RouteDisposition::Unsupported, None),
         }
     }
 }

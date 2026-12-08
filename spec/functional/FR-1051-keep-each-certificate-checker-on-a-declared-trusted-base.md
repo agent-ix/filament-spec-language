@@ -365,7 +365,7 @@ interface data definition:
 - `fsl_eval::simulation::model::task_product::TaskProductTransition`
 - `fsl_eval::simulation::model::task_product::TaskTransitionAction`
 - `fsl_eval::simulation::model::task_product::TaskTransitionIdentity`
-- `fsl_eval::value::collections::Halt`
+- `fsl_eval::value::collections::ValueCollectionHalt`
 - `fsl_eval::value::collections::Shape`
 - `fsl_eval::value::collections::Spec`
 - `fsl_eval::value::collections::Iteration`

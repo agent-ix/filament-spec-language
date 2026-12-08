@@ -131,8 +131,8 @@ use fsl_eval::simulation::ConstraintValue;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     any_affects, Bounded, Cut, EncodingRefusal, Expansion, ExpansionLimit, ExpansionStop,
-    Footprint, InitialStateRefusal, Limit, ExplorationLimits, OfferedReductions, Outcome, Permutation,
-    SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
+    ExplorationLimits, Footprint, InitialStateRefusal, Limit, OfferedReductions, Outcome,
+    Permutation, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -140,10 +140,10 @@ use fsl_foundation::Setting;
 use fsl_replay::{
     undefined_finding, AppliedReduction, ClauseIdentity, ClauseRootRefusal, ClosureStutter,
     Combined, CounterexampleKind, IncompleteCause, Instance, InstanceBound, InstanceFold,
-    InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
-    ModelCheckItem, ModelCheckLimit, ModelCheckOutcome, ModelStep, ProofCertificate, Proviso,
-    ReachedLimit, ReductionCause, RunStats, InstanceRecordStep, StepSite, TemporalCounterexample, UndecidedCause,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    InstanceRecordStep, InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember,
+    MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckOutcome, ModelStep, ProofCertificate,
+    Proviso, ReachedLimit, ReductionCause, RunStats, StepSite, TemporalCounterexample,
+    UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{
     CaptureSite, CheckedTemporalClause, FormulaNodeId as SourceFormulaNodeId,

@@ -1598,9 +1598,15 @@ fn negotiated_refusals_run_no_arm() {
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
     for (disposition, kind) in [
-        (RouteDisposition::RequiresBound, DispositionKind::RequiresBound),
+        (
+            RouteDisposition::RequiresBound,
+            DispositionKind::RequiresBound,
+        ),
         (RouteDisposition::Unsupported, DispositionKind::Unsupported),
-        (RouteDisposition::InvalidRequest, DispositionKind::InvalidRequest),
+        (
+            RouteDisposition::InvalidRequest,
+            DispositionKind::InvalidRequest,
+        ),
     ] {
         let request = ValueTarget::select(&package, "subject", &key).map(|target| ValueRequest {
             target,
@@ -1639,8 +1645,9 @@ fn negotiated_refusals_run_no_arm() {
 fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
     use filament_contract_codegen::{
         negotiate_item, BackendDescriptor, BackendProfile, Candidate, Candidates, CapabilityKind,
-        RouteDisposition as CodegenDisposition, ExtentClassification, ExtentDomain, ItemRequirements,
-        Mode as CodegenMode, ProviderOrigin as CodegenProviderOrigin, RequestItem, RequestedKind,
+        ExtentClassification, ExtentDomain, ItemRequirements, Mode as CodegenMode,
+        ProviderOrigin as CodegenProviderOrigin, RequestItem, RequestedKind,
+        RouteDisposition as CodegenDisposition,
     };
     use fsl_foundation::bound::DomainKind;
     use fsl_route::routing::RouteDisposition;

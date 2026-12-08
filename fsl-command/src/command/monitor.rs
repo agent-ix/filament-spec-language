@@ -11,7 +11,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{Negotiate, RegistryEntry, SettledRun};
 use fsl_analyze::analyze::Engine;
-use fsl_analyze::monitor::{MonitorClause, MonitorRefusal, SettleTrigger, MonitorSettlement};
+use fsl_analyze::monitor::{MonitorClause, MonitorRefusal, MonitorSettlement, SettleTrigger};
 use fsl_analyze::monitor_session::{
     ClauseStatus, MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession, MonitorStamp,
     MonitorState, MonitorStep, MonitorTraceKind,

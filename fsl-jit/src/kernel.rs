@@ -124,7 +124,9 @@ fn iteration_index(iterations: &[Option<Iteration>], handle: i64) -> Result<usiz
 fn iteration_halt(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Halt {
     match halt {
         fsl_eval::value::collections::ValueCollectionHalt::Stop(stop) => Halt::Stop(stop),
-        fsl_eval::value::collections::ValueCollectionHalt::Fault(invariant) => Halt::Fault(invariant),
+        fsl_eval::value::collections::ValueCollectionHalt::Fault(invariant) => {
+            Halt::Fault(invariant)
+        }
         fsl_eval::value::collections::ValueCollectionHalt::SumSeedOutOfDomain => {
             Halt::Stop(Stop::Undefined(Undefined::SumOutOfDomain))
         }
@@ -1021,7 +1023,9 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             };
             let result = fsl_eval::value::collections::flatten(result_type, &outer, meter)
                 .map_err(|halt| match halt {
-                    fsl_eval::value::collections::ValueCollectionHalt::Stop(stop) => Halt::Stop(stop),
+                    fsl_eval::value::collections::ValueCollectionHalt::Stop(stop) => {
+                        Halt::Stop(stop)
+                    }
                     _ => Halt::Fault("jit-flatten-valid-collection"),
                 })?;
             store_value(values, result)

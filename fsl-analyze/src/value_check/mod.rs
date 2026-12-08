@@ -26,13 +26,13 @@ use std::num::NonZeroU64;
 
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::RequestIndex;
 use fsl_foundation::budget::BudgetStop;
+use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::value_check::{
     integers, ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckSelection,
-    ValueTarget, ValueCheckVerdict,
+    ValueCheckVerdict, ValueTarget,
 };
 use fsl_replay::{
     Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, Value, ValueCheckUnsupported,
@@ -517,7 +517,9 @@ pub(crate) fn value_item_in<'a>(
             let request = match selection {
                 Ok(request) => request,
                 Err(ValueCheckSelection::NoForm) => return EngineReport::Refused(invalid_input()),
-                Err(ValueCheckSelection::MissingNode) => return EngineReport::Refused(incomplete_input()),
+                Err(ValueCheckSelection::MissingNode) => {
+                    return EngineReport::Refused(incomplete_input())
+                }
                 Err(ValueCheckSelection::Fault(fault)) => {
                     return EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
                 }
@@ -653,9 +655,8 @@ pub(crate) fn settle(
                 index,
                 backend,
                 IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::from_setting(limit.setting()).unwrap_or(
-                        ModelCheckLimit::ValueCheckMaxCases,
-                    ),
+                    limit: ModelCheckLimit::from_setting(limit.setting())
+                        .unwrap_or(ModelCheckLimit::ValueCheckMaxCases),
                     value: limit.configured_bound(),
                     required: None,
                 },
@@ -692,7 +693,10 @@ mod tests {
         assert_eq!(judge(ValueCheckVerdict::Holds), Step::Continue);
         assert_eq!(judge(ValueCheckVerdict::NotDecisive), Step::NotReached);
         assert_eq!(judge(ValueCheckVerdict::Refused), Step::Refuse);
-        assert_eq!(judge(ValueCheckVerdict::CallNotEvaluable), Step::CallNotEvaluable);
+        assert_eq!(
+            judge(ValueCheckVerdict::CallNotEvaluable),
+            Step::CallNotEvaluable
+        );
         assert_eq!(judge(ValueCheckVerdict::CaseLimit), Step::CaseLimit);
         assert_eq!(judge(ValueCheckVerdict::Unlocated), Step::Unlocated);
         let violation = Violation { undefined: None };
@@ -701,7 +705,10 @@ mod tests {
             Step::Violated(violation)
         );
         let stop = BudgetStop::Cancelled(CancelCause::Deadline);
-        assert_eq!(judge(ValueCheckVerdict::Stopped(stop.clone())), Step::Stop(stop));
+        assert_eq!(
+            judge(ValueCheckVerdict::Stopped(stop.clone())),
+            Step::Stop(stop)
+        );
     }
 
     /// A replay that does not reproduce is `replay-parity`, with no

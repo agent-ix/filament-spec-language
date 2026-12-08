@@ -23,7 +23,7 @@ use fsl_replay::{
     InconclusiveCause, SeparatingWitnessRecord, TermLocus, TerminalRecord, TerminalValue,
     UnavailabilityCause, Verdict, WitnessFailure,
 };
-use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
+use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::{Capability, ModeIndex, PackageDeclarations, VariableIndex};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
@@ -206,7 +206,7 @@ impl World {
 #[test]
 fn a_hybrid_item_with_no_provider_settles_hybrid_provider_absent() {
     let world = world();
-    for record in world.settle(world.item(Vec::new(), Disposition::Unsupported)) {
+    for record in world.settle(world.item(Vec::new(), RouteDisposition::Unsupported)) {
         assert!(
             matches!(
                 (record.value()).native_value(),
@@ -237,7 +237,7 @@ fn a_hybrid_item_routed_to_an_unserved_backend_settles_tool_unavailable() {
     let fixture = Candidate::new(BackendId::new("hybrid-fixture"));
     for record in world.settle(world.item(
         vec![fixture.clone()],
-        Disposition::Supported(fixture.clone()),
+        RouteDisposition::Supported(fixture.clone()),
     )) {
         assert!(
             matches!(record.value(), TerminalValue::Unsupported(_)),
@@ -293,7 +293,7 @@ fn settle_on(
     let item = world.item_at(
         position,
         vec![candidate.clone()],
-        Disposition::Supported(candidate),
+        RouteDisposition::Supported(candidate),
     );
     world.settle_with(
         item,
@@ -553,7 +553,10 @@ fn the_providers_deadline_is_the_requests_deadline() {
         (DeadlineSupply::Unbounded, None),
     ] {
         let (engines, candidate, seen) = fixture(entry_answer(entry.clone()));
-        let item = world.item(vec![candidate.clone()], Disposition::Supported(candidate));
+        let item = world.item(
+            vec![candidate.clone()],
+            RouteDisposition::Supported(candidate),
+        );
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         limits.deadline = supply;
         world.settle_with(item, &engines, &limits);

@@ -111,9 +111,10 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
         use fsl_analyze::analyze::{Diagnostic, Payload};
         use fsl_route::routing::RouteDisposition;
         match candidates {
-            fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => {
-                (RouteDisposition::Supported(set.candidates()[0].clone()), None)
-            }
+            fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
+                RouteDisposition::Supported(set.candidates()[0].clone()),
+                None,
+            ),
             _ => (
                 RouteDisposition::Unsupported,
                 Some(Diagnostic {

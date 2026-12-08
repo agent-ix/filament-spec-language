@@ -25,7 +25,7 @@ use fsl_replay::{
     DeclineCode, IncompleteCause, ModelCheckLimit, ProofRefusalCause, TerminalRecord,
     TerminalValue, UnavailabilityCause,
 };
-use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
+use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -71,7 +71,7 @@ fn work(world: &World, backend: &str, run: ClauseLimits) -> NegotiatedItem {
                 ..TemporalItem::default()
             })),
         },
-        disposition: Disposition::Supported(candidate),
+        disposition: RouteDisposition::Supported(candidate),
         diagnostic: None,
     }
 }

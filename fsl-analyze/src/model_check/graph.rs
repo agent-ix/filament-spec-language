@@ -17,8 +17,8 @@ use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_eval::simulation::protocol::ProtocolSystem;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    EncodingRefusal, ExpansionStop, Limit, ExplorationLimits, Outcome, Permutation, Stats, SymmetryGroup,
-    TransitionSystem,
+    EncodingRefusal, ExpansionStop, ExplorationLimits, Limit, Outcome, Permutation, Stats,
+    SymmetryGroup, TransitionSystem,
 };
 use ix_trace_rs::implements;
 

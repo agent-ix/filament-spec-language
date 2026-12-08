@@ -39,8 +39,8 @@ use fsl_eval::hyper::{
 use fsl_eval::simulation::{ConstraintValue, TransitionSystem};
 use fsl_replay::{
     AppliedReduction, HyperCounterexample, HyperCounterexampleKind, HyperOutcome, HyperStep,
-    HyperTrace, HyperUndefined, IncompleteCause, InstanceVerdict, ModelCheckLimit, ModelStep,
-    ReachedLimit, InstanceRecordStep, StepMark, UndecidedCause,
+    HyperTrace, HyperUndefined, IncompleteCause, InstanceRecordStep, InstanceVerdict,
+    ModelCheckLimit, ModelStep, ReachedLimit, StepMark, UndecidedCause,
 };
 use ix_trace_rs::implements;
 

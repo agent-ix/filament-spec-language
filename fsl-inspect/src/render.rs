@@ -2249,7 +2249,9 @@ mod tests {
             let text = render_default(view, RenderForm::Text);
             assert!(!text.as_str().is_empty());
             if *name == "counterexample" {
-                assert!(text.as_str().starts_with("Counterexample for module.check\n"));
+                assert!(text
+                    .as_str()
+                    .starts_with("Counterexample for module.check\n"));
             }
             if matches!(view, View::Trace(_) | View::StateGraph(_)) {
                 assert!(!render_default(view, RenderForm::Dot).as_str().is_empty());

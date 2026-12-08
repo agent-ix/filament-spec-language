@@ -3977,7 +3977,11 @@ impl<'a> AnalyzeItem<'a> {
     /// (FR-281 "Negotiated items") and, for `Unsupported` and
     /// `InvalidRequest`, its diagnostic.
     #[must_use]
-    pub fn disposed(mut self, disposition: RouteDisposition, diagnostic: Option<Diagnostic>) -> Self {
+    pub fn disposed(
+        mut self,
+        disposition: RouteDisposition,
+        diagnostic: Option<Diagnostic>,
+    ) -> Self {
         self.disposition = disposition;
         self.diagnostic = diagnostic;
         self
@@ -5467,7 +5471,9 @@ fn run(
     }
     let candidate = match disposition {
         RouteDisposition::Supported(candidate) => candidate,
-        RouteDisposition::RequiresBound => return disposed(DispositionKind::RequiresBound, diagnostic),
+        RouteDisposition::RequiresBound => {
+            return disposed(DispositionKind::RequiresBound, diagnostic)
+        }
         RouteDisposition::Unsupported => return disposed(DispositionKind::Unsupported, diagnostic),
         RouteDisposition::InvalidRequest => {
             return disposed(DispositionKind::InvalidRequest, diagnostic);

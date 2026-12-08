@@ -8,7 +8,7 @@ use fsl_replay::outcome::accounting::{
 use fsl_replay::{ProofBasis, TerminalValue};
 use ix_trace_rs::implements;
 
-use super::{AnalyzeRecord, AnalysisSettlement, Engine};
+use super::{AnalysisSettlement, AnalyzeRecord, Engine};
 
 pub(crate) fn update(
     accounting: &mut Result<ItemAccounting, AccountingError>,

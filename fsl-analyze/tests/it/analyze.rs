@@ -32,7 +32,7 @@ use fsl_replay::{
     ModelTraceValue, ProofBasis, RunStats, TemporalCounterexample, TerminalValue,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_route::{request::ExtentClassification, routing::Disposition};
+use fsl_route::{request::ExtentClassification, routing::RouteDisposition};
 use fsl_route::{Candidate, EvidenceKind, ManifestMembers, Mode, ProviderOrigin};
 use fsl_semantics::check::{Capability, DeclarationFamily};
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -369,7 +369,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
                 options: ItemOptions::default(),
                 form: None,
             },
-            disposition: Disposition::Supported(backend.clone()),
+            disposition: RouteDisposition::Supported(backend.clone()),
             diagnostic: None,
         })
         .collect();
@@ -919,7 +919,7 @@ pub(crate) fn routed_service_item(world: &crate::prob_world::World) -> Negotiate
                 timed_sampling: Some(request.timed_sampling),
             })),
         },
-        disposition: Disposition::Supported(candidate),
+        disposition: RouteDisposition::Supported(candidate),
         diagnostic: None,
     }
 }

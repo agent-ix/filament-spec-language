@@ -43,9 +43,10 @@ impl Negotiate for Recording {
             );
         }
         match candidates {
-            CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => {
-                (RouteDisposition::Supported(set.candidates()[0].clone()), None)
-            }
+            CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
+                RouteDisposition::Supported(set.candidates()[0].clone()),
+                None,
+            ),
             _ => (
                 RouteDisposition::Unsupported,
                 Some(Diagnostic::new(

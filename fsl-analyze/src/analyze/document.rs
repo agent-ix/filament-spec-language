@@ -6670,7 +6670,10 @@ fn negotiate_items(
         let inapplicable = family.is_none_or(|family| !item.kind.applies_to_declaration(family));
         if unrouted
             && !inapplicable
-            && !matches!(disposition, fsl_route::routing::RouteDisposition::InvalidRequest)
+            && !matches!(
+                disposition,
+                fsl_route::routing::RouteDisposition::InvalidRequest
+            )
         {
             let mut detail = Map::new();
             detail.insert("kind".to_owned(), json!(item.kind.to_wire()));

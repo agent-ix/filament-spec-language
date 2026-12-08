@@ -121,10 +121,10 @@ use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
 };
 use fsl_eval::hyper::{
-    copy_symmetry, BodySense, ComponentStep, CopySwapInputs, HyperProductHalt, HyperFinding, HyperInputs,
-    HyperLetters, HyperProduct, HyperReconstruction, HyperState, HyperTransition, ParameterBinding,
-    Partner, PartnerStep, ProjectedInputs, ProjectedProduct, Property, StepMatch, WitnessInputs,
-    WitnessProduct,
+    copy_symmetry, BodySense, ComponentStep, CopySwapInputs, HyperFinding, HyperInputs,
+    HyperLetters, HyperProduct, HyperProductHalt, HyperReconstruction, HyperState, HyperTransition,
+    ParameterBinding, Partner, PartnerStep, ProjectedInputs, ProjectedProduct, Property, StepMatch,
+    WitnessInputs, WitnessProduct,
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
@@ -132,8 +132,8 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances,
 };
 use fsl_eval::simulation::{
-    Expansion, ExpansionLimit, ExpansionStop, Limit, ExplorationLimits, Outcome, SymmetryClass, SymmetryGroup,
-    TransitionSystem,
+    Expansion, ExpansionLimit, ExpansionStop, ExplorationLimits, Limit, Outcome, SymmetryClass,
+    SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
@@ -145,8 +145,8 @@ use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{
     AppliedReduction, BoundCovers, Combined, HyperCounterexample, HyperCounterexampleKind,
     HyperLocus, HyperOutcome, HyperReductionCause, HyperStep, HyperTrace, HyperUndefined,
-    IncompleteCause, InstanceFold, InstanceVerdict, ModelCheckLimit, ModelCheckLimits, ModelStep,
-    ReachedLimit, ReductionCause, RunStats, InstanceRecordStep, UndecidedCause,
+    IncompleteCause, InstanceFold, InstanceRecordStep, InstanceVerdict, ModelCheckLimit,
+    ModelCheckLimits, ModelStep, ReachedLimit, ReductionCause, RunStats, UndecidedCause,
 };
 use fsl_semantics::check::{CheckedHyperClause, FormulaNodeId, HyperForm};
 use ix_trace_rs::implements;
@@ -1804,7 +1804,9 @@ impl<'a> Run<'_, 'a> {
     /// The ending a product's recorded halt settles.
     fn halt_ending(&self, halt: HyperProductHalt) -> Result<Ending, ModelCheckRefusal> {
         Ok(match halt {
-            HyperProductHalt::Expansion { component, stop } => self.expansion_ending(Some(component), stop)?,
+            HyperProductHalt::Expansion { component, stop } => {
+                self.expansion_ending(Some(component), stop)?
+            }
             HyperProductHalt::Meter(counter) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
@@ -1837,12 +1839,16 @@ impl<'a> Run<'_, 'a> {
                 }),
                 None,
             ),
-            HyperProductHalt::AutomatonKey(error) => return Err(HyperRefusal::Automaton(error).into()),
+            HyperProductHalt::AutomatonKey(error) => {
+                return Err(HyperRefusal::Automaton(error).into())
+            }
             HyperProductHalt::ConstraintUndefined(cause) => {
                 return Err(HyperRefusal::ConstraintUndefined { cause }.into());
             }
             HyperProductHalt::Atom(stop) => return Err(atom_halt(stop)),
-            HyperProductHalt::Encoding(refusal) => return Err(ModelCheckRefusal::Encoding(refusal)),
+            HyperProductHalt::Encoding(refusal) => {
+                return Err(ModelCheckRefusal::Encoding(refusal))
+            }
             HyperProductHalt::Fault(internal) => return Err(ModelCheckRefusal::Fault(internal)),
         })
     }
@@ -1999,7 +2005,9 @@ impl<'a> Run<'_, 'a> {
         match retained {
             Ok(graph) => Ok(graph),
             Err(error) => match take_halt() {
-                Some(HyperProductHalt::AutomatonKey(error)) => Err(HyperRefusal::Automaton(error).into()),
+                Some(HyperProductHalt::AutomatonKey(error)) => {
+                    Err(HyperRefusal::Automaton(error).into())
+                }
                 _ => Err(error.model_refusal(IdentityLimits::default())),
             },
         }

@@ -63,7 +63,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::NotSimulated;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::source::Span;
-use fsl_replay::{Combined, InstanceFold, InstanceVerdict, NotDigitisable, InstanceRecordStep};
+use fsl_replay::{Combined, InstanceFold, InstanceRecordStep, InstanceVerdict, NotDigitisable};
 use std::num::NonZeroUsize;
 
 use super::instance_end::{instance_end, End};

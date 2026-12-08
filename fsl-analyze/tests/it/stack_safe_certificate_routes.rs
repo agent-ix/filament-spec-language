@@ -20,7 +20,7 @@ use fsl_replay::{
     IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ProofBasis, ProofCertificate, TemporalCertificateCheck, TerminalValue,
 };
-use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
+use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::{
     Activation, Capability, CheckedTemporalClause, FormulaNode, FormulaNodeId, HybridFormula,
     HybridTerm, TemporalClauseNode, UnaryTemporal,
@@ -509,7 +509,7 @@ fn stack_safe_prove_provider_deep() {
             &SourceProvision::single(world.package.graph().source(), world.source.as_bytes()),
             &[NegotiatedItem {
                 item,
-                disposition: Disposition::Supported(candidate),
+                disposition: RouteDisposition::Supported(candidate),
                 diagnostic: None,
             }],
             &Engines::fsl().expect("the standard engines register"),
