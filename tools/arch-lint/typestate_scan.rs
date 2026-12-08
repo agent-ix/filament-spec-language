@@ -35,8 +35,9 @@ use std::path::{Component, Path, PathBuf};
 
 use syn::visit::Visit;
 
-use crate::definition_scan::{has_cfg_test, parse_file, source_files};
 use crate::error::Result;
+use crate::walk::has_cfg_test;
+use crate::workspace::{parse_file, source_files};
 
 /// One struct field or tuple-struct element.
 #[derive(Clone, Debug)]
@@ -507,7 +508,7 @@ fn test_modules(file: &Path, dir: &Path, items: &[syn::Item], out: &mut BTreeSet
         dirs: Vec<PathBuf>,
         out: &'o mut BTreeSet<PathBuf>,
     }
-    impl<'a> arch_lint::walk::ModuleItems<'a> for TestModules<'_, '_> {
+    impl<'a> crate::walk::ModuleItems<'a> for TestModules<'_, '_> {
         fn item(&mut self, _: &'a syn::Item) {}
 
         fn module(&mut self, module: &'a syn::ItemMod) -> bool {
@@ -539,7 +540,7 @@ fn test_modules(file: &Path, dir: &Path, items: &[syn::Item], out: &mut BTreeSet
             self.dirs.pop();
         }
     }
-    arch_lint::walk::module_items(
+    crate::walk::module_items(
         items,
         &mut TestModules {
             file,
@@ -574,15 +575,12 @@ pub fn scan(workspace_root: &Path, dirs: &[&str]) -> Result<Items> {
 /// Every shipped `.rs` file under each of `dirs` (relative to
 /// `workspace_root`; `tests/` directories excluded), parsed, with its path
 /// relative to `workspace_root` (this module's doc, "Shipped code").
-pub(crate) fn shipped_files(
-    workspace_root: &Path,
-    dirs: &[&str],
-) -> Result<Vec<(String, syn::File)>> {
+pub fn shipped_files(workspace_root: &Path, dirs: &[&str]) -> Result<Vec<(String, syn::File)>> {
     let mut parsed = Vec::new();
     for dir in dirs {
         for file in source_files(workspace_root, dir)? {
             let ast = parse_file(workspace_root, &file)?;
-            parsed.push((file, ast));
+            parsed.push((file, (*ast).clone()));
         }
     }
     let mut test_only = BTreeSet::new();
@@ -670,7 +668,8 @@ mod tests {
     fn workspace_root() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("xtask has a parent directory")
+            .and_then(Path::parent)
+            .expect("arch-lint has a workspace root parent")
             .to_path_buf()
     }
 
