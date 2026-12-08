@@ -1400,7 +1400,7 @@ mod tests {
     /// at `call_site`): an undeclared name, a name equal to `f` but for
     /// case, and a qualified name whose last segment is `f`. None of them
     /// falls back to a display-name match against `f`, which resolves.
-    #[trace("TC-516", "TC-166", "FR-121-AC-2")]
+    #[trace("TC-516", "TC-166", "FR-121-AC-2", "FR-071-AC-3")]
     #[test]
     fn call_site_refuses_an_unknown_function_name() {
         function_site(UNIT.as_bytes(), "f").expect("f names a real function of the compiled unit");
@@ -1420,6 +1420,13 @@ mod tests {
                 &selection,
             )
             .expect_err("the selection names no function of the compiled package");
+            assert_eq!(
+                refusal.to_string(),
+                format!(
+                    "missing_declaration/missing-name: package fixture holds no function {}",
+                    selection.render_dotted()
+                )
+            );
             let CallSiteRefusal::UnknownFunction {
                 selection: named,
                 package,
