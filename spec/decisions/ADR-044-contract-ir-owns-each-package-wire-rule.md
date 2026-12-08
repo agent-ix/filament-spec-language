@@ -12,7 +12,7 @@ relationships:
 
 ## Status
 
-Proposed, 2026-12-08. Applies to the `filament.checked-package/v2` wire
+Accepted, 2026-12-08. Applies to the `filament.checked-package/v2` wire
 between FSL, Contract IR (`filament-contract-model`) and FSpec. Works with
 ADR-043, which splits `fsl-package` into reader and writer crates.
 
