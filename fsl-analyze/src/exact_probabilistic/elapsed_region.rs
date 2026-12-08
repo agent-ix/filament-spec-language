@@ -14,6 +14,8 @@ use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
+use crate::model_check::{walk_components, Walk};
+
 use super::{
     configured, fault, lattice_undefined, one, zero, Builder, DState, ExactProbLimits, Form, Halt,
     MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction, ProductRefusal,
@@ -355,7 +357,65 @@ fn components(
     )
 }
 
-/// The existing SCC walk with borrowed membership and original source admission.
+/// The walk's hooks: borrowed membership and original source admission. Every
+/// root, step, source and popped node polls; an edge of the reverse table is
+/// polled only under admission. Buffers, reservations and bulk fills go to the
+/// admission in the kernel's order, and each component is sorted and retained
+/// as it closes.
+struct SourceWalk<'a, 'm, C> {
+    admission: Option<&'a Rc<RefCell<ProbabilityKeyAdmission<'m>>>>,
+    contains: &'a mut C,
+    poll: &'a mut dyn FnMut() -> Result<(), ProductRefusal>,
+    component: Vec<usize>,
+    result: Vec<Vec<usize>>,
+}
+
+impl<C: FnMut(usize) -> bool> Walk for SourceWalk<'_, '_, C> {
+    type Error = ProductRefusal;
+
+    fn node(&mut self) -> Result<(), ProductRefusal> {
+        (self.poll)()
+    }
+
+    fn edge(&mut self) -> Result<(), ProductRefusal> {
+        if self.admission.is_some() {
+            (self.poll)()?;
+        }
+        Ok(())
+    }
+
+    fn contains(&mut self, node: usize) -> bool {
+        (self.contains)(node)
+    }
+
+    fn buffer<T>(&mut self, count: usize) -> Result<Vec<T>, ProductRefusal> {
+        traversal_buffer(self.admission, count)
+    }
+
+    fn reserve<T>(&mut self, values: &mut Vec<T>, more: usize) -> Result<(), ProductRefusal> {
+        traversal_reserve(self.admission, values, more)
+    }
+
+    fn bulk(&mut self, units: usize) -> Result<(), ProductRefusal> {
+        traversal_work(self.admission, Some(units))
+    }
+
+    fn member(&mut self, node: usize) -> Result<(), ProductRefusal> {
+        traversal_reserve(self.admission, &mut self.component, 1)?;
+        self.component.push(node);
+        Ok(())
+    }
+
+    fn close(&mut self) -> Result<(), ProductRefusal> {
+        let mut component = std::mem::take(&mut self.component);
+        Builder::source_sort_usizes(self.admission, &mut component).map_err(traversal_refusal)?;
+        traversal_reserve(self.admission, &mut self.result, 1)?;
+        self.result.push(component);
+        Ok(())
+    }
+}
+
+/// The SCC kernel with borrowed membership and original source admission.
 #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-204-AC-45")]
 fn components_in<I: Iterator<Item = usize> + Clone>(
     adjacency: &[Vec<usize>],
@@ -364,82 +424,21 @@ fn components_in<I: Iterator<Item = usize> + Clone>(
     poll: &mut dyn FnMut() -> Result<(), ProductRefusal>,
     admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
 ) -> Result<Vec<Vec<usize>>, ProductRefusal> {
-    let mut seen = traversal_buffer::<bool>(admission, adjacency.len())?;
-    traversal_work(admission, Some(adjacency.len()))?;
-    seen.resize(adjacency.len(), false);
-    let mut order = Vec::new();
-    for root in allowed.clone() {
-        poll()?;
-        if seen[root] {
-            continue;
-        }
-        let mut stack = traversal_buffer(admission, 1)?;
-        seen[root] = true;
-        stack.push((root, 0));
-        while let Some((state, cursor)) = stack.last_mut() {
-            poll()?;
-            if let Some(next) = adjacency[*state].get(*cursor).copied() {
-                *cursor += 1;
-                if contains(next) && !seen[next] {
-                    traversal_reserve(admission, &mut stack, 1)?;
-                    seen[next] = true;
-                    stack.push((next, 0));
-                }
-            } else {
-                let (state, _) = stack.pop().expect("a frame exists");
-                traversal_reserve(admission, &mut order, 1)?;
-                order.push(state);
-            }
-        }
-    }
-    let mut reverse = traversal_buffer(admission, adjacency.len())?;
-    traversal_work(admission, Some(adjacency.len()))?;
-    reverse.resize_with(adjacency.len(), Vec::new);
-    for state in allowed {
-        poll()?;
-        for next in &adjacency[state] {
-            if admission.is_some() {
-                poll()?;
-            }
-            if contains(*next) {
-                traversal_reserve(admission, &mut reverse[*next], 1)?;
-                reverse[*next].push(state);
-            }
-        }
-    }
-    traversal_work(admission, Some(seen.len()))?;
-    seen.fill(false);
-    let mut result = Vec::new();
-    for root in order.into_iter().rev() {
-        poll()?;
-        if seen[root] {
-            continue;
-        }
-        let mut component = Vec::new();
-        let mut stack = traversal_buffer(admission, 1)?;
-        stack.push(root);
-        seen[root] = true;
-        while let Some(state) = stack.pop() {
-            poll()?;
-            traversal_reserve(admission, &mut component, 1)?;
-            component.push(state);
-            for next in &reverse[state] {
-                if admission.is_some() {
-                    poll()?;
-                }
-                if !seen[*next] {
-                    traversal_reserve(admission, &mut stack, 1)?;
-                    seen[*next] = true;
-                    stack.push(*next);
-                }
-            }
-        }
-        Builder::source_sort_usizes(admission, &mut component).map_err(traversal_refusal)?;
-        traversal_reserve(admission, &mut result, 1)?;
-        result.push(component);
-    }
+    let mut walk = SourceWalk {
+        admission,
+        contains,
+        poll,
+        component: Vec::new(),
+        result: Vec::new(),
+    };
+    walk_components(
+        adjacency.len(),
+        allowed,
+        |state, next| adjacency[state].get(next).copied(),
+        &mut walk,
+    )?;
     traversal_work(admission, Some(0))?;
-    Ok(result)
+    Ok(walk.result)
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-15")]
@@ -1995,6 +1994,90 @@ mod source_traversal_tests {
         );
         drop(admission);
         assert!(storage > 17 && work.consumed_work() > 0);
+    }
+
+    /// One walk of `components_in` over the members of a six-node graph that
+    /// leave out node 4, under a work ceiling and a storage ceiling: the
+    /// result, the work already consumed at each poll, and the work and
+    /// storage consumed at the end.
+    fn restricted_walk(
+        admitted: bool,
+        work_units: u64,
+        storage_bytes: u64,
+    ) -> (String, Vec<u64>, u64, u64) {
+        let adjacency = vec![
+            vec![1, 4],
+            vec![2],
+            vec![0, 3, 3],
+            vec![5],
+            vec![0],
+            vec![3, 5, 4],
+        ];
+        let mut scalar = crate::timed_world::METER;
+        scalar.work_units = work_units;
+        let work = WorkScope::new(scalar);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 0;
+        let admission = admitted.then(|| {
+            Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                storage_bytes,
+                &cancel,
+            )))
+        });
+        let mut polls = Vec::new();
+        let result = components_in(
+            &adjacency,
+            [0, 1, 2, 3, 5].into_iter(),
+            &mut |state| state != 4,
+            &mut || {
+                polls.push(work.consumed_work());
+                traversal_work(admission.as_ref(), Some(1))
+            },
+            admission.as_ref(),
+        );
+        let result = format!("{result:?}");
+        drop(admission);
+        (result, polls, work.consumed_work(), storage)
+    }
+
+    /// FNV-1a, so a long record of a walk is one literal.
+    fn digest(record: &str) -> u64 {
+        record.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    /// The restricted walk's components, polls, charges and first refusal at
+    /// every work and storage ceiling, recorded as literals.
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn restricted_walk_keeps_its_polls_charges_and_refusal_points() {
+        let components = "Ok([[0, 1, 2], [3, 5]])";
+        let (result, polls, work, storage) = restricted_walk(false, u64::MAX, u64::MAX);
+        assert_eq!(result, components);
+        let unadmitted = (polls.len(), work, storage);
+
+        let (result, polls, work, storage) = restricted_walk(true, u64::MAX, u64::MAX);
+        assert_eq!(result, components);
+        let admitted = (polls.len(), work, storage, digest(&format!("{polls:?}")));
+        let by_work = (0..=work)
+            .map(|ceiling| format!("{:?};", restricted_walk(true, ceiling, u64::MAX)))
+            .collect::<String>();
+        let by_storage = (0..=storage)
+            .map(|ceiling| format!("{:?};", restricted_walk(true, u64::MAX, ceiling)))
+            .collect::<String>();
+        assert_eq!(
+            (unadmitted, admitted, digest(&by_work), digest(&by_storage)),
+            (
+                (35, 0, 0),
+                (53, 901, 782, 16_399_501_146_757_293_615),
+                15_439_563_752_010_771_003,
+                8_231_304_821_732_047_257
+            )
+        );
     }
 
     #[trace("FR-204-AC-45")]
