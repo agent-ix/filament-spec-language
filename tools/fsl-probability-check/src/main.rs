@@ -344,16 +344,18 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
             execution_points: Some(&spine::StateClauseExecutionPoints::default()),
         },
         fsl_replay::spine::UnitCheckOptions {
+            package_name: request
+                .package_name
+                .ok_or_else(|| "a source request names package_name".to_owned())?,
+            models: &models,
+            dependencies: &DependencyInput::default(),
+            limits: spine_limits,
+            cancel,
+            integer_division: None,
+            temporal_selections: &[],
+            clocks: None,
+            refinement_internals: None,
             check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
-            ..fsl_replay::spine::UnitCheckOptions::new(
-                request
-                    .package_name
-                    .ok_or_else(|| "a source request names package_name".to_owned())?,
-                &models,
-                &DependencyInput::default(),
-                spine_limits,
-                cancel,
-            )
         },
     )
     .map_err(|error| format!("kernel checking refused: {error:?}"))?
