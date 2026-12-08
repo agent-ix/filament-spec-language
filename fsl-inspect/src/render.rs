@@ -1251,11 +1251,12 @@ fn region_json(region: &SourceRegion) -> RegionJson<'_> {
     }
 }
 
+#[implements("FR-298-AC-4")]
 fn counterexample_json<'a>(
     view: &'a CounterexampleView<'_>,
 ) -> Result<CounterexampleJson<'a>, Failure> {
     Ok(CounterexampleJson {
-        function: view.function.to_string(),
+        function: view.function.render_dotted(),
         assignments: view
             .assignments
             .iter()
@@ -1588,8 +1589,9 @@ where
     }
 }
 
+#[implements("FR-298-AC-2", "FR-298-AC-10")]
 fn counterexample_text(writer: &mut Writer<'_>, view: &CounterexampleView<'_>) -> Step {
-    writer.unit(|| format!("Counterexample for {}\n", view.function))?;
+    writer.unit(|| format!("Counterexample for {}\n", view.function.render_dotted()))?;
     writer.unit(|| String::from("Parameter | Value\n"))?;
     let mut assignments = view.assignments.iter().collect::<Vec<_>>();
     assignments.sort_by_key(|assignment| assignment.declaration_order);
@@ -1748,7 +1750,7 @@ mod tests {
     const EXPECTED_JSON: &[&str] = &[
         r#"refusal: {"format":"filament.inspect-view/v1","view":{"kind":"outcome","data":{"document":{"format":"filament-outcome/1","operation":"analyze","last_stage":null,"category":"refusal","items":[],"diagnostics":[{"cause":null,"code":"ill_typed","details":null,"locus":{"kind":"region","source":{"authority":"tests","identity":"ref-inv"},"start":4,"end":5},"message":"bad value"}],"artifacts":[],"result":null},"loci":[{"locus":{"kind":"region","source":{"authority":"tests","identity":"ref-inv"},"start":4,"end":5},"regions":[{"source_authority":"tests","source_identity":"ref-inv","start":4,"end":5}]}]}}}"#,
         r#"proved: {"format":"filament.inspect-view/v1","view":{"kind":"outcome","data":{"document":{"format":"filament-outcome/1","operation":"prove","last_stage":null,"category":"success","items":[{"request_index":0,"record":{"settled_by":"result"},"result":"proved","cause":null,"basis":{"type":"inductive","depth":0},"certification":"trusted","accounting":{"request_index":0,"settled_by":"result"},"category":"success"},{"request_index":1,"record":{"settled_by":"result"},"result":"proved","cause":null,"basis":{"type":"bounded-proof","checks":1},"certification":"certified","accounting":{"request_index":1,"settled_by":"result"},"category":"success"},{"request_index":2,"record":{"settled_by":"result"},"result":"proved","cause":null,"basis":{"type":"exhaustive"},"certification":"uncertified","accounting":{"request_index":2,"settled_by":"result"},"category":"success"},{"request_index":3,"record":{"settled_by":"result"},"result":"failed","cause":null,"accounting":{"request_index":3,"settled_by":"result"},"category":"internal-failure"}],"diagnostics":[],"artifacts":[],"result":null},"loci":[]}}}"#,
-        r#"counterexample: {"format":"filament.inspect-view/v1","view":{"kind":"counterexample","data":{"function":"check","assignments":[{"parameter":"p","declaration_order":0,"identity":"fixture:[\"x\",]:0","value_text":"{\"type\":\"boolean\",\"value\":true}"}],"certification":"trusted"}}}"#,
+        r#"counterexample: {"format":"filament.inspect-view/v1","view":{"kind":"counterexample","data":{"function":"module.check","assignments":[{"parameter":"p","declaration_order":0,"identity":"fixture:[\"x\",]:0","value_text":"{\"type\":\"boolean\",\"value\":true}"}],"certification":"trusted"}}}"#,
         r#"lasso: {"format":"filament.inspect-view/v1","view":{"kind":"trace","data":{"shape":{"kind":"lasso","prefix":2,"loop_len":2},"positions":[{"position":0,"authority":"tests","identity":"s0"},{"position":1,"authority":"tests","identity":"s1"},{"position":2,"authority":"tests","identity":"s2"},{"position":3,"authority":"tests","identity":"s3"}],"loop_start":2,"deciding_position":1}}}"#,
         r#"graph: {"format":"filament.inspect-view/v1","view":{"kind":"state_graph","data":{"states":[{"index":0,"key_hex":"30","depth":0,"expanded":true,"findings":0},{"index":1,"key_hex":"31","depth":1,"expanded":true,"findings":0},{"index":2,"key_hex":"32","depth":2,"expanded":true,"findings":0}],"transitions":[{"source":0,"target":1,"transition_hex":"227374657022"},{"source":1,"target":2,"transition_hex":"227374657022"}],"completion":{"kind":"exhaustive","stats":{"states":3,"transitions":2,"depth":2},"horizon":null,"limit":null,"cause":null},"partial":false}}}"#,
     ];
@@ -2192,9 +2194,11 @@ mod tests {
         let region = input.region(Span { start: 4, end: 5 }).unwrap();
         let refusal = refusal_over(&region, region.end(), "bad value");
         let proved = proved_document();
-        let function =
-            fsl_replay::QualifiedName::new(vec![filament_exact::Identifier::new("check").unwrap()])
-                .unwrap();
+        let function = fsl_replay::QualifiedName::new(vec![
+            filament_exact::Identifier::new("module").unwrap(),
+            filament_exact::Identifier::new("check").unwrap(),
+        ])
+        .unwrap();
         let node = filament_exact::NodeKey::new(
             "fixture",
             vec![filament_exact::PathSegment::Text(String::from("x"))],
@@ -2244,6 +2248,9 @@ mod tests {
             // Render the display forms between the two JSON renders.
             let text = render_default(view, RenderForm::Text);
             assert!(!text.as_str().is_empty());
+            if *name == "counterexample" {
+                assert!(text.as_str().starts_with("Counterexample for module.check\n"));
+            }
             if matches!(view, View::Trace(_) | View::StateGraph(_)) {
                 assert!(!render_default(view, RenderForm::Dot).as_str().is_empty());
             }
