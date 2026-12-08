@@ -298,7 +298,7 @@ pub fn mapping_support(
         }
     }
     Ok(Classification {
-        support: support_of(profile, future, past, unclosed, surrounding),
+        support: support_of(profile, future, past, extent, surrounding),
         retained: Retained {
             declaration: subject.declaration().clone(),
             profile: subject.profile().clone(),
