@@ -511,15 +511,21 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
         let selected = replay::select(&parsed, &models, limits.model, &cancel)
             .unwrap()
             .into_value();
-        let checked = replay::check_with_temporal_selections_and_execution_points(
-            &parsed,
-            "aggregate-use-labels".to_owned(),
-            &Default::default(),
-            &selections,
-            &selected,
-            &replay::DependencyInput::default(),
-            limits,
-            &cancel,
+        let checked = replay::check(
+            fsl_replay::spine::CheckSubject {
+                parsed: &parsed,
+                execution_points: Some(&Default::default()),
+            },
+            fsl_replay::spine::UnitCheckOptions {
+                temporal_selections: &selections,
+                ..fsl_replay::spine::UnitCheckOptions::new(
+                    "aggregate-use-labels".to_owned(),
+                    &selected,
+                    &replay::DependencyInput::default(),
+                    limits,
+                    &cancel,
+                )
+            },
         )
         .unwrap()
         .into_value();

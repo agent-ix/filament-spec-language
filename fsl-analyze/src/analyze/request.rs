@@ -2224,11 +2224,13 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            "probability-default".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "probability-default".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the Link claim checks")
         .into_value();
@@ -2356,11 +2358,13 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            "operation-contract-extent".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "operation-contract-extent".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the Link package checks")
         .into_value();

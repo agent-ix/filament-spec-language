@@ -297,20 +297,18 @@ fn compile_accepts_a_multi_unit_program_array() {
         fsl_replay::spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
             .unwrap()
             .into_value();
-    let checked = fsl_replay::spine::check_units_with_refinement_internals(
+    let checked = fsl_replay::spine::check_units(
         &admitted,
-        "test:unit-a".to_owned(),
-        fsl_replay::spine::SourceInputs {
-            refinement_internals: Some(json!([])),
-            temporal_selections: &[],
-            clocks: None,
-            check_mode: None,
-            integer_division: None,
+        fsl_replay::spine::UnitCheckOptions {
+            refinement_internals: Some(&json!([])),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "test:unit-a".to_owned(),
+                &models,
+                &dependencies,
+                limits,
+                &cancel,
+            )
         },
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
     )
     .unwrap()
     .into_value();
@@ -1021,20 +1019,18 @@ fn refinement_internals_compile_matches_the_spine_composition() {
         )
         .unwrap()
         .into_value();
-        let checked = fsl_replay::spine::check_units_with_refinement_internals(
+        let checked = fsl_replay::spine::check_units(
             &admitted,
-            "test:spine".to_owned(),
-            fsl_replay::spine::SourceInputs {
-                refinement_internals: root_internals,
-                temporal_selections: &[],
-                clocks: None,
-                check_mode: None,
-                integer_division: None,
+            fsl_replay::spine::UnitCheckOptions {
+                refinement_internals: root_internals.as_ref(),
+                ..fsl_replay::spine::UnitCheckOptions::new(
+                    "test:spine".to_owned(),
+                    &models,
+                    &dependencies,
+                    limits,
+                    &cancel,
+                )
             },
-            &models,
-            &dependencies,
-            limits,
-            &cancel,
         )
         .unwrap()
         .into_value();

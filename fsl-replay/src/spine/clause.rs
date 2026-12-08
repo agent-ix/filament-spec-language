@@ -2332,35 +2332,24 @@ fn run_compiling(
         } else {
             temporal_selections.to_vec()
         };
-        let source_inputs = crate::spine::SourceInputs {
-            refinement_internals: None,
-            temporal_selections: &check_selections,
-            clocks: by_name.then_some(&request.clocks),
-            check_mode: None,
-            integer_division: None,
-        };
-        let checked = if let Some(function_modes) = function_modes {
-            front_end::check_with_refinement_internals_and_function_modes(
-                &parsed,
-                request.package_name.clone(),
-                source_inputs,
-                &models,
-                &request.dependencies,
-                request.limits,
-                &cancel,
-                Some(function_modes),
-            )?
-        } else {
-            front_end::check_with_refinement_internals(
-                &parsed,
-                request.package_name.clone(),
-                source_inputs,
-                &models,
-                &request.dependencies,
-                request.limits,
-                &cancel,
-            )?
-        }
+        let checked = front_end::check_controlled(
+            front_end::CheckSubject::from(&parsed),
+            front_end::UnitCheckOptions {
+                temporal_selections: &check_selections,
+                clocks: by_name.then_some(&request.clocks),
+                ..front_end::UnitCheckOptions::new(
+                    request.package_name.clone(),
+                    &models,
+                    &request.dependencies,
+                    request.limits,
+                    &cancel,
+                )
+            },
+            front_end::CheckControls {
+                function_modes,
+                ..front_end::CheckControls::default()
+            },
+        )?
         .into_value();
         let package_selections = if by_name {
             request
@@ -3102,9 +3091,9 @@ pub fn run_bare_value_invariants(
         Some(&mut *budget),
     )
     .map_err(|refusal| {
-        ValueInvariantsBatchFailure::ModelInput(Box::new(
-            ReplayPendingPackageForm::from_evaluator(refusal),
-        ))
+        ValueInvariantsBatchFailure::ModelInput(Box::new(ReplayPendingPackageForm::from_evaluator(
+            refusal,
+        )))
     })?;
     let input = model.input();
     run_value_invariants(
@@ -3247,20 +3236,19 @@ fn compile_program_parts(
         }
         let models = front_end::select(&parsed, packages, limits.model, &cancel)?.into_value();
         let check_selections = clocks.check_selections(&parsed);
-        let checked = front_end::check_with_refinement_internals(
+        let checked = front_end::check(
             &parsed,
-            package_name.clone(),
-            crate::spine::SourceInputs {
-                refinement_internals: None,
+            crate::spine::UnitCheckOptions {
                 temporal_selections: &check_selections,
                 clocks: Some(clocks),
-                check_mode: None,
-                integer_division: None,
+                ..crate::spine::UnitCheckOptions::new(
+                    package_name.clone(),
+                    &models,
+                    dependencies,
+                    limits,
+                    &cancel,
+                )
             },
-            &models,
-            dependencies,
-            limits,
-            &cancel,
         )?
         .into_value();
         let package_selections = clocks

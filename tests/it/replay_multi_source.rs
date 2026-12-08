@@ -125,11 +125,13 @@ fn positive_multi_unit_package() -> Vec<u8> {
     .into_value();
     let checked = spine::check_units(
         &admitted,
-        "fixture".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .unwrap()
     .into_value();
@@ -328,11 +330,13 @@ fn d10_units(reverse: bool) -> D10Units {
     .into_value();
     let checked = spine::check_units(
         &admitted,
-        "d10-package".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "d10-package".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("D10 links")
     .into_value();

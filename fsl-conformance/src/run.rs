@@ -318,11 +318,13 @@ impl Prepared {
     ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
         check(
             &self.parsed,
-            self.package_name.to_owned(),
-            &self.models,
-            &DependencyInput::default(),
-            limits,
-            cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                self.package_name.to_owned(),
+                &self.models,
+                &DependencyInput::default(),
+                limits,
+                cancel,
+            ),
         )
     }
 

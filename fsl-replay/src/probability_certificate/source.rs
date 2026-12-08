@@ -340,11 +340,13 @@ fn check_recompiled(
         .into_value();
     let checked = spine::check(
         &parsed,
-        request.package_name.to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits.spine,
-        cancel,
+        crate::spine::UnitCheckOptions::new(
+            request.package_name.to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits.spine,
+            cancel,
+        ),
     )
     .map_err(|failure| ProbabilitySourceError::Compile(Box::new(failure)))?
     .into_value();

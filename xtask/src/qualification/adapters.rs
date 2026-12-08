@@ -821,11 +821,13 @@ fn run(
     };
     let checked = match spine::check(
         &parsed,
-        "qualification".to_owned(),
-        &selected,
-        &spine::DependencyInput::default(),
-        limits.spine,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "qualification".to_owned(),
+            &selected,
+            &spine::DependencyInput::default(),
+            limits.spine,
+            &cancel,
+        ),
     ) {
         Ok(checked) => checked.into_value(),
         Err(failure) => return front_end_failure(failure),

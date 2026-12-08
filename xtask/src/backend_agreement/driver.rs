@@ -534,11 +534,13 @@ fn compile(
         .into_value();
     let checked = spine::check(
         &parsed,
-        source.0.path.clone(),
-        &models,
-        &DependencyInput::default(),
-        limits.spine,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            source.0.path.clone(),
+            &models,
+            &DependencyInput::default(),
+            limits.spine,
+            &cancel,
+        ),
     )
     .map_err(compile_error)?
     .into_value();
@@ -859,11 +861,13 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             .into_value();
         let checked = spine::check(
             &parsed,
-            "counter-step.native".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits.spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "counter-step.native".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits.spine,
+                &cancel,
+            ),
         )
         .unwrap()
         .into_value();
@@ -974,11 +978,13 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             .into_value();
         let checked = spine::check(
             &parsed,
-            "protocol-counter.native".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits.spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "protocol-counter.native".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits.spine,
+                &cancel,
+            ),
         )
         .unwrap()
         .into_value();

@@ -142,11 +142,13 @@ fn linked(body_b: &str) -> Result<Vec<spine::CheckedUnit>, String> {
     .into_value();
     check_units(
         &admitted,
-        "aggregate-dispatch".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "aggregate-dispatch".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .map(|checked| checked.into_value())
     .map_err(|error| format!("check: {error:?}"))
@@ -183,11 +185,13 @@ fn linked_clauses(reverse: bool) -> Vec<spine::CheckedUnit> {
     .into_value();
     check_units(
         &admitted,
-        "split-clause-package".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "split-clause-package".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("split clauses link")
     .into_value()
@@ -249,11 +253,13 @@ fn d10(swapped: bool, split_pb1: bool, reverse: bool) -> Vec<spine::CheckedUnit>
     .into_value();
     check_units(
         &admitted,
-        "d10-package".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "d10-package".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("D10 package links")
     .into_value()
@@ -324,11 +330,13 @@ fn d10_single(swapped: bool) -> spine::CheckedUnit {
     );
     check_units(
         &admitted,
-        "d10-single-package".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "d10-single-package".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("single D10 package links")
     .into_value()
@@ -632,11 +640,13 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
     assert_eq!(models.models().len(), 2, "both identities remain selected");
     let checked = check_units(
         &admitted,
-        "source-local-aliases".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "source-local-aliases".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("each source's M resolves to its own model identity")
     .into_value();
@@ -661,11 +671,13 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
     .into_value();
     let refusal = check_units(
         &duplicate_list,
-        "same-unit-duplicate-alias".to_owned(),
-        &duplicate_models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "same-unit-duplicate-alias".to_owned(),
+            &duplicate_models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect_err("a same-unit duplicate model alias refuses");
     assert!(format!("{refusal:?}").contains("DuplicateAlias"));
@@ -692,11 +704,13 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
     .into_value();
     let refusal = check_units(
         &units,
-        "cross-unit-dedup-preserves-local-duplicate".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "cross-unit-dedup-preserves-local-duplicate".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect_err("a later unit's M=I then M=J selections remain a duplicate");
     assert!(format!("{refusal:?}").contains("DuplicateAlias"));
@@ -770,11 +784,13 @@ fn aggregate_resolves_a_reused_import_alias_per_source_unit() {
     .into_value();
     let checked = check_units(
         &admitted,
-        "source-local-imports".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "source-local-imports".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("each m::f resolves against its declaring unit's import")
     .into_value();
@@ -805,11 +821,13 @@ fn aggregate_resolves_a_reused_import_alias_per_source_unit() {
     .into_value();
     let refusal = check_units(
         &admitted,
-        "source-local-import-no-leak".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "source-local-import-no-leak".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect_err("unit B cannot use unit A's import alias");
     let refusal = refusal

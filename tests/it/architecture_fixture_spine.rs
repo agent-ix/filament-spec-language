@@ -237,11 +237,13 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     );
     let checked = fsl_replay::spine::check(
         &parsed,
-        "tc-1308-fcd-i2".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "tc-1308-fcd-i2".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("field, Port and Connection references check on the spine")
@@ -383,11 +385,13 @@ fn spine_check(
         .into_value();
     Ok(fsl_replay::spine::check(
         &parsed,
-        "fcd-refusals".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fcd-refusals".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(fault)?
     .into_value())

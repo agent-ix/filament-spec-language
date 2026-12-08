@@ -152,11 +152,13 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
                 .into_value();
             let checked = check(
                 &parsed,
-                case.parameters.package_name.to_owned(),
-                &models,
-                &DependencyInput::default(),
-                limits,
-                &cancel,
+                fsl_replay::spine::UnitCheckOptions::new(
+                    case.parameters.package_name.to_owned(),
+                    &models,
+                    &DependencyInput::default(),
+                    limits,
+                    &cancel,
+                ),
             )
             .expect("the package checks")
             .into_value();

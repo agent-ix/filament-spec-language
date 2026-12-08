@@ -776,11 +776,13 @@ fn try_compile_supplied_inspecting(
     let dependencies = DependencyInput::new(libraries).expect("a case's libraries are distinct");
     let checked = spine::check(
         &parsed,
-        "catalog-source".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "catalog-source".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .map_err(|error| Refusal::new("check", error))?
     .into_value();

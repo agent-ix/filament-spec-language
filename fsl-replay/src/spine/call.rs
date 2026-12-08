@@ -1029,21 +1029,14 @@ pub(crate) fn run_reading_with_policy<T>(
         .map_err(refusal)?
         .into_value();
     let check_selections = call.clocks.check_selections(&parsed);
-    let checked = front_end::check_with_refinement_internals_and_integer_division(
+    let checked = front_end::check(
         &parsed,
-        package_name,
-        super::SourceInputs {
-            refinement_internals: None,
+        super::UnitCheckOptions {
+            integer_division,
             temporal_selections: &check_selections,
             clocks: Some(&call.clocks),
-            check_mode: None,
-            integer_division: None,
+            ..super::UnitCheckOptions::new(package_name, &models, dependencies, limits, cancel)
         },
-        &models,
-        dependencies,
-        integer_division,
-        limits,
-        cancel,
     )
     .map_err(refusal)?
     .into_value();

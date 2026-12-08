@@ -130,11 +130,13 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
         .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        "tc-1062-port-role".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "tc-1062-port-role".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("the roles check on the spine")

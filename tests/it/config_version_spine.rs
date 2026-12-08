@@ -273,11 +273,13 @@ fn parent_order_decision_path(
         .into_value();
     let checked = check(
         &parsed,
-        request.package_name.clone(),
-        &models,
-        &request.dependencies,
-        request.limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            request.package_name.clone(),
+            &models,
+            &request.dependencies,
+            request.limits,
+            &cancel,
+        ),
     )
     .expect("the selected unit checks")
     .into_value();

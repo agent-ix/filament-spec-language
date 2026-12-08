@@ -94,11 +94,13 @@ fn compilation_retains_the_actual_core_document_and_the_existing_artifact() {
         .into_value();
     let checked = spine::check(
         &parsed,
-        "offered:unit".into(),
-        &selected,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "offered:unit".into(),
+            &selected,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .unwrap()
     .into_value();

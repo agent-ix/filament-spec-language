@@ -744,22 +744,28 @@ pub(super) fn prepare(
         .map_err(failure)?
         .into_value();
     let checked = match &integer_division {
-        Some(law) => fsl_replay::spine::check_with_integer_division(
+        Some(law) => fsl_replay::spine::check(
             &parsed,
-            package_name(source.source().identity()),
-            &admitted,
-            &dependencies,
-            law,
-            limits,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions {
+                integer_division: Some(*law),
+                ..fsl_replay::spine::UnitCheckOptions::new(
+                    package_name(source.source().identity()),
+                    &admitted,
+                    &dependencies,
+                    limits,
+                    &cancel,
+                )
+            },
         ),
         None => fsl_replay::spine::check(
             &parsed,
-            package_name(source.source().identity()),
-            &admitted,
-            &dependencies,
-            limits,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                package_name(source.source().identity()),
+                &admitted,
+                &dependencies,
+                limits,
+                &cancel,
+            ),
         ),
     }
     .map_err(failure)?
@@ -948,11 +954,13 @@ mod tests {
             .into_value();
         fsl_replay::spine::check(
             &parsed,
-            "app".to_owned(),
-            &admitted,
-            dependencies,
-            limits,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "app".to_owned(),
+                &admitted,
+                dependencies,
+                limits,
+                &cancel,
+            ),
         )
         .expect("the unit checks")
         .into_value()

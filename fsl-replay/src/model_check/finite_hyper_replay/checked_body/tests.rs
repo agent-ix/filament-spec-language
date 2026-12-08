@@ -38,11 +38,13 @@ fn checked(functions: &str, body: &str) -> spine::CheckedUnit {
         .into_value();
     spine::check(
         &parsed,
-        "finite-body".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        crate::spine::UnitCheckOptions::new(
+            "finite-body".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("native function and finite clause check")
     .into_value()

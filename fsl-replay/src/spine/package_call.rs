@@ -556,11 +556,13 @@ mod tests {
             .into_value();
         let checked = crate::spine::check(
             &parsed,
-            "config_version".to_owned(),
-            &selected,
-            &crate::spine::DependencyInput::default(),
-            limits,
-            &cancel,
+            crate::spine::UnitCheckOptions::new(
+                "config_version".to_owned(),
+                &selected,
+                &crate::spine::DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )
         .expect("ConfigVersion source checks")
         .into_value();

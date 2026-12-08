@@ -162,21 +162,22 @@ fn compile_with(documents: &Documents, text: String, dependencies: &DependencyIn
     )
     .expect("the unit parses");
     let selections = selections(&cst);
-    let checked = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        "fixture".to_owned(),
-        &StateClauseExecutionPoints::new(),
-        spine::SourceInputs {
-            temporal_selections: &selections,
-            // A function body is checked under Kernel, so `refusingCount`'s
-            // range refusal is left to S6a; the temporal clauses stay Linked.
-            check_mode: Some(CheckMode::Kernel),
-            ..spine::SourceInputs::default()
+    let checked = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&StateClauseExecutionPoints::new()),
         },
-        &models,
-        dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions {
+            temporal_selections: &selections,
+            check_mode: Some(CheckMode::Kernel),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                dependencies,
+                limits,
+                &cancel,
+            )
+        },
     )
     .expect("the unit checks")
     .into_value();

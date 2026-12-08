@@ -311,11 +311,13 @@ mod tests {
         .into_value();
         let unit = spine::check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )
         .expect("checks")
         .into_value();

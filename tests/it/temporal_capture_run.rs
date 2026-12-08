@@ -494,11 +494,13 @@ fn package_run(
         .into_value();
     let checked = spine::check(
         &parsed,
-        "guarded".to_owned(),
-        &models,
-        &Default::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "guarded".to_owned(),
+            &models,
+            &Default::default(),
+            limits,
+            &cancel,
+        ),
     )
     .unwrap()
     .into_value();

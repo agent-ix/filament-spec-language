@@ -72,11 +72,13 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
         .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        spine_limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            spine_limits,
+            &cancel,
+        ),
     )
     .expect("checks")
     .into_value();

@@ -89,11 +89,13 @@ fn compile_source(
         .into_value();
     let checked = spine::check(
         &parsed,
-        "certificate-fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "certificate-fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .unwrap()
     .into_value();

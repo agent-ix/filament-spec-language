@@ -131,18 +131,21 @@ fn try_compile_with_mode(
     let models = spine::select(&parsed, &packages, limits.model, &cancel)
         .unwrap()
         .into_value();
-    let checked = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        "bounded-fixture".to_owned(),
-        &spine::StateClauseExecutionPoints::default(),
-        spine::SourceInputs {
-            check_mode,
-            ..spine::SourceInputs::default()
+    let checked = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&spine::StateClauseExecutionPoints::default()),
         },
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions {
+            check_mode,
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "bounded-fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
+        },
     )?
     .into_value();
     Ok((checked, packages))

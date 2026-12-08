@@ -3443,18 +3443,22 @@ pub(crate) fn run_spine_with_temporal_selections_and_execution_points(
         .map_err(refusal)?
         .into_value();
     let checked = spine::check_for_continuation(
-        &parsed,
-        spine::ContinuationInputs {
-            package_name: package.as_str().to_owned(),
-            execution_points,
-            temporal_selections,
-            integer_division,
-            function_modes,
+        spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(execution_points),
         },
-        &models,
-        dependencies,
-        limits,
-        &cancel,
+        spine::UnitCheckOptions {
+            integer_division,
+            temporal_selections,
+            ..spine::UnitCheckOptions::new(
+                package.as_str().to_owned(),
+                &models,
+                dependencies,
+                limits,
+                &cancel,
+            )
+        },
+        function_modes,
     )
     .map_err(refusal)?
     .into_value();
@@ -4051,30 +4055,33 @@ fn run_spine_units<C: ParseCallCounter>(
             .flat_map(|unit| clocks.check_selections(unit))
             .collect(),
     };
-    let checked = spine::check_units_with_options(
+    let checked = spine::check_units_controlled(
         &admitted,
-        package.as_str().to_owned(),
-        &models,
-        dependencies,
         spine::UnitCheckOptions {
-            integer_division: None,
             temporal_selections: &check_selections,
             clocks: match clocks {
                 RecompileClocks::Explicit(_) => None,
                 RecompileClocks::ByName(clocks) => Some(clocks),
             },
-            continue_protocol_refusals: true,
             refinement_internals: refinement_internals
                 .map(internals_value)
                 .transpose()?
                 .as_ref(),
             check_mode: Some(check_mode),
+            ..spine::UnitCheckOptions::new(
+                package.as_str().to_owned(),
+                &models,
+                dependencies,
+                limits,
+                &cancel,
+            )
+        },
+        spine::CheckControls {
+            external_package_bytes: Some(external_package_bytes),
+            continue_protocol_refusals: true,
             function_modes: Some(function_modes),
             extension_catalog: None,
-            external_package_bytes: Some(external_package_bytes),
         },
-        limits,
-        &cancel,
     )
     .map_err(&refusal)
     .map_err(external_package_bound)?

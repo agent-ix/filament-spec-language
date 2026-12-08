@@ -65,11 +65,13 @@ fn compile_with(
         .into_value();
     let checked = check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("the unit checks")
     .into_value();

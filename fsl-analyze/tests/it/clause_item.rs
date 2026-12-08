@@ -506,11 +506,13 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     .into_value();
     let checked = check_units(
         &units,
-        "package".to_owned(),
-        &selected,
-        &dependencies,
-        SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "package".to_owned(),
+            &selected,
+            &dependencies,
+            SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("the qualified frontend checks both source units")
     .into_value();

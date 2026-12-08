@@ -133,20 +133,18 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     let models = spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
         .unwrap()
         .into_value();
-    let checked = spine::check_units_with_refinement_internals(
+    let checked = spine::check_units(
         &admitted,
-        ROOT.into(),
-        fsl_replay::spine::SourceInputs {
-            refinement_internals: Some(root_internals.clone()),
-            temporal_selections: &[],
-            clocks: None,
-            check_mode: None,
-            integer_division: None,
+        fsl_replay::spine::UnitCheckOptions {
+            refinement_internals: Some(&root_internals),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                ROOT.into(),
+                &models,
+                &dependencies,
+                limits,
+                &cancel,
+            )
         },
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
     )
     .expect("the actual root and dependency lists check in their own owners")
     .into_value();

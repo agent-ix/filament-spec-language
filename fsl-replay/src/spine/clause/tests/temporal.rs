@@ -5721,10 +5721,7 @@ fn mixed_unit_clock_with_declarations(
     profiles: &str,
     declarations: &str,
 ) -> MixedUnitClock {
-    use crate::spine::{
-        check_with_temporal_selections_and_execution_points, parse, select, DependencyInput,
-        ParseRequest, SpineLimits,
-    };
+    use crate::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
 
     let package = super::receiver_frames::fixture::PACKAGE;
     let mut document = super::receiver_frames::fixture::document(&[], &[]);
@@ -5785,19 +5782,25 @@ fn mixed_unit_clock_with_declarations(
     let models = select(&parsed, &packages, limits.model, &cancel)
         .expect("I1 admits the package")
         .into_value();
-    let checked = check_with_temporal_selections_and_execution_points(
-        &parsed,
-        library.to_owned(),
-        &BTreeMap::new(),
-        if checked_with_selections {
-            &selections
-        } else {
-            &[]
+    let checked = check(
+        crate::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&BTreeMap::new()),
         },
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        crate::spine::UnitCheckOptions {
+            temporal_selections: if checked_with_selections {
+                &selections
+            } else {
+                &[]
+            },
+            ..crate::spine::UnitCheckOptions::new(
+                library.to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
+        },
     )
     .unwrap_or_else(|failure| panic!("the unit checks: {failure:?}"))
     .into_value();

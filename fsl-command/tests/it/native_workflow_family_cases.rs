@@ -529,11 +529,13 @@ fn checked(body: &str) -> workflow::CheckedUnit {
     .into_value();
     workflow::check(
         &parsed,
-        "family".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "family".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &Cancel::new(),
+        ),
     )
     .expect("family body checks")
     .into_value()

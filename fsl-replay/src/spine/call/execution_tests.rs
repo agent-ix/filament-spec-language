@@ -146,11 +146,13 @@ fn checked_source(path: &str, text: &str) -> front_end::CheckedUnit {
     .into_value();
     front_end::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &cancel,
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("checks")
     .into_value()

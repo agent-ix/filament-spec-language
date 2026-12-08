@@ -338,20 +338,23 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
     let models = spine::select(&parsed, &packages, spine_limits.model, cancel)
         .map_err(|error| format!("model selection refused: {error:?}"))?
         .into_value();
-    let checked = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        request
-            .package_name
-            .ok_or_else(|| "a source request names package_name".to_owned())?,
-        &spine::StateClauseExecutionPoints::default(),
-        spine::SourceInputs {
-            check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
-            ..spine::SourceInputs::default()
+    let checked = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&spine::StateClauseExecutionPoints::default()),
         },
-        &models,
-        &DependencyInput::default(),
-        spine_limits,
-        cancel,
+        fsl_replay::spine::UnitCheckOptions {
+            check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                request
+                    .package_name
+                    .ok_or_else(|| "a source request names package_name".to_owned())?,
+                &models,
+                &DependencyInput::default(),
+                spine_limits,
+                cancel,
+            )
+        },
     )
     .map_err(|error| format!("kernel checking refused: {error:?}"))?
     .into_value();

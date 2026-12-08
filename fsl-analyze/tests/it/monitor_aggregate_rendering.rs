@@ -87,19 +87,22 @@ fn compile(documents: &Documents, text: &str, clock: ClockConfiguration) -> Comp
         declaration.span(),
         clock,
     )];
-    let unit = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        "fixture".to_owned(),
-        &StateClauseExecutionPoints::new(),
-        spine::SourceInputs {
+    let unit = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&StateClauseExecutionPoints::new()),
+        },
+        fsl_replay::spine::UnitCheckOptions {
             temporal_selections: &selections,
             check_mode: Some(CheckMode::Kernel),
-            ..spine::SourceInputs::default()
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
         },
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
     )
     .expect("the actual source checks")
     .into_value();

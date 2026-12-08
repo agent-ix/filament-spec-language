@@ -807,8 +807,7 @@ pub(crate) struct WireParts<'r, 'a> {
     pub(crate) byte_provision: Vec<(String, String, Vec<u8>)>,
     pub(crate) backend: &'static str,
     pub(crate) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
-    pub(crate) source_observation:
-        Option<&'r fsl_semantics::model::observation::DocumentRef>,
+    pub(crate) source_observation: Option<&'r fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// FR-128's replay request over `package` and the witness envelope of
@@ -2404,11 +2403,13 @@ protocol Flow using p over (input: M::Widget) on origin {
             .into_value();
         let checked = check(
             &parsed,
-            "replay-clock".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "replay-clock".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the real source passes checking")
         .into_value();

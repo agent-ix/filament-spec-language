@@ -316,7 +316,7 @@ The package is read back with the same domain documents as evidence
 
 **Accepted execution points.** `--execution-points <file>` supplies accepted
 state-clause execution points (FR-104-AC-15) through the producer's
-`check_with_execution_points` (`fsl_replay::compile_package_with_execution_points`),
+`check` (the `execution_points` member of `fsl_replay::compile_package`'s request),
 so the emitted state clauses carry them. The file is a JSON object from the
 exact authored clause name to an execution point: `{"kind": "initialization" |
 "handler", "name": "<anchor>"}` or `{"kind": "pre" | "post", "operation":

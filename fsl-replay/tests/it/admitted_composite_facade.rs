@@ -111,11 +111,13 @@ fn with_spine_package<T>(text: &str, read: impl FnOnce(&fsl_package::CheckedPack
         .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("checks")
     .into_value();

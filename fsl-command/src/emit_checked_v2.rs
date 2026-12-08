@@ -579,17 +579,22 @@ pub(crate) fn compile_inputs(
     let admitted = spine::select(&parsed, &packages, limits.model, &cancel)
         .map_err(refusal)?
         .into_value();
-    let outcome: Result<_, spine::FrontEndFailure> =
-        spine::check_with_temporal_selections_and_execution_points(
-            &parsed,
-            package.as_str().to_owned(),
-            &points,
-            &clause_clock_selections(&parsed, &temporal_selections),
-            &admitted,
-            &dependencies,
-            limits,
-            &cancel,
-        );
+    let outcome: Result<_, spine::FrontEndFailure> = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&points),
+        },
+        fsl_replay::spine::UnitCheckOptions {
+            temporal_selections: &clause_clock_selections(&parsed, &temporal_selections),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                package.as_str().to_owned(),
+                &admitted,
+                &dependencies,
+                limits,
+                &cancel,
+            )
+        },
+    );
     let inventory = formal_identity(&source_path).and_then(|formal| {
         fsl_replay::source_inventory::fsl_inventory(Some(&parsed), &outcome, &formal)
             .map_err(InventoryError::Refused)

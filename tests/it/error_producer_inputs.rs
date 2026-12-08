@@ -1394,11 +1394,13 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        "original:diagnostics".into(),
-        &models,
-        &fsl_replay::spine::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "original:diagnostics".into(),
+            &models,
+            &fsl_replay::spine::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("original source checks")
     .into_value();
@@ -1762,11 +1764,13 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        "original:diagnostics".into(),
-        &models,
-        &fsl_replay::spine::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "original:diagnostics".into(),
+            &models,
+            &fsl_replay::spine::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("both original invariant declarations check")
     .into_value();

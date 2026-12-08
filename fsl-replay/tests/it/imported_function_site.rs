@@ -444,10 +444,13 @@ fn a_library_without_a_direct_import_refuses_unknown_import() {
             "Call a function of a library that the unit imports directly, or add the import.",
             "{diagnostic}"
         );
-        assert!(matches!((TerminalValue::from_call_site_refusal(&refusal)).native_value(), TerminalValue::Declined {
+        assert!(matches!(
+            (TerminalValue::from_call_site_refusal(&refusal)).native_value(),
+            TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(Code::MissingImport),
-            }));
+            }
+        ));
     }
 }
 
@@ -533,11 +536,13 @@ fn a_package_name_that_is_no_library_name_is_a_fault() {
     let dependencies = DependencyInput::new(vec![units()]).expect("a dependency input");
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("the unit checks")
     .into_value();

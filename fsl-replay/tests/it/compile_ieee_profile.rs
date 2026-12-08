@@ -1094,11 +1094,13 @@ fn admitted_float_arithmetic_and_rational_conversion_evaluate_through_the_source
                 .into_value();
             let checked = spine::check(
                 &parsed,
-                "fixture".to_owned(),
-                &models,
-                &DependencyInput::default(),
-                limits,
-                &cancel,
+                fsl_replay::spine::UnitCheckOptions::new(
+                    "fixture".to_owned(),
+                    &models,
+                    &DependencyInput::default(),
+                    limits,
+                    &cancel,
+                ),
             )
             .expect("source checks without an injected IEEE profile")
             .into_value();

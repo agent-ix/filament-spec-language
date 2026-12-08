@@ -769,19 +769,22 @@ pub fn call_site<S: CallSiteSelection>(
     // caller selects; with none, the unit and its libraries need no
     // selection, and a clause that does need one refuses as emission does.
     let check_selections = clocks.check_selections(&parsed);
-    let checked = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        package_name.clone(),
-        &Default::default(),
-        spine::SourceInputs {
+    let checked = spine::check(
+        crate::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&Default::default()),
+        },
+        crate::spine::UnitCheckOptions {
             temporal_selections: &check_selections,
             clocks: (!clocks.is_empty()).then_some(clocks),
-            ..Default::default()
+            ..crate::spine::UnitCheckOptions::new(
+                package_name.clone(),
+                &models,
+                dependencies,
+                limits,
+                &cancel,
+            )
         },
-        &models,
-        dependencies,
-        limits,
-        &cancel,
     )
     .map_err(refusal)?
     .into_value();

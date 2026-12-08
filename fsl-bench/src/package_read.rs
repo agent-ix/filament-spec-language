@@ -198,11 +198,13 @@ fn compile_seed(
         .into_value();
     let checked = spine::check(
         &parsed,
-        name.to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            name.to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(|error| format!("{name}: check {error:?}"))?
     .into_value();

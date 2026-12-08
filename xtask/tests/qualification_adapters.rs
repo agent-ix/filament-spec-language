@@ -1599,18 +1599,21 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
     )
     .expect("the function has no model imports")
     .into_value();
-    let checked = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        "qualification".to_owned(),
-        &spine::StateClauseExecutionPoints::default(),
-        spine::SourceInputs {
-            check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
-            ..Default::default()
+    let checked = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&spine::StateClauseExecutionPoints::default()),
         },
-        &models,
-        &fsl_replay::DependencyInput::default(),
-        limits.spine,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions {
+            check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "qualification".to_owned(),
+                &models,
+                &fsl_replay::DependencyInput::default(),
+                limits.spine,
+                &cancel,
+            )
+        },
     )
     .expect("the function body checks under Kernel")
     .into_value();

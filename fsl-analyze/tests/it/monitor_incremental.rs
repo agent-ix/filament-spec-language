@@ -144,15 +144,21 @@ fn world_source(source: &str) -> World {
     )
     .expect("the unit parses");
     let selections = selections(&cst);
-    let unit = spine::check_with_temporal_selections_and_execution_points(
-        &parsed,
-        "fixture".to_owned(),
-        &StateClauseExecutionPoints::new(),
-        &selections,
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+    let unit = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&StateClauseExecutionPoints::new()),
+        },
+        fsl_replay::spine::UnitCheckOptions {
+            temporal_selections: &selections,
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
+        },
     )
     .expect("the unit checks")
     .into_value();

@@ -1895,17 +1895,18 @@ fn compile_sources_with_mode(
         select_units(&admitted, &packages, limits.model, limits.source, cancel)
             .map_err(CompileStop::of_stage)?
             .into_value();
-    let checked = fsl_replay::spine::check_units_with_refinement_internals(
+    let checked = fsl_replay::spine::check_units(
         &admitted,
-        "parity".to_owned(),
-        fsl_replay::spine::SourceInputs {
+        fsl_replay::spine::UnitCheckOptions {
             check_mode,
-            ..Default::default()
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "parity".to_owned(),
+                &admitted_models,
+                &dependencies,
+                limits,
+                cancel,
+            )
         },
-        &admitted_models,
-        &dependencies,
-        limits,
-        cancel,
     )
     .map_err(CompileStop::of_stage)?
     .into_value();

@@ -1266,11 +1266,13 @@ fn tc_759_the_emitted_provision_recompiles_to_the_same_package() {
         .into_value();
     let checked = crate::spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &crate::spine::DependencyInput::default(),
-        limits,
-        &cancel,
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &crate::spine::DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("the unit checks")
     .into_value();

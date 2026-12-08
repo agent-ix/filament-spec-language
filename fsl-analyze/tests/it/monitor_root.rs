@@ -861,11 +861,13 @@ fn the_plan_root_retains_the_acquisitions_witness_rows() {
             .into_value();
     let acquisition = fsl_replay::spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &selected,
-        &fsl_replay::spine::DependencyInput::default(),
-        SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &selected,
+            &fsl_replay::spine::DependencyInput::default(),
+            SpineLimits::default(),
+            &cancel,
+        ),
     )
     .map_err(|_| "checks")
     .expect("the stage succeeds")
@@ -1558,11 +1560,13 @@ fn reach_model_type(reached: ReachedModelType) {
         .into_value();
     let checked = check(
         &parsed,
-        name.as_str().to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            name.as_str().to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .unwrap()
     .into_value();

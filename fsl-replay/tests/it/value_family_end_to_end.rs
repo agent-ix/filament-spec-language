@@ -78,11 +78,13 @@ fn check(text: &str, dependencies: &DependencyInput, cancel: &Cancel) -> Checked
     .into_value();
     spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        dependencies,
-        limits,
-        cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            dependencies,
+            limits,
+            cancel,
+        ),
     )
 }
 

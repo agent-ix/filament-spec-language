@@ -168,11 +168,13 @@ fn compile(
         .into_value();
     Ok(spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(refusal)?
     .into_value())
@@ -213,14 +215,18 @@ fn compile_text_with_execution_points(
     let models = spine::select(&parsed, packages, limits.model, &cancel)
         .map_err(refusal)?
         .into_value();
-    Ok(spine::check_with_execution_points(
-        &parsed,
-        "fixture".to_owned(),
-        execution_points,
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+    Ok(spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(execution_points),
+        },
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(refusal)?
     .into_value())
@@ -1634,11 +1640,13 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
         .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("checks")
     .into_value();

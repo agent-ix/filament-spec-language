@@ -125,11 +125,13 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
     .into_value();
     fsl_replay::spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("the unit checks")
     .into_value()
@@ -1035,11 +1037,13 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        crate::TEST_PACKAGE_NAME.to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            crate::TEST_PACKAGE_NAME.to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("the checked package admits all query functions")
@@ -1196,11 +1200,13 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
         .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        crate::TEST_PACKAGE_NAME.to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            crate::TEST_PACKAGE_NAME.to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("nested query checks")
@@ -1349,11 +1355,13 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
         .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        crate::TEST_PACKAGE_NAME.to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            crate::TEST_PACKAGE_NAME.to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("query input functions check")

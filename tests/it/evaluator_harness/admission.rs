@@ -148,11 +148,13 @@ fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, St
     .into_value();
     spine::check(
         &parsed,
-        PACKAGE_NAME.to_owned(),
-        &models,
-        &input,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            PACKAGE_NAME.to_owned(),
+            &models,
+            &input,
+            limits,
+            &cancel,
+        ),
     )
     .map(|staged| staged.into_value())
     .map_err(|_| "check refused".to_owned())

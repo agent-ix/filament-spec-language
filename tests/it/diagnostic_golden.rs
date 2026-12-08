@@ -69,11 +69,13 @@ fn checked_document(text: &str) -> (OutcomeDocument, String) {
     .into_value();
     let result = check(
         &parsed,
-        "diagnostics".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "diagnostics".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     );
     let document = OutcomeDocument::from_check(&result);
     let rendered = result

@@ -427,13 +427,15 @@ fn checked_once(
         .into_value();
     Ok(check(
         &parsed,
-        source
-            .label(fsl_foundation::source::SourceLabel::Identity)
-            .to_owned(),
-        &models,
-        dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            source
+                .label(fsl_foundation::source::SourceLabel::Identity)
+                .to_owned(),
+            &models,
+            dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .map_err(refusal)?
     .into_value())

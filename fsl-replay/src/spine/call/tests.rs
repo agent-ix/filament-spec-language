@@ -486,11 +486,13 @@ pub(in crate::spine) fn lookup_driver_context(
     .into_value();
     let checked = crate::spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &cancel,
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("the lookup driver source checks")
     .into_value();
@@ -1026,11 +1028,13 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
         .into_value();
     let checked = crate::spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &cancel,
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &cancel,
+        ),
     )
     .unwrap()
     .into_value();

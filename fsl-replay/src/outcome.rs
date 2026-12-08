@@ -9657,11 +9657,13 @@ mod tests {
         .into_value();
         let checked = check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         );
         let emitted = checked
             .as_ref()
@@ -11939,11 +11941,13 @@ mod tests {
         cancelled.cancel(CancelCause::Requested);
         let result = check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancelled,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancelled,
+            ),
         );
         let document = json_of(&OutcomeDocument::from_check(&result));
         assert_eq!(document["category"], "incomplete");

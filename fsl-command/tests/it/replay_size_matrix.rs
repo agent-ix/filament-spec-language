@@ -154,11 +154,13 @@ fn package_bytes(
     let check_started = Instant::now();
     let checked = spine::check(
         &parsed,
-        "qsl-3570".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "qsl-3570".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &Cancel::new(),
+        ),
     )
     .expect("the replay source checks")
     .into_value();

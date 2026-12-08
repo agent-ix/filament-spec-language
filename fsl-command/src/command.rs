@@ -550,23 +550,29 @@ fn check_outcome_inner(
             }
         };
         let checked = if let Some(integer_division) = &inputs.integer_division {
-            fsl_replay::spine::check_with_integer_division(
+            fsl_replay::spine::check(
                 &parsed,
-                package_name(source.source().identity()),
-                &admitted_models,
-                &dependencies,
-                integer_division,
-                inputs.limits,
-                &cancel,
+                fsl_replay::spine::UnitCheckOptions {
+                    integer_division: Some(*integer_division),
+                    ..fsl_replay::spine::UnitCheckOptions::new(
+                        package_name(source.source().identity()),
+                        &admitted_models,
+                        &dependencies,
+                        inputs.limits,
+                        &cancel,
+                    )
+                },
             )
         } else {
             fsl_replay::spine::check(
                 &parsed,
-                package_name(source.source().identity()),
-                &admitted_models,
-                &dependencies,
-                inputs.limits,
-                &cancel,
+                fsl_replay::spine::UnitCheckOptions::new(
+                    package_name(source.source().identity()),
+                    &admitted_models,
+                    &dependencies,
+                    inputs.limits,
+                    &cancel,
+                ),
             )
         };
         Ok(fsl_replay::OutcomeDocument::from_check(&checked))
@@ -5559,20 +5565,22 @@ fn check_sources<T>(
         )
         .map_err(failure)?
         .into_value();
-        let checked = fsl_replay::spine::check_units_with_refinement_internals(
+        let checked = fsl_replay::spine::check_units(
             &admitted,
-            package_name(canonical_unit_source(sources).source().identity()),
-            fsl_replay::spine::SourceInputs {
-                refinement_internals: request.refinement_internals.clone(),
+            fsl_replay::spine::UnitCheckOptions {
+                refinement_internals: request.refinement_internals.as_ref(),
                 temporal_selections: &check_selections,
                 clocks: Some(clocks),
                 check_mode: Some(request.check_mode),
-                integer_division: integer_division.as_ref(),
+                integer_division,
+                ..fsl_replay::spine::UnitCheckOptions::new(
+                    package_name(canonical_unit_source(sources).source().identity()),
+                    &models,
+                    &dependencies,
+                    limits,
+                    &cancel,
+                )
             },
-            &models,
-            &dependencies,
-            limits,
-            &cancel,
         )
         .map_err(failure)?
         .into_value();
@@ -5597,24 +5605,28 @@ fn check_sources<T>(
         let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
             .map_err(failure)?
             .into_value();
-        let checked_result = fsl_replay::spine::check_with_execution_points_and_source_inputs(
-            &parsed,
-            request.handoff.as_ref().map_or_else(
-                || package_name(first_source.identity()),
-                |handoff| handoff.package_name.clone(),
-            ),
-            &execution_points,
-            fsl_replay::spine::SourceInputs {
-                refinement_internals: request.refinement_internals.clone(),
+        let checked_result = fsl_replay::spine::check(
+            fsl_replay::spine::CheckSubject {
+                parsed: &parsed,
+                execution_points: Some(&execution_points),
+            },
+            fsl_replay::spine::UnitCheckOptions {
+                refinement_internals: request.refinement_internals.as_ref(),
                 temporal_selections: &check_selections,
                 clocks: Some(clocks),
                 check_mode: Some(request.check_mode),
-                integer_division: integer_division.as_ref(),
+                integer_division,
+                ..fsl_replay::spine::UnitCheckOptions::new(
+                    request.handoff.as_ref().map_or_else(
+                        || package_name(first_source.identity()),
+                        |handoff| handoff.package_name.clone(),
+                    ),
+                    &models,
+                    &dependencies,
+                    limits,
+                    &cancel,
+                )
             },
-            &models,
-            &dependencies,
-            limits,
-            &cancel,
         );
         if request.handoff.is_some() {
             handoff_inventory = Some(

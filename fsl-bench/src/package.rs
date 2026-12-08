@@ -55,11 +55,13 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
         .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        "package".to_owned(),
-        &selected,
-        &fsl_replay::spine::DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "package".to_owned(),
+            &selected,
+            &fsl_replay::spine::DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(|error| format!("source check: {error:?}"))?
     .into_value();

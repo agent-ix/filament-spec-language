@@ -94,25 +94,18 @@ mod subject;
 #[cfg(feature = "test-support")]
 pub use lifecycle::package_with_temporal_selections_and_probe;
 pub use lifecycle::{
-    admit_parsed_unit_list, check, check_units, check_units_with_integer_division,
-    check_units_with_refinement_internals, check_with_execution_points,
-    check_with_execution_points_and_refinement_internals,
-    check_with_execution_points_and_source_inputs, check_with_integer_division,
-    check_with_profile_catalog, check_with_profile_catalog_and_inputs,
-    check_with_refinement_internals, check_with_refinement_internals_and_integer_division,
-    check_with_temporal_selections_and_execution_points, core_vocabulary, extension_forms, package,
-    package_with_temporal_selections, parse, parse_selecting_extensions,
+    admit_parsed_unit_list, check, check_units, check_with_profile_catalog, core_vocabulary,
+    extension_forms, package, package_with_temporal_selections, parse, parse_selecting_extensions,
     parse_selecting_extensions_context, parse_with_context, parse_with_extensions,
     parse_with_extensions_context, preflight_unit_list, refusal_or_fault, select, select_units,
-    AdmittedModels, AdmittedUnitList, CheckedUnit, EmittedUnit, FrontEndFailure,
+    AdmittedModels, AdmittedUnitList, CheckSubject, CheckedUnit, EmittedUnit, FrontEndFailure,
     FrontEndFailurePayload, ObligationState, PackageLimits, ParseReport, ParseRequest,
     ParsedUnitSource, PendingObligation, ProfileCatalogInput, ProfileCheckFailure,
-    ProfileCheckInputs, ProtocolCheckSite, SourceInputs, TypeDeclaration, TypeReport,
-    TypeRequirement,
+    ProtocolCheckSite, TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
 };
 pub(crate) use lifecycle::{
-    check_for_continuation, check_units_with_options, parse_for_continuation, ContinuationInputs,
-    ExternalPackageBytes, UnitCheckOptions,
+    check_for_continuation, check_units_controlled, parse_for_continuation,
+    CheckControls, ExternalPackageBytes,
 };
 pub use protocol_structure::{
     arena_names, replay_protocol_analysis, ProtocolReplayRefusal, StructureError,

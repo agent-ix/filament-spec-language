@@ -567,11 +567,13 @@ pub fn compile_unit(input: &UnitInput) -> Compilation {
     };
     let checked = match spine::check(
         &parsed,
-        package_name_of(&input.identity),
-        &models,
-        &input.dependencies,
-        input.limits,
-        &cancellation,
+        fsl_replay::spine::UnitCheckOptions::new(
+            package_name_of(&input.identity),
+            &models,
+            &input.dependencies,
+            input.limits,
+            &cancellation,
+        ),
     ) {
         Ok(checked) => checked.into_value(),
         Err(failure) => return classify_failure(failure),

@@ -233,18 +233,21 @@ fn run_kernel_package(values: &[(&str, &str)]) -> ClauseRunReport {
     let models = spine::select(&parsed, &inputs.packages, limits.model, &cancel)
         .expect("the model selects")
         .into_value();
-    let checked = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        "temporal-counter".to_owned(),
-        &StateClauseExecutionPoints::new(),
-        spine::SourceInputs {
-            check_mode: Some(CheckMode::Kernel),
-            ..spine::SourceInputs::default()
+    let checked = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&StateClauseExecutionPoints::new()),
         },
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions {
+            check_mode: Some(CheckMode::Kernel),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "temporal-counter".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
+        },
     )
     .expect("the unit checks with Kernel function bodies")
     .into_value();

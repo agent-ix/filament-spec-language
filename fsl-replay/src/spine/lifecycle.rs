@@ -1055,24 +1055,6 @@ pub struct ProfileCatalogInput<'a> {
     pub limits: fsl_semantics::library::bundle::PackageLimits,
 }
 
-/// The source, model, dependency, profile and stage inputs for a
-/// profile-aware check.
-#[derive(Clone, Debug)]
-pub struct ProfileCheckInputs<'a> {
-    /// The package identity assigned to the checked unit.
-    pub package_name: String,
-    /// Per-source refinement and clock inputs.
-    pub source: SourceInputs<'a>,
-    /// The selected domain models.
-    pub models: &'a AdmittedModels,
-    /// The selected library dependencies.
-    pub dependencies: &'a DependencyInput,
-    /// The registered profile definitions and their resource limits.
-    pub profile_catalog: ProfileCatalogInput<'a>,
-    /// The stage limits for this check.
-    pub limits: SpineLimits,
-}
-
 /// Type evidence retained by S3 for one source unit.
 #[derive(Clone, Debug, Default)]
 pub struct TypeReport {
@@ -1773,137 +1755,124 @@ pub fn select_units(
     })
 }
 
-/// S3 and S4: check and link `parsed` against `models` and the dependency
-/// input (ADR-015 D-1, FR-099, FR-278). The S4 source resolution compiles
-/// each library the unit's `import`s reach, against the same package input,
-/// dependency input and `limits`.
-pub fn check(
-    parsed: &ParsedUnitSource,
-    package_name: String,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    cancel: &Cancel,
-) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_with_refinement_internals(
-        parsed,
-        package_name,
-        SourceInputs {
-            refinement_internals: None,
+/// What a check reads beside its source: the package identity it assigns, the
+/// admitted models and dependency input, the stage limits, the caller's cancel
+/// handle and the request's optional selections.
+#[derive(Clone)]
+pub struct UnitCheckOptions<'a> {
+    /// The package identity assigned to the checked unit.
+    pub package_name: String,
+    /// The selected domain models.
+    pub models: &'a AdmittedModels,
+    /// The selected library dependencies.
+    pub dependencies: &'a DependencyInput,
+    /// The stage limits.
+    pub limits: SpineLimits,
+    /// The caller's cancel handle.
+    pub cancel: &'a Cancel,
+    /// The caller-supplied integer-division law (FR-767). It applies to the
+    /// request's own units; libraries retain their own header laws.
+    pub integer_division: Option<crate::AdmittedIntegerDivision>,
+    /// The clock selections S3 reads
+    /// ([`super::RequestClocks::check_selections`]). Selections are
+    /// partitioned by exact source reference before package emission.
+    pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    /// The request's `clocks` member (FR-640), which serves the library
+    /// units the check compiles; `None` when the caller selects by locus.
+    pub clocks: Option<&'a super::RequestClocks>,
+    /// The request's unchecked refinement-internal-list value, carried to its
+    /// source owner (FR-147/FR-099); `None` when absent.
+    pub refinement_internals: Option<&'a serde_json::Value>,
+    /// FR-952 "Selecting the mode in a compile request": the mode every
+    /// function body is checked under; `None` is `Linked`. Declared clauses
+    /// stay under `Linked`.
+    pub check_mode: Option<CheckMode>,
+}
+
+impl<'a> UnitCheckOptions<'a> {
+    /// A check with no division law, clock selections, refinement internals
+    /// or check mode.
+    pub fn new(
+        package_name: String,
+        models: &'a AdmittedModels,
+        dependencies: &'a DependencyInput,
+        limits: SpineLimits,
+        cancel: &'a Cancel,
+    ) -> Self {
+        Self {
+            package_name,
+            models,
+            dependencies,
+            limits,
+            cancel,
+            integer_division: None,
             temporal_selections: &[],
             clocks: None,
+            refinement_internals: None,
             check_mode: None,
-            integer_division: None,
-        },
-        models,
-        dependencies,
-        limits,
-        cancel,
-    )
+        }
+    }
 }
 
-/// Check one unit under the caller's admitted integer-division law (FR-767).
-/// The selection applies to this unit; libraries retain their own header laws.
-pub fn check_with_integer_division(
-    parsed: &ParsedUnitSource,
-    package_name: String,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    selection: &crate::AdmittedIntegerDivision,
-    limits: SpineLimits,
-    cancel: &Cancel,
+/// The one unit a check reads.
+#[derive(Clone, Copy)]
+pub struct CheckSubject<'a> {
+    /// The parsed unit.
+    pub parsed: &'a ParsedUnitSource,
+    /// Accepted execution points keyed by exact authored state clause name
+    /// (FR-104-AC-15). They apply only to `parsed`, never to independently
+    /// compiled libraries. `None` supplies none.
+    pub execution_points: Option<&'a super::StateClauseExecutionPoints>,
+}
+
+impl<'a> From<&'a ParsedUnitSource> for CheckSubject<'a> {
+    fn from(parsed: &'a ParsedUnitSource) -> Self {
+        Self {
+            parsed,
+            execution_points: None,
+        }
+    }
+}
+
+/// What the crate's own compiles add to a check; no caller outside the crate
+/// selects any of it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CheckControls<'a> {
+    /// The allowance for the libraries' emitted packages, or `None` for a
+    /// caller that charges them itself afterwards.
+    pub(crate) external_package_bytes: Option<ExternalPackageBytes>,
+    /// Keep an attributable protocol refusal in the checked graph.
+    pub(crate) continue_protocol_refusals: bool,
+    /// FR-098-AC-34: each named function body's recorded mode, which the
+    /// recompile of the root unit checks that body under.
+    pub(crate) function_modes: Option<&'a BTreeMap<String, CheckMode>>,
+    /// Request-supplied extension definitions.
+    pub(crate) extension_catalog: Option<ProfileCatalogInput<'a>>,
+}
+
+/// S3 and S4: check and link the subject's unit against the options' models
+/// and dependency input (ADR-015 D-1, FR-099, FR-278). The S4 source
+/// resolution compiles each library the unit's `import`s reach, against the
+/// same package input, dependency input and limits.
+pub fn check<'a>(
+    subject: impl Into<CheckSubject<'a>>,
+    options: UnitCheckOptions<'_>,
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_with_context_and_temporal_selections(
-        parsed,
-        package_name,
-        &BTreeMap::new(),
-        None,
-        &[],
-        None,
-        Some(*selection),
-        None,
-        None,
-        None,
-        models,
-        dependencies,
-        limits,
-        cancel,
-        false,
-    )
+    check_controlled(subject.into(), options, CheckControls::default())
 }
 
-/// Check every admitted program unit under one caller-supplied law (FR-767).
-pub fn check_units_with_integer_division(
-    admitted: &AdmittedUnitList,
-    package_name: String,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    selection: &crate::AdmittedIntegerDivision,
-    limits: SpineLimits,
-    cancel: &Cancel,
-) -> Result<Staged<Vec<CheckedUnit>>, FrontEndFailure> {
-    check_units_with_options(
-        admitted,
-        package_name,
-        models,
-        dependencies,
-        UnitCheckOptions {
-            integer_division: Some(*selection),
-            ..UnitCheckOptions::default()
-        },
-        limits,
-        cancel,
-    )
-}
-
-/// S3 and S4 with the caller's exact profile-definition registry. Profile
+/// [`check`] with the caller's exact profile-definition registry. Profile
 /// closures are resolved before package admission and remain attached to both
 /// successful checked units and check refusals. The closure result is
 /// independent of protocol use-site-kind admission.
-pub fn check_with_profile_catalog(
-    parsed: &ParsedUnitSource,
-    package_name: String,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    profile_catalog: ProfileCatalogInput<'_>,
-    limits: SpineLimits,
-    cancel: &Cancel,
-) -> Result<Staged<CheckedUnit>, ProfileCheckFailure> {
-    check_with_profile_catalog_and_inputs(
-        parsed,
-        ProfileCheckInputs {
-            package_name,
-            source: SourceInputs::default(),
-            models,
-            dependencies,
-            profile_catalog,
-            limits,
-        },
-        cancel,
-    )
-}
-
-/// S3 and S4 with the caller's exact profile-definition registry and
-/// per-source refinement and clock inputs.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
-)]
 #[implements("FR-508-AC-1")]
-pub fn check_with_profile_catalog_and_inputs(
-    parsed: &ParsedUnitSource,
-    inputs: ProfileCheckInputs<'_>,
-    cancel: &Cancel,
+pub fn check_with_profile_catalog<'a>(
+    subject: impl Into<CheckSubject<'a>>,
+    profile_catalog: ProfileCatalogInput<'_>,
+    options: UnitCheckOptions<'_>,
 ) -> Result<Staged<CheckedUnit>, ProfileCheckFailure> {
-    let ProfileCheckInputs {
-        package_name,
-        source,
-        models,
-        dependencies,
-        profile_catalog,
-        limits,
-    } = inputs;
-    let profile_uses = resolve_protocol_profile_uses(parsed, profile_catalog);
+    let subject = subject.into();
+    let profile_uses = resolve_protocol_profile_uses(subject.parsed, profile_catalog);
     if profile_uses.iter().any(|profile_use| {
         !matches!(
             profile_use.closure,
@@ -1913,24 +1882,11 @@ pub fn check_with_profile_catalog_and_inputs(
         return Err(ProfileCheckFailure::Closure { profile_uses });
     }
 
-    let checked = check_with_context_and_temporal_selections(
-        parsed,
-        package_name,
-        &BTreeMap::new(),
-        source.refinement_internals,
-        source.temporal_selections,
-        source.clocks,
-        source.integer_division.copied(),
-        Some(profile_catalog),
-        None,
-        source.check_mode,
-        models,
-        dependencies,
-        limits,
-        cancel,
-        false,
-    );
-    match checked {
+    let controls = CheckControls {
+        extension_catalog: Some(profile_catalog),
+        ..CheckControls::default()
+    };
+    match check_controlled(subject, options, controls) {
         Ok(staged) => {
             let work = staged.work();
             let mut checked = staged.into_value();
@@ -2011,74 +1967,13 @@ fn resolve_protocol_profile_uses(
 /// S3 and S4: assemble an admitted source-unit list as one package and
 /// return one source-bound checked unit per canonical source. Every returned
 /// unit shares the same checked package; its report and `source()` are bound
-/// to its own parse. Imports are resolved over the combined list.
+/// to its own parse. Imports are resolved over the combined list. The
+/// options' selections apply to every unit of the list.
 pub fn check_units(
     admitted: &AdmittedUnitList,
-    package_name: String,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    cancel: &Cancel,
+    options: UnitCheckOptions<'_>,
 ) -> Result<Staged<Vec<CheckedUnit>>, FrontEndFailure> {
-    check_units_with_options(
-        admitted,
-        package_name,
-        models,
-        dependencies,
-        UnitCheckOptions::default(),
-        limits,
-        cancel,
-    )
-}
-
-/// The per-source inputs of a check beside the unit itself: the request's
-/// unchecked refinement-internal-list value (FR-147/FR-099), clock selections
-/// S3 reads ([`super::RequestClocks::check_selections`]), and optional
-/// caller-supplied integer-division law (FR-767).
-#[derive(Clone, Debug, Default)]
-pub struct SourceInputs<'a> {
-    /// The unit's unchecked internal-list value; `None` when absent.
-    pub refinement_internals: Option<serde_json::Value>,
-    /// The clock selections S3 reads.
-    pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
-    /// The request's `clocks` member (FR-640), which serves the library
-    /// units the check compiles; `None` when the caller selects by locus.
-    pub clocks: Option<&'a super::RequestClocks>,
-    /// FR-952 "Selecting the mode in a compile request": the mode every
-    /// function body is checked under; `None` is `Linked`. Declared clauses
-    /// stay under `Linked`.
-    pub check_mode: Option<CheckMode>,
-    /// The caller-supplied integer-division law (FR-767), when selected.
-    pub integer_division: Option<&'a crate::AdmittedIntegerDivision>,
-}
-
-/// S3 and S4 over an admitted source-unit list with request inputs carried in
-/// [`SourceInputs`].
-pub fn check_units_with_refinement_internals(
-    admitted: &AdmittedUnitList,
-    package_name: String,
-    inputs: SourceInputs<'_>,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    cancel: &Cancel,
-) -> Result<Staged<Vec<CheckedUnit>>, FrontEndFailure> {
-    check_units_with_options(
-        admitted,
-        package_name,
-        models,
-        dependencies,
-        UnitCheckOptions {
-            refinement_internals: inputs.refinement_internals.as_ref(),
-            temporal_selections: inputs.temporal_selections,
-            clocks: inputs.clocks,
-            check_mode: inputs.check_mode,
-            integer_division: inputs.integer_division.copied(),
-            ..UnitCheckOptions::default()
-        },
-        limits,
-        cancel,
-    )
+    check_units_controlled(admitted, options, CheckControls::default())
 }
 
 /// The `replay.input_bytes` allowance left for the packages the closure's
@@ -2093,34 +1988,23 @@ pub(crate) struct ExternalPackageBytes {
     pub(crate) bound: u64,
 }
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct UnitCheckOptions<'a> {
-    /// The allowance for the libraries' emitted packages, or `None` for a
-    /// caller that charges them itself afterwards.
-    pub(crate) external_package_bytes: Option<ExternalPackageBytes>,
-    pub(crate) integer_division: Option<crate::AdmittedIntegerDivision>,
-    pub(crate) temporal_selections: &'a [fsl_package::TemporalClockSelection],
-    pub(crate) clocks: Option<&'a super::RequestClocks>,
-    pub(crate) continue_protocol_refusals: bool,
-    pub(crate) refinement_internals: Option<&'a serde_json::Value>,
-    /// FR-098-AC-34: the mode every function body is checked under; `None`
-    /// is `Linked`. A replay passes the mode its proving package records.
-    pub(crate) check_mode: Option<CheckMode>,
-    /// FR-098-AC-34: each named function body's recorded mode, which the
-    /// recompile of the root unit checks that body under.
-    pub(crate) function_modes: Option<&'a BTreeMap<String, CheckMode>>,
-    pub(crate) extension_catalog: Option<ProfileCatalogInput<'a>>,
-}
-
-pub(crate) fn check_units_with_options(
+pub(crate) fn check_units_controlled(
     admitted: &AdmittedUnitList,
-    package_name: String,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
     options: UnitCheckOptions<'_>,
-    limits: SpineLimits,
-    cancel: &Cancel,
+    controls: CheckControls<'_>,
 ) -> Result<Staged<Vec<CheckedUnit>>, FrontEndFailure> {
+    let UnitCheckOptions {
+        package_name,
+        models,
+        dependencies,
+        limits,
+        cancel,
+        integer_division,
+        temporal_selections,
+        clocks,
+        refinement_internals,
+        check_mode,
+    } = options;
     let source_len = |identity: &SourceIdentity| {
         admitted
             .units()
@@ -2152,13 +2036,13 @@ pub(crate) fn check_units_with_options(
             continuation_source: first.source().reference().clone(),
             limits,
             cancel,
-            temporal_selections: options.temporal_selections,
-            clocks: options.clocks,
-            integer_division: options.integer_division,
-            check_mode: options.check_mode.unwrap_or(CheckMode::Linked),
-            function_modes: options.function_modes,
-            extension_catalog: options.extension_catalog,
-            external_package_bytes: options.external_package_bytes,
+            temporal_selections,
+            clocks,
+            integer_division,
+            check_mode: check_mode.unwrap_or(CheckMode::Linked),
+            function_modes: controls.function_modes,
+            extension_catalog: controls.extension_catalog,
+            external_package_bytes: controls.external_package_bytes,
             active: Vec::new(),
             compiled: BTreeMap::new(),
             import_edges: 0,
@@ -2170,7 +2054,7 @@ pub(crate) fn check_units_with_options(
             admitted,
             package_name,
             models.models.clone(),
-            options.refinement_internals.cloned(),
+            refinement_internals.cloned(),
         )?;
         resolution.check_unimported_refinement_values()?;
         let package = Arc::new(package);
@@ -2202,7 +2086,7 @@ pub(crate) fn check_units_with_options(
         {
             let (protocol_results, protocol_failure) =
                 protocol_check_outcome(parsed, package.graph());
-            if !options.continue_protocol_refusals {
+            if !controls.continue_protocol_refusals {
                 if let Some(refusal) = protocol_failure.as_ref() {
                     return Err(StageError::with_protocol_results(
                         Box::new(refusal.to_refusal()),
@@ -2263,241 +2147,6 @@ pub(crate) fn check_units_with_options(
     })
 }
 
-/// S3 and S4 with the unit's unchecked internal-list value and each
-/// dependency library's own value carried to its source owner (FR-147/FR-099), and the
-/// request's clock selections ([`SourceInputs`]).
-pub fn check_with_refinement_internals(
-    parsed: &ParsedUnitSource,
-    package_name: String,
-    inputs: SourceInputs<'_>,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    cancel: &Cancel,
-) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_with_refinement_internals_and_integer_division(
-        parsed,
-        package_name,
-        inputs,
-        models,
-        dependencies,
-        None,
-        limits,
-        cancel,
-    )
-}
-
-/// Check one unit with the caller's integer-division law and the ordinary
-/// refinement and clock inputs. Imported libraries keep their own headers.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one source's authored inputs, caller-selected division law, and stage context"
-)]
-pub fn check_with_refinement_internals_and_integer_division(
-    parsed: &ParsedUnitSource,
-    package_name: String,
-    inputs: SourceInputs<'_>,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    integer_division: Option<crate::AdmittedIntegerDivision>,
-    limits: SpineLimits,
-    cancel: &Cancel,
-) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_with_context_and_temporal_selections(
-        parsed,
-        package_name,
-        &super::StateClauseExecutionPoints::new(),
-        inputs.refinement_internals,
-        inputs.temporal_selections,
-        inputs.clocks,
-        integer_division,
-        None,
-        None,
-        None,
-        models,
-        dependencies,
-        limits,
-        cancel,
-        false,
-    )
-}
-
-/// Check one unit while honoring the recorded check mode for named function
-/// bodies (FR-098-AC-34).
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one source's check inputs plus its per-function mode record"
-)]
-pub(crate) fn check_with_refinement_internals_and_function_modes(
-    parsed: &ParsedUnitSource,
-    package_name: String,
-    inputs: SourceInputs<'_>,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    cancel: &Cancel,
-    function_modes: Option<&BTreeMap<String, CheckMode>>,
-) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_with_context_and_temporal_selections(
-        parsed,
-        package_name,
-        &BTreeMap::new(),
-        inputs.refinement_internals,
-        inputs.temporal_selections,
-        inputs.clocks,
-        inputs.integer_division.copied(),
-        None,
-        function_modes,
-        None,
-        models,
-        dependencies,
-        limits,
-        cancel,
-        false,
-    )
-}
-
-/// S3 and S4 with accepted execution points keyed by exact authored state
-/// clause name (FR-104-AC-15). The map applies only to `parsed`, never to
-/// independently compiled libraries.
-pub fn check_with_execution_points(
-    parsed: &ParsedUnitSource,
-    package_name: String,
-    execution_points: &super::StateClauseExecutionPoints,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    cancel: &Cancel,
-) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_with_temporal_selections_and_execution_points(
-        parsed,
-        package_name,
-        execution_points,
-        &[],
-        models,
-        dependencies,
-        limits,
-        cancel,
-    )
-}
-
-/// S3 and S4 with both the accepted execution points and unchecked
-/// refinement-internal-list value carried to the unit owner (FR-147/FR-099).
-#[allow(
-    clippy::too_many_arguments,
-    reason = "check inputs plus refinement internals"
-)]
-pub fn check_with_execution_points_and_refinement_internals(
-    parsed: &ParsedUnitSource,
-    package_name: String,
-    execution_points: &super::StateClauseExecutionPoints,
-    refinement_internals: Option<serde_json::Value>,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    cancel: &Cancel,
-) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_with_context_and_temporal_selections(
-        parsed,
-        package_name,
-        execution_points,
-        refinement_internals,
-        &[],
-        None,
-        None,
-        None,
-        None,
-        None,
-        models,
-        dependencies,
-        limits,
-        cancel,
-        false,
-    )
-}
-
-/// S3 and S4 with explicit clock selections for configured temporal clauses.
-/// Selections are partitioned by exact source reference before package emission.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "check inputs plus explicit selections"
-)]
-pub fn check_with_temporal_selections_and_execution_points(
-    parsed: &ParsedUnitSource,
-    package_name: String,
-    execution_points: &super::StateClauseExecutionPoints,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    cancel: &Cancel,
-) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_with_context_and_temporal_selections(
-        parsed,
-        package_name,
-        execution_points,
-        None,
-        temporal_selections,
-        None,
-        None,
-        None,
-        None,
-        None,
-        models,
-        dependencies,
-        limits,
-        cancel,
-        false,
-    )
-}
-
-/// S3 and S4 with accepted execution points, refinement internals and the
-/// request's clock configurations carried together.
-#[allow(clippy::too_many_arguments)]
-pub fn check_with_execution_points_and_source_inputs(
-    parsed: &ParsedUnitSource,
-    package_name: String,
-    execution_points: &super::StateClauseExecutionPoints,
-    inputs: SourceInputs<'_>,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    cancel: &Cancel,
-) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_with_context_and_temporal_selections(
-        parsed,
-        package_name,
-        execution_points,
-        inputs.refinement_internals,
-        inputs.temporal_selections,
-        inputs.clocks,
-        inputs.integer_division.copied(),
-        None,
-        None,
-        inputs.check_mode,
-        models,
-        dependencies,
-        limits,
-        cancel,
-        false,
-    )
-}
-
-/// The per-unit inputs of [`check_for_continuation`].
-pub(crate) struct ContinuationInputs<'a> {
-    /// The package name the unit checks under.
-    pub(crate) package_name: String,
-    /// Accepted execution points keyed by authored state-clause name.
-    pub(crate) execution_points: &'a super::StateClauseExecutionPoints,
-    /// Explicit clock selections for configured temporal clauses.
-    pub(crate) temporal_selections: &'a [fsl_package::TemporalClockSelection],
-    /// The semantic owner's admitted law for this compile's unit.
-    pub(crate) integer_division:
-        Option<filament_checked::integer_division::AdmittedIntegerDivision>,
-    /// Recorded function-body check modes, keyed by authored function name.
-    pub(crate) function_modes: Option<&'a BTreeMap<String, CheckMode>>,
-}
-
 /// S3 continuation for the compiler: keep an attributable protocol refusal
 /// in the checked graph so S4 can still emit clean siblings.
 #[implements("FR-503-AC-3")]
@@ -2505,53 +2154,50 @@ pub(crate) struct ContinuationInputs<'a> {
 #[implements("FR-503-AC-5")]
 #[implements("FR-503-AC-6")]
 pub(crate) fn check_for_continuation(
-    parsed: &ParsedUnitSource,
-    inputs: ContinuationInputs<'_>,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    cancel: &Cancel,
+    subject: CheckSubject<'_>,
+    options: UnitCheckOptions<'_>,
+    function_modes: Option<&BTreeMap<String, CheckMode>>,
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_with_context_and_temporal_selections(
+    check_controlled(
+        subject,
+        options,
+        CheckControls {
+            continue_protocol_refusals: true,
+            function_modes,
+            ..CheckControls::default()
+        },
+    )
+}
+
+pub(crate) fn check_controlled(
+    subject: CheckSubject<'_>,
+    options: UnitCheckOptions<'_>,
+    controls: CheckControls<'_>,
+) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+    let CheckSubject {
         parsed,
-        inputs.package_name,
-        inputs.execution_points,
-        None,
-        inputs.temporal_selections,
-        None,
-        inputs.integer_division,
-        None,
-        inputs.function_modes,
-        None,
+        execution_points,
+    } = subject;
+    let UnitCheckOptions {
+        package_name,
         models,
         dependencies,
         limits,
         cancel,
-        true,
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "check inputs plus temporal selections and refinement internals"
-)]
-fn check_with_context_and_temporal_selections(
-    parsed: &ParsedUnitSource,
-    package_name: String,
-    execution_points: &super::StateClauseExecutionPoints,
-    refinement_internals: Option<serde_json::Value>,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-    clocks: Option<&super::RequestClocks>,
-    integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
-    extension_catalog: Option<ProfileCatalogInput<'_>>,
-    function_modes: Option<&BTreeMap<String, CheckMode>>,
-    check_mode: Option<CheckMode>,
-    models: &AdmittedModels,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    cancel: &Cancel,
-    continue_protocol_refusals: bool,
-) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+        integer_division,
+        temporal_selections,
+        clocks,
+        refinement_internals,
+        check_mode,
+    } = options;
+    let CheckControls {
+        external_package_bytes,
+        continue_protocol_refusals,
+        function_modes,
+        extension_catalog,
+    } = controls;
+    let execution_points = execution_points.cloned().unwrap_or_default();
+    let refinement_internals = refinement_internals.cloned();
     // The byte length of the unit's own source and of each supplied library.
     let source_len = |identity: &SourceIdentity| {
         if identity == parsed.source().identity() {
@@ -2578,7 +2224,7 @@ fn check_with_context_and_temporal_selections(
             clocks,
             integer_division,
             extension_catalog,
-            external_package_bytes: None,
+            external_package_bytes,
             check_mode: check_mode.unwrap_or(CheckMode::Linked),
             function_modes,
             active: Vec::new(),
@@ -3889,18 +3535,22 @@ pub(crate) fn compose_in_mode(
         let models = select_units(&admitted, packages, limits.model, limits.source, &cancel)
             .map_err(refusal)?
             .into_value();
-        check_units_with_options(
+        check_units_controlled(
             &admitted,
-            "fixture".to_owned(),
-            &models,
-            dependencies,
             UnitCheckOptions {
                 check_mode: Some(check_mode),
-                function_modes: Some(function_modes),
-                ..UnitCheckOptions::default()
+                ..UnitCheckOptions::new(
+                    "fixture".to_owned(),
+                    &models,
+                    dependencies,
+                    limits,
+                    &cancel,
+                )
             },
-            limits,
-            &cancel,
+            CheckControls {
+                function_modes: Some(function_modes),
+                ..CheckControls::default()
+            },
         )
         .map_err(refusal)?
         .into_value()
@@ -3910,11 +3560,13 @@ pub(crate) fn compose_in_mode(
     } else {
         check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            dependencies,
-            limits,
-            &cancel,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                dependencies,
+                limits,
+                &cancel,
+            ),
         )
         .map_err(refusal)?
         .into_value()

@@ -105,15 +105,21 @@ pub fn run_trace_subject_clause(
         let temporal_selections = temporal_clock_selections(&parsed);
         let models = front_end::select(&parsed, &request.packages, request.limits.model, &cancel)?
             .into_value();
-        let checked = front_end::check_with_temporal_selections_and_execution_points(
-            &parsed,
-            request.package_name.clone(),
-            &crate::spine::StateClauseExecutionPoints::new(),
-            &temporal_selections,
-            &models,
-            &request.dependencies,
-            request.limits,
-            &cancel,
+        let checked = front_end::check(
+            crate::spine::CheckSubject {
+                parsed: &parsed,
+                execution_points: Some(&crate::spine::StateClauseExecutionPoints::new()),
+            },
+            crate::spine::UnitCheckOptions {
+                temporal_selections: &temporal_selections,
+                ..crate::spine::UnitCheckOptions::new(
+                    request.package_name.clone(),
+                    &models,
+                    &request.dependencies,
+                    request.limits,
+                    &cancel,
+                )
+            },
         )?
         .into_value();
         let emitted = front_end::package_with_temporal_selections(
@@ -1597,15 +1603,21 @@ mod tests {
         let models = front_end::select(&parsed, &packages, limits.model, &cancel)
             .expect("no models selected")
             .into_value();
-        let checked = front_end::check_with_temporal_selections_and_execution_points(
-            &parsed,
-            "fixture".to_owned(),
-            &crate::spine::StateClauseExecutionPoints::new(),
-            &[],
-            &models,
-            &super::super::super::DependencyInput::default(),
-            limits,
-            &cancel,
+        let checked = front_end::check(
+            crate::spine::CheckSubject {
+                parsed: &parsed,
+                execution_points: Some(&crate::spine::StateClauseExecutionPoints::new()),
+            },
+            crate::spine::UnitCheckOptions {
+                temporal_selections: &[],
+                ..crate::spine::UnitCheckOptions::new(
+                    "fixture".to_owned(),
+                    &models,
+                    &super::super::super::DependencyInput::default(),
+                    limits,
+                    &cancel,
+                )
+            },
         )
         .expect("temporal records check")
         .into_value();
@@ -1655,15 +1667,21 @@ mod tests {
         let models = front_end::select(&parsed, &packages, limits.model, &cancel)
             .expect("model selected")
             .into_value();
-        let checked = front_end::check_with_temporal_selections_and_execution_points(
-            &parsed,
-            "fixture".to_owned(),
-            &crate::spine::StateClauseExecutionPoints::new(),
-            &[],
-            &models,
-            &super::super::super::DependencyInput::default(),
-            limits,
-            &cancel,
+        let checked = front_end::check(
+            crate::spine::CheckSubject {
+                parsed: &parsed,
+                execution_points: Some(&crate::spine::StateClauseExecutionPoints::new()),
+            },
+            crate::spine::UnitCheckOptions {
+                temporal_selections: &[],
+                ..crate::spine::UnitCheckOptions::new(
+                    "fixture".to_owned(),
+                    &models,
+                    &super::super::super::DependencyInput::default(),
+                    limits,
+                    &cancel,
+                )
+            },
         )
         .expect("the model-subject clause checks")
         .into_value();
