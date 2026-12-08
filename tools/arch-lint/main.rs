@@ -47,7 +47,9 @@ fn usage() -> Error {
          arch-lint size-ratchet --fsl <path>\n\
          arch-lint trace-ids --fsl <path>\n\
          arch-lint route-lint --fsl <path>\n\
-         arch-lint guards --fsl <path> --ir <path> --rt <path> --cg <path> --base <revision>\n\
+         arch-lint limit-literals --fsl <path>\n\
+         arch-lint string-edge --fsl <path>\n\
+         arch-lint guards --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
          arch-lint replay-split --fsl <path> [--print-surface]",
     )
 }
@@ -346,6 +348,38 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 }
             })
         }
+        "limit-literals" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::limit_literals::check(&root).map_err(|error| match error {
+                arch_lint::limit_literals::ScanError::Io { path, source } => {
+                    Error::io(&path, source)
+                }
+                arch_lint::limit_literals::ScanError::Parse { path, source } => {
+                    Error::source_parse(&path, source)
+                }
+                arch_lint::limit_literals::ScanError::Findings { .. } => {
+                    unreachable!("check reports findings in its pass flag, not as an error")
+                }
+            })
+        }
+        "string-edge" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            match arch_lint::string_edge::run(&root) {
+                Ok(summary) => Ok((summary, true)),
+                Err(arch_lint::string_edge::ScanError::Findings(summary)) => Ok((summary, false)),
+                Err(arch_lint::string_edge::ScanError::Scanner(error)) => {
+                    Err(Error::new(Code::Io, error.to_string()))
+                }
+            }
+        }
         "direction" => run_direction(args),
         "api-surface" => run_api_surface(args),
         "layering" => {
@@ -400,33 +434,40 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
 
 fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
     let fsl = require(&mut args, "--fsl")?;
-    let ir = require(&mut args, "--ir")?;
-    let rt = require(&mut args, "--rt")?;
-    let cg = require(&mut args, "--cg")?;
-    let base = take_flag(&mut args, "--base")?.ok_or_else(usage)?;
+    let ir = take_flag(&mut args, "--ir")?;
+    let rt = take_flag(&mut args, "--rt")?;
+    let cg = take_flag(&mut args, "--cg")?;
+    let base = take_flag(&mut args, "--base")?;
+    if ir.is_some() != rt.is_some() || ir.is_some() != cg.is_some() {
+        return Err(usage());
+    }
     if !args.is_empty() {
         return Err(usage());
     }
     let fsl = fsl.display().to_string();
-    let ir = ir.display().to_string();
-    let rt = rt.display().to_string();
-    let cg = cg.display().to_string();
-
-    let commands: [Vec<String>; 11] = [
-        vec![
-            "direction",
-            "--fsl",
-            &fsl,
-            "--ir",
-            &ir,
-            "--rt",
-            &rt,
-            "--cg",
-            &cg,
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect(),
+    let mut commands: Vec<Vec<String>> = Vec::new();
+    if let (Some(ir), Some(rt), Some(cg)) = (ir, rt, cg) {
+        let ir = PathBuf::from(ir).display().to_string();
+        let rt = PathBuf::from(rt).display().to_string();
+        let cg = PathBuf::from(cg).display().to_string();
+        commands.push(
+            vec![
+                "direction",
+                "--fsl",
+                &fsl,
+                "--ir",
+                &ir,
+                "--rt",
+                &rt,
+                "--cg",
+                &cg,
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        );
+    }
+    commands.extend([
         vec!["api-surface", "--fsl", &fsl, "--fsl-only"]
             .into_iter()
             .map(str::to_owned)
@@ -440,10 +481,6 @@ fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
             .map(str::to_owned)
             .collect(),
         vec!["trusted-base", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["fault-helpers", "--fsl", &fsl, "--base", &base]
             .into_iter()
             .map(str::to_owned)
             .collect(),
@@ -467,7 +504,23 @@ fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
             .into_iter()
             .map(str::to_owned)
             .collect(),
-    ];
+        vec!["limit-literals", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["string-edge", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    ]);
+    if let Some(base) = base {
+        commands.push(
+            vec!["fault-helpers", "--fsl", &fsl, "--base", &base]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        );
+    }
 
     let mut report = String::new();
     let mut passed = true;

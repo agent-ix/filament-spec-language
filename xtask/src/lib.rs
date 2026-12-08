@@ -22,7 +22,6 @@ pub mod examples_check;
 pub mod facade_tests;
 pub mod feature_scope;
 pub mod import_graph;
-pub mod limit_literals;
 pub mod merge_gate_recipe;
 pub mod parity;
 pub mod pin_check;
@@ -34,7 +33,6 @@ pub mod qualify;
 pub mod refinement;
 pub mod release;
 pub mod seam_probe;
-pub mod string_edge;
 pub mod test_suites;
 pub mod typestate_scan;
 

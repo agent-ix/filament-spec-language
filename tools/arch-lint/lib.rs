@@ -13,9 +13,15 @@ pub mod error;
 pub mod function_size;
 /// Authoritative repository crate policy and its checker.
 pub mod layering;
+/// Production literal-limit source guard.
+pub mod limit_literals;
 /// Registry ambient-state source guard.
 pub mod route_lint;
 mod size_baseline;
 pub mod size_ratchet;
+/// String comparison edge source guard.
+pub mod string_edge;
 /// Workspace requirement-citation integrity check.
 pub mod trace_ids;
+/// Workspace paths shared by source guards.
+pub mod workspace;

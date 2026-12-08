@@ -150,6 +150,7 @@ name = "arch-lint"
 version = "0.1.0"
 dependencies = [
  "filament-walk",
+ "fsl-string-edge",
  "glob",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "proc-macro2",

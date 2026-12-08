@@ -61,18 +61,9 @@ pub enum Code {
     Io,
     /// The `cargo xtask seam-probe` build/comparison failed.
     SeamProbe,
-    /// The `cargo xtask string-edge` scan found an unmarked, un-allow-listed
-    /// occurrence.
-    StringEdge,
-    /// The `cargo xtask string-edge` scan could not complete (FR-064-AC-9):
-    /// the scanner refused a root, rule or source.
-    StringEdgeScan,
     /// FR-068 TC-172/TC-176's resolved import-graph scan
     /// (`xtask::import_graph`) could not parse a source file.
     ImportGraph,
-    /// FR-255: `cargo xtask limit-literals` found a literal limit the allowlist
-    /// does not name, or an allowance no site needs.
-    LimitLiterals,
     /// FR-270: `cargo xtask checked-input` found a stage entry that takes,
     /// or a stage crate function that rebuilds, a pre-check representation.
     CheckedInput,
@@ -114,7 +105,6 @@ impl Code {
             Self::StringEdge => "string-edge",
             Self::StringEdgeScan => "string-edge-scan",
             Self::ImportGraph => "import-graph",
-            Self::LimitLiterals => "limit-literals",
             Self::CheckedInput => "checked-input",
             Self::CanonicalTypes => "canonical-types",
             Self::Metadata => "metadata",
@@ -341,13 +331,6 @@ pub enum Error {
         /// The underlying parse failure.
         #[source]
         source: syn::Error,
-    },
-    /// `xtask::limit_literals` found a literal limit the allowlist does not
-    /// name, or an allowance with no site; `summary` lists them.
-    #[error("{summary}")]
-    LimitLiteralsFound {
-        /// The differences, one per line.
-        summary: String,
     },
     /// `xtask::checked_input` found one or more `signature` or
     /// `reconstruction` violations; `summary` lists them.
@@ -588,7 +571,6 @@ impl Error {
             Self::StringEdgeFound { .. } => Code::StringEdge,
             Self::StringEdgeScan(_) => Code::StringEdgeScan,
             Self::ImportGraphParse { .. } => Code::ImportGraph,
-            Self::LimitLiteralsFound { .. } => Code::LimitLiterals,
             Self::CheckedInputFound { .. } => Code::CheckedInput,
             Self::CanonicalTypesFound { .. } => Code::CanonicalTypes,
             Self::CanonicalTypesSpawn { .. }
@@ -652,7 +634,6 @@ impl Error {
             Code::SeamProbe
             | Code::StringEdge
             | Code::ImportGraph
-            | Code::LimitLiterals
             | Code::CheckedInput
             | Code::CanonicalTypes
             | Code::Conformance

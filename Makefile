@@ -65,7 +65,7 @@ seam-probe-capability:
 # string comparison or string `match` outside a `#[string_edge]`-marked
 # function. Part of `ci:` -- the lint gate FR-064 requires it to run in.
 string-edge:
-	cargo run --package xtask -- string-edge
+	cargo run --package arch-lint -- string-edge --fsl .
 
 # The local push check keeps the fast source-shape checks at the front of the
 # developer loop. Keep string-edge after formatting and Clippy so a push cannot
@@ -74,7 +74,7 @@ string-edge:
 pre-push:
 	cargo fmt --all -- --check
 	cargo clippy --locked --workspace --all-targets -- -D warnings
-	cargo run --locked --package xtask -- string-edge
+	cargo run --locked --package arch-lint -- string-edge --fsl .
 
 # FR-080-AC-3: scans the #185 registry crate (every file under
 # fsl-route/src) for a static, OnceLock or thread_local! item -- ADR-012
@@ -85,9 +85,9 @@ route-lint:
 
 # FR-255 (QSL-3573): fails when production code puts a type's maximum, an
 # `UNLIMITED` constant or `unbounded()` where a limit goes, past what
-# xtask/limit-literals.allow names.
+# tools/arch-lint/limit-literals.allow names.
 limit-literals:
-	cargo run --package xtask -- limit-literals
+	cargo run --package arch-lint -- limit-literals --fsl .
 
 # QSL-4185: fails when a `.rs` file cites a whole-literal `FR-n-AC-m` or
 # `NFR-n-AC-m` id that no `| id |` row under spec/ defines (a standard id
