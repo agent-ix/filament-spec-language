@@ -669,11 +669,8 @@ impl LoadBufferingDiagnostics<'_> {
         ) -> Result<Where, DiagnosticProjectionError>,
         prepare: &mut impl FnMut(&DiagnosticBudget) -> Result<Output, BudgetStop>,
     ) -> (OwnedDiagnosticStream<Where>, Option<Output>) {
-        let (production, output) = if system.protocol.is_some() {
-            self.run_source_system_with_output(system, identity, session, project, prepare)
-        } else {
-            self.run_package_system_with_output(system, identity, session, project, prepare)
-        };
+        let (production, output) =
+            self.run_system_with_output(system, identity, session, project, prepare);
         (self.finish_production(production), output)
     }
 }
