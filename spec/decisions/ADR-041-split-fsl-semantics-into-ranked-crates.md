@@ -14,7 +14,7 @@ relationships:
 
 ## Status
 
-Proposed, 2026-12-08. Turns the module order of ADR-011 section 6.1 layer 3
+Accepted, 2026-12-08. Turns the module order of ADR-011 section 6.1 layer 3
 (`semantic_value < model < library < check core < family checker modules`)
 into crate boundaries. Uses the method of ADR-039: ranks, crossing counts, a
 ratchet and one facade. Changes no verdict, code, cause, canonical byte or
