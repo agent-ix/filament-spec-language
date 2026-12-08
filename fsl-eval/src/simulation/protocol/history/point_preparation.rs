@@ -28,8 +28,11 @@ pub(super) fn prepare_source_points<'a>(
             "point-preparation-shares-the-request-producer-owner",
         ));
     }
-    let mut points = crate::value::PreparedDiagnosticPoints::source(graph, owner)
-        .map_err(super::native::Stop::Frame)?;
+    let mut points = crate::value::PreparedDiagnosticPoints::prepare(
+        crate::value::PreparedDiagnosticPointOwner::Source(graph),
+        owner,
+    )
+    .map_err(super::native::Stop::Frame)?;
     let mut index = 0usize;
     loop {
         super::driver::work(owner, 1)?;
