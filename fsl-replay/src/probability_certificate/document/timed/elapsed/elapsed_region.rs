@@ -5,6 +5,7 @@
 use super::super::region::CheckerRegion;
 use super::super::*;
 use super::Query;
+use crate::certificate::scc::ComponentVisit;
 use crate::{ClaimClock, ClockPlace, ProductAction, RegionClock, RegionKey};
 use fsl_eval::simulation::model::DelayClass;
 use ix_trace_rs::{implements, string_edge};
@@ -1577,46 +1578,28 @@ fn scc(
             }
         }
     }
-    let mut seen = BTreeSet::new();
-    let mut order = Vec::new();
-    for root in allowed {
-        if !seen.insert(*root) {
-            continue;
-        }
-        let mut stack = vec![(*root, 0)];
-        while let Some((at, next)) = stack.last_mut() {
-            ctx.work(1)?;
-            if let Some(to) = adjacency[*at].get(*next) {
-                *next += 1;
-                if allowed.contains(to) && seen.insert(*to) {
-                    stack.push((*to, 0));
-                }
-            } else {
-                order.push(*at);
-                stack.pop();
-            }
-        }
-    }
-    seen.clear();
-    let mut components = Vec::new();
-    for root in order.into_iter().rev() {
-        if !seen.insert(root) {
-            continue;
-        }
-        let mut component = BTreeSet::from([root]);
-        let mut stack = vec![root];
-        while let Some(at) = stack.pop() {
-            for to in &reverse[at] {
-                ctx.work(1)?;
-                if seen.insert(*to) {
-                    component.insert(*to);
-                    stack.push(*to);
-                }
-            }
-        }
-        components.push(component);
-    }
-    Ok(components)
+    let selected: Vec<_> = (0..adjacency.len())
+        .map(|state| allowed.contains(&state))
+        .collect();
+    let mut account = |event| match event {
+        ComponentVisit::OrderStep | ComponentVisit::AssignmentEdge => ctx.work(1),
+        ComponentVisit::OrderRoot
+        | ComponentVisit::OrderNode
+        | ComponentVisit::AssignmentRoot
+        | ComponentVisit::AssignmentNode
+        | ComponentVisit::TarjanStep => Ok(()),
+    };
+    let (_, components) = crate::certificate::scc::component_assignment_with_visits(
+        adjacency,
+        &reverse,
+        Some(&selected),
+        &mut account,
+        || Error::Malformed,
+    )?;
+    Ok(components
+        .into_iter()
+        .map(|component| component.into_iter().collect())
+        .collect())
 }
 
 fn internal(action: &Action, members: &BTreeSet<usize>) -> bool {

@@ -12,6 +12,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::key::DeclarationKey;
 use filament_exact::ScalarLimits;
 use filament_semantic_value::checking::CheckingLimits;
@@ -19,9 +20,8 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
@@ -336,21 +336,18 @@ pub(crate) fn is_window_origin(key: &[u8]) -> bool {
     key[5] == json!(["window", residual_at_origin()]) && clock[1] == "0" && clock[3] == "0"
 }
 
-/// A checked package with its snapshot of `c` (`phase` 0, every Boolean
-/// false).
-pub(crate) struct World {
-    pub(crate) package: CheckedPackage,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
-    pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
-    initials: Vec<DocumentRef>,
+/// What this file holds next to the shared world.
+pub(crate) struct TimedExtra {
     keys: Vec<String>,
     /// The package identity the world's model and population are in.
     identity: String,
-    /// The bytes of the world's first domain document.
-    pub(crate) document: Vec<u8>,
     /// The bytes of the world's unit.
     pub(crate) unit: Vec<u8>,
 }
+
+/// A checked package with its snapshot of `c` (`phase` 0, every Boolean
+/// false).
+pub(crate) type World = crate::shared_world::World<TimedExtra>;
 
 /// `document` checked with `body` as its unit, under the model and the
 /// complete temporal (`t`) profiles and the header lines `profiles`.
@@ -611,32 +608,16 @@ fn check_unit(
     checked_package: &str,
     emission_owner: Option<&mut fsl_package::UseEmissionBudget>,
 ) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        fsl_foundation::SourceIdentity::new("test", source_identity),
-        "fr-239.native",
-        unit.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
+    let mut declarations = shared_world::declarations(
+        unit,
+        &UnitSource {
+            authority: "test",
+            identity: source_identity,
+            path: "fr-239.native",
+        },
+        checked_package,
         packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
-    })
-    .expect("the kept operation clauses parse");
-    let mut declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        checked_package.to_owned(),
-        built,
-        models,
+        OperationClauses::Parsed,
         Vec::new(),
     )
     .expect("the unit assembles");
@@ -700,7 +681,6 @@ fn world_built_in_with_protocol_selection_and_source(
         Some(&mut emission_owner),
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    let header = json!({"identity": package});
     let mut fields = json!({"phase": {"integer": "0"}, "inflight": {"boolean": false},
         "late": {"boolean": false}, "retried": {"boolean": false}});
     for (name, value) in extra.as_object().expect("extra fields") {
@@ -714,36 +694,28 @@ fn world_built_in_with_protocol_selection_and_source(
         .find(|ty| ty["kind"]["name"] == "object_type")
         .and_then(|ty| ty["identity"].as_str())
         .expect("domain object type identity");
-    let snapshot = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": {"authority": "test", "identity": "s0"},
-        "observation": "current", "model": header,
-        "anchor": {"kind": "initialization", "name": "start"},
-        "populations": [{"population": format!("ix://{package}/calls"), "complete": true,
-            "objects": keys.iter().map(|key| {
-                let mut fields = fields.clone();
-                fields["inflight"] = json!({"boolean": armed.contains(key)});
-                json!({"key": key, "type": object_type, "fields": fields})
-            }).collect::<Vec<_>>()}],
-    });
-    let bytes = snapshot.to_string().into_bytes();
+    let population = json!({"population": format!("ix://{package}/calls"), "complete": true,
+        "objects": keys.iter().map(|key| {
+            let mut fields = fields.clone();
+            fields["inflight"] = json!({"boolean": armed.contains(key)});
+            json!({"key": key, "type": object_type, "fields": fields})
+        }).collect::<Vec<_>>()});
+    let mut documents = ModelDocuments {
+        document: documents[0].to_vec(),
+        packages,
+        snapshots: BTreeMap::new(),
+    };
+    let initial = vec![documents.write("s0", package, vec![population])];
     World {
         package: CheckedPackage::link_prepared(graph, emission_owner)
             .expect("the original prepared source owner"),
-        packages,
-        snapshots: BTreeMap::from([(
-            fsl_semantics::model::observation::document_reference(&bytes)
-                .expect("a document names itself"),
-            bytes,
-        )]),
-        initials: vec![DocumentRef {
-            authority: "test".to_owned(),
-            identity: "s0".to_owned(),
-        }],
-        keys: keys.iter().map(|key| (*key).to_owned()).collect(),
-        identity: package.to_owned(),
-        document: documents[0].to_vec(),
-        unit: unit.into_bytes(),
+        documents,
+        initial,
+        extra: TimedExtra {
+            keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            identity: package.to_owned(),
+            unit: unit.into_bytes(),
+        },
     }
 }
 
@@ -766,14 +738,15 @@ impl World {
     /// Each tuple is `(phase, inflight, late, retried)` for every object.
     pub(crate) fn with_initial_states(mut self, states: &[(i64, bool, bool, bool)]) -> Self {
         let mut base: Json = serde_json::from_slice(
-            self.snapshots
+            self.documents
+                .snapshots
                 .values()
                 .next()
                 .expect("the world has an initial snapshot"),
         )
         .expect("the initial snapshot is JSON");
-        self.snapshots.clear();
-        self.initials.clear();
+        self.documents.snapshots.clear();
+        self.initial.clear();
         for (index, &(phase, inflight, late, retried)) in states.iter().enumerate() {
             base["identity"]["identity"] = json!(format!("s{index}"));
             for object in base["populations"][0]["objects"]
@@ -788,8 +761,8 @@ impl World {
             let bytes = base.to_string().into_bytes();
             let reference = fsl_semantics::model::observation::document_reference(&bytes)
                 .expect("each snapshot names itself");
-            self.snapshots.insert(reference.clone(), bytes);
-            self.initials.push(reference);
+            self.documents.snapshots.insert(reference.clone(), bytes);
+            self.initial.push(reference);
         }
         self
     }
@@ -798,11 +771,11 @@ impl World {
     pub(crate) fn reference(&self, key: &str) -> filament_exact::ObjectReference {
         let (effective, universe) = fsl_semantics::model::observation::declared_type_universe_for(
             self.package.graph().model_selections(),
-            &self.packages,
+            &self.documents.packages,
             ModelNormalizationLimits::default(),
             &DeclarationKey {
-                package: self.identity.clone(),
-                node: format!("ix://{}/Call", self.identity),
+                package: self.extra.identity.clone(),
+                node: format!("ix://{}/Call", self.extra.identity),
             },
         )
         .expect("the universe derives")
@@ -851,16 +824,16 @@ impl World {
         ModelSimulationRequest {
             emit: fsl_package::EmitLimits::fixture(),
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
-            packages: &self.packages,
+            packages: &self.documents.packages,
             normalization: ModelNormalizationLimits::default(),
-            snapshots: &self.snapshots,
-            initial: self.initials.clone(),
+            snapshots: &self.documents.snapshots,
+            initial: self.initial.clone(),
             universes: vec![PopulationUniverse {
                 population: DeclarationKey {
-                    package: self.identity.clone(),
-                    node: format!("ix://{}/calls", self.identity),
+                    package: self.extra.identity.clone(),
+                    node: format!("ix://{}/calls", self.extra.identity),
                 },
-                keys: self.keys.clone(),
+                keys: self.extra.keys.clone(),
             }],
             observation: ObservationLimits::default(),
             expansion: ExpansionLimits {
@@ -916,7 +889,6 @@ pub(crate) fn refining_from(
     body: &str,
     abstract_inflight: bool,
 ) -> Result<Refining, Vec<(String, String, String)>> {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = fsl_model_intake::package_input([abstract_document, concrete_document]).unwrap();
     let abstract_package = serde_json::from_slice::<Json>(abstract_document).expect("JSON")
         ["package"]["identity"]
@@ -931,31 +903,16 @@ pub(crate) fn refining_from(
          model A = \"{abstract_package}\";\n\
          model M = \"{PACKAGE}\";\n{body}",
     );
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        fsl_foundation::SourceIdentity::new("test", "fr-430"),
-        "fr-430.native",
-        unit.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
+    let declarations = shared_world::declarations(
+        &unit,
+        &UnitSource {
+            authority: "test",
+            identity: "fr-430",
+            path: "fr-430.native",
+        },
+        "package",
         &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selections admit")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
-    })
-    .expect("the kept operation clauses parse");
-    let declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "package".to_owned(),
-        built,
-        models,
+        OperationClauses::Parsed,
         Vec::new(),
     )
     .expect("the unit assembles")
@@ -1040,26 +997,14 @@ fn snapshot(
     if let Some(hidden) = hidden {
         fields["h"] = json!({"boolean": hidden});
     }
-    let snapshot = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": {"authority": "test", "identity": name},
-        "observation": "current",
-        "model": {"identity": package},
-        "anchor": {"kind": "initialization", "name": "start"},
-        "populations": [{"population": identity("calls"), "complete": true,
+    write_snapshot(
+        snapshots,
+        name,
+        package,
+        vec![json!({"population": identity("calls"), "complete": true,
             "objects": [{"key": "c", "type": identity("Call"),
-                "fields": fields}]}],
-    });
-    let bytes = snapshot.to_string().into_bytes();
-    snapshots.insert(
-        fsl_semantics::model::observation::document_reference(&bytes)
-            .expect("a document names itself"),
-        bytes,
-    );
-    DocumentRef {
-        authority: "test".to_owned(),
-        identity: name.to_owned(),
-    }
+                "fields": fields}]})],
+    )
 }
 
 impl Refining {

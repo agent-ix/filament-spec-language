@@ -35,7 +35,7 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
         &RunInput::source(&world.package),
         &binding,
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
-        &world.provision,
+        &world.extra.provision,
         occurrence,
         &form,
     )

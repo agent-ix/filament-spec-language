@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Integration tests of the lifecycle conformance matrix.
 
+#[path = "../../../fsl-analyze/tests/support/world.rs"]
+mod shared_world;
+
 mod admitted_unit_equivalences;
 mod analyze_row;
 mod call_replay_package_binding;

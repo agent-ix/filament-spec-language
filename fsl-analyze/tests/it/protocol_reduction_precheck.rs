@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public source/package protocol requests share FR-159's reduction precheck.
 
+use crate::counter::CounterStarts as _;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -30,7 +31,8 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
             "profile pp = \"filament.protocol.finite-global/v1\";\n",
             &body,
         );
-        let mut documents = crate::counter::Documents::new(crate::counter::document(false));
+        let mut documents =
+            crate::shared_world::ModelDocuments::new(crate::counter::document(false));
         documents.start("protocol-precheck", &[("a", 0)]);
         let snapshots = documents.snapshots.into_values().collect::<Vec<_>>();
         let binding = json!({"type": "model-binding", "selection": "test/counter"});

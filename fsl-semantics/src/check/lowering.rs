@@ -8626,7 +8626,9 @@ pub(crate) fn dependency_order(
 /// algorithm, with an explicit stack), each component after every
 /// component it has an edge to.
 pub(super) fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    strongly_connected_metered(edges, |_| Ok(())).expect("unmetered SCC discovery succeeds")
+    let mut meter = super::scc::Unmetered;
+    super::scc::components(edges, &mut meter)
+        .expect("unmetered SCC discovery has no failure source")
 }
 
 /// The strongly-connected components of `edges`, charging one unit for
@@ -8636,55 +8638,42 @@ fn strongly_connected_metered(
     edges: &[Vec<usize>],
     mut charge: impl FnMut(usize) -> Result<(), SemanticCheckRefusal>,
 ) -> Result<Vec<Vec<usize>>, SemanticCheckRefusal> {
-    const UNVISITED: usize = usize::MAX;
-    let count = edges.len();
-    let mut index = vec![UNVISITED; count];
-    let mut low = vec![0; count];
-    let mut on_stack = vec![false; count];
-    let mut stack = Vec::new();
-    let mut next = 0;
-    let mut components = Vec::new();
-    for root in 0..count {
-        if index[root] != UNVISITED {
-            continue;
-        }
-        charge(root)?;
-        let mut work = vec![(root, 0_usize)];
-        while let Some((node, edge)) = work.pop() {
-            if edge == 0 && index[node] == UNVISITED {
-                index[node] = next;
-                low[node] = next;
-                next += 1;
-                stack.push(node);
-                on_stack[node] = true;
-            }
-            if let Some(&target) = edges[node].get(edge) {
-                charge(node)?;
-                work.push((node, edge + 1));
-                if index[target] == UNVISITED {
-                    work.push((target, 0));
-                } else if on_stack[target] {
-                    low[node] = low[node].min(index[target]);
+    struct LoweringMeter<F>(F);
+
+    impl<F> super::scc::Meter for LoweringMeter<F>
+    where
+        F: FnMut(usize) -> Result<(), SemanticCheckRefusal>,
+    {
+        type Error = SemanticCheckRefusal;
+
+        fn charge(
+            &mut self,
+            kind: super::scc::ChargeKind,
+            amount: u128,
+            row: Option<usize>,
+        ) -> Result<(), Self::Error> {
+            if matches!(
+                kind,
+                super::scc::ChargeKind::WorkRootVisit | super::scc::ChargeKind::WorkEdge
+            ) {
+                let row = row.unwrap_or(0);
+                for _ in 0..amount {
+                    (self.0)(row)?;
                 }
-                continue;
             }
-            if low[node] == index[node] {
-                let mut component = Vec::new();
-                while let Some(member) = stack.pop() {
-                    on_stack[member] = false;
-                    component.push(member);
-                    if member == node {
-                        break;
-                    }
-                }
-                components.push(component);
-            }
-            if let Some((parent, _)) = work.last() {
-                low[*parent] = low[*parent].min(low[node]);
-            }
+            Ok(())
         }
     }
-    Ok(components)
+
+    use super::scc::Error;
+    let mut meter = LoweringMeter(&mut charge);
+    super::scc::components(edges, &mut meter).map_err(|error| match error {
+        Error::Meter(refusal) => refusal,
+        Error::InvalidSuccessor { .. } => {
+            unreachable!("lowering adjacency contains only validated member indices")
+        }
+        Error::Allocation(error) => panic!("could not reserve SCC work buffer: {error}"),
+    })
 }
 
 /// Whether `content` is a `compound_unit` scalar type. The form is the FR-322

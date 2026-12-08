@@ -1650,9 +1650,9 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
         crate::model_settle_support::request(
             &world.package,
             &[],
-            &world.document,
-            world.snapshots.iter(),
-            &world.unit,
+            &world.documents.document,
+            world.documents.snapshots.iter(),
+            &world.extra.unit,
         ),
         &fsl_replay::ModelTraceSubject {
             timed: Some(fsl_replay::TimedReplay {
@@ -1755,9 +1755,9 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
             crate::model_settle_support::request(
                 &world.package,
                 &[],
-                &world.document,
-                world.snapshots.iter(),
-                &world.unit,
+                &world.documents.document,
+                world.documents.snapshots.iter(),
+                &world.extra.unit,
             )
         };
         let source = crate::model_intake_support::replay_model_trace(

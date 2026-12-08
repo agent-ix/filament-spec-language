@@ -220,14 +220,14 @@ fn actual_source_and_bare_factories_prove_empty_endpoints_without_missing_o_or_o
                 input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
             };
             let produced = if system.protocol.is_some() {
-                diagnostics.run_source_system::<(), _>(
+                diagnostics.run_system::<(), _>(
                     system,
                     identity,
                     super::super::source_tests::SESSION,
                     &mut |_, _, _| panic!("proven empty endpoints prepare no report point"),
                 )
             } else {
-                diagnostics.run_package_system::<(), _>(
+                diagnostics.run_system::<(), _>(
                     system,
                     identity,
                     super::super::source_tests::SESSION,

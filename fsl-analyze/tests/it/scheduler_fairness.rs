@@ -9,6 +9,8 @@
 //! of `k.flag = 1` and the TP-1 claim `k.v <= 1` in place of `k.flag <= 1`.
 //! Its branches, channel premises and nodes are FR-212's.
 
+use crate::fill::CellStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_semantic_value::checking::CheckMode;
 use fsl_package::EmitLimits;
 use std::collections::BTreeSet;
@@ -33,9 +35,9 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_replay::{
-    replay_protocol_trace, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal,
-    ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ProofCertificate,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal, ModelTraceReplayResult,
+    ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject, ReplayLimits,
+    ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
 use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::check::{
@@ -51,7 +53,7 @@ use serde_json::Value;
 use crate::fill::{
     attempt, concrete_sc_system, contracts, document, fill_unit, instance, package_over,
     package_with, package_with_name, protocol, reachable, sc_system, single_object_document,
-    subject, tcb_01_event_position_selection, unit_text, universe, v, Documents,
+    subject, tcb_01_event_position_selection, unit_text, universe, v,
 };
 use crate::model_settle_support::{envelope_at, request};
 
@@ -136,7 +138,7 @@ const AT_MOST_ONE: AtV = AtV(|value| value <= 1);
 /// A `Chatter` unit from `c.v = 0`, with its checked package.
 struct Chatter {
     body: String,
-    documents: Documents,
+    documents: ModelDocuments,
     initial: Vec<DocumentRef>,
     checked: CheckedPackage,
     letters: &'static AtV,
@@ -161,7 +163,7 @@ impl Chatter {
         clause_index: usize,
         letters: &'static AtV,
     ) -> Self {
-        let mut documents = Documents::new();
+        let mut documents = crate::fill::documents();
         let initial = vec![documents.start("s0", &[("c", 0)])];
         let checked = package_with_name(package_name, crate::fill::PROTOCOL_PROFILE, &body);
         Self {
@@ -972,7 +974,7 @@ fn a_compensation_uses_its_finite_temporal_profile() {
     let body = contracts("self.v = 0")
         + crate::protocol_compensation::REFUND
         + &protocol("Pay", &template, &run, "d");
-    let mut documents = Documents::new();
+    let mut documents = crate::fill::documents();
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let profiles = compensation_fairness_profiles();
     let checked = package_with(&profiles, &body);
@@ -1145,7 +1147,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             .collect();
         assert_eq!(actual, expected, "{name}: typed source/package targets");
         let runtime_checked = package_with(&compensation_fairness_profiles(), &protocol_body);
-        let documents = Documents::new();
+        let documents = crate::fill::documents();
         let evaluator = source_clause.evaluator_view();
         crate::package_protocol_forms::with_routes(
             &runtime_checked,

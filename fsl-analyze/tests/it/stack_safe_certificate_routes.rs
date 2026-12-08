@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public proof and certificate entries over a checked, deeply nested clause.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_checked::node::NodeKind;
 use filament_exact::{Cancel, LimitKind, NodeKey, NodePathIter, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -29,7 +31,7 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{self, Documents, UNLIMITED};
+use crate::counter::{self, UNLIMITED};
 use crate::stack_safe_support::{deep_unit, on_small_stack};
 
 const DEPTH: usize = 100_000;
@@ -221,7 +223,7 @@ fn assert_deep_atom(site: &TemporalClauseNode) {
 
 struct Counter {
     package: CheckedPackage,
-    documents: Documents,
+    documents: ModelDocuments,
     initial: DocumentRef,
     source: String,
     clause: CheckedTemporalClause,
@@ -242,7 +244,7 @@ impl Counter {
         );
         let source = counter::unit_text(&body)
             .replace("filament.value.complete/v1", "filament.model.complete/v1");
-        let mut documents = Documents::new(counter::document(false));
+        let mut documents = ModelDocuments::new(counter::document(false));
         let initial = documents.start("deep-start", &[("c", 0)]);
         let package = deep_unit(&documents.document, source.clone(), DEPTH + 16);
         let site = &package.graph().temporal_clauses()[0];

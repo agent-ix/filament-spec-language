@@ -808,6 +808,7 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
     documents.extend(simulation.snapshots.values().cloned());
     let provision = fsl_replay::ByteProvision::admit(
         world
+            .extra
             .provision
             .entries()
             .map(|(authority, identity, bytes)| {
@@ -992,7 +993,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
             selections: &[],
             package: &world.package,
             binding,
-            provision: world.provision.clone(),
+            provision: world.extra.provision.clone(),
             items,
             engines: &engines,
             limits,

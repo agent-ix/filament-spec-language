@@ -63,11 +63,11 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
     }
 }
 
-impl xtask::qualify::NativeAnalysis for Host {
+impl fsl_qualification::qualify::NativeAnalysis for Host {
     fn classify_expected(
         &self,
-        _subject: &xtask::qualification::Subject,
-        _expected: &xtask::qualification::Expected,
+        _subject: &fsl_qualification::qualification::Subject,
+        _expected: &fsl_qualification::qualification::Expected,
     ) -> Option<bool> {
         Some(false)
     }
@@ -107,8 +107,8 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
         operands.push("--capability".into());
         operands.push((*capability).into());
     }
-    let execution = xtask::qualify::execute_with_analysis(
-        &xtask::qualify::QualifyInputs {
+    let execution = fsl_qualification::qualify::execute_with_analysis(
+        &fsl_qualification::qualify::QualifyInputs {
             fspec: fspec.to_path_buf(),
             operands,
             #[cfg(feature = "test-support")]
@@ -217,8 +217,8 @@ fn a_primary_row_with_no_vectors_reports_both_class_gaps() {
 fn text_output_prints_the_gap() {
     let (fspec, corpus) = published_corpus();
     remove_vector(corpus.path(), "V1-SRC-001-positive");
-    let execution = xtask::qualify::execute_with_analysis(
-        &xtask::qualify::QualifyInputs {
+    let execution = fsl_qualification::qualify::execute_with_analysis(
+        &fsl_qualification::qualify::QualifyInputs {
             fspec: fspec.path().to_path_buf(),
             operands: vec![
                 "--corpus".into(),

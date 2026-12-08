@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-3215: protocol forms execute from their admitted handoff alone.
 
+use crate::fill::CellStarts as _;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -35,7 +36,7 @@ pub(crate) fn package_without_sources(ws: &Workspace, path: &Path) -> Run {
 }
 
 fn request(ws: &Workspace, body: &str, protocol: &str, roles: &[&str]) -> std::path::PathBuf {
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("s0", &[("c", 0)]);
     let roles = roles
         .iter()

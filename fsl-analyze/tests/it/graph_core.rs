@@ -173,23 +173,6 @@ fn edges<'a>(graph: &'a Graph, model: &Model) -> Vec<(usize, &'a str, usize)> {
         .collect()
 }
 
-fn partitions(graph: &Graph, model: &Model) -> Vec<(Vec<usize>, bool)> {
-    graph
-        .components()
-        .into_iter()
-        .map(|component| {
-            (
-                component
-                    .states
-                    .into_iter()
-                    .map(|id| retained(graph, model, id))
-                    .collect(),
-                component.cyclic,
-            )
-        })
-        .collect()
-}
-
 /// Retention is only the unreduced part of FR-162-AC-2.
 #[trace("TC-587", "FR-162-AC-2")]
 #[trace("TC-453", "FR-101-AC-1", "FR-101-AC-9")]
@@ -260,9 +243,8 @@ fn coalescing_retains_incoming_back_self_parallel_and_repeated_edges() {
     }
 }
 
-/// EN-1 SCC support, not the whole temporal example in this criterion.
 #[test]
-fn components_include_disconnected_cycles_self_loops_parallel_edges_and_isolates() {
+fn disconnected_cycles_self_loops_parallel_edges_and_isolates_are_all_retained() {
     let model = Model::new(
         &[9, 0, 6],
         &[
@@ -280,48 +262,21 @@ fn components_include_disconnected_cycles_self_loops_parallel_edges_and_isolates
     );
     let graph = run(&model);
     assert_eq!(
-        partitions(&graph, &model),
+        edges(&graph, &model),
         [
-            (vec![0, 1], true),
-            (vec![6, 7], true),
-            (vec![9], false),
-            (vec![2, 3], true),
-            (vec![4], true)
+            (0, "a", 1),
+            (6, "a", 7),
+            (1, "a", 0),
+            (1, "out", 2),
+            (7, "a", 6),
+            (2, "a", 3),
+            (2, "parallel", 3),
+            (3, "a", 2),
+            (3, "out", 4),
+            (4, "self", 4)
         ]
     );
-    assert_eq!(graph.edges().len(), 10);
-}
-
-/// Detects recursion on a production path, not a separate SCC prototype.
-#[test]
-fn a_deep_chain_and_cycle_decompose_on_a_small_stack() {
-    std::thread::Builder::new()
-        .stack_size(256 * 1024)
-        .spawn(|| {
-            let mut model = Model::new(&[0], &[]);
-            for source in 0..30_000 {
-                model
-                    .edges
-                    .insert(source, vec![("next".to_owned(), source + 1)]);
-            }
-            let chain = run(&model);
-            let parts = partitions(&chain, &model);
-            assert_eq!(parts.len(), 30_001);
-            assert!(parts
-                .iter()
-                .enumerate()
-                .all(|(index, (members, cyclic))| members == &[index] && !cyclic));
-            model.edges.insert(30_000, vec![("back".to_owned(), 0)]);
-            let cycle = run(&model);
-            assert_eq!(
-                partitions(&cycle, &model),
-                [((0..=30_000).collect::<Vec<_>>(), true)]
-            );
-            assert_eq!(cycle.edges().len(), 30_001);
-        })
-        .unwrap()
-        .join()
-        .unwrap();
+    assert_eq!(graph.states().len(), 8);
 }
 
 #[trace("TC-453", "FR-101-AC-1")]
@@ -410,10 +365,6 @@ fn horizon_retains_closing_edges_from_states_below_the_bound() {
         edges(&result.graph, &model),
         [(0, "next", 1), (1, "back", 0), (1, "next", 2)]
     );
-    assert_eq!(
-        partitions(&result.graph, &model),
-        [(vec![0, 1], true), (vec![2], false)]
-    );
     assert!(!result.graph.states()[2].expanded);
     let zero = retain(
         &model,
@@ -459,7 +410,8 @@ fn initial_caps_and_empty_initial_set_are_explicit() {
     assert!(
         matches!(empty.outcome, Outcome::Exhaustive(stats) if stats.states == 0 && stats.transitions == 0 && stats.depth == 0)
     );
-    assert!(empty.graph.components().is_empty());
+    assert!(empty.graph.states().is_empty());
+    assert!(empty.graph.edges().is_empty());
 }
 
 #[trace("TC-455", "FR-101-AC-6")]
@@ -690,33 +642,6 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
         }
     }
     assert_eq!(actual_edges, expected_edges);
-    let mut components: Vec<_> = graph
-        .components()
-        .into_iter()
-        .map(|component| {
-            let mut members: Vec<_> = component
-                .states
-                .into_iter()
-                .map(|id| {
-                    let state = graph
-                        .state_at(&product, id)
-                        .expect("component state replays");
-                    (state.model, state.property)
-                })
-                .collect();
-            members.sort_unstable();
-            assert!(component.cyclic);
-            members
-        })
-        .collect();
-    components.sort();
-    let mut expected_components = vec![
-        (0..9).map(|m| (m, 0)).collect::<Vec<_>>(),
-        vec![(0, 1), (3, 1), (6, 1)],
-        vec![(1, 1), (4, 1), (7, 1)],
-    ];
-    expected_components.sort();
-    assert_eq!(components, expected_components);
     assert_eq!(
         result,
         retain(
@@ -752,11 +677,6 @@ fn bounded_terminal_closes_while_infinite_terminal_advances_property() {
             ProductFinding::Property("closed-unmet")
         ]
     );
-    assert!(bounded
-        .graph
-        .components()
-        .iter()
-        .all(|component| !component.cyclic));
     let infinite_product = Product::infinite(&model, &property);
     let infinite = retain(
         &infinite_product,
@@ -787,11 +707,6 @@ fn bounded_terminal_closes_while_infinite_terminal_advances_property() {
         })
         .collect();
     assert_eq!(moves, BTreeSet::from([(0, 0), (0, 1), (1, 1)]));
-    assert!(infinite
-        .graph
-        .components()
-        .iter()
-        .all(|component| component.cyclic));
     assert!(!infinite
         .graph
         .states()
@@ -878,17 +793,48 @@ fn canonical_encoding_failures_are_typed_errors() {
     .is_err());
 }
 
-/// An independent transitive-closure oracle covers every three-node directed
-/// graph, including edges into a previously finished component.
+/// Detects recursion on the production retention path.
 #[test]
-fn component_partition_agrees_with_mutual_reachability_on_all_three_node_graphs() {
+fn a_deep_chain_and_cycle_are_retained_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let mut model = Model::new(&[0], &[]);
+            for source in 0..30_000 {
+                model
+                    .edges
+                    .insert(source, vec![("next".to_owned(), source + 1)]);
+            }
+            let states = (0..=30_000).collect::<Vec<_>>();
+            let mut expected = (0..30_000)
+                .map(|source| (source, "next", source + 1))
+                .collect::<Vec<_>>();
+            let keys = |graph: &Graph, model: &Model| {
+                (0..graph.states().len())
+                    .map(|index| retained(graph, model, ProductStateId::from_index(index)))
+                    .collect::<Vec<_>>()
+            };
+            let chain = run(&model);
+            assert_eq!(keys(&chain, &model), states);
+            assert_eq!(edges(&chain, &model), expected);
+            model.edges.insert(30_000, vec![("back".to_owned(), 0)]);
+            expected.push((30_000, "back", 0));
+            let cycle = run(&model);
+            assert_eq!(keys(&cycle, &model), states);
+            assert_eq!(edges(&cycle, &model), expected);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn every_three_node_graph_retains_each_of_its_edges() {
     for mask in 0u16..512 {
         let mut model = Model::new(&[0, 1, 2], &[]);
-        let mut reachable = [[false; 3]; 3];
-        for (source, row) in reachable.iter_mut().enumerate() {
-            for (target, cell) in row.iter_mut().enumerate() {
-                *cell = mask & (1 << (source * 3 + target)) != 0;
-                if *cell {
+        for source in 0..3 {
+            for target in 0..3 {
+                if mask & (1 << (source * 3 + target)) != 0 {
                     model
                         .edges
                         .entry(source)
@@ -896,47 +842,13 @@ fn component_partition_agrees_with_mutual_reachability_on_all_three_node_graphs(
                         .push(("edge".to_owned(), target));
                 }
             }
-            row[source] = true;
-        }
-        for via in 0..3 {
-            for source in 0..3 {
-                for target in 0..3 {
-                    reachable[source][target] |= reachable[source][via] && reachable[via][target];
-                }
-            }
         }
         let graph = run(&model);
-        let components = graph.components();
-        for (source, row) in reachable.iter().enumerate() {
-            for (target, &forward) in row.iter().enumerate() {
-                let same_component = components.iter().any(|component| {
-                    component
-                        .states
-                        .iter()
-                        .any(|id| retained(&graph, &model, *id) == source)
-                        && component
-                            .states
-                            .iter()
-                            .any(|id| retained(&graph, &model, *id) == target)
-                });
-                assert_eq!(
-                    same_component,
-                    forward && reachable[target][source],
-                    "mask={mask}, {source}->{target}"
-                );
-            }
-        }
-        for component in components {
-            let source = retained(&graph, &model, component.states[0]);
-            assert_eq!(
-                component.cyclic,
-                component.states.len() > 1 || mask & (1 << (source * 3 + source)) != 0,
-                "mask={mask}"
-            );
-        }
+        assert_eq!(graph.states().len(), 3, "mask={mask}");
         assert_eq!(
             graph.edges().len(),
-            usize::try_from(mask.count_ones()).unwrap()
+            usize::try_from(mask.count_ones()).unwrap(),
+            "mask={mask}"
         );
     }
 }

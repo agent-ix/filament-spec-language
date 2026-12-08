@@ -5,6 +5,7 @@
 //! emission only its graph survives, and a protocol the package program does
 //! not build, settle the same item over the checked source.
 
+use crate::fill::CellStarts as _;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -54,7 +55,7 @@ fn request_with_model(
     let function = "function f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }\n";
     let body =
         crate::fill::contracts("self.v = 0") + function + &crate::fill::protocol("P", "", run, "d");
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     let start = documents.start("s0", &[("c", 0)]);
     if model != crate::fill::document() {
         // `reaches` reads a complete relationship extent from the current
@@ -99,7 +100,7 @@ fn request_with_other_item_protocol(
     let protocols =
         crate::fill::protocol("P", "", run, "d") + &crate::fill::protocol("Q", "", run, "d");
     let body = crate::fill::contracts("self.v = 0") + function + &protocols;
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("s0", &[("c", 0)]);
     request_over(
         ws,

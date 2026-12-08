@@ -8,7 +8,9 @@
 //! atom through the state and each step's `counts` flag, and EN-1 checks the
 //! same claim forms on the product with the claim's counted monitor.
 
+use crate::fill::CellStarts as _;
 use crate::protocol_counted_support::tp3;
+use crate::shared_world::ModelDocuments;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -31,8 +33,7 @@ use fsl_eval::temporal::{
 };
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    check_protocol_closure, check_protocol_components,
-    replay_protocol_trace_with_temporal_selections, settle_protocol_check, CertificateLocus,
+    check_protocol_closure, check_protocol_components, settle_protocol_check, CertificateLocus,
     CertificateRejection, CertificateRule, Certification, ClauseIdentity, ClosureCertificate,
     IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ModelCheckRecord, ModelTraceSubject, ProductStateRef, ProofBasis, ProofCertificate,
@@ -46,7 +47,7 @@ use ix_trace_rs::trace;
 use crate::counter::UNLIMITED;
 use crate::fill::{
     attempt, contracts, document, fill_unit, instance, model_subject, package, protocol, reachable,
-    sc_system, subject, unit_text, universe, v, Documents, Reached,
+    sc_system, subject, unit_text, universe, v, Reached,
 };
 use crate::model_settle_support::{envelope_at, request};
 use crate::protocol_compensation::pay;
@@ -121,7 +122,7 @@ pub(crate) fn claim(formula: &str) -> String {
 /// `body` from one initial snapshot, `c.v = 0`, with its checked package.
 pub(crate) struct Case {
     pub(crate) body: String,
-    pub(crate) documents: Documents,
+    pub(crate) documents: ModelDocuments,
     pub(crate) initial: Vec<DocumentRef>,
     pub(crate) checked: CheckedPackage,
     pub(crate) temporal_clock_selections: Vec<fsl_package::TemporalClockSelection>,
@@ -129,7 +130,7 @@ pub(crate) struct Case {
 
 impl Case {
     pub(crate) fn new(body: &str) -> Self {
-        let mut documents = Documents::new();
+        let mut documents = crate::fill::documents();
         let initial = vec![documents.start("s0", &[("c", 0)])];
         let checked = package(body);
         let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&checked);

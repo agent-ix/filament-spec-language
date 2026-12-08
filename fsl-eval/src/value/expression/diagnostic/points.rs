@@ -30,7 +30,7 @@ pub struct PreparedDiagnosticPoints<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Owner<'a> {
+pub(crate) enum Owner<'a> {
     Source(&'a CheckedGraph),
     Package(&'a BareWorld),
 }
@@ -71,39 +71,35 @@ impl PreparedDiagnosticSelection<'_, '_> {
 }
 
 impl<'a> PreparedDiagnosticPoints<'a> {
-    pub(crate) fn source(
-        graph: &'a CheckedGraph,
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn prepare(
+        owner: Owner<'a>,
         budget: &'a DiagnosticBudget,
     ) -> Result<Self, DiagnosticFrameError> {
-        let mut prepared = Self::new(Owner::Source(graph), budget)?;
-        prepared.include_source(graph)?;
-        let mut cursor = 0;
-        loop {
-            work(budget, 1)?;
-            let Some(graph) = prepared.sources.get(cursor).copied() else {
-                break;
-            };
-            work(budget, 1)?;
-            let mut imports = graph.imported_graphs();
+        let mut prepared = Self::new(owner, budget)?;
+        if let Owner::Source(graph) = owner {
+            prepared.include_source(graph)?;
+            let mut cursor = 0;
             loop {
                 work(budget, 1)?;
-                let Some(imported) = imports.next() else {
+                let Some(graph) = prepared.sources.get(cursor).copied() else {
                     break;
                 };
-                prepared.include_source(imported)?;
+                work(budget, 1)?;
+                let mut imports = graph.imported_graphs();
+                loop {
+                    work(budget, 1)?;
+                    let Some(imported) = imports.next() else {
+                        break;
+                    };
+                    prepared.include_source(imported)?;
+                }
+                cursor = cursor
+                    .checked_add(1)
+                    .ok_or(DiagnosticFrameError::SizeOverflow)?;
             }
-            cursor = cursor
-                .checked_add(1)
-                .ok_or(DiagnosticFrameError::SizeOverflow)?;
         }
         Ok(prepared)
-    }
-
-    pub(crate) fn package(
-        world: &'a BareWorld,
-        budget: &'a DiagnosticBudget,
-    ) -> Result<Self, DiagnosticFrameError> {
-        Self::new(Owner::Package(world), budget)
     }
 
     fn new(owner: Owner<'a>, budget: &'a DiagnosticBudget) -> Result<Self, DiagnosticFrameError> {

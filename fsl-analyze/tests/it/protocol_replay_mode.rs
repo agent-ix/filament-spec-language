@@ -5,6 +5,7 @@
 //! position of an observation in the `observations` array never orders it,
 //! and a pair on a causal cycle is misordered.
 
+use crate::fill::CellStarts as _;
 use ix_trace_rs::{implements, trace};
 use serde_json::{json, Value};
 
@@ -559,7 +560,7 @@ fn an_unexpected_send_violates_its_enabledness_obligation() {
 fn a_late_compensation_attempt_violates_its_window_and_an_unread_one_is_pending() {
     let body =
         crate::protocol_compensation::pay("true").replace("within [0, 10]", "within [0, 120]");
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("start", &[("c", 0)]);
     let snapshots: Vec<Vec<u8>> = documents.snapshots.into_values().collect();
     let attempt = |clocks: Value| {
@@ -722,7 +723,7 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
         items.push(make_item(name, ceiling - 1, "batch"));
     }
 
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("start", &[("c", 0)]);
     let snapshots: Vec<Vec<u8>> = documents.snapshots.into_values().collect();
     let ws = Workspace::new("replay-compensation-limits");

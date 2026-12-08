@@ -52,7 +52,7 @@ fn f1_lying_letters_certificate_is_rejected() {
             &honest.package,
             &world.documents,
             world.initial.clone(),
-            &world.keys,
+            &world.extra.keys,
             UNLIMITED,
         )
         .simulation,
@@ -169,7 +169,11 @@ fn v2_a_forged_evaluator_writes_no_accepted_certificate() {
         "{CONTRACT}invariant AtMost using v on M::Counter at current {{ self.value <= 3 }}\n"
     );
     let world = world(&a_body, &[("c", 0)]);
-    let b = crate::counter::package_with_mode(&world.documents.document, &b_body, world.check_mode);
+    let b = crate::counter::package_with_mode(
+        &world.documents.document,
+        &b_body,
+        world.extra.check_mode,
+    );
     let reachable = world.reachable();
     let at_most = state_clause(&world, "AtMost");
     let item = ModelCheckItem::Invariant {
@@ -179,7 +183,7 @@ fn v2_a_forged_evaluator_writes_no_accepted_certificate() {
         &world.package,
         &world.documents,
         world.initial.clone(),
-        &world.keys,
+        &world.extra.keys,
         UNLIMITED,
     );
     subject.simulation.input.evaluator = &b;

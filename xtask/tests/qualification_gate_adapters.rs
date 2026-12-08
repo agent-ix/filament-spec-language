@@ -80,20 +80,21 @@ impl Corpus {
     /// matrix when a test needs to isolate its selected operation.
     fn settle_with_matrix(
         &self,
-        matrix: Option<Vec<fsl_conformance::MatrixCell>>,
+        matrix: Option<Vec<fsl_qualification::MatrixCell>>,
     ) -> (String, Value) {
         let operands = vec![
             OsString::from("--corpus"),
             self.root.clone().into_os_string(),
         ];
-        let execution = xtask::qualify::execute(&xtask::qualify::QualifyInputs {
-            fspec: self.fspec.clone(),
-            operands,
-            matrix,
-            parity: None,
-            parity_count: Some(8),
-        })
-        .expect("the corpus is valid");
+        let execution =
+            fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
+                fspec: self.fspec.clone(),
+                operands,
+                matrix,
+                parity: None,
+                parity_count: Some(8),
+            })
+            .expect("the corpus is valid");
         let report: Value = serde_json::from_str(&execution.outcome.stdout).unwrap();
         let capability = &report["capabilities"][0];
         let outcome = capability["outcome"].as_str().unwrap().to_owned();
@@ -435,14 +436,15 @@ fn the_checkout_vectors_for_gates_and_corpus_qualification_pass() {
         operands.push(OsString::from("--capability"));
         operands.push(OsString::from(id));
     }
-    let execution = xtask::qualify::execute(&xtask::qualify::QualifyInputs {
-        fspec: fspec.path().to_path_buf(),
-        operands,
-        matrix: None,
-        parity: None,
-        parity_count: Some(8),
-    })
-    .expect("the checkout corpus is valid");
+    let execution =
+        fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
+            fspec: fspec.path().to_path_buf(),
+            operands,
+            matrix: None,
+            parity: None,
+            parity_count: Some(8),
+        })
+        .expect("the checkout corpus is valid");
     let report: Value = serde_json::from_str(&execution.outcome.stdout).unwrap();
     let failing: Vec<&Value> = report["capabilities"]
         .as_array()

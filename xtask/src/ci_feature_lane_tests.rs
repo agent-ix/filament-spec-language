@@ -694,6 +694,7 @@ fn aggregate_reaches_default_then_all_features_without_changing_recipe_order() {
         "check-no-committed-binaries",
         "test-deep-measurements",
         "ci-clean-build",
+        "check-test-support-off",
         "seam-probe",
         "string-edge",
         "route-lint",

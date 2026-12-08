@@ -172,9 +172,9 @@ fn real_native_availability_survives_a_later_point_projection_denial() {
                 input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
             };
             let production = if source {
-                diagnostics.run_source_system(system, identity, session, &mut |_, _, _| Ok(()))
+                diagnostics.run_system(system, identity, session, &mut |_, _, _| Ok(()))
             } else {
-                diagnostics.run_package_system(system, identity, session, &mut |_, _, _| Ok(()))
+                diagnostics.run_system(system, identity, session, &mut |_, _, _| Ok(()))
             };
             let Ok((completion, point)) = production else {
                 panic!("the actual native initial exhaustion supplies its existing completion");

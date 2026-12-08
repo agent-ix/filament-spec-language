@@ -33,7 +33,7 @@ impl SpecializedFixture {
     pub fn packet(number: &str, refusal: bool) -> Self {
         assert!(matches!(number, "014" | "017" | "019"));
         let corpus = tempfile::tempdir().unwrap();
-        let fspec = crate::published_fspec::directory("proposals/");
+        let fspec = crate::test_support::published_files_dir("proposals/");
         let mode = if refusal { "refusal" } else { "positive" };
         let request_file = format!("run-{number}-{mode}-run.json");
         let mut names = vec![
@@ -48,7 +48,7 @@ impl SpecializedFixture {
         }
         let mut files = Vec::new();
         for (kind, name) in names {
-            let bytes = fsl_conformance::specialized_test_assets::file(&name)
+            let bytes = crate::specialized_test_assets::file(&name)
                 .expect("the immutable independent packet contains every declared provision");
             fs::write(corpus.path().join(&name), bytes).unwrap();
             files.push(json!({"kind":kind,"path":name}));
@@ -59,7 +59,7 @@ impl SpecializedFixture {
             format!("run-{number}-{mode}-expected.json")
         };
         let packet: Value = serde_json::from_slice(
-            fsl_conformance::specialized_test_assets::file(&expected_name)
+            crate::specialized_test_assets::file(&expected_name)
                 .expect("the tracked packet contains its full independent oracle"),
         )
         .unwrap();

@@ -55,7 +55,7 @@ fn an_unreachable_asymmetric_disjunct_keeps_truth_but_changes_proof_reduction() 
     for vault in [Vault::Secure, Vault::Leaky] {
         let plain = World::new(vault, false, &STARTS, &asymmetric);
         let symmetric = World::new(vault, false, &STARTS, &non_interference(EQUAL_INPUTS));
-        assert!(plain.clause.copy_group().classes.is_empty());
+        assert!(plain.extra.clause.copy_group().classes.is_empty());
         let unreduced = run(&plain);
         let reduced = run(&symmetric);
         match vault {
@@ -417,7 +417,7 @@ fn a_subject_without_an_initial_state_or_an_instance_decides_nothing() {
         &[None],
         &non_interference(EQUAL_INPUTS),
     );
-    empty_universe.universe = Vec::new();
+    empty_universe.extra.universe = Vec::new();
     let HyperOutcome::Undecided { cause, stats } = run(&empty_universe) else {
         panic!("expected no decision");
     };
@@ -789,7 +789,7 @@ fn a_swap_symmetric_body_with_a_nested_disjunction_is_decided() {
              always holds(v.l @ a = v.l @ b) }}"
         ),
     );
-    assert!(!held.clause.copy_group().classes.is_empty());
+    assert!(!held.extra.clause.copy_group().classes.is_empty());
     assert!(
         matches!(run(&held), HyperOutcome::HoldsReduced { .. }),
         "the pair agrees"
@@ -962,7 +962,7 @@ fn a_finding_at_depth_one_ends_the_search() {
 fn a_horizon_deeper_than_a_finding_does_not_change_the_run() {
     let run_with = |max_depth: Option<usize>| {
         let mut world = World::with_vaults(Vault::Secure, &[("v0", (0, 0)), ("v1", (0, 0))], PAIR);
-        world.max_depth = max_depth;
+        world.extra.max_depth = max_depth;
         let letters = UndefinedFor {
             seams: world.seams(),
             key: "v0",
@@ -1158,7 +1158,7 @@ fn a_horizon_cuts_the_lockstep_search_before_its_lasso() {
     );
     let unbounded = refuted(run(&world));
     for depth in [0, 1] {
-        world.max_depth = Some(depth);
+        world.extra.max_depth = Some(depth);
         let HyperOutcome::BoundReached {
             depth: reached,
             covers,
@@ -1169,7 +1169,7 @@ fn a_horizon_cuts_the_lockstep_search_before_its_lasso() {
         };
         assert_eq!((reached, covers), (depth as u64, BoundCovers::JointSteps));
     }
-    world.max_depth = Some(2);
+    world.extra.max_depth = Some(2);
     assert_eq!(refuted(run(&world)), unbounded);
 }
 
@@ -1197,9 +1197,9 @@ fn a_lockstep_run_that_completes_inside_its_horizon_holds() {
         &STARTS,
         &non_interference(EQUAL_INPUTS),
     );
-    world.max_depth = Some(64);
+    world.extra.max_depth = Some(64);
     assert!(matches!(run(&world), HyperOutcome::HoldsReduced { .. }));
-    world.max_depth = Some(1);
+    world.extra.max_depth = Some(1);
     assert!(matches!(
         run(&world),
         HyperOutcome::BoundReached { depth: 1, .. }

@@ -59,9 +59,9 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
     let seams = world.seams();
     let cancel = Cancel::new();
     let instance = instance();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let mut product = HyperProduct::new(HyperInputs {
-        systems: vec![&system; world.clause.quantifiers().len()],
+        systems: vec![&system; world.extra.clause.quantifiers().len()],
         instance: &instance,
         body: evaluator_clause.formula(),
         profile: evaluator_clause.profile(),
@@ -128,7 +128,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),

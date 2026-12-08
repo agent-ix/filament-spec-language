@@ -2,7 +2,7 @@
 //! TC-1394: the published cases give their expected documents, stable and
 //! self-contained.
 
-use fsl_conformance::{
+use fsl_qualification::{
     lifecycle_matrix, run_case, CaseInput, CaseStage, Input, MatrixCell, OutcomeKind, Report, Verb,
 };
 use ix_trace_rs::trace;
@@ -73,7 +73,7 @@ fn every_case_gives_its_expected_stable_document() {
         let second = run_case(case).unwrap_or_else(|error| panic!("{label}: {error}"));
         crate::support::assert_same_outcome(&first, &second, &label);
         // FR-564-AC-7: serializing each document twice gives equal bytes.
-        let bytes = |outcome: &fsl_conformance::CaseOutcome| {
+        let bytes = |outcome: &fsl_qualification::CaseOutcome| {
             serde_json::to_vec(&crate::support::written(outcome)).expect("an outcome is JSON")
         };
         assert_eq!(bytes(&first), bytes(&first), "{label}");

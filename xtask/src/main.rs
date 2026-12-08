@@ -5,7 +5,7 @@
 //! <corpus>` / `cargo xtask refinement layering <corpus>`: refinement gates.
 //! `cargo xtask limit-literals` reports literal limits.
 //! `cargo xtask trace-ids` fails on a cited AC id no spec row defines.
-//! `cargo xtask function-size [<crate-dir>...]` fails on a non-test function over 1,000 lines.
+//! `cargo xtask function-size` checks workspace function and source-file sizes.
 //! `cargo xtask
 //! canonical-types [<workspace>]` runs on demand, over this workspace or the
 //! one named. `cargo xtask pin-check` checks Agent-IX git dependency pins;
@@ -16,19 +16,47 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ix_trace_rs::implements;
 use xtask::{
     backend_agreement, canonical_types, checked_input, clean_clone, conformance, consumer_facades,
     error::{Error, Result},
-    examples_check, facade_tests, function_size, limit_literals, merge_gate_recipe, parity,
-    pin_check, proofs, qualification, refinement, release, route_lint, seam_probe, string_edge,
-    test_suites, trace_ids, Outcome,
+    examples_check, facade_tests, limit_literals, merge_gate_recipe, parity, pin_check, proofs,
+    refinement, release, route_lint, seam_probe, size_ratchet, string_edge, test_suites, trace_ids,
+    Outcome,
 };
 
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11")]
+fn run_qualification(operands: &[OsString]) -> Result<Outcome> {
+    let fspec = xtask::published_fspec::directory("proposals/");
+    let backends: [fsl_qualification::BackendEntry<'_>; 1] = [(
+        filament_eval::ExecutionBackendChoice::Jit,
+        &fsl_jit::Jit,
+        Some(fsl_jit::coverage()),
+    )];
+    let inputs = fsl_qualification::qualify::QualifyInputs {
+        fspec: PathBuf::from(fspec.path()),
+        operands: operands.to_vec(),
+        #[cfg(feature = "test-support")]
+        matrix: None,
+        #[cfg(feature = "test-support")]
+        parity: None,
+        #[cfg(feature = "test-support")]
+        parity_count: None,
+        #[cfg(not(feature = "test-support"))]
+        _marker: std::marker::PhantomData,
+    };
+    let execution = fsl_qualification::qualify::execute_with_backends(&inputs, &backends)?;
+    Ok(Outcome {
+        stdout: execution.outcome.stdout,
+        code: execution.outcome.code,
+    })
+}
+
 const USAGE: &str = "usage: cargo xtask seam-probe\n       cargo xtask string-edge\n       \
-                     cargo xtask route-lint\n       cargo xtask limit-literals\n       cargo xtask trace-ids\n       cargo xtask function-size [<crate-dir>...]\n       cargo xtask checked-input\n       \
+                     cargo xtask route-lint\n       cargo xtask limit-literals\n       cargo xtask trace-ids\n       cargo xtask function-size\n       cargo xtask checked-input\n       \
                      cargo xtask test-suites <lane> [<cargo test args>]\n       \
                      cargo xtask conformance\n       cargo xtask backend-agreement --corpus <dir> [--capability <id>]... [--limit <setting>=<value>]... [--text]\n       \
                      cargo xtask ci\n       cargo xtask examples-check\n       cargo xtask refinement versioning <corpus>\n       \
@@ -63,7 +91,7 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
         return refinement::run(&workspace_root, operands);
     }
     if command == "qualify" {
-        return qualification::run(operands);
+        return run_qualification(operands);
     }
     if command == "parity" {
         return parity::run(operands);
@@ -81,12 +109,10 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
         return consumer_facades::run(&workspace_root, operands);
     }
     if command == "function-size" {
-        let crates: Option<Vec<String>> = operands
-            .iter()
-            .map(|operand| operand.to_str().map(str::to_owned))
-            .collect();
-        let crates = crates.ok_or(Error::Usage(USAGE))?;
-        return function_size::run(&workspace_root, &crates).map(Outcome::success);
+        if !operands.is_empty() {
+            return Err(Error::Usage(USAGE));
+        }
+        return size_ratchet::run(&workspace_root).map(Outcome::success);
     }
     if command == "merge-gate-recipe" {
         return merge_gate_recipe::run(&workspace_root, operands).map(Outcome::success);

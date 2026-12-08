@@ -270,12 +270,18 @@ pub(super) fn command_over(
     snapshots: &[Vec<u8>],
 ) -> [Answer; 2] {
     let workspace = Workspace::new(&format!("timed-oracle-{name}"));
-    let unit = String::from_utf8(world.unit.clone()).expect("a UTF-8 unit");
+    let unit = String::from_utf8(world.extra.unit.clone()).expect("a UTF-8 unit");
     let items = json!({"items": [
         {"claim": claim},
         {"claim": claim, "options": {"method": "digital-clocks"}},
     ]});
-    let request = request_over(&workspace, &unit, &world.document, snapshots, items);
+    let request = request_over(
+        &workspace,
+        &unit,
+        &world.documents.document,
+        snapshots,
+        items,
+    );
     let run = analyze(&request);
     [("en-6", 0), ("en-1", 1)].map(|(route, at)| Answer {
         route,
@@ -285,6 +291,6 @@ pub(super) fn command_over(
 
 /// [`command_over`] the world's own snapshot.
 pub(super) fn command(name: &str, world: &World, claim: &str) -> [Answer; 2] {
-    let snapshots: Vec<Vec<u8>> = world.snapshots.values().cloned().collect();
+    let snapshots: Vec<Vec<u8>> = world.documents.snapshots.values().cloned().collect();
     command_over(name, world, claim, &snapshots)
 }

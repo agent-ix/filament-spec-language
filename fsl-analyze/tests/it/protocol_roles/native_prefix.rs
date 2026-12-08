@@ -543,11 +543,11 @@ fn with_source_and_genuine_package_native(
     let source_budget = budget(WORK, STORAGE);
     let cancel = Cancel::new();
     let source = original(&world, Some(&source_budget), Some(&cancel));
-    let emission = fsl_package::emit_checked(&world.checked, EmitLimits::fixture())
+    let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
         .expect("genuine package emission");
     let mut native = world.subject();
     let admitted = fsl_package::read_evaluation_emission(
-        &world.checked,
+        &world.package,
         &emission,
         fsl_semantics::library::LibraryName::new(emission.package().name())
             .expect("library identity"),
@@ -692,7 +692,7 @@ fn native_prefix_getters_keep_original_template_record_and_finished_instance() {
     );
     let origin = initial_instances[0];
     let declared = &world
-        .checked
+        .package
         .graph()
         .protocol("R")
         .expect("original declaration")
@@ -942,7 +942,7 @@ fn native_prefix_codec_original_records_registration_and_reference_collection() 
         let numeric_index = (0..prefix.len()).find(|&i| prefix.transition(i).is_some_and(|t| t.node() == Some("Main/Numeric"))).expect("matched numeric index");
         assert_eq!(prefix.bound_record_matches(numeric_index, &serde_json::json!({"type":"integer","value":"2"})).expect("actual borrowed Value owner"), Some(true));
         let control = system.recording_control_node(numeric).expect("actual control slot");
-        let key = &world.checked.graph().protocol_node_keys("R").expect("checked original keys").nodes[&control];
+        let key = &world.package.graph().protocol_node_keys("R").expect("checked original keys").nodes[&control];
         let projected = prefix.node_key_json(key).expect("same-scope shared node projection");
         assert!(projected.is_object());
         assert!(prefix.wire_value_matches(key, &projected).expect("actual shared NodeKey codec"));
@@ -1000,7 +1000,7 @@ fn native_prefix_codec_original_records_registration_and_reference_collection() 
                 assert_eq!(
                     system.recording_control_node(transition),
                     world
-                        .checked
+                        .package
                         .graph()
                         .protocol("R")
                         .expect("R")
@@ -1295,7 +1295,7 @@ fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
     let cancel = Cancel::new();
     let system = original(&world, Some(&allowance), Some(&cancel));
     let keys = world
-        .checked
+        .package
         .graph()
         .protocol_node_keys("R")
         .expect("actual checked keys");
@@ -1669,7 +1669,7 @@ fn native_prefix_supplied_value_bridge_keeps_original_work_storage_and_cancel() 
                         // NodeKey supplies an original funded native Encode owner;
                         // denial must happen before constructing supplied Value bytes.
                         let node = world
-                            .checked
+                            .package
                             .graph()
                             .protocol_node_keys("R")
                             .expect("original keys")
@@ -1857,7 +1857,7 @@ fn native_prefix_node_text_source_package_roundtrip_and_original_first_denial() 
         with_source_and_genuine_package_native(
             |source, source_budget, package, package_budget, cancel, world, package_key| {
                 let source_key = world
-                    .checked
+                    .package
                     .graph()
                     .protocol_node_keys("R")
                     .expect("original checked control keys")
@@ -1938,7 +1938,7 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                 .object_reference(&crate::fill::key("Cell"), "c")
                 .expect("actual original model member");
             let checked_keys = world
-                .checked
+                .package
                 .graph()
                 .protocol_node_keys("R")
                 .expect("original checked control keys");

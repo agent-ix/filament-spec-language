@@ -13,7 +13,7 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
     let members = format!(
         "{CASE_ONE_MEMBERS}environment Sched by \"scheduler\" fair weak each M::Producer::send;"
     );
-    let declaration = world.declare("interface", &members);
+    let declaration = declare("interface", &members);
     let source = unit(&declaration);
     let package = world
         .compile(&declaration)

@@ -196,7 +196,7 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
         &[("c", json!({"value": {"integer": "0"}}))],
     );
     let atoms: Vec<Atom> = vec![Box::new(|_, _| Some(true))];
-    let letters = Letters::new(&world.clauses[0], atoms);
+    let letters = Letters::new(&world.extra.clauses[0], atoms);
     let selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let outcome = check_model(
         ModelCheckRequest {
@@ -206,7 +206,7 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
             temporal_clock_selections: &selections,
             subject: world.subject(&["c"], UNLIMITED),
             item: ModelCheckItem::Clause {
-                clause: &world.clauses[0],
+                clause: &world.extra.clauses[0],
                 letters: &letters,
             },
             max_depth: None,
@@ -242,7 +242,7 @@ fn ue6_safety_undefined_guard_refutes() {
     let values: Vec<i64> = world
         .positions(&["c"], counterexample)
         .iter()
-        .map(|state| world.domain.integer(state, "c", "value"))
+        .map(|state| world.extra.domain.integer(state, "c", "value"))
         .collect();
     assert_eq!(values, [0, 1, 2]);
 }

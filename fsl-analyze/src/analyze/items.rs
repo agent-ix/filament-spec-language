@@ -2033,7 +2033,7 @@ fn symmetry() -> Refusal {
 /// `unsupported_projection`, `failed` for every other one.
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[implements("FR-286-AC-43")]
-pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
+pub(crate) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
     match refusal {
         ModelCheckRefusal::AtomRefused(outcome @ ClauseOutcome::Allocation { .. }) => {
             native_evaluation(outcome)

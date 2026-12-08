@@ -75,7 +75,7 @@ fn direct(world: &World, items: Vec<NegotiatedItem>, cancel: &Cancel) -> Analyze
         &world.package,
         &AnalyzeRequest {
             binding: world.binding(),
-            provision: world.provision.clone(),
+            provision: world.extra.provision.clone(),
             items,
             certification: Default::default(),
             invocation: None,
@@ -92,7 +92,7 @@ fn served(world: &World, items: &[NegotiatedItem], cancel: &Cancel) -> Vec<Termi
     provider::run(
         &world.package,
         &world.binding(),
-        &world.provision,
+        &world.extra.provision,
         items,
         &Engines::fsl().expect("the engines register"),
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
@@ -433,7 +433,7 @@ fn mixed_clause_and_exact_members_keep_input_order() {
     let records = provider::run(
         &world.package,
         &world.binding(),
-        &world.provision,
+        &world.extra.provision,
         &items,
         &Engines::fsl().expect("the engines register"),
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
@@ -468,7 +468,7 @@ fn missing_snapshot_declines_each_exact_item_without_a_backend() {
     let records = provider::run(
         &world.package,
         &binding,
-        &world.provision,
+        &world.extra.provision,
         &[
             item(&world, 6, ExactProbLimits::default()),
             item(&world, 0, one_state()),

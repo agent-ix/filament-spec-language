@@ -141,9 +141,9 @@ fn claim(
     reads: Vec<Reading>,
     guard: Option<Reading>,
 ) -> Invariant {
-    let body = world.body.clone() + &crate::counter::clause_text_on("C", activation, formula);
+    let body = world.extra.body.clone() + &crate::counter::clause_text_on("C", activation, formula);
     let package =
-        crate::counter::package_with_mode(&world.documents.document, &body, world.check_mode);
+        crate::counter::package_with_mode(&world.documents.document, &body, world.extra.check_mode);
     let clause = package.graph().temporal_clauses()[0].clause().clone();
     let letters = ValueLetters::of(&clause, reads, guard);
     world.declared_with(package, clause, Box::new(letters))
@@ -574,7 +574,7 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
     // producer objects"), and the request's package lists none there.
     let (other_package, _) = package_with_activated_clause(
         &world.documents.document,
-        &world.body,
+        &world.extra.body,
         "Other",
         EACH,
         PRIOR_ZERO_AT_TWO,

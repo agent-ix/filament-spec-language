@@ -135,10 +135,11 @@ mod tests {
 
     /// The versions of `a` and `b` at a state, read without the world.
     fn versions_of(world: &World) -> impl Fn(&ModelSimState) -> (i64, i64) + 'static {
-        let population = world.domain.key(world.domain.population);
+        let population = world.extra.domain.key(world.extra.domain.population);
         let field = world
+            .extra
             .domain
-            .key(&format!("{}/versionNumber", world.domain.object));
+            .key(&format!("{}/versionNumber", world.extra.domain.object));
         move |state| {
             let read = |object: &str| match state.state().populations[&population][object]
                 .fields
@@ -163,7 +164,7 @@ mod tests {
     impl<'w> Letters<'w> {
         fn new(world: &'w World) -> Self {
             let atoms = fsl_eval::automaton::translate(
-                &world.clauses[0].evaluator_view(),
+                &world.extra.clauses[0].evaluator_view(),
                 1 << 20,
                 filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
             )
@@ -241,7 +242,7 @@ mod tests {
                 temporal_clock_selections: &[],
                 subject: world.subject(UNLIMITED),
                 item: ModelCheckItem::Clause {
-                    clause: &world.clauses[0],
+                    clause: &world.extra.clauses[0],
                     letters: &letters,
                 },
                 max_depth,

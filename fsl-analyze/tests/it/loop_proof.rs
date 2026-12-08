@@ -4,6 +4,7 @@
 //! `loop-termination`, each settling `proved`, `refuted` or `incomplete`.
 
 use crate::derived_request_support::{items_of_kind, protocol_request_under};
+use crate::fill::CellStarts as _;
 use crate::protocol_system::Case;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{
@@ -683,7 +684,7 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
     let ws = Workspace::new("source-loop-proof-wire");
     let body = loop_unit("true", "got.left", "got.left > 0", "dec");
     let unit = crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &body);
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("s0", &[("c", 2)]);
     let snapshots: Vec<Vec<u8>> = documents.snapshots.values().cloned().collect();
     let path = request_over(
@@ -811,7 +812,7 @@ fn package_protocol_forms_nonliteral_loop_proofs_preserve_both_items_and_replay(
     for (operation, termination) in [("dec", "proved"), ("touch", "refuted")] {
         let ws = Workspace::new(&format!("package-protocol-forms-proof-{operation}"));
         let body = loop_unit("got.left >= 0", "got.left", "got.left > 0", operation);
-        let mut documents = crate::fill::Documents::new();
+        let mut documents = crate::fill::documents();
         documents.start("s0", &[("c", 2)]);
         let path = request_over(
             &ws,
@@ -852,7 +853,7 @@ fn package_protocol_forms_loop_limits_and_horizons_preserve_item_indices() {
     for horizon in [false, true] {
         let ws = Workspace::new(&format!("package-loop-limit-{horizon}"));
         let body = loop_unit("got.left >= 0", "got.left", "got.left > 0", "dec");
-        let mut documents = crate::fill::Documents::new();
+        let mut documents = crate::fill::documents();
         documents.start("s0", &[("c", 2)]);
         let selection = if horizon {
             json!({"max_depth": 1})
@@ -925,7 +926,7 @@ fn package_protocol_forms_default_loop_items_follow_tree_order_and_maximum_rules
             );
         }
         body.push_str("\ntemporal Safe using t0 over (k: M::Cell) clock \"model-steps\" on origin { always holds(true) }\n");
-        let mut documents = crate::fill::Documents::new();
+        let mut documents = crate::fill::documents();
         documents.start("s0", &[("c", 2)]);
         let path = request_over(
             &ws,

@@ -46,6 +46,7 @@ pub(crate) use clause_set::{
 mod closure;
 pub mod collection_write;
 mod diagnostic;
+pub(crate) use diagnostic::PreparedDiagnosticPointOwner;
 pub use diagnostic::PreparedDiagnosticPoints;
 pub(crate) use diagnostic::PreparedDiagnosticSelection;
 mod evaluate;

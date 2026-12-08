@@ -8,11 +8,16 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::path::PathBuf;
 
-use fsl_conformance::{lifecycle_matrix, run_case, MatrixCell};
+use crate::run_parity;
+#[cfg(feature = "test-support")]
+use crate::run_parity_with_reference;
+use crate::{
+    lifecycle_matrix, run_case, BackendEntry, MatrixCell, ParityInputs, ParityLimits, ParityReport,
+};
 use ix_trace_rs::implements;
 use serde::Serialize;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::{qualification, Outcome};
 
 /// The existing corpus subject and oracle types shared with the operation host.
@@ -205,7 +210,7 @@ pub struct ParityTestOverride<'a> {
     /// The substituted reference evaluator.
     pub reference: &'a dyn fsl_eval::execution::SuppliedBackend,
     /// The non-interpreter backends to qualify.
-    pub backends: Vec<fsl_conformance::BackendEntry<'a>>,
+    pub backends: Vec<crate::BackendEntry<'a>>,
 }
 
 /// The `lifecycle-matrix` part: every `Case` gives a document or item whose
@@ -238,15 +243,13 @@ fn lifecycle_matrix_part(cells: &[MatrixCell]) -> PartReport {
 /// The `parity` part (FR-563, FR-567) over the corpus already preflighted by
 /// this qualification run.
 pub(crate) fn parity_part(corpus: &Path) -> Result<PartReport> {
-    let report = crate::parity::report_with_corpus(corpus)?;
-    Ok(parity_report_part(report))
+    parity_part_with_backends(&[], corpus)
 }
 
-#[cfg(feature = "test-support")]
-pub(crate) fn parity_part_with_reference(
-    reference: &dyn fsl_eval::execution::SuppliedBackend,
-    backends: &[fsl_conformance::BackendEntry<'_>],
-    inputs: &fsl_conformance::ParityInputs,
+/// Run the parity part with exactly the backends supplied by the host.
+pub(crate) fn parity_part_with_backends(
+    backends: &[BackendEntry<'_>],
+    corpus: &Path,
 ) -> Result<PartReport> {
     if backends.is_empty() {
         return Ok(PartReport {
@@ -255,11 +258,35 @@ pub(crate) fn parity_part_with_reference(
             failures: Vec::new(),
         });
     }
-    let report = fsl_conformance::run_parity_with_reference(
+    let inputs = ParityInputs::new(corpus);
+    let report = run_parity(
+        backends,
+        &inputs,
+        &ParityLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .map_err(|refusal| Error::QualificationRefusal(refusal.to_string()))?;
+    Ok(parity_report_part(report))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn parity_part_with_reference(
+    reference: &dyn fsl_eval::execution::SuppliedBackend,
+    backends: &[BackendEntry<'_>],
+    inputs: &ParityInputs,
+) -> Result<PartReport> {
+    if backends.is_empty() {
+        return Ok(PartReport {
+            part: "parity",
+            result: PartResult::NoBackend,
+            failures: Vec::new(),
+        });
+    }
+    let report = run_parity_with_reference(
         reference,
         backends,
         inputs,
-        &fsl_conformance::ParityLimits::default(),
+        &ParityLimits::default(),
         &filament_exact::Cancel::new(),
     )
     .map_err(|refusal| crate::error::Error::QualificationRefusal(refusal.to_string()))?;
@@ -267,7 +294,7 @@ pub(crate) fn parity_part_with_reference(
 }
 
 #[implements("FR-563-AC-19")]
-fn parity_report_part(report: fsl_conformance::ParityReport) -> PartReport {
+fn parity_report_part(report: ParityReport) -> PartReport {
     let mut failures = report
         .backends
         .iter()
@@ -350,7 +377,27 @@ pub fn execute_with_analysis(
     inputs: &QualifyInputs<'_>,
     analysis: Option<&dyn NativeAnalysis>,
 ) -> Result<qualification::Execution> {
-    execute_configured(inputs, |matrix, parity| {
+    execute_with_backends_and_analysis(inputs, &[], analysis)
+}
+
+/// Run qualification over the backend descriptors supplied by the host.
+/// The product crate does not link any backend implementation itself.
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11")]
+pub fn execute_with_backends(
+    inputs: &QualifyInputs<'_>,
+    backends: &[BackendEntry<'_>],
+) -> Result<qualification::Execution> {
+    execute_with_backends_and_analysis(inputs, backends, None)
+}
+
+/// Run qualification with caller-supplied backend descriptors and analysis host.
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11", "FR-1061-AC-6")]
+pub fn execute_with_backends_and_analysis(
+    inputs: &QualifyInputs<'_>,
+    backends: &[BackendEntry<'_>],
+    analysis: Option<&dyn NativeAnalysis>,
+) -> Result<qualification::Execution> {
+    execute_configured(inputs, backends, |matrix, parity| {
         qualification::execute_with_host(&inputs.fspec, &inputs.operands, matrix, parity, analysis)
     })
 }
@@ -368,7 +415,7 @@ pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
     analysis: Option<&dyn NativeAnalysis>,
     caller: &C,
 ) -> Result<qualification::Execution> {
-    execute_configured(inputs, |matrix, parity| {
+    execute_configured(inputs, &[], |matrix, parity| {
         qualification::execute_with_i11_host(
             &inputs.fspec,
             &inputs.operands,
@@ -383,6 +430,7 @@ pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
 #[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11", "FR-1061-AC-5")]
 fn execute_configured(
     inputs: &QualifyInputs<'_>,
+    backends: &[BackendEntry<'_>],
     run: impl FnOnce(
         Option<&[MatrixCell]>,
         Option<qualification::ParityRunner<'_>>,
@@ -394,21 +442,22 @@ fn execute_configured(
     let replacement = inputs.matrix.as_deref();
     #[cfg(not(feature = "test-support"))]
     let replacement = None;
-    #[cfg(feature = "test-support")]
-    if inputs.parity.is_some() || inputs.parity_count.is_some() {
-        let run_parity = |corpus: &Path| {
-            let mut parity_inputs = fsl_conformance::ParityInputs::new(corpus);
+    let run_parity = |corpus: &Path| {
+        #[cfg(feature = "test-support")]
+        {
+            let mut parity_inputs = ParityInputs::new(corpus);
             if let Some(count) = inputs.parity_count {
                 parity_inputs.count = count;
             }
-            match &inputs.parity {
-                Some(parity) => {
-                    parity_part_with_reference(parity.reference, &parity.backends, &parity_inputs)
-                }
-                None => crate::parity::report_with_inputs(&parity_inputs).map(parity_report_part),
+            if let Some(parity) = &inputs.parity {
+                return parity_part_with_reference(
+                    parity.reference,
+                    &parity.backends,
+                    &parity_inputs,
+                );
             }
-        };
-        return run(replacement, Some(&run_parity));
-    }
-    run(replacement, None)
+        }
+        parity_part_with_backends(backends, corpus)
+    };
+    run(replacement, Some(&run_parity))
 }

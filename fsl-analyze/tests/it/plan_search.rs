@@ -132,7 +132,10 @@ impl<'w> Counter<'w> {
     }
 
     fn value(&self, state: &ModelSimState) -> i64 {
-        self.world.domain.integer(state, "c", self.value_field)
+        self.world
+            .extra
+            .domain
+            .integer(state, "c", self.value_field)
     }
 
     fn operation(&self, step: &ModelTransition) -> &str {
@@ -1452,7 +1455,7 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
     use filament_exact::Value;
     use fsl_analyze::plan_source::SourcePlan;
     use fsl_eval::simulation::model::{
-        ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
+        NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
     let robots = [("b", json!({})), ("a", json!({}))];
     let world = finite_argument_world(
@@ -1805,7 +1808,7 @@ fn finite_reference_arguments_exclude_objects_deleted_by_an_earlier_step() {
             None,
             &mut |event| {
                 if let Event::Completed { state, .. } = event {
-                    let servers = &state.state().populations[&world.domain.key("servers")];
+                    let servers = &state.state().populations[&world.extra.domain.key("servers")];
                     if servers.contains_key("n1") && !servers.contains_key("n2") {
                         removed = Some(state.clone());
                     }
@@ -2273,9 +2276,8 @@ fn rejected_native_frame_trials_do_not_become_extra_invocations() {
                 &mut |event| {
                     match event {
                         NativeCandidateEvent::Begin(_) => began += 1,
-                        NativeCandidateEvent::Completed { state, outcome, .. } => {
-                            outcomes.push((outcome, world.domain.integer(state, "c", "number")))
-                        }
+                        NativeCandidateEvent::Completed { state, outcome, .. } => outcomes
+                            .push((outcome, world.extra.domain.integer(state, "c", "number"))),
                         NativeCandidateEvent::Disabled(_)
                         | NativeCandidateEvent::Undetermined { .. } => {
                             panic!("the postcondition admits exactly one state for both results")
@@ -2398,9 +2400,8 @@ fn native_outcomes_keep_all_results_in_result_then_state_order() {
                 &mut |event| {
                     match event {
                         NativeCandidateEvent::Begin(_) => {}
-                        NativeCandidateEvent::Completed { state, outcome, .. } => {
-                            outcomes.push((outcome, world.domain.integer(state, "c", "number")))
-                        }
+                        NativeCandidateEvent::Completed { state, outcome, .. } => outcomes
+                            .push((outcome, world.extra.domain.integer(state, "c", "number"))),
                         NativeCandidateEvent::Disabled(_)
                         | NativeCandidateEvent::Undetermined { .. } => {
                             panic!("four valid native pairs exist")
@@ -2639,7 +2640,7 @@ fn native_outcome_collection_names_its_retained_value_limit() {
                 match event {
                     NativeCandidateEvent::Begin(_) => began += 1,
                     NativeCandidateEvent::Completed { state, outcome, .. } => {
-                        outcomes.push((outcome, world.domain.integer(state, "c", "number")));
+                        outcomes.push((outcome, world.extra.domain.integer(state, "c", "number")));
                     }
                     NativeCandidateEvent::Disabled(_)
                     | NativeCandidateEvent::Undetermined { .. } => {
@@ -3165,7 +3166,7 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
         .clone()];
     let mut seen = std::collections::BTreeSet::new();
     while let Some(state) = pending.pop() {
-        let before = world.domain.integer(&state, "c", "number");
+        let before = world.extra.domain.integer(&state, "c", "number");
         if !seen.insert(before) {
             continue;
         }
@@ -3185,8 +3186,10 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
                     Event::Completed {
                         transition, state, ..
                     } => {
-                        completed
-                            .push((name(transition), world.domain.integer(state, "c", "number")));
+                        completed.push((
+                            name(transition),
+                            world.extra.domain.integer(state, "c", "number"),
+                        ));
                         pending.push(state.clone());
                     }
                     Event::Disabled(transition) => disabled.push(name(transition)),
@@ -3456,7 +3459,7 @@ fn assert_policy_diamond(unit_contracts: bool) {
             let numbers: Vec<_> = plan
                 .states
                 .iter()
-                .map(|state| world.domain.integer(state, "c", "number"))
+                .map(|state| world.extra.domain.integer(state, "c", "number"))
                 .collect();
             assert_eq!(numbers, [0, if expected == "left" { 2 } else { 1 }, 3, 4]);
             rules.begin_replay();
@@ -3871,7 +3874,7 @@ fn prepared_policy_readers_release_observations_and_read_changed_states() {
             .remove(0)
             .1;
     }
-    assert_eq!(world.domain.integer(&violating, "c", "number"), 4);
+    assert_eq!(world.extra.domain.integer(&violating, "c", "number"), 4);
     let node = &world.package.graph().temporal_clauses()[0];
     let instance = system.instances(&node.clause().over().1).unwrap().remove(0);
     let policy = StepPolicy::new(&node.clause().evaluator_view()).unwrap();

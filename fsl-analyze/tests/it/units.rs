@@ -10,7 +10,6 @@
 //! units are, and read through the test's own letters.
 
 use filament_semantic_value::checking::CheckMode;
-use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Meter, ScalarLimits, Value};
@@ -21,16 +20,16 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, PopulationUniverse,
 };
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
+use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;
 pub(crate) use crate::letters::{unguarded, unread, Reads};
+use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 
 /// `examples/config-version`'s domain package and unit text, the datum the
 /// example's own fixtures and `fsl-package`'s corpus read.
@@ -141,33 +140,17 @@ pub(crate) fn checked_with_mode(
     text: &str,
     mode: CheckMode,
 ) -> (CheckedPackage, Vec<CheckedTemporalClause>) {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        SourceIdentity::new("agent-ix", "units"),
-        "units.native",
-        text.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
+    let declarations = shared_world::declarations(
+        text,
+        &UnitSource {
+            authority: "agent-ix",
+            identity: "units",
+            path: "units.native",
+        },
+        "package",
         &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
-    })
-    .expect("the operation clauses parse");
-    let declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "package".to_owned(),
-        built,
-        models,
+        OperationClauses::Parsed,
         Vec::new(),
     )
     .expect("the unit assembles");
@@ -186,18 +169,17 @@ pub(crate) fn checked_with_mode(
     (CheckedPackage::link(graph), clauses)
 }
 
-/// A world: a checked unit, its provisioned snapshots and initial states.
-pub(crate) struct World {
+/// What this file holds next to the shared world.
+pub(crate) struct UnitExtra {
     /// The native unit the package was checked from.
     pub(crate) unit: Vec<u8>,
     pub(crate) domain: Domain,
-    pub(crate) package: CheckedPackage,
     pub(crate) clauses: Vec<CheckedTemporalClause>,
-    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
-    pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
-    pub(crate) initial: Vec<DocumentRef>,
     pub(crate) keys: Vec<&'static str>,
 }
+
+/// A world: a checked unit, its provisioned snapshots and initial states.
+pub(crate) type World = crate::shared_world::World<UnitExtra>;
 
 impl World {
     /// The unit `text` over `domain`, started from the objects `starts`:
@@ -214,16 +196,16 @@ impl World {
         mode: CheckMode,
     ) -> Self {
         let (package, clauses) = checked_with_mode(&domain, text, mode);
-        let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
         let mut world = Self {
-            unit: text.as_bytes().to_vec(),
             package,
-            clauses,
-            packages,
-            snapshots: BTreeMap::new(),
+            documents: ModelDocuments::new(domain.document.clone()),
             initial: Vec::new(),
-            keys: starts.iter().map(|(key, _)| *key).collect(),
-            domain,
+            extra: UnitExtra {
+                unit: text.as_bytes().to_vec(),
+                clauses,
+                keys: starts.iter().map(|(key, _)| *key).collect(),
+                domain,
+            },
         };
         let reference = world.start("s0", starts);
         world.initial.push(reference);
@@ -234,29 +216,14 @@ impl World {
         let objects: Vec<Json> = objects
             .iter()
             .map(|(key, fields)| {
-                json!({"key": key, "type": self.domain.ident(self.domain.object),
+                json!({"key": key, "type": self.extra.domain.ident(self.extra.domain.object),
                     "fields": fields})
             })
             .collect();
-        let header = json!({"identity": self.domain.package});
-        let document = json!({
-            "format": "filament.state.snapshot/v1",
-            "identity": {"authority": "test", "identity": name},
-            "observation": "current", "model": header,
-            "anchor": {"kind": "initialization", "name": "start"},
-            "populations": [{"population": self.domain.ident(self.domain.population),
-                "complete": true, "objects": objects}],
-        });
-        let bytes = document.to_string().into_bytes();
-        self.snapshots.insert(
-            fsl_semantics::model::observation::document_reference(&bytes)
-                .expect("a document names itself"),
-            bytes,
-        );
-        DocumentRef {
-            authority: "test".to_owned(),
-            identity: name.to_owned(),
-        }
+        let population = json!({"population": self.extra.domain.ident(self.extra.domain.population),
+            "complete": true, "objects": objects});
+        self.documents
+            .write(name, &self.extra.domain.package, vec![population])
     }
 
     pub(crate) fn subject(&self, meter: ScalarLimits) -> ModelSubject<'_> {
@@ -264,13 +231,18 @@ impl World {
             simulation: ModelSimulationRequest {
                 emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
-                packages: &self.packages,
+                packages: &self.documents.packages,
                 normalization: ModelNormalizationLimits::default(),
-                snapshots: &self.snapshots,
+                snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),
                 universes: vec![PopulationUniverse {
-                    population: self.domain.key(self.domain.population),
-                    keys: self.keys.iter().map(|key| (*key).to_owned()).collect(),
+                    population: self.extra.domain.key(self.extra.domain.population),
+                    keys: self
+                        .extra
+                        .keys
+                        .iter()
+                        .map(|key| (*key).to_owned())
+                        .collect(),
                 }],
                 observation: ObservationLimits::default(),
                 expansion: ExpansionLimits {
@@ -293,9 +265,14 @@ impl World {
         object: &str,
         field: &str,
     ) -> &'s Value {
-        state.state().populations[&self.domain.key(self.domain.population)][object]
+        state.state().populations[&self.extra.domain.key(self.extra.domain.population)][object]
             .fields
-            .get(&self.domain.key(&format!("{}/{field}", self.domain.object)))
+            .get(
+                &self
+                    .extra
+                    .domain
+                    .key(&format!("{}/{field}", self.extra.domain.object)),
+            )
             .unwrap_or_else(|| panic!("{object}.{field} is not set"))
     }
 
@@ -328,7 +305,7 @@ impl<'w> Atoms<'w> {
     /// Letters for `world`'s first clause: instances are the universe's.
     pub(crate) fn new(world: &World, reads: Vec<Read<'w>>) -> Self {
         let automaton = translate(
-            &world.clauses[0].evaluator_view(),
+            &world.extra.clauses[0].evaluator_view(),
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )

@@ -28,13 +28,14 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, PopulationUniverse,
 };
 use fsl_eval::simulation::protocol::{MemorySelection, ResolvedMemory};
-use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
+
+use crate::shared_world::{self, write_snapshot, OperationClauses, UnitSource};
 
 use crate::counter::UNLIMITED;
 
@@ -239,22 +240,19 @@ impl CellDocuments {
     /// Cell `x` (`id` 0) with `v = w = 0`.
     pub(crate) fn new() -> Self {
         let int = |value: i64| json!({"integer": value.to_string()});
-        let snapshot = json!({
-            "format": "filament.state.snapshot/v1",
-            "identity": {"authority": "test", "identity": "s0-cell"},
-            "observation": "current", "model": {"identity": PACKAGE},
-            "anchor": {"kind": "initialization", "name": "start"},
-            "populations": [{"population": ident("cells"), "complete": true,
+        let mut snapshots = BTreeMap::new();
+        let initial = write_snapshot(
+            &mut snapshots,
+            "s0-cell",
+            PACKAGE,
+            vec![json!({"population": ident("cells"), "complete": true,
                 "objects": [{"key": "c", "type": ident("Cell"),
-                    "fields": {"id": int(0), "v": int(0), "w": int(0)}}]}],
-        });
-        let bytes = snapshot.to_string().into_bytes();
-        let initial = fsl_semantics::model::observation::document_reference(&bytes)
-            .expect("snapshot refers to itself");
+                    "fields": {"id": int(0), "v": int(0), "w": int(0)}}]})],
+        );
         Self {
             packages: fsl_model_intake::package_input([cell_document().as_slice()])
                 .expect("cell package input"),
-            snapshots: BTreeMap::from([(initial.clone(), bytes)]),
+            snapshots,
             initial,
         }
     }
@@ -346,42 +344,14 @@ pub(crate) fn package(body: &str) -> CheckedPackage {
 /// while preserving temporal profiles and the alias's profile kind. This
 /// models the FR-368 no-profile route case without changing the source vector.
 pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedPackage {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document();
-    let text = unit_text_with(PROTOCOL_PROFILE, body);
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        SourceIdentity::new("agent-ix", "litmus"),
-        "litmus.native",
-        text.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(
-        parsed.is_admissible(),
-        "S1: {text}: {:?}",
-        parsed.diagnostics()
-    );
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
+    let mut declarations = declarations(
+        &unit_text_with(PROTOCOL_PROFILE, body),
+        "package",
         &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
-    })
-    .expect("the operation clauses parse");
-    let mut declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "package".to_owned(),
-        built,
-        models,
         Vec::new(),
-    )
-    .expect("the unit assembles");
+    );
     declarations
         .profile_selections
         .retain(|selection| selection.selection.alias != "pp");
@@ -485,6 +455,28 @@ fn package_with_provisions(
     package_with_imports(name, text, body, packages, internals, mode, Vec::new())
 }
 
+/// The assembled declarations of the litmus unit `text`.
+fn declarations(
+    text: &str,
+    package_name: &str,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    imports: Vec<fsl_semantics::check::AdmittedImport>,
+) -> PackageDeclarations {
+    shared_world::declarations(
+        text,
+        &UnitSource {
+            authority: "agent-ix",
+            identity: "litmus",
+            path: "litmus.native",
+        },
+        package_name,
+        packages,
+        OperationClauses::Parsed,
+        imports,
+    )
+    .expect("the unit assembles")
+}
+
 /// [`package_with_provisions`] whose unit also imports `imports`.
 fn package_with_imports(
     name: &str,
@@ -495,39 +487,7 @@ fn package_with_imports(
     mode: CheckMode,
     imports: Vec<fsl_semantics::check::AdmittedImport>,
 ) -> CheckedPackage {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        SourceIdentity::new("agent-ix", "litmus"),
-        "litmus.native",
-        text.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(
-        parsed.is_admissible(),
-        "S1: {text}: {:?}",
-        parsed.diagnostics()
-    );
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
-        &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
-    })
-    .expect("the operation clauses parse");
-    let declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        name.to_owned(),
-        built,
-        models,
-        imports,
-    )
-    .expect("the unit assembles");
+    let declarations = declarations(text, name, &packages, imports);
     let declarations = match internals {
         Some(internals) => declarations.with_refinement_internals(internals),
         None => declarations.with_unwritten_refinements(),
@@ -663,7 +623,6 @@ impl Documents {
             .zip(0..)
             .map(|(name, id)| cell(name, id))
             .collect();
-        let header = json!({"identity": PACKAGE});
         let spares: Vec<Json> = if spare {
             vec![json!({"key": "z", "type": ident("Spare"),
                 "fields": {"v": int(0)}})]
@@ -676,31 +635,22 @@ impl Documents {
         } else {
             Vec::new()
         };
-        let snapshot = json!({
-            "format": "filament.state.snapshot/v1",
-            "identity": {"authority": "test", "identity": "s0"},
-            "observation": "current", "model": header,
-            "anchor": {"kind": "initialization", "name": "start"},
-            "populations": [
-                {"population": ident("spares"), "complete": true, "objects": spares},
-                {"population": ident("cells"), "complete": true,
-                    "objects": objects},
-                {"population": ident("cores"), "complete": true, "objects": cores},
+        let mut snapshots = BTreeMap::new();
+        let initial = write_snapshot(
+            &mut snapshots,
+            "s0",
+            PACKAGE,
+            vec![
+                json!({"population": ident("spares"), "complete": true, "objects": spares}),
+                json!({"population": ident("cells"), "complete": true, "objects": objects}),
+                json!({"population": ident("cores"), "complete": true, "objects": cores}),
             ],
-        });
-        let bytes = snapshot.to_string().into_bytes();
+        );
         Self {
             cells: cells.to_vec(),
             packages: fsl_model_intake::package_input([document().as_slice()]).unwrap(),
-            snapshots: BTreeMap::from([(
-                fsl_semantics::model::observation::document_reference(&bytes)
-                    .expect("a document names itself"),
-                bytes,
-            )]),
-            initial: DocumentRef {
-                authority: "test".to_owned(),
-                identity: "s0".to_owned(),
-            },
+            snapshots,
+            initial,
             spare,
             has_core,
         }
@@ -826,31 +776,20 @@ pub(crate) fn resulting_document() -> Vec<u8> {
 /// real dependency would be.
 pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
     use fsl_package::{emit_checked, read_import_view, AdmittedPackages, EmitLimits, V2ReadLimits};
-    let context = fsl_cst::ParserContext::new();
     let library_text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
         function helper using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n";
-    let parsed = fsl_cst::parse(
-        &context,
-        SourceIdentity::new("agent-ix", "litmus-lib"),
-        "lib.native",
-        library_text.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("the library parses");
-    let built = fsl_forms::build_unit(&parsed).expect("the library builds");
     let no_models = fsl_semantics::model::intake::ModelPackageInput::new();
-    let selected = admit_unit(
-        &built.selections().models,
+    let graph = shared_world::declarations(
+        library_text,
+        &UnitSource {
+            authority: "agent-ix",
+            identity: "litmus-lib",
+            path: "lib.native",
+        },
+        "test/lib",
         &no_models,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the library selects no model");
-    let graph = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "test/lib".to_owned(),
-        built,
-        selected,
+        OperationClauses::Unparsed,
         Vec::new(),
     )
     .expect("the library assembles")

@@ -7,6 +7,7 @@
 //! with `p = d`; a replayed `Pick` with `p = c` matches no enabled step.
 
 use crate::related_by_support::{add_owns_relationship, id};
+use crate::shared_world::ModelDocuments;
 use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
@@ -16,11 +17,10 @@ use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
 use fsl_eval::simulation::SubjectSystem;
 use fsl_foundation::diagnostic::Code;
-use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    replay_protocol_trace, ModelCheckItem, ModelCheckLimits, ModelTraceSubject,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal,
+    ModelCheckItem, ModelCheckLimits, ModelTraceSubject, ProtocolTraceSubject, ReplayLimits,
+    ReplayRefusal,
 };
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
@@ -28,7 +28,7 @@ use serde_json::{json, Value as Json};
 
 use crate::fill::{
     attempt, contracts, document, instance, json_of, model_subject, package_over, protocol,
-    reachable, sc_system, source_memory, unit_text_with, universe, Documents, PACKAGE,
+    reachable, sc_system, source_memory, unit_text_with, universe, PACKAGE,
 };
 use crate::model_settle_support::{envelope_at, protocol_anchor, request};
 use crate::protocol_system::violated;
@@ -67,8 +67,9 @@ fn related_attempt_document() -> Vec<u8> {
 
 /// The documents: the related model and one snapshot of cells `c` and `d`
 /// in which `c` owns `d`.
-fn related_documents(model: &[u8]) -> (Documents, DocumentRef) {
-    let mut documents = Documents {
+fn related_documents(model: &[u8]) -> (ModelDocuments, DocumentRef) {
+    let mut documents = ModelDocuments {
+        document: model.to_vec(),
         packages: fsl_model_intake::package_input([model]).expect("the related model admits"),
         snapshots: BTreeMap::new(),
     };
@@ -129,7 +130,7 @@ fn attempt_body(related: bool) -> String {
 
 fn subject<'a>(
     checked: &'a CheckedPackage,
-    documents: &'a Documents,
+    documents: &'a ModelDocuments,
     start: &DocumentRef,
 ) -> ProtocolSubject<'a> {
     ProtocolSubject {
