@@ -585,12 +585,20 @@ fn run_guards(mut args: Vec<String>) -> Result<(String, bool)> {
     let mut report = String::new();
     let mut passed = true;
     for outcome in outcomes {
-        let (summary, check_passed) = outcome?;
-        report.push_str(&summary);
-        if !summary.ends_with('\n') {
-            report.push('\n');
+        match outcome {
+            Ok((summary, check_passed)) => {
+                report.push_str(&summary);
+                if !summary.ends_with('\n') {
+                    report.push('\n');
+                }
+                passed &= check_passed;
+            }
+            Err(error) => {
+                report.push_str(&error.to_string());
+                report.push('\n');
+                passed = false;
+            }
         }
-        passed &= check_passed;
     }
     Ok((report, passed))
 }
