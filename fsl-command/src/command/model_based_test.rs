@@ -493,8 +493,8 @@ pub(super) fn result_record(
     package: &str,
 ) -> Result<wire::ModelBasedTestResultRecord> {
     use wire::model_based_test_result::{
-        Cases, Checks, Count, Diagnostic, Profile, Provenance, RunLimits, SizeBounded, Skipped,
-        UnsignedDecimal, ValueBoundCuts, WireNodeId,
+        Cases, Checks, Count, ModelBasedTestDiagnostic, Profile, Provenance, RunLimits,
+        SizeBounded, Skipped, UnsignedDecimal, ValueBoundCuts, WireNodeId,
     };
     let clause = result.clause_node.clone().ok_or_else(|| {
         invalid(
@@ -506,10 +506,10 @@ pub(super) fn result_record(
     let state_model = result.state_model;
     let diagnostic = match result.cause {
         Some(fsl_eval::simulation::model::ModelBasedTestCause::NoContractLevelReading) => {
-            Some(Diagnostic::no_contract_level_reading())
+            Some(ModelBasedTestDiagnostic::no_contract_level_reading())
         }
         Some(fsl_eval::simulation::model::ModelBasedTestCause::NoImplementationEngine) => {
-            Some(Diagnostic::no_implementation_engine())
+            Some(ModelBasedTestDiagnostic::no_implementation_engine())
         }
         _ => None,
     };

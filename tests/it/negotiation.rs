@@ -14,9 +14,9 @@ impl fsl_analyze::analyze::document::Negotiate for Fr290 {
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
-        use fsl_analyze::analyze::{Diagnostic, Payload};
+        use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
         use fsl_route::routing::RouteDisposition;
         use fsl_route::NegotiationOutcome;
         match candidates {

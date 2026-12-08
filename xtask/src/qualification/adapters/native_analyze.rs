@@ -143,7 +143,7 @@ mod tests {
             _candidates: &fsl_route::CandidateOutcome,
         ) -> (
             fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::Diagnostic>,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
         ) {
             panic!("missing package file refuses before item negotiation")
         }

@@ -40,8 +40,8 @@ use serde_json::{json, Map, Value};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
-    AnalyzeLimits, ClaimItem, Diagnostic, Engines, ItemForm, ItemOptions, NegotiatedItem, Payload,
-    SourceProvision, SubjectBinding, TemporalItem,
+    AnalyzeLimits, ClaimItem, DispositionDiagnostic, Engines, ItemForm, ItemOptions,
+    NegotiatedItem, Payload, SourceProvision, SubjectBinding, TemporalItem,
 };
 pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 use fsl_eval::simulation::model::PopulationUniverse;
@@ -1863,7 +1863,7 @@ pub trait Negotiate {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (RouteDisposition, Option<Diagnostic>);
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>);
 }
 
 fn unknown_claim(index: RequestIndex, name: &str) -> ResolvedItem {
@@ -1930,7 +1930,7 @@ fn inapplicable_kind(
     kind: Capability,
     family: Option<fsl_semantics::check::DeclarationFamily>,
 ) -> ResolvedItem {
-    let diagnostic = Diagnostic {
+    let diagnostic = DispositionDiagnostic {
         code: CatalogCode::new("invalid_capability", "inapplicable-kind"),
         payload: Payload::Inapplicable {
             request_index: index,

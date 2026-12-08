@@ -1299,7 +1299,7 @@ impl Negotiate for Supported {
         candidates: &CandidateOutcome,
     ) -> (
         fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         match candidates {
             CandidateOutcome::Candidates(set) => match set.candidates() {
@@ -1511,14 +1511,14 @@ mod tests {
             candidates: &CandidateOutcome,
         ) -> (
             fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::Diagnostic>,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
         ) {
             if item.request_index.get() == 0 {
-                use fsl_analyze::analyze::{Diagnostic, Payload};
+                use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
                 use fsl_semantics::check::NegotiationOutcome;
                 return (
                     fsl_route::routing::RouteDisposition::Unsupported,
-                    Some(Diagnostic {
+                    Some(DispositionDiagnostic {
                         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: Payload::Kind(item.kind),
                     }),

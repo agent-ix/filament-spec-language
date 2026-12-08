@@ -2214,7 +2214,7 @@ pub fn replay_checked_package(
             package: LibraryName::of_package(&admitted),
         });
     }
-    let call_name = fsl_eval::value::QualifiedName::unqualified(reader_function.name)
+    let call_name = fsl_foundation::QualifiedName::unqualified(reader_function.name)
         .map_err(|_| ReplayRefusal::Fault(InternalFault::new("strict-replay", "function-name")))?;
     let call = Selected {
         name: call_name,
@@ -4261,7 +4261,7 @@ pub(crate) fn declaration_occurrence(function: NodeKey) -> OccurrenceKey {
 /// The selected function: its S6a name, and its parameter nodes and
 /// declared types in declared order.
 struct Selected {
-    name: fsl_eval::value::QualifiedName,
+    name: fsl_foundation::QualifiedName,
     /// The function's node.
     identity: NodeKey,
     parameters: Vec<NodeKey>,
@@ -4461,7 +4461,7 @@ fn select(
         .map(|(name, _)| name.clone())
         .collect();
     let parameters = callable_parameter_keys(package, &callable).map_err(ReplayRefusal::Fault)?;
-    let name = fsl_eval::value::QualifiedName::unqualified(segment.as_str()).map_err(|_| {
+    let name = fsl_foundation::QualifiedName::unqualified(segment.as_str()).map_err(|_| {
         ReplayRefusal::UnknownFunction {
             selection: name.clone(),
             package: declaring.library.clone(),

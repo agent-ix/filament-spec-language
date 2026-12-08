@@ -679,7 +679,7 @@ mod persisted_analyze {
             candidates: &fsl_route::CandidateOutcome,
         ) -> (
             fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::Diagnostic>,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
         ) {
             let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
                 panic!("actual candidate set")

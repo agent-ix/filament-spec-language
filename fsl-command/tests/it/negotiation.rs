@@ -14,15 +14,15 @@ impl fsl_analyze::analyze::document::Negotiate for Fr290 {
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
-        use fsl_analyze::analyze::{Diagnostic, Payload};
+        use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
         use fsl_route::routing::RouteDisposition;
         use fsl_route::NegotiationOutcome;
         match candidates {
             fsl_route::CandidateOutcome::UnknownBackend(backend) => (
                 RouteDisposition::InvalidRequest,
-                Some(Diagnostic {
+                Some(DispositionDiagnostic {
                     code: NegotiationOutcome::UnknownBackend.code(),
                     payload: Payload::Backend(backend.clone()),
                 }),
@@ -31,14 +31,16 @@ impl fsl_analyze::analyze::document::Negotiate for Fr290 {
                 [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
                 [] => (
                     RouteDisposition::Unsupported,
-                    Some(Diagnostic {
+                    Some(DispositionDiagnostic {
                         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: Payload::Kind(item.kind),
                     }),
                 ),
                 _ => (
                     RouteDisposition::InvalidRequest,
-                    Some(Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code())),
+                    Some(DispositionDiagnostic::new(
+                        NegotiationOutcome::AmbiguousBackend.code(),
+                    )),
                 ),
             },
         }

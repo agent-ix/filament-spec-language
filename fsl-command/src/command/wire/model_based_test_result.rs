@@ -191,7 +191,7 @@ pub enum Defect {
 /// The diagnostic of an `unsupported` record (FR-272).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Diagnostic {
+pub struct ModelBasedTestDiagnostic {
     /// The diagnostic code.
     pub code: String,
     /// The diagnostic cause.
@@ -212,7 +212,7 @@ pub struct DiagnosticDetail {
     pub reason: String,
 }
 
-impl Diagnostic {
+impl ModelBasedTestDiagnostic {
     /// FR-485 "Frame": the diagnostic of a frame item with no implementation
     /// binding.
     pub fn no_contract_level_reading() -> Self {
@@ -598,7 +598,7 @@ pub struct ModelBasedTestResultRecord {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "omitted_not_null"
     )]
-    pub diagnostic: Option<Diagnostic>,
+    pub diagnostic: Option<ModelBasedTestDiagnostic>,
     /// The retained counterexample of a `refuted` record.
     #[serde(
         default,

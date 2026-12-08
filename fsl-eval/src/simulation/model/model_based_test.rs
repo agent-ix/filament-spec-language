@@ -44,7 +44,8 @@ use super::{
 };
 use crate::simulation::choice::ChoicePoint;
 use crate::simulation::trace::SampleProvenance;
-use crate::value::{expression_locus, CheckedPackageEvaluation, QualifiedName};
+use crate::value::{expression_locus, CheckedPackageEvaluation};
+use fsl_foundation::QualifiedName;
 
 /// The number of model-based cases evaluated by the run.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -763,7 +763,7 @@ mod admitted_real_cg {
             candidates: &fsl_route::CandidateOutcome,
         ) -> (
             fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::Diagnostic>,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
         ) {
             assert_eq!(item.kind, fsl_semantics::check::Capability::ValueValidity);
             assert!(

@@ -20,8 +20,9 @@ use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecuteLimits, ExecuteRequest, ExecuteSelection, ExecutionBackend,
     Interpreter, PrepareFailure, PrepareLimits, PrepareMeter, PreparedEntries, SuppliedBackends,
 };
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::QualifiedName;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::trace;

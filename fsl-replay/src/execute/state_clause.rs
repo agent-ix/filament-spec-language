@@ -45,11 +45,10 @@ use crate::WitnessEnvelope;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{Meter, Outcome};
 use filament_semantic_value::catalog::Category;
-use fsl_eval::value::{
-    CheckedPackageEvaluation, QualifiedName, Separation, SeparationStep, WitnessClaim,
-};
+use fsl_eval::value::{CheckedPackageEvaluation, Separation, SeparationStep, WitnessClaim};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::source::Source;
+use fsl_foundation::QualifiedName;
 use fsl_semantics::model::observation::AdmittedObservations;
 use fsl_semantics::CheckedGraph;
 

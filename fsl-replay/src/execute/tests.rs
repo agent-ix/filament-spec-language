@@ -1505,7 +1505,7 @@ fn tc_166_case_variant_function_names_select_distinct_declarations() {
         let control = function_control(wire.clone()).expect("exact function name selects");
         assert_eq!(
             control.selected.name,
-            fsl_eval::value::QualifiedName::unqualified(function).unwrap()
+            fsl_foundation::QualifiedName::unqualified(function).unwrap()
         );
         function_replay_refuses_without_source_observation(wire);
     }
@@ -2437,8 +2437,9 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
         FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
     };
     use filament_semantic_value::object_closure::ObjectClosure;
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_forms::{BinaryOperator, BuiltinType, Expression, FunctionDeclaration, TypeForm};
+    use fsl_foundation::QualifiedName;
     use fsl_semantics::check::{AdmittedModel, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
@@ -2589,8 +2590,9 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
     use filament_exact::{ChargePoint, Meter, Value, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::{ObjectTypeDeclaration, TypeEnvironment};
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm, TypeFormHead};
+    use fsl_foundation::QualifiedName;
     use fsl_semantics::check::{AdmittedModel, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
@@ -2745,8 +2747,9 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
 fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
     use filament_exact::{ChargePoint, EnumMember, Meter, Value, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_forms::{BinaryOperator, BuiltinType, Expression, FunctionDeclaration, TypeForm};
+    use fsl_foundation::QualifiedName;
     use fsl_semantics::check::{EnumBinding, PackageDeclarations};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::value::enumeration::{

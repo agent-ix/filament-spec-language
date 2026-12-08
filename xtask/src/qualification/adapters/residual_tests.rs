@@ -31,7 +31,7 @@ impl Negotiate for Host {
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         use fsl_semantics::check::Capability;
         if item.kind != Capability::TemporalSatisfaction {

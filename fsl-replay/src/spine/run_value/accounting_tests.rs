@@ -122,7 +122,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         .unwrap();
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
-            name: fsl_eval::value::QualifiedName::unqualified("keep").unwrap(),
+            name: fsl_foundation::QualifiedName::unqualified("keep").unwrap(),
             arguments: vec![Value::Reference(reference.clone())],
             environment: fixture.objects.clone(),
         },

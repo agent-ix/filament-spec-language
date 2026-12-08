@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_analyze::analyze::document::Negotiate;
-use fsl_analyze::analyze::{AnalyzeLimits, ClaimItem, DeadlineSupply, Diagnostic, Engine, Engines};
+use fsl_analyze::analyze::{
+    AnalyzeLimits, ClaimItem, DeadlineSupply, DispositionDiagnostic, Engine, Engines,
+};
 use fsl_analyze::plan::{execute_plan, PlanInputs, PlanRefusal, PlanResult, PlanStatus};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::verification_plan::{VerificationPlan, VerificationPlanRefusal};
@@ -31,13 +33,13 @@ impl Negotiate for Recording {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (RouteDisposition, Option<Diagnostic>) {
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         self.calls.borrow_mut().push(item.request_index.get());
         self.items.borrow_mut().push(item.clone());
         if self.refuse {
             return (
                 RouteDisposition::Unsupported,
-                Some(Diagnostic::new(
+                Some(DispositionDiagnostic::new(
                     NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 )),
             );
@@ -49,7 +51,7 @@ impl Negotiate for Recording {
             ),
             _ => (
                 RouteDisposition::Unsupported,
-                Some(Diagnostic::new(
+                Some(DispositionDiagnostic::new(
                     NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 )),
             ),

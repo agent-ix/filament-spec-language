@@ -168,7 +168,7 @@ use crate::simulation::sample::{
 use crate::simulation::trace::{
     ReplayError, SampleProvenance, SimulationTraceStep, StopReason, Trace,
 };
-use crate::value::QualifiedName;
+use fsl_foundation::QualifiedName;
 
 struct UnmeteredModelKeyBudget;
 

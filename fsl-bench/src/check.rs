@@ -13,9 +13,10 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     Admission, FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment, TypeEnvironmentLimits,
 };
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{BinaryOperator, BuiltinType, Expression, FunctionDeclaration, TypeForm};
 use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AssemblyLimits, AssemblyRefusal};
 use fsl_semantics::check::{EnumBinding, PackageDeclarations, SemanticCheckRefusal};

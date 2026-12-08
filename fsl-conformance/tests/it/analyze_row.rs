@@ -106,9 +106,9 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
-        use fsl_analyze::analyze::{Diagnostic, Payload};
+        use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
         use fsl_route::routing::RouteDisposition;
         match candidates {
             fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
@@ -117,7 +117,7 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
             ),
             _ => (
                 RouteDisposition::Unsupported,
-                Some(Diagnostic {
+                Some(DispositionDiagnostic {
                     code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     payload: Payload::Kind(item.kind),
                 }),

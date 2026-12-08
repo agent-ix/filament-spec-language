@@ -216,7 +216,9 @@ impl World {
         };
         let (disposition, diagnostic) = (
             RouteDisposition::Unsupported,
-            Some(fsl_analyze::analyze::Diagnostic::new(cause.code())),
+            Some(fsl_analyze::analyze::DispositionDiagnostic::new(
+                cause.code(),
+            )),
         );
         NegotiatedItem {
             item,

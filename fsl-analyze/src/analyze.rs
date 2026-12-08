@@ -3259,14 +3259,14 @@ const fn family_label(family: DeclarationFamily) -> &'static str {
 
 /// The FR-272 diagnostic of a record settled by a disposition.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Diagnostic {
+pub struct DispositionDiagnostic {
     /// The code and cause.
     pub code: CatalogCode,
     /// The payload.
     pub payload: Payload,
 }
 
-impl Diagnostic {
+impl DispositionDiagnostic {
     /// A diagnostic with no payload.
     pub fn new(code: CatalogCode) -> Self {
         Self {
@@ -3297,7 +3297,7 @@ pub struct Disposed {
     /// ran no engine.
     pub backend: Option<BackendId>,
     /// The disposition's diagnostic.
-    pub diagnostic: Option<Diagnostic>,
+    pub diagnostic: Option<DispositionDiagnostic>,
 }
 
 /// What an engine reports for one item. Only the crate's item adapters
@@ -3625,7 +3625,7 @@ pub struct AnalyzeItem<'a> {
     family: Option<DeclarationFamily>,
     mode: Mode,
     disposition: RouteDisposition,
-    diagnostic: Option<Diagnostic>,
+    diagnostic: Option<DispositionDiagnostic>,
     work: Option<ItemWork<'a>>,
     /// The caller's requiredness for this request index (FR-507-AC-5).
     required: bool,
@@ -3980,7 +3980,7 @@ impl<'a> AnalyzeItem<'a> {
     pub fn disposed(
         mut self,
         disposition: RouteDisposition,
-        diagnostic: Option<Diagnostic>,
+        diagnostic: Option<DispositionDiagnostic>,
     ) -> Self {
         self.disposition = disposition;
         self.diagnostic = diagnostic;
@@ -3988,8 +3988,8 @@ impl<'a> AnalyzeItem<'a> {
     }
 }
 
-fn unsupported_kind(kind: Capability) -> Diagnostic {
-    Diagnostic {
+fn unsupported_kind(kind: Capability) -> DispositionDiagnostic {
+    DispositionDiagnostic {
         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
         payload: Payload::Kind(kind),
     }
@@ -5031,7 +5031,7 @@ pub fn analyze_items(
                     AnalysisSettlement::Disposed(Disposed {
                         kind: DispositionKind::InvalidRequest,
                         backend: None,
-                        diagnostic: Some(Diagnostic {
+                        diagnostic: Some(DispositionDiagnostic {
                             code: CatalogCode::new("invalid_runtime_input", "missing-member"),
                             payload: Payload::None,
                         }),
@@ -5441,7 +5441,7 @@ fn run(
         }))
     };
     if family.is_none_or(|family| !kind.applies_to_declaration(family)) {
-        let diagnostic = Diagnostic {
+        let diagnostic = DispositionDiagnostic {
             code: CatalogCode::new("invalid_capability", "inapplicable-kind"),
             payload: Payload::Inapplicable {
                 request_index: index,
@@ -5483,7 +5483,7 @@ fn run(
     let Some(engine) = engines.get(&backend) else {
         return disposed(
             DispositionKind::InvalidRequest,
-            Some(Diagnostic {
+            Some(DispositionDiagnostic {
                 code: NegotiationCause::UnknownBackend(backend.clone()).code(),
                 payload: Payload::Backend(backend),
             }),
@@ -5492,7 +5492,7 @@ fn run(
     if !engine.modes(kind).contains(&mode) {
         return disposed(
             DispositionKind::InvalidRequest,
-            Some(Diagnostic {
+            Some(DispositionDiagnostic {
                 code: CatalogCode::new("invalid_capability", "inconsistent-candidates"),
                 payload: Payload::Inconsistent {
                     candidate: backend,
@@ -6046,7 +6046,7 @@ fn settle(
         model_check,
         ..AnalyzeRecord::of(index, settlement)
     };
-    let disposed = |kind, diagnostic: Diagnostic, backend| {
+    let disposed = |kind, diagnostic: DispositionDiagnostic, backend| {
         record(
             AnalysisSettlement::Disposed(Disposed {
                 kind,
@@ -6689,9 +6689,11 @@ fn settle(
                 None,
             )
         }
-        EngineReport::Refused(Refusal::Unsupported(code)) => {
-            disposed(DispositionKind::Unsupported, Diagnostic::new(code), backend)
-        }
+        EngineReport::Refused(Refusal::Unsupported(code)) => disposed(
+            DispositionKind::Unsupported,
+            DispositionDiagnostic::new(code),
+            backend,
+        ),
         EngineReport::Refused(Refusal::UnsupportedWithDetail(code, mut detail)) => {
             // FSL FR-281 "Engine refusals": the record names the engine that
             // decided the refusal, as the detail-less `Unsupported` does.
@@ -6711,7 +6713,7 @@ fn settle(
             )
         }
         EngineReport::Refused(Refusal::NotEmitted) => {
-            let diagnostic = Diagnostic {
+            let diagnostic = DispositionDiagnostic {
                 code: CatalogCode::new(
                     "unsupported_projection",
                     "unsupported-requested-capability",
@@ -6725,7 +6727,7 @@ fn settle(
         }
         EngineReport::Refused(Refusal::InvalidOptionValue { option, value }) => disposed(
             DispositionKind::InvalidRequest,
-            Diagnostic {
+            DispositionDiagnostic {
                 code: CatalogCode::new("invalid_capability", "invalid-option-value"),
                 payload: Payload::OptionValue {
                     request_index: index,
@@ -6738,12 +6740,12 @@ fn settle(
         ),
         EngineReport::Refused(Refusal::NotStatistical) => disposed(
             DispositionKind::InvalidRequest,
-            Diagnostic::new(CatalogCode::new("invalid_capability", "not-statistical")),
+            DispositionDiagnostic::new(CatalogCode::new("invalid_capability", "not-statistical")),
             backend,
         ),
         EngineReport::Refused(Refusal::UnboundProtocolCapacities(capacities)) => disposed(
             DispositionKind::RequiresBound,
-            Diagnostic {
+            DispositionDiagnostic {
                 code: CatalogCode::new("requires_bound", "requires-bound"),
                 payload: Payload::UnboundProtocolCapacities(capacities),
             },
@@ -6753,7 +6755,7 @@ fn settle(
         | EngineReport::Refused(Refusal::OperationContractRequiresBound {
             finite_bound_available: false,
         }) => {
-            let diagnostic = Diagnostic {
+            let diagnostic = DispositionDiagnostic {
                 code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
                 payload: Payload::Unbounded {
                     kind,
@@ -6767,12 +6769,12 @@ fn settle(
             finite_bound_available: true,
         }) => disposed(
             DispositionKind::RequiresBound,
-            Diagnostic::new(CatalogCode::new("requires_bound", "requires-bound")),
+            DispositionDiagnostic::new(CatalogCode::new("requires_bound", "requires-bound")),
             backend,
         ),
         EngineReport::Refused(Refusal::RequiresFiniteHyperBound { bound, found }) => disposed(
             DispositionKind::RequiresBound,
-            Diagnostic {
+            DispositionDiagnostic {
                 code: CatalogCode::new("requires_bound", "requires-bound"),
                 payload: Payload::FiniteHyperBound { bound, found },
             },
@@ -7674,14 +7676,16 @@ mod tests {
             (RouteDisposition::Unsupported, None),
             (
                 RouteDisposition::InvalidRequest,
-                Some(Diagnostic::new(CatalogCode::new(
+                Some(DispositionDiagnostic::new(CatalogCode::new(
                     "invalid_capability",
                     "absent-extent",
                 ))),
             ),
             (
                 RouteDisposition::InvalidRequest,
-                Some(Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code())),
+                Some(DispositionDiagnostic::new(
+                    NegotiationOutcome::AmbiguousBackend.code(),
+                )),
             ),
         ];
 
@@ -7793,7 +7797,7 @@ mod tests {
                 continue;
             };
             assert_eq!(disposed.kind, DispositionKind::InvalidRequest);
-            let Some(Diagnostic {
+            let Some(DispositionDiagnostic {
                 code,
                 payload:
                     Payload::Inapplicable {
@@ -8440,7 +8444,7 @@ mod tests {
             .with(engine("test-a", Capability::ValueValidity))
             .expect("first");
         let ran = std::cell::Cell::new(false);
-        let ambiguous = Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code());
+        let ambiguous = DispositionDiagnostic::new(NegotiationOutcome::AmbiguousBackend.code());
         let records = analyze_items(
             &engines,
             vec![

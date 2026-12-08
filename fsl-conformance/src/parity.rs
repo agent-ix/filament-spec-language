@@ -20,8 +20,8 @@ use fsl_eval::execution::{
     BackendCoverage, CallLimits, EntrySelection, Interpreter, PrepareFailure, PrepareLimits,
     PreparedEntries, SuppliedBackend,
 };
-use fsl_eval::value::QualifiedName;
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
+use fsl_foundation::QualifiedName;
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;

@@ -3,7 +3,7 @@
 
 mod types;
 
-use super::{LimitKind, RunCause, RunError, RunResult};
+use super::{IntakeLimitKind, RunCause, RunError, RunResult};
 use crate::formal_source::FormalSource;
 use fsl_foundation::source::SourceReadCause;
 use fsl_foundation::Diagnostic;
@@ -404,28 +404,28 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         RunCause::Limit(kind) => (
             types::Stage::Intake,
             match kind {
-                LimitKind::FileBytes => types::Details::FileBytes {
+                IntakeLimitKind::FileBytes => types::Details::FileBytes {
                     limit: kind.as_str(),
                 },
-                LimitKind::RequestBytes { maximum } => types::Details::ConfiguredBytes {
+                IntakeLimitKind::RequestBytes { maximum } => types::Details::ConfiguredBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                     option: "--request-bytes",
                 },
-                LimitKind::FixedRequestBytes { maximum } => types::Details::FixedBytes {
+                IntakeLimitKind::FixedRequestBytes { maximum } => types::Details::FixedBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                 },
-                LimitKind::DependentBytes { maximum } => types::Details::ConfiguredBytes {
+                IntakeLimitKind::DependentBytes { maximum } => types::Details::ConfiguredBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                     option: "--dependent-bytes",
                 },
-                LimitKind::FixedDependentBytes { maximum } => types::Details::FixedBytes {
+                IntakeLimitKind::FixedDependentBytes { maximum } => types::Details::FixedBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                 },
-                LimitKind::SelectedFiles {
+                IntakeLimitKind::SelectedFiles {
                     category,
                     requested,
                     remaining,

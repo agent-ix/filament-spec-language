@@ -27,7 +27,7 @@ impl fsl_analyze::analyze::document::Negotiate for Recording {
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         let ids = match candidates {
             fsl_route::CandidateOutcome::Candidates(set) => set

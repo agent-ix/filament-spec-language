@@ -8,7 +8,7 @@ use std::path::Path;
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
-use fsl_analyze::analyze::{ClaimItem, Diagnostic, Payload};
+use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Payload};
 use fsl_command::command::{
     self, CommandLimits, ExportSelection, RequestOverrides, RunError, RunLimits, RunResult,
 };
@@ -79,11 +79,11 @@ impl Negotiate for SingleCandidate {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (RouteDisposition, Option<Diagnostic>) {
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         match candidates {
             CandidateOutcome::UnknownBackend(backend) => (
                 RouteDisposition::InvalidRequest,
-                Some(Diagnostic {
+                Some(DispositionDiagnostic {
                     code: NegotiationOutcome::UnknownBackend.code(),
                     payload: Payload::Backend(backend.clone()),
                 }),
@@ -92,14 +92,16 @@ impl Negotiate for SingleCandidate {
                 [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
                 [] => (
                     RouteDisposition::Unsupported,
-                    Some(Diagnostic {
+                    Some(DispositionDiagnostic {
                         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: Payload::Kind(item.kind),
                     }),
                 ),
                 _ => (
                     RouteDisposition::InvalidRequest,
-                    Some(Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code())),
+                    Some(DispositionDiagnostic::new(
+                        NegotiationOutcome::AmbiguousBackend.code(),
+                    )),
                 ),
             },
         }

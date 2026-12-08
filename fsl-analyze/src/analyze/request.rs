@@ -12,7 +12,7 @@ use fsl_route::{Candidate, EvidenceKind};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
-use super::Diagnostic;
+use super::DispositionDiagnostic;
 
 /// Source bytes keyed only by the package's declared source labels.
 #[derive(Clone, Default, Eq, PartialEq)]
@@ -615,7 +615,7 @@ pub struct NegotiatedItem {
     /// The caller's negotiated disposition.
     pub disposition: fsl_route::routing::RouteDisposition,
     /// The disposition's catalog diagnostic.
-    pub diagnostic: Option<Diagnostic>,
+    pub diagnostic: Option<DispositionDiagnostic>,
 }
 
 /// Analyze negotiated items using only the admitted package, subject and supplied bytes.

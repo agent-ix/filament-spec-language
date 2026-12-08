@@ -160,7 +160,7 @@ impl fsl_analyze::analyze::document::Negotiate for NoAnalysis {
         _candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         self.0.set(true);
         (fsl_route::routing::RouteDisposition::InvalidRequest, None)

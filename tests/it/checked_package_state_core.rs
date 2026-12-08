@@ -63,7 +63,8 @@ fn state_core_refuses_each_division_as_one_function_declaration() {
             &DependencyInput::default(),
         )
         .expect("the value profile admits the same function body");
-        use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+        use fsl_eval::value::CheckedPackageEvaluation;
+        use fsl_foundation::QualifiedName;
         let evaluated = checked
             .package()
             .call(
@@ -142,7 +143,8 @@ fn state_core_locates_live_and_dead_division_in_each_state_clause() {
 #[trace("FR-495-AC-4", "FR-091-AC-39", "FSpec-TC-192", "FSpec-FR-147-AC-11")]
 fn complete_value_div17_preserves_results_and_operator_spans() {
     use filament_checked::NodeKind;
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
 
     let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("no selected model is needed");

@@ -20,7 +20,8 @@ use fsl_eval::execution::{
     CallLimits, EntryKind, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits,
     PrepareMeter, PreparedEntries,
 };
-use fsl_eval::value::{admit_arguments, QualifiedName};
+use fsl_eval::value::admit_arguments;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
@@ -55,7 +56,7 @@ struct Compiled {
 /// A callable entry borrows the value that holds its code:
 ///
 /// ```compile_fail,E0505
-/// use fsl_eval::value::QualifiedName;
+/// use fsl_foundation::QualifiedName;
 /// use fsl_jit::PreparedJit;
 /// fn held(prepared: PreparedJit<'_>, name: &QualifiedName) {
 ///     let entry = prepared.entry(name).expect("an entry");
@@ -67,7 +68,7 @@ struct Compiled {
 /// The control uses the entry within the borrow:
 ///
 /// ```
-/// use fsl_eval::value::QualifiedName;
+/// use fsl_foundation::QualifiedName;
 /// use fsl_jit::PreparedJit;
 /// fn within(prepared: PreparedJit<'_>, name: &QualifiedName) {
 ///     let entry = prepared.entry(name).expect("an entry");

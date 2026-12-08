@@ -12,6 +12,7 @@
 //! through its public accessors, never through a private field (US-009).
 
 use filament_checked::node::{NodeKind, Visit};
+use fsl_foundation::QualifiedName;
 mod application_observation;
 pub use application_observation::{
     ApplicationObservation, ApplicationObservationOptions, OperationCharge, OperationLedger,
@@ -121,7 +122,6 @@ pub(crate) use filament_semantic_value::value_path::{
     InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
     ValuePathSubject,
 };
-pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use protocol_slot::{
     BinderCharges, ChargeAmounts, ProtocolReferenceOccurrence, ProtocolSlot,
     ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue,

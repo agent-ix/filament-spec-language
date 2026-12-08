@@ -57,7 +57,7 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
         _candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         (fsl_route::routing::RouteDisposition::InvalidRequest, None)
     }

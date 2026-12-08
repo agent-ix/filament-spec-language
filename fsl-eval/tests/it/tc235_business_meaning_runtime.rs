@@ -24,7 +24,7 @@ use filament_semantic_value::value_path::{
     InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
     ValuePathSubject,
 };
-use fsl_eval::value::{CheckedPackageEvaluation, ClauseSetOutcome, QualifiedName};
+use fsl_eval::value::{CheckedPackageEvaluation, ClauseSetOutcome};
 use fsl_forms::{BinaryOperator, ClauseKind, Expression, FunctionDeclaration, TypeForm};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::runtime_value_path::{
@@ -32,6 +32,7 @@ use fsl_foundation::runtime_value_path::{
 };
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::IntakeLimits;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationChargePoint};

@@ -694,7 +694,7 @@ impl fsl_analyze::analyze::document::Negotiate for ClosedFormNegotiation {
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         assert_eq!(
             item.extent,

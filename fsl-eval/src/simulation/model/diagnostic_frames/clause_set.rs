@@ -20,7 +20,8 @@ use super::super::domain::values::Values;
 use super::super::walk::{stop, Walk};
 use super::super::{ClauseInfo, ModelKeyError, ModelKeyExpansionError, BROKEN};
 use crate::simulation::ExpansionStop;
-use crate::value::{ClauseSetOutcome, ClauseSetPolicy, QualifiedName};
+use crate::value::{ClauseSetOutcome, ClauseSetPolicy};
+use fsl_foundation::QualifiedName;
 
 type Original = DiagnosticEvaluation<ReferenceOrigins>;
 struct Retained<'points> {

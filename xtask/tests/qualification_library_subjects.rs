@@ -67,14 +67,14 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         use fsl_semantics::check::Capability;
         if let fsl_route::CandidateOutcome::Candidates(set) = candidates {
             if set.candidates().is_empty() {
                 return (
                     fsl_route::routing::RouteDisposition::Unsupported,
-                    Some(fsl_analyze::analyze::Diagnostic {
+                    Some(fsl_analyze::analyze::DispositionDiagnostic {
                         code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: fsl_analyze::analyze::Payload::Kind(item.kind),
                     }),

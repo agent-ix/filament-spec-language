@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use fsl_analyze::analyze::document::Negotiate;
-use fsl_analyze::analyze::{ClaimItem, Diagnostic, ItemForm};
+use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, ItemForm};
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_route::routing::RouteDisposition;
 use ix_trace_rs::trace;
@@ -26,7 +26,7 @@ impl Negotiate for Recording {
         &self,
         item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (RouteDisposition, Option<Diagnostic>) {
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         self.0.borrow_mut().push(item.form.clone());
         Fr290.negotiate(item, candidates)
     }

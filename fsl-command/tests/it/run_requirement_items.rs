@@ -1028,7 +1028,7 @@ impl fsl_analyze::analyze::document::Negotiate for Counting {
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         self.negotiations.fetch_add(1, Ordering::SeqCst);
         fsl_analyze::analyze::document::Negotiate::negotiate(&Fr290, item, candidates)
@@ -1333,7 +1333,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     .expect_err("the provider run enforces the caller's dependent-file byte ceiling");
     assert!(matches!(
         error.cause,
-        command::RunCause::Limit(command::LimitKind::DependentBytes { maximum })
+        command::RunCause::Limit(command::IntakeLimitKind::DependentBytes { maximum })
             if maximum == dependent_bytes - 1
     ));
     assert_eq!(
