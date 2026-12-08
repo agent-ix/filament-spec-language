@@ -10,7 +10,7 @@ use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind, ThreadPath, WaitCause,
 };
-use fsl_eval::simulation::{Limits, SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{ExplorationLimits, SubjectSystem, TransitionSystem};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 

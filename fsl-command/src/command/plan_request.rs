@@ -769,8 +769,7 @@ fn cause_member(
                 value["occurrence_index"] = json!(index);
             }
             if let Some(path) = cause.source_value_path() {
-                value["value_path"] =
-                    fsl_replay::runtime_value_path_json(path, Some(owner))?;
+                value["value_path"] = fsl_replay::runtime_value_path_json(path, Some(owner))?;
             }
             value
         }

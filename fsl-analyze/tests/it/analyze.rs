@@ -22,7 +22,7 @@ use fsl_analyze::analyze::{
     Engine, Engines, ItemForm, ItemOptions, NegotiatedItem, Payload, ProbabilisticItem,
     ProbabilisticLimits, Settlement,
 };
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -73,15 +73,35 @@ fn assert_same_measured_record(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     assert_eq!(actual.request_index(), expected.request_index());
-    assert_eq!(actual.protocol_analysis_key(), expected.protocol_analysis_key());
-    assert!(actual.protocol_analysis_root().is_none() && expected.protocol_analysis_root().is_none());
+    assert_eq!(
+        actual.protocol_analysis_key(),
+        expected.protocol_analysis_key()
+    );
+    assert!(
+        actual.protocol_analysis_root().is_none() && expected.protocol_analysis_root().is_none()
+    );
     assert!(actual.exact_certificate().is_none() && expected.exact_certificate().is_none());
-    assert_eq!(actual.exact_certificate_document(), expected.exact_certificate_document());
-    assert_eq!(actual.exact_counterpart_document(), expected.exact_counterpart_document());
+    assert_eq!(
+        actual.exact_certificate_document(),
+        expected.exact_certificate_document()
+    );
+    assert_eq!(
+        actual.exact_counterpart_document(),
+        expected.exact_counterpart_document()
+    );
     assert_eq!(actual.warning_copy_bytes(), expected.warning_copy_bytes());
-    assert_eq!(actual.verdict_cancellation(), expected.verdict_cancellation());
-    assert_eq!(actual.replay_result().is_some(), expected.replay_result().is_some());
-    assert_eq!(actual.settled_by_disposition(), expected.settled_by_disposition());
+    assert_eq!(
+        actual.verdict_cancellation(),
+        expected.verdict_cancellation()
+    );
+    assert_eq!(
+        actual.replay_result().is_some(),
+        expected.replay_result().is_some()
+    );
+    assert_eq!(
+        actual.settled_by_disposition(),
+        expected.settled_by_disposition()
+    );
     assert_eq!(actual.disposition_detail(), expected.disposition_detail());
     let actual_terminal = actual;
     let expected_terminal = expected;
@@ -115,13 +135,16 @@ fn assert_same_limited_value(
 ) {
     assert_eq!(actual.request_index(), expected.request_index());
     assert_eq!(actual.warning_copy_bytes(), expected.warning_copy_bytes());
-    assert_eq!(actual.verdict_cancellation(), expected.verdict_cancellation());
-    assert_eq!(actual.settled_by_disposition(), expected.settled_by_disposition());
-    assert_eq!(actual.disposition_detail(), expected.disposition_detail());
     assert_eq!(
-        actual.backend(),
-        expected.backend()
+        actual.verdict_cancellation(),
+        expected.verdict_cancellation()
     );
+    assert_eq!(
+        actual.settled_by_disposition(),
+        expected.settled_by_disposition()
+    );
+    assert_eq!(actual.disposition_detail(), expected.disposition_detail());
+    assert_eq!(actual.backend(), expected.backend());
     let (
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: actual_limit,

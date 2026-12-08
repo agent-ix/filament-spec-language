@@ -3542,12 +3542,12 @@ mod extracted {
         fsl_source::extract(
             original,
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: "no_cycle".to_owned(),
                 package: FILAMENT_PACKAGE.to_owned(),
                 body: body_identity(),
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         )
         .expect("the no_cycle fence extracts")
     }
@@ -3575,12 +3575,12 @@ mod extracted {
         fsl_source::extract(
             original,
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: "no_cycle".to_owned(),
                 package: FILAMENT_PACKAGE.to_owned(),
                 body: body_identity(),
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         )
         .expect("the no_cycle fence extracts")
     }

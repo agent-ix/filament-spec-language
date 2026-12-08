@@ -16,7 +16,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 
 /// One executed transition and the ordinal of the chosen matching successor.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Step<T> {
+pub struct SimulationTraceStep<T> {
     /// The transition taken.
     pub transition: T,
     /// The zero-based position of the chosen successor among the current
@@ -65,7 +65,7 @@ pub struct Trace<T, F> {
     pub initial: StateKey,
     /// The transitions taken, each with its matching-successor ordinal, in
     /// order.
-    pub steps: Vec<Step<T>>,
+    pub steps: Vec<SimulationTraceStep<T>>,
     /// One entry per state on the trace with at least one finding, in step
     /// order; each entry's `depth` is the state's step index, 0 for the
     /// initial state.

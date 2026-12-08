@@ -13,7 +13,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::hyper::{BodySense, HyperInputs, HyperProduct};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::{Limits, TransitionSystem};
+use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
 use fsl_replay::{
     check_product_closure, product_state_key, CertificateRule, Component, ComponentWitness,
     HyperOutcome, ModelCheckLimits, ProductClosure, ProductClosureCertificate, ProductClosureCheck,

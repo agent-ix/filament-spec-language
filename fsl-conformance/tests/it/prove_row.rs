@@ -121,18 +121,14 @@ fn analyze_and_prove_write_the_same_item() {
         let analyzed = outcome_of(Verb::Analyze, kind);
         let proved = outcome_of(Verb::Prove, kind);
         let analyzed_item = match analyzed.report() {
-            Report::Document(document) => document
-                .items()
-                .first()
-                .expect("analyze writes one item"),
+            Report::Document(document) => {
+                document.items().first().expect("analyze writes one item")
+            }
             Report::Item(item) => item.as_ref(),
         };
         let proved_item = match proved.report() {
             Report::Item(item) => item.as_ref(),
-            Report::Document(document) => document
-                .items()
-                .first()
-                .expect("prove writes one item"),
+            Report::Document(document) => document.items().first().expect("prove writes one item"),
         };
         assert_same_item(
             analyzed_item,

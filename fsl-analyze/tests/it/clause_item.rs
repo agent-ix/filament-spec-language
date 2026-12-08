@@ -14,7 +14,7 @@ use fsl_analyze::analyze::{
     analyze_items, AnalyzeLimits, ClauseItemRefusal, ClauseLimits, ClauseSubject, DeadlineSupply,
     Engine, Engines, SourceProvision,
 };
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceSettlement,

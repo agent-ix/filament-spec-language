@@ -100,8 +100,8 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
                 let visited = values.work(1);
                 values.required(visited)?;
                 for segment in name.segments() {
-                    let work =
-                        u64::try_from(segment.len()).map_err(|_| ModelKeyError::SizeOverflow)?;
+                    let work = u64::try_from(segment.as_str().len())
+                        .map_err(|_| ModelKeyError::SizeOverflow)?;
                     let visited =
                         values.work(work.checked_add(1).ok_or(ModelKeyError::SizeOverflow)?);
                     values.required(visited)?;
@@ -135,11 +135,10 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
             let mut length = separators;
             for segment in name.segments() {
                 length = length
-                    .checked_add(segment.len())
+                    .checked_add(segment.as_str().len())
                     .ok_or(ModelKeyError::SizeOverflow)?;
             }
-            // Original QualifiedName Display creates its joined temporary,
-            // then writes that exact spelling to the returned String.
+            // Preserve the original `::` spelling and its allocation charges.
             for _ in 0..2 {
                 let retained = values.storage(length);
                 values.required(retained)?;
@@ -147,7 +146,7 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
                     values.work(u64::try_from(length).map_err(|_| ModelKeyError::SizeOverflow)?);
                 values.required(work)?;
             }
-            Ok(name.to_string())
+            Ok(name.render_double_colon())
         })
     }
 
@@ -427,7 +426,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
             let admitted = values.storage(bytes);
             values.required(admitted)?;
             for segment in name.segments() {
-                let admitted = values.text_room(segment);
+                let admitted = values.text_room(segment.as_str());
                 values.required(admitted)?;
             }
             Ok(name.clone())

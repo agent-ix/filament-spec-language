@@ -1656,11 +1656,12 @@ fn deadlock_parity_with_terminal_variant(
         let terminal_replay =
             (terminal_item.replay)(&counterexample, &replay_cancel, &mut terminal_output_owner)
                 .expect("the typed package route replays the same model trace");
-        let violated = fsl_replay::Verdict::from_category(
+        let violated = fsl_replay::ReplayResultVerdict::from_category(
             filament_semantic_value::catalog::Category::Violation,
         );
-        let success =
-            fsl_replay::Verdict::from_category(filament_semantic_value::catalog::Category::Success);
+        let success = fsl_replay::ReplayResultVerdict::from_category(
+            filament_semantic_value::catalog::Category::Success,
+        );
         assert!(matches!(
             terminal_replay.settlement,
             fsl_replay::ModelTraceSettlement::Inconclusive(

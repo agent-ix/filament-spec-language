@@ -15,7 +15,7 @@ use fsl_analyze::model_check::{
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal,
 };
 use fsl_eval::simulation::model::ModelRelationDescriptor;
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::{
     replay_model_relation_tuple, CheckedProductSubject, HyperCounterexampleKind,
     HyperReplayRequest, ModelCheckLimit, ModelCheckLimits, ModelTraceSettlement, ModelTraceValue,

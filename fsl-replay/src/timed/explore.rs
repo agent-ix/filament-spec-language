@@ -22,7 +22,7 @@ use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_eval::simulation::model::{
     ModelSimState, PlaceConstraint, TimedState, TimedStop, TimedSystem,
 };
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 
@@ -79,7 +79,7 @@ impl From<TimedStop> for ExploreStop {
 pub(crate) fn explore(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
-    limits: &Limits,
+    limits: &ExplorationLimits,
     cancel: &Cancel,
 ) -> Result<Closure, ExploreStop> {
     poll(cancel)?;
@@ -112,7 +112,7 @@ impl<K: Ord> Graph<K> {
     }
 
     /// The node of `key`, and whether it is new; `Err` past `max_states`.
-    fn node(&mut self, key: K, limits: &Limits) -> Result<(usize, bool), Closure> {
+    fn node(&mut self, key: K, limits: &ExplorationLimits) -> Result<(usize, bool), Closure> {
         if let Some(&node) = self.keys.get(&key) {
             return Ok((node, false));
         }
@@ -134,7 +134,7 @@ impl<K: Ord> Graph<K> {
         from: usize,
         to: usize,
         advances: bool,
-        limits: &Limits,
+        limits: &ExplorationLimits,
     ) -> Result<(), Closure> {
         self.transitions += 1;
         if self.transitions > limits.max_transitions {
@@ -225,7 +225,7 @@ fn key_of(timed: &TimedSystem<'_, '_>, state: &ModelSimState) -> Result<Vec<u8>,
 fn explore_ticks(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
-    limits: &Limits,
+    limits: &ExplorationLimits,
     cancel: &Cancel,
 ) -> Result<Closure, ExploreStop> {
     let identity = |state: &TimedState| {
@@ -344,7 +344,7 @@ fn constrain(
 fn explore_zones(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
-    limits: &Limits,
+    limits: &ExplorationLimits,
     cancel: &Cancel,
 ) -> Result<Closure, ExploreStop> {
     let scale = Scale::of(timed, start);

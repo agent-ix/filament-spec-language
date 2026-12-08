@@ -26,7 +26,7 @@ use fsl_eval::simulation::model::{
     ReferenceBudget,
 };
 use fsl_eval::simulation::protocol::{PackageProtocolProgram, ProtocolTransition};
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
@@ -807,8 +807,7 @@ pub(crate) struct WireParts<'r, 'a> {
     pub(crate) byte_provision: Vec<(String, String, Vec<u8>)>,
     pub(crate) backend: &'static str,
     pub(crate) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
-    pub(crate) source_observation:
-        Option<&'r fsl_semantics::model::observation::DocumentRef>,
+    pub(crate) source_observation: Option<&'r fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// FR-128's replay request over `package` and the witness envelope of

@@ -387,7 +387,7 @@ pub fn write_reset_long_run_probability_certificate(
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
     let unit = serde_json::to_string(&(
         "declared",
-        fsl_foundation::node_wire::NodeId(document.unit.clone()),
+        fsl_foundation::node_wire::WireNodeId(document.unit.clone()),
     ))
     .map_err(|_| ProbabilityDocumentError::Malformed)?;
     let mut components = Vec::with_capacity(certificate.components.len());

@@ -40,7 +40,6 @@ mod object_sets;
 mod package_forms;
 mod package_protocol_forms;
 mod prob_world;
-mod protocol_read_back;
 mod probabilistic_request_support;
 mod protocol_analysis_differential;
 mod protocol_analysis_vectors;
@@ -56,14 +55,15 @@ mod protocol_footprint_support;
 mod protocol_footprints;
 mod protocol_outcomes;
 mod protocol_projection;
+mod protocol_read_back;
 mod protocol_realizability;
 mod protocol_recording;
 mod protocol_replay_mode;
 mod protocol_roles;
-mod recording_fixture;
 mod protocol_step_view;
 mod protocol_system;
 mod provider_schema_support;
+mod recording_fixture;
 #[expect(
     dead_code,
     reason = "some shared reduction fixture helpers are used by sibling test binaries"
@@ -137,12 +137,12 @@ mod stack_safe_certificate_routes;
 )]
 mod stack_safe_support;
 mod stack_safe_zone_live;
-mod step_identity_reads;
 mod state_graph;
 mod state_graph_certificate;
 mod state_graph_settle;
 #[path = "../support/state_space_catalogue.rs"]
 mod state_space_catalogue;
+mod step_identity_reads;
 mod step_simulation;
 mod strong_fairness;
 mod strong_hint;

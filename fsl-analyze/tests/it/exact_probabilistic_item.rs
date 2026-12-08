@@ -14,7 +14,7 @@ use fsl_analyze::analyze::{
     exact_work_checkpoints, reset_exact_work_checkpoints, ExactWorkCheckpoint, ExactWorkPhase,
 };
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::{Limits, TransitionSystem};
+use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
 use fsl_foundation::RequestIndex;
 use fsl_replay::InconclusiveCause;
 use fsl_replay::ProbabilityCertificateDocument;

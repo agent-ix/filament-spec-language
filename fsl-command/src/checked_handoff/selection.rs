@@ -196,7 +196,7 @@ struct HyperRow {
 /// The selection sidecar: what a consumer expects of the package beside it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Selection {
+pub struct CheckedHandoffSelection {
     format: String,
     package: PackageRows,
     clauses: Vec<ClauseRow>,
@@ -345,7 +345,7 @@ fn labelled_path(file: &str, kind: &str) -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
 }
 
-impl Selection {
+impl CheckedHandoffSelection {
     /// Parse a sidecar.
     pub fn read(bytes: &[u8]) -> Result<Self, SelectionReadError> {
         let selection: Self = serde_json::from_slice(bytes)?;

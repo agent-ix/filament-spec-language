@@ -25,8 +25,8 @@ use serde::{Deserialize, Serialize};
 use crate::simulation::order::Expanded;
 use crate::simulation::{
     expansion::{ExpansionLimit, ExpansionStop},
-    trace::{Step, StopReason, Trace},
-    EncodingRefusal, Limits,
+    trace::{SimulationTraceStep, StopReason, Trace},
+    EncodingRefusal, ExplorationLimits,
 };
 
 use super::domain::{admitted_text_value, Domain};
@@ -125,13 +125,13 @@ pub struct ModelBasedRunLimits {
     /// Candidate bound applied by the model transition system.
     pub expansion: super::ExpansionLimits,
     /// State and transition limits of the coverage exploration.
-    pub exploration: Limits,
+    pub exploration: ExplorationLimits,
     /// Position limit of a sampled trace.
     pub positions: u64,
 }
 
 impl ModelBasedRunLimits {
-    fn for_run(system: &ModelSystem<'_>, positions: u64, exploration: Limits) -> Self {
+    fn for_run(system: &ModelSystem<'_>, positions: u64, exploration: ExplorationLimits) -> Self {
         Self {
             accounting: system.meter_limits(),
             expansion: system.limits,
@@ -549,7 +549,7 @@ pub struct ModelBasedTestRequest<'a> {
     /// Package emission limits.
     pub emit: fsl_package::EmitLimits,
     /// Reachability limits used by operation coverage.
-    pub exploration: Limits,
+    pub exploration: ExplorationLimits,
     /// Maximum positions in a generated trace.
     pub position_limit: u64,
 }
@@ -1108,7 +1108,7 @@ pub fn run_model_based_state_invariant(
     max_cases: u64,
     max_trace_length: usize,
     position_limit: u64,
-    reachability_limits: Limits,
+    reachability_limits: ExplorationLimits,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     run_model_based_state_invariant_with_value_bits(
         system,
@@ -1138,7 +1138,7 @@ pub fn run_model_based_state_invariant_with_value_bits(
     max_trace_length: usize,
     max_value_bits: Option<u64>,
     position_limit: u64,
-    reachability_limits: Limits,
+    reachability_limits: ExplorationLimits,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     validate_limits(max_cases, max_trace_length)?;
     let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
@@ -1187,7 +1187,7 @@ pub fn run_model_based_test_with_system(
     max_cases: u64,
     max_trace_length: usize,
     position_limit: u64,
-    reachability_limits: Limits,
+    reachability_limits: ExplorationLimits,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     run_model_based_test_with_value_bits(
         system,
@@ -1217,7 +1217,7 @@ pub fn run_model_based_test_with_value_bits(
     max_trace_length: usize,
     max_value_bits: Option<u64>,
     position_limit: u64,
-    reachability_limits: Limits,
+    reachability_limits: ExplorationLimits,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     run_model_based_test_with_system_and_admission(
         system,
@@ -1248,7 +1248,7 @@ fn run_model_based_test_with_system_and_admission(
     max_trace_length: usize,
     max_value_bits: Option<u64>,
     position_limit: u64,
-    reachability_limits: Limits,
+    reachability_limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     step_cut: Option<u64>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
@@ -1381,7 +1381,7 @@ fn dispatch_model_based_test(
     max_trace_length: usize,
     max_value_bits: Option<u64>,
     position_limit: u64,
-    reachability_limits: Limits,
+    reachability_limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     step_cut: Option<u64>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
@@ -1843,7 +1843,7 @@ fn run_model_based_value_function_entry(
     max_value_bits: Option<u64>,
     accounting: filament_exact::ScalarLimits,
     expansion: super::ExpansionLimits,
-    exploration: Limits,
+    exploration: ExplorationLimits,
     position_limit: u64,
     admission: &dyn RootAdmission,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
@@ -2440,7 +2440,7 @@ fn value_function_result(
         }
         outcome => {
             return Err(ModelBasedTestError::ClauseUndetermined {
-                clause: function.to_string(),
+                clause: function.render_double_colon(),
                 outcome: format!("{outcome:?}"),
             });
         }
@@ -2574,7 +2574,7 @@ fn run_model_based_temporal_clause(
     max_trace_length: usize,
     max_value_bits: Option<u64>,
     position_limit: u64,
-    reachability_limits: Limits,
+    reachability_limits: ExplorationLimits,
     step_cut: Option<u64>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     system.reset_value_bound_cuts();
@@ -2611,7 +2611,7 @@ fn run_model_based_contract_clause(
     max_trace_length: usize,
     max_value_bits: Option<u64>,
     position_limit: u64,
-    reachability_limits: Limits,
+    reachability_limits: ExplorationLimits,
     admission: &dyn RootAdmission,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let identity = clause.identity.clone();
@@ -2703,7 +2703,7 @@ fn run_model_based_with_oracle<F>(
     max_trace_length: usize,
     max_value_bits: Option<u64>,
     position_limit: u64,
-    reachability_limits: Limits,
+    reachability_limits: ExplorationLimits,
     omitted_clause: Option<NodeKey>,
     partition_cases: Option<Vec<PartitionRunCase>>,
     step_cut: Option<u64>,
@@ -3659,10 +3659,10 @@ fn has_false_invariant(
             .map_err(ModelBasedTestError::Expansion)?
         {
             match reading {
-                super::contracts::Verdict::False => failed = true,
-                super::contracts::Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
-                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone())))
-                }
+                super::contracts::ClauseEvaluationVerdict::False => failed = true,
+                super::contracts::ClauseEvaluationVerdict::Undecided(
+                    ClauseOutcome::Incomplete(incomplete),
+                ) => return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone()))),
                 _ => {}
             }
         }
@@ -3712,7 +3712,7 @@ struct PartitionPath {
     initial_context: super::TraceInitial,
     state: ModelSimState,
     initial: crate::simulation::StateKey,
-    steps: Vec<Step<filament_semantic_value::model_transition::ModelTransition>>,
+    steps: Vec<SimulationTraceStep<filament_semantic_value::model_transition::ModelTransition>>,
     findings: Vec<crate::simulation::expansion::StateFindings<ModelFinding>>,
     depth: usize,
 }
@@ -3722,7 +3722,7 @@ fn contract_partition_cases(
     clause: &ContractClause,
     identity: &NodeKey,
     max_trace_length: usize,
-    limits: Limits,
+    limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     stops: &RunStops,
 ) -> Result<Vec<PartitionRunCase>, ModelBasedTestError> {
@@ -3976,7 +3976,7 @@ fn tool_failure_record(
     max_trace_length: usize,
     max_value_bits: Option<u64>,
     position_limit: u64,
-    reachability_limits: Limits,
+    reachability_limits: ExplorationLimits,
     defect: ModelBasedTestDefect,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let partitions = system.boundary_partitions();
@@ -4057,7 +4057,7 @@ fn first_partition_attempt(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
     partition: &ModelBoundaryPartition,
-    limits: Limits,
+    limits: ExplorationLimits,
     attempt: impl Fn(
         &ModelSimState,
     ) -> Option<filament_semantic_value::model_transition::ModelTransition>,
@@ -4110,7 +4110,7 @@ fn shortest_partition_path(
     clause: &NodeKey,
     partition: &ModelBoundaryPartition,
     max_depth: usize,
-    limits: Limits,
+    limits: ExplorationLimits,
     target: impl Fn(&ModelSimState) -> bool,
     attempt: Option<PartitionAttempt<'_>>,
     stops: &RunStops,
@@ -4214,7 +4214,7 @@ fn shortest_partition_path(
                         .take_while(|candidate| candidate.transition != attempted)
                         .filter(|candidate| candidate.transition == attempted)
                         .count();
-                    steps.push(Step {
+                    steps.push(SimulationTraceStep {
                         transition: attempted,
                         ordinal,
                         key: successor.key.clone(),
@@ -4273,7 +4273,7 @@ fn shortest_partition_path(
                     .iter()
                     .filter(|previous| previous.transition == successor.transition)
                     .count();
-                steps.push(Step {
+                steps.push(SimulationTraceStep {
                     transition: successor.transition.clone(),
                     ordinal,
                     key: successor.key.clone(),
@@ -4647,7 +4647,7 @@ fn invariant_result(
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
 ) -> Result<CaseResult, ModelBasedTestError> {
     enum InvariantReading {
-        Evaluated(super::contracts::Verdict),
+        Evaluated(super::contracts::ClauseEvaluationVerdict),
         Shared(std::sync::Arc<ClauseOutcome>),
     }
     detail.replace(None);
@@ -4686,7 +4686,9 @@ fn invariant_result(
                         ..
                     } if found == clause => Some((
                         self_object,
-                        InvariantReading::Evaluated(super::contracts::Verdict::False),
+                        InvariantReading::Evaluated(
+                            super::contracts::ClauseEvaluationVerdict::False,
+                        ),
                     )),
                     ModelFinding::InvariantUndetermined {
                         clause: found,
@@ -4702,14 +4704,16 @@ fn invariant_result(
         };
         for (reference, reading) in values {
             match reading {
-                InvariantReading::Evaluated(super::contracts::Verdict::True) => {}
-                InvariantReading::Evaluated(super::contracts::Verdict::False) => {
+                InvariantReading::Evaluated(super::contracts::ClauseEvaluationVerdict::True) => {}
+                InvariantReading::Evaluated(super::contracts::ClauseEvaluationVerdict::False) => {
                     failed = true;
                     over.get_or_insert(reference);
                 }
-                InvariantReading::Evaluated(super::contracts::Verdict::Undecided(
-                    ClauseOutcome::Incomplete(incomplete),
-                )) => return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone()))),
+                InvariantReading::Evaluated(
+                    super::contracts::ClauseEvaluationVerdict::Undecided(
+                        ClauseOutcome::Incomplete(incomplete),
+                    ),
+                ) => return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone()))),
                 InvariantReading::Shared(outcome)
                     if matches!(outcome.as_ref(), ClauseOutcome::Incomplete(_)) =>
                 {
@@ -4718,7 +4722,9 @@ fn invariant_result(
                     };
                     return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone())));
                 }
-                InvariantReading::Evaluated(super::contracts::Verdict::Undecided(_))
+                InvariantReading::Evaluated(
+                    super::contracts::ClauseEvaluationVerdict::Undecided(_),
+                )
                 | InvariantReading::Shared(_) => {
                     return Err(ModelBasedTestError::InvariantUndetermined {
                         clause: clause.to_owned(),
@@ -5260,14 +5266,14 @@ type OperationReachability = (
 fn operation_reachability(
     system: &ModelSystem<'_>,
     max_depth: usize,
-    limits: Limits,
+    limits: ExplorationLimits,
 ) -> Result<OperationReachability, ModelBasedTestError> {
     struct Pending {
         initial_context: super::TraceInitial,
         state: super::ModelSimState,
         initial: crate::simulation::StateKey,
         initial_state: usize,
-        steps: Vec<Step<ModelTransition>>,
+        steps: Vec<SimulationTraceStep<ModelTransition>>,
     }
 
     let operations = system.operations();
@@ -5401,7 +5407,7 @@ fn operation_reachability(
             }
             visited.insert(key, depth);
             let mut steps = current.steps.clone();
-            steps.push(Step {
+            steps.push(SimulationTraceStep {
                 transition: successor.transition,
                 ordinal,
                 key: successor.key,
@@ -5462,7 +5468,7 @@ fn operation_reachability(
 fn first_value_bound_cut(
     system: &ModelSystem<'_>,
     max_depth: usize,
-    limits: Limits,
+    limits: ExplorationLimits,
     sampled: Option<&SampledCases<'_>>,
 ) -> Result<Option<ModelBasedFirstValueBoundCut>, ModelBasedTestError> {
     if system.value_bound_cuts().is_empty() {
@@ -5473,7 +5479,7 @@ fn first_value_bound_cut(
         state: super::ModelSimState,
         initial: crate::simulation::StateKey,
         initial_state: usize,
-        steps: Vec<Step<ModelTransition>>,
+        steps: Vec<SimulationTraceStep<ModelTransition>>,
     }
     system.forget_applications();
     let mut visited = HashSet::<Vec<u8>>::new();
@@ -5559,7 +5565,7 @@ fn first_value_bound_cut(
                 continue;
             }
             let mut steps = current.steps.clone();
-            steps.push(Step {
+            steps.push(SimulationTraceStep {
                 transition: successor.transition,
                 ordinal,
                 key: successor.key,
@@ -5659,7 +5665,7 @@ fn first_sampled_cut(
 fn replayed_invocation_prefix(
     system: &ModelSystem<'_>,
     initial: &crate::simulation::StateKey,
-    steps: &[Step<ModelTransition>],
+    steps: &[SimulationTraceStep<ModelTransition>],
     context: &super::TraceInitial,
 ) -> Result<Vec<String>, ModelBasedTestError> {
     super::rebuild_model_trace(system, initial, steps, None, None, context)?

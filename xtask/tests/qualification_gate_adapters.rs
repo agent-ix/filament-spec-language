@@ -336,8 +336,8 @@ fn qualify_corpus_scope_report_preserves_a_hundred_thousand_deep_oracle_on_a_sma
         }]
     });
     corpus["arbitrary_json_oracle"] = oracle;
-    let corpus_bytes = fsl_command::unique_json::Deep::text_of(&corpus)
-        .expect("the deep oracle is JSON");
+    let corpus_bytes =
+        fsl_command::unique_json::Deep::text_of(&corpus).expect("the deep oracle is JSON");
     drop(fsl_command::unique_json::Deep::new(corpus));
 
     let files = vec![
@@ -372,9 +372,12 @@ fn qualify_corpus_scope_report_preserves_a_hundred_thousand_deep_oracle_on_a_sma
                 json!({"disposition": "value", "value": null}),
                 "the failure must be the intentional expected-value mismatch: {detail}"
             );
-            assert_eq!(detail[0]["actual"], json!({
-                "scopes": [{"name": "language", "complete": true, "gaps": []}]
-            }));
+            assert_eq!(
+                detail[0]["actual"],
+                json!({
+                    "scopes": [{"name": "language", "complete": true, "gaps": []}]
+                })
+            );
         })
         .expect("thread starts")
         .join()

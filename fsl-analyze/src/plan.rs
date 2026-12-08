@@ -685,7 +685,7 @@ fn model_based_test(
         normalization: limits.normalization,
         observation: limits.observation,
         emit: limits.emit,
-        exploration: fsl_eval::simulation::Limits {
+        exploration: fsl_eval::simulation::ExplorationLimits {
             max_states: usize::try_from(limits.simulation.max_states).unwrap_or(usize::MAX),
             max_transitions: usize::try_from(limits.simulation.max_transitions)
                 .unwrap_or(usize::MAX),

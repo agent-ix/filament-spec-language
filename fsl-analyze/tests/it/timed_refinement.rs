@@ -13,7 +13,7 @@ use fsl_analyze::zone_check::{
     ZoneCheckRequest, ZoneStop, ZoneUndecided,
 };
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::refinement::open_systems;
 use fsl_replay::{
     replay_free_delay_refinement_trace, replay_timed_refinement_trace, RefinementFailure,

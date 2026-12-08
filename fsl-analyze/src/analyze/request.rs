@@ -1758,7 +1758,7 @@ fn work<'a>(
                     )
                     .ok()
                 })
-                .ok_or(fsl_replay::value_check::Selection::NoForm)
+                .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm)
                 .map(|target| target.with_limits(fsl_replay::AccountingLimits(limits.accounting)));
             if let Some(backend) = negotiated.disposition.target().filter(|backend| {
                 engines

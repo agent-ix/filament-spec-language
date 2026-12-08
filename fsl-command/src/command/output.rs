@@ -1332,7 +1332,7 @@ mod extraction_tests {
         fsl_source::extract(
             original,
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: "valid_clause".to_owned(),
                 package: "agent-ix/spec".to_owned(),
                 body: SourceIdentity::new("agent-ix", "body"),

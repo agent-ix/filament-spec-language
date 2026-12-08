@@ -16,7 +16,7 @@ use fsl_eval::simulation::model::{
     ModelBasedTestDiscardReason, ModelBasedTestEvidence, ModelBoundaryKind,
     ModelOperationCoverageEntry,
 };
-pub use fsl_foundation::node_wire::NodeId;
+pub use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::{omitted_not_null, required_nullable as nullable};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::contract_check::{ContractCounterexampleDocument, DocumentLocus};
@@ -296,7 +296,7 @@ pub struct RunLimits {
 #[serde(deny_unknown_fields)]
 pub struct Root {
     /// The declaration node the root is under.
-    pub node: NodeId,
+    pub node: WireNodeId,
     /// The root's path.
     pub path: Vec<u32>,
 }
@@ -459,7 +459,7 @@ pub enum Replay {
 /// The failing disposition every accepted shrink step preserved.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Disposition {
+pub enum ModelBasedTestDisposition {
     /// A value clause or pure Boolean predicate is false.
     PredicateFalse,
     /// A state clause is false at a state of the trace.
@@ -479,7 +479,7 @@ pub struct Retained {
     /// Always `reproduced`.
     pub replay: Replay,
     /// The preserved failing disposition.
-    pub disposition: Disposition,
+    pub disposition: ModelBasedTestDisposition,
 }
 
 /// An FSpec FR-364 `TemporalCounterexample` of a test trace, the shared
@@ -531,7 +531,7 @@ pub enum AssignmentsTag {
 #[serde(deny_unknown_fields)]
 pub struct AssignedValue {
     /// The parameter's node.
-    pub parameter: NodeId,
+    pub parameter: WireNodeId,
     /// The value in FR-181 typed form.
     pub value: serde_json::Value,
 }
@@ -580,7 +580,7 @@ pub struct ModelBasedTestResultRecord {
     /// The package the run is over.
     pub package: String,
     /// The selected clause.
-    pub clause: NodeId,
+    pub clause: WireNodeId,
     /// The generator profile.
     pub profile: Profile,
     /// The FR-331 result value.
@@ -804,9 +804,9 @@ impl ModelBasedTestResultRecord {
             Some(Cause::ToolFailure { .. }) => Some(ModelBasedTestEvidence::Failed),
             Some(Cause::UndefinedEvaluation { .. }) => Some(ModelBasedTestEvidence::Refuted),
         };
-        let undefined = self
-            .retained
-            .is_some_and(|retained| retained.disposition == Disposition::UndefinedEvaluation);
+        let undefined = self.retained.is_some_and(|retained| {
+            retained.disposition == ModelBasedTestDisposition::UndefinedEvaluation
+        });
         if undefined && state_model {
             return Err(PresenceError::UndefinedDispositionNotRead { beside });
         }

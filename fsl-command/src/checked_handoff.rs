@@ -3,25 +3,25 @@
 //! complete-V1 unit in process through [`crate::emit_checked_v2`], reads the
 //! emitted package back through Contract IR's reader, and writes a new
 //! directory holding the package, the exact input bytes, the selection
-//! sidecar ([`Selection`]) and, on request, the adverse mutation corpus.
+//! sidecar ([`CheckedHandoffSelection`]) and, on request, the adverse mutation corpus.
 //!
 //! The sidecar is derived from the in-process checked unit and the request,
 //! never from the emitted bytes; the one join to the emitted bytes is the wire
-//! id of each node the checked unit names. [`Selection::check`] compares an
+//! id of each node the checked unit names. [`CheckedHandoffSelection::check`] compares an
 //! admitted package with it through the borrowed
 //! [`filament_contract_model::CheckedPackageV2`] surface, so a consumer parses
 //! and compares with no copy of the format. The corpus edits package bytes
 //! only to mutate them; every verdict on a package comes from
-//! `read_checked_package` and [`Selection::check`].
+//! `read_checked_package` and [`CheckedHandoffSelection::check`].
 
 //! # A downstream consumer
 //!
 //! The default `fsl-command` build exposes [`write()`] and
-//! [`Selection::check`] at this public surface:
+//! [`CheckedHandoffSelection::check`] at this public surface:
 //!
 //! ```no_run
 //! use fsl_command::checked_handoff::{
-//!     write, CheckedHandoffRequest, Corpus, Selection,
+//!     write, CheckedHandoffRequest, Corpus, CheckedHandoffSelection,
 //! };
 //! use fsl_command::emit_checked_v2::Request;
 //! use fsl_package::NativeJoinLimits;
@@ -34,7 +34,7 @@
 //!     };
 //!     write(&request, directory).expect("the handoff is written");
 //!     let sidecar = std::fs::read(directory.join("selection.json")).unwrap();
-//!     let _selection = Selection::read(&sidecar).expect("a sidecar");
+//!     let _selection = CheckedHandoffSelection::read(&sidecar).expect("a sidecar");
 //! }
 //! # fn main() {}
 //! ```
@@ -65,7 +65,7 @@ use crate::emit_checked_v2::{self, Compiled};
 
 pub use corpus::{Expected, ReaderRefusal, Stage};
 pub use inventory::{Inventory, InventoryReadError, InventoryRow, InventorySource};
-pub use selection::{Selection, SelectionAxis, SelectionReadError, SelectionRefusal};
+pub use selection::{CheckedHandoffSelection, SelectionAxis, SelectionReadError, SelectionRefusal};
 
 /// The format of `selection.json`.
 pub const SELECTION_FORMAT: &str =
@@ -309,7 +309,7 @@ impl Error {
 
 /// The stages a package passes through, and the disk it is written to. The
 /// production implementation, [`RealEnvironment`], calls Contract IR's reader and
-/// [`Selection::check`] and writes real files; a test replaces one of them to
+/// [`CheckedHandoffSelection::check`] and writes real files; a test replaces one of them to
 /// inject a refusal or a failure.
 pub trait Environment {
     /// Read `bytes` as a checked package.
@@ -323,7 +323,7 @@ pub trait Environment {
     /// Compare an admitted package with the sidecar.
     fn check(
         &self,
-        selection: &Selection,
+        selection: &CheckedHandoffSelection,
         package: &CheckedPackageV2,
     ) -> Result<(), SelectionRefusal>;
 
@@ -348,7 +348,7 @@ impl Environment for RealEnvironment {
 
     fn check(
         &self,
-        selection: &Selection,
+        selection: &CheckedHandoffSelection,
         package: &CheckedPackageV2,
     ) -> Result<(), SelectionRefusal> {
         selection.check(package)
@@ -428,7 +428,8 @@ fn write_compiled(
     let bytes = compiled.emitted.package().bytes().to_vec();
     let (evidence, dependencies) = acquire_evidence(&compiled)?;
     let package = admit(environment.read(&bytes, READ_LIMITS, &evidence))?;
-    let selection = Selection::derive(&compiled, &request.emit, &bytes, command_source_file)?;
+    let selection =
+        CheckedHandoffSelection::derive(&compiled, &request.emit, &bytes, command_source_file)?;
     environment
         .check(&selection, &package)
         .map_err(|refusal| Error::ReadBackDiffers {
@@ -582,7 +583,8 @@ impl CompiledHandoff {
 pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
     let parser = fsl_cst::ParserContext::new();
     let package_ceiling = usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX);
-    let selection = Selection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
+    let selection =
+        CheckedHandoffSelection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
     let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
@@ -640,7 +642,8 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
         source,
     })?;
     let package_ceiling = usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX);
-    let selection = Selection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
+    let selection =
+        CheckedHandoffSelection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
     let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;

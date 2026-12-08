@@ -1734,19 +1734,19 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
         Read::Output(_) => Code::OutputFailure,
         Read::Evaluation(_) | Read::Meaning(AnalyzeMeaningError::Utf8(_)) => Code::RuntimeInvariant,
         Read::SourceTarget(error) => match error.as_ref() {
-            fsl_replay::value_check::Selection::Fault(_) => Code::RuntimeInvariant,
-            fsl_replay::value_check::Selection::MissingNode => Code::UnsupportedConstruct,
-            fsl_replay::value_check::Selection::NoForm => Code::InvalidResult,
+            fsl_replay::value_check::ValueCheckSelection::Fault(_) => Code::RuntimeInvariant,
+            fsl_replay::value_check::ValueCheckSelection::MissingNode => Code::UnsupportedConstruct,
+            fsl_replay::value_check::ValueCheckSelection::NoForm => Code::InvalidResult,
         },
         Read::PackageTarget(error) => match error.as_ref() {
             fsl_replay::value_check::PackageSelection::Selection(
-                fsl_replay::value_check::Selection::Fault(_),
+                fsl_replay::value_check::ValueCheckSelection::Fault(_),
             ) => Code::RuntimeInvariant,
             fsl_replay::value_check::PackageSelection::Selection(
-                fsl_replay::value_check::Selection::NoForm,
+                fsl_replay::value_check::ValueCheckSelection::NoForm,
             ) => Code::InvalidResult,
             fsl_replay::value_check::PackageSelection::Selection(
-                fsl_replay::value_check::Selection::MissingNode,
+                fsl_replay::value_check::ValueCheckSelection::MissingNode,
             )
             | fsl_replay::value_check::PackageSelection::Unread(_)
             | fsl_replay::value_check::PackageSelection::UnresolvedRequirementHolder => {
@@ -4330,7 +4330,7 @@ fn read_clause_run_request_bytes(
         let extracted = match fsl_source::extract(
             source.source().clone(),
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: binding.clause.clone(),
                 package: binding.package.clone(),
                 body: body_identity,
@@ -5092,12 +5092,9 @@ fn compile_formal_model_unit(
     context: &fsl_cst::ParserContext,
     source: &FormalSource,
 ) -> std::result::Result<fsl_model_intake::CompiledModelUnit, RunCause> {
-    let parsed = fsl_forms::cst::parse_source(
-        context,
-        source.source().clone(),
-        fsl_forms::cst::Limits::default(),
-    )
-    .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
+    let parsed =
+        fsl_forms::cst::parse_source(context, source.source().clone(), fsl_cst::Limits::default())
+            .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
     fsl_model_intake::compile_model_unit_with_causes(
         &parsed,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -7471,7 +7468,7 @@ mod tests {
         let extracted = fsl_source::extract(
             original,
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: "empty".to_owned(),
                 package: "example/empty".to_owned(),
                 body: fsl_foundation::SourceIdentity::new("agent-ix", "empty-body"),
@@ -7521,7 +7518,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("agent-ix", "test:model"),
             "model.fsl",
             b"@",
-            fsl_forms::cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .expect("the source is read");
         let diagnostics = parsed.diagnostics();

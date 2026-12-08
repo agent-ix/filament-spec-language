@@ -380,9 +380,8 @@ fn actual_source_and_bare_reference_over_preserve_zero_candidate_incomplete() {
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
             let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
             let result = if system.protocol.is_some() {
-                diagnostics.run_source_system::<(), _>(system, identity, session, &mut |_, _, _| {
-                    Ok(())
-                })
+                diagnostics
+                    .run_source_system::<(), _>(system, identity, session, &mut |_, _, _| Ok(()))
             } else {
                 diagnostics.run_package_system::<(), _>(
                     system,

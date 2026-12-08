@@ -70,7 +70,7 @@ pub enum InstanceVerdict<O> {
 
 /// Whether the caller decides the next instance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Step {
+pub enum InstanceRecordStep {
     /// Decide the next instance.
     Next,
     /// Decide no further instance and call [`InstanceFold::finish`].
@@ -144,16 +144,16 @@ impl<O> InstanceFold<O> {
 
     /// Take the next instance's verdict.
     #[implements("FR-126-AC-30", "FR-126-AC-31", "FSpec-FR-361-AC-10")]
-    pub fn push(&mut self, verdict: InstanceVerdict<O>) -> Step {
+    pub fn push(&mut self, verdict: InstanceVerdict<O>) -> InstanceRecordStep {
         if self.settled.is_some() {
-            return Step::Stop;
+            return InstanceRecordStep::Stop;
         }
         let index = self.read;
         self.read += 1;
         match verdict {
             InstanceVerdict::Refuted(outcome) => {
                 self.settled = Some(Combined::Refuted { index, outcome });
-                Step::Stop
+                InstanceRecordStep::Stop
             }
             InstanceVerdict::RunStop { outcome, cancel } => {
                 self.settled = Some(match self.first_not_proved.take() {
@@ -163,17 +163,17 @@ impl<O> InstanceFold<O> {
                     },
                     _ => Combined::Stopped { index, outcome },
                 });
-                Step::Stop
+                InstanceRecordStep::Stop
             }
             InstanceVerdict::NotProved(outcome) => {
                 if self.first_not_proved.is_none() {
                     self.first_not_proved = Some((index, outcome));
                 }
-                Step::Next
+                InstanceRecordStep::Next
             }
             InstanceVerdict::Proved(outcome) => {
                 self.proofs.push(outcome);
-                Step::Next
+                InstanceRecordStep::Next
             }
         }
     }
@@ -213,7 +213,7 @@ pub fn combine_instance_records<T: InstanceRecord>(records: &[T]) -> usize {
             value if value.proof_view().is_some() => InstanceVerdict::Proved(index),
             _ => InstanceVerdict::NotProved(index),
         };
-        if fold.push(verdict) == Step::Stop {
+        if fold.push(verdict) == InstanceRecordStep::Stop {
             break;
         }
     }
@@ -225,8 +225,12 @@ pub fn combine_instance_records<T: InstanceRecord>(records: &[T]) -> usize {
                 .into_iter()
                 .filter_map(|index| {
                     let record = records.get(index)?;
-                    record.terminal_value().proof_view()
-                        .map(|(basis, certification)| (basis, certification, record.state_constraint()))
+                    record
+                        .terminal_value()
+                        .proof_view()
+                        .map(|(basis, certification)| {
+                            (basis, certification, record.state_constraint())
+                        })
                 })
                 .collect();
             weakest(&proofs)
@@ -544,14 +548,14 @@ mod tests {
 
     fn push_all(
         verdicts: Vec<InstanceVerdict<&'static str>>,
-    ) -> (Vec<Step>, Combined<&'static str>) {
+    ) -> (Vec<InstanceRecordStep>, Combined<&'static str>) {
         let count = NonZeroUsize::new(verdicts.len()).expect("a non-empty instance list");
         let mut fold = InstanceFold::new(count);
         let mut steps = Vec::new();
         for verdict in verdicts {
             let step = fold.push(verdict);
             steps.push(step);
-            if step == Step::Stop {
+            if step == InstanceRecordStep::Stop {
                 break;
             }
         }
@@ -565,7 +569,14 @@ mod tests {
     fn the_fold_reports_the_first_refuted_instance_in_either_order() {
         use InstanceVerdict::{NotProved, Proved, Refuted};
         let (steps, combined) = push_all(vec![NotProved("x0"), Proved("p1"), Refuted("r2")]);
-        assert_eq!(steps, [Step::Next, Step::Next, Step::Stop]);
+        assert_eq!(
+            steps,
+            [
+                InstanceRecordStep::Next,
+                InstanceRecordStep::Next,
+                InstanceRecordStep::Stop
+            ]
+        );
         assert_eq!(
             combined,
             Combined::Refuted {
@@ -574,7 +585,7 @@ mod tests {
             }
         );
         let (steps, combined) = push_all(vec![Refuted("r0"), NotProved("x1")]);
-        assert_eq!(steps, [Step::Stop]);
+        assert_eq!(steps, [InstanceRecordStep::Stop]);
         assert_eq!(
             combined,
             Combined::Refuted {
@@ -624,7 +635,7 @@ mod tests {
         use InstanceVerdict::{NotProved, Proved, RunStop};
         let stop = |outcome, cancel| RunStop { outcome, cancel };
         let (steps, combined) = push_all(vec![NotProved("x0"), stop("s1", false), Proved("p2")]);
-        assert_eq!(steps, [Step::Next, Step::Stop]);
+        assert_eq!(steps, [InstanceRecordStep::Next, InstanceRecordStep::Stop]);
         assert_eq!(
             combined,
             Combined::NotProved {

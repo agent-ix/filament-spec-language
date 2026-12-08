@@ -1999,7 +1999,7 @@ mod tests {
     ) -> fsl_analyze::model_check::GraphExploration<usize, String, usize, usize> {
         fsl_analyze::model_check::retain(
             &Chain(states),
-            fsl_eval::simulation::Limits::default(),
+            fsl_eval::simulation::ExplorationLimits::default(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             None,
             || false,

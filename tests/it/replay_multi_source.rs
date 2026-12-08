@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, PathSegment, ScalarLimits};
+use filament_semantic_value::catalog::Category;
 use fsl_cst::Limits as SourceLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
@@ -16,7 +17,6 @@ use fsl_replay::{
     ReplaySource, ReplayTargetMembers, RequestTargetWire, StateClauseCounterexample,
     StateEnvironment, SuppliedLibrary, Verdict, WitnessEnvelope, WitnessPacket,
 };
-use filament_semantic_value::catalog::Category;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, SelectedObject};
 use ix_trace_rs::trace;

@@ -15,7 +15,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
 use crate::automaton::{Atom, Letter};
-use crate::hyper::product::{ComponentStep, Halt, HyperTransition};
+use crate::hyper::product::{ComponentStep, HyperProductHalt, HyperTransition};
 use crate::hyper::seam::{
     HyperLetters, MatchIncomplete, MatchReading, ParameterBinding, StepLabel, StepMatch,
 };
@@ -25,7 +25,7 @@ use crate::simulation::{EncodingRefusal, ExpansionStop, TransitionSystem};
 use crate::temporal::{AtomReading, UndefinedCause};
 
 /// `resource_exhausted`/`insufficient-next-charge`, the code of an expansion
-/// that stopped; [`Halt`] records which budget it was.
+/// that stopped; [`HyperProductHalt`] records which budget it was.
 const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
 
 /// One joint position's letter, or the first atom that has no value there.
@@ -85,7 +85,7 @@ pub(super) struct Joint<'r, 's> {
     readings: RefCell<BTreeMap<Vec<crate::simulation::StateKey>, Reading>>,
     meter: ScalarLimits,
     cancel: &'r Cancel,
-    halt: RefCell<Option<Halt>>,
+    halt: RefCell<Option<HyperProductHalt>>,
 }
 
 impl<'r, 's> Joint<'r, 's> {
@@ -110,31 +110,33 @@ impl<'r, 's> Joint<'r, 's> {
     }
 
     /// Why the exploration stopped, once; `None` when it did not stop here.
-    pub(super) fn take_halt(&self) -> Option<Halt> {
+    pub(super) fn take_halt(&self) -> Option<HyperProductHalt> {
         self.halt.borrow_mut().take()
     }
 
     /// Record why the run stops, keeping the first reason, and return the stop
     /// the exploration engine takes.
-    pub(super) fn record(&self, halt: Halt) -> ExpansionStop {
+    pub(super) fn record(&self, halt: HyperProductHalt) -> ExpansionStop {
         let mut slot = self.halt.borrow_mut();
         if slot.is_none() {
             *slot = Some(halt);
         }
-        if let Some(Halt::Encoding(EncodingRefusal::Allocation { requested })) = slot.as_ref() {
+        if let Some(HyperProductHalt::Encoding(EncodingRefusal::Allocation { requested })) =
+            slot.as_ref()
+        {
             return ExpansionStop::allocation(*requested);
         }
-        if let Some(Halt::Atom(AtomStop::Unobservable(stop))) = slot.as_ref() {
+        if let Some(HyperProductHalt::Atom(AtomStop::Unobservable(stop))) = slot.as_ref() {
             if stop.allocation_requested.is_some() {
                 return *stop;
             }
         }
-        if let Some(Halt::Atom(AtomStop::Refused(outcome))) = slot.as_ref() {
+        if let Some(HyperProductHalt::Atom(AtomStop::Refused(outcome))) = slot.as_ref() {
             if let Some(stop) = outcome.allocation_stop() {
                 return stop;
             }
         }
-        if let Some(Halt::Expansion { stop, .. }) = slot.as_ref() {
+        if let Some(HyperProductHalt::Expansion { stop, .. }) = slot.as_ref() {
             if stop.allocation_requested.is_some() {
                 return *stop;
             }
@@ -149,7 +151,7 @@ impl<'r, 's> Joint<'r, 's> {
     pub(super) fn poll(&self) -> Result<(), ExpansionStop> {
         if self.cancel.poll() {
             if let Some(source) = self.cancel.cause() {
-                return Err(self.record(Halt::Cancelled(source)));
+                return Err(self.record(HyperProductHalt::Cancelled(source)));
             }
         }
         Ok(())
@@ -170,7 +172,7 @@ impl<'r, 's> Joint<'r, 's> {
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )
                     .map(|(bytes, _)| crate::simulation::StateKey::from_canonical_bytes(bytes))
-                    .map_err(|refusal| self.record(Halt::Encoding(refusal)))
+                    .map_err(|refusal| self.record(HyperProductHalt::Encoding(refusal)))
             })
             .collect()
     }
@@ -195,14 +197,14 @@ impl<'r, 's> Joint<'r, 's> {
                 .atom(*atom, self.instance, &states, &mut meter)
                 .map_err(|stop| match stop {
                     AtomStop::Incomplete(incomplete) => {
-                        self.record(Halt::Meter(incomplete.limit_kind))
+                        self.record(HyperProductHalt::Meter(incomplete.limit_kind))
                     }
-                    other => self.record(Halt::Atom(other)),
+                    other => self.record(HyperProductHalt::Atom(other)),
                 })?;
             match value {
                 AtomReading::True => {
                     let atom = Atom::new(index).map_err(|_| {
-                        self.record(Halt::Fault(InternalFault::new(
+                        self.record(HyperProductHalt::Fault(InternalFault::new(
                             "hyper-product",
                             "atom-in-range",
                         )))
@@ -263,11 +265,13 @@ impl<'r, 's> Joint<'r, 's> {
             Ok(MatchReading::Undefined { conjunct, cause }) => {
                 Matched::Undefined { conjunct, cause }
             }
-            Ok(MatchReading::Fault(fault)) => return Err(self.record(Halt::Fault(fault))),
+            Ok(MatchReading::Fault(fault)) => {
+                return Err(self.record(HyperProductHalt::Fault(fault)))
+            }
             Ok(MatchReading::Refused {
                 outcome: outcome @ crate::simulation::model::ClauseOutcome::Allocation { .. },
                 ..
-            }) => return Err(self.record(Halt::Atom(AtomStop::Refused(outcome)))),
+            }) => return Err(self.record(HyperProductHalt::Atom(AtomStop::Refused(outcome)))),
             Ok(MatchReading::Refused { .. }) | Err(_) => Matched::Refused,
         })
     }
@@ -275,7 +279,7 @@ impl<'r, 's> Joint<'r, 's> {
     /// The labels `μ` reads for `step`, which moves every component.
     fn labels<'a>(&self, step: &'a HyperTransition) -> Result<Vec<StepLabel<'a>>, ExpansionStop> {
         step.labels().ok_or_else(|| {
-            self.record(Halt::Fault(InternalFault::new(
+            self.record(HyperProductHalt::Fault(InternalFault::new(
                 "hyper-product",
                 "a-matched-step-moves-every-component",
             )))
@@ -290,13 +294,13 @@ impl<'r, 's> Joint<'r, 's> {
         model: &ModelSimState,
     ) -> Result<Stepping, ExpansionStop> {
         let system = self.systems.get(component).ok_or_else(|| {
-            self.record(Halt::Fault(InternalFault::new(
+            self.record(HyperProductHalt::Fault(InternalFault::new(
                 "hyper-product",
                 "a-component-has-a-system",
             )))
         })?;
         let expansion = system.successors(model).inspect_err(|&stop| {
-            self.record(Halt::Expansion { component, stop });
+            self.record(HyperProductHalt::Expansion { component, stop });
         })?;
         let contracts = expansion
             .findings
@@ -354,7 +358,11 @@ impl<'r, 's> Joint<'r, 's> {
     fn order(&self, step: &HyperTransition) -> Result<Vec<u8>, ExpansionStop> {
         let identity = IdentityLimits::default();
         filament_canonical::to_vec(step, filament_canonical::Limits::new(identity.input_bytes))
-            .map_err(|error| self.record(Halt::Encoding(EncodingRefusal::of(&error, identity))))
+            .map_err(|error| {
+                self.record(HyperProductHalt::Encoding(EncodingRefusal::of(
+                    &error, identity,
+                )))
+            })
     }
 }
 

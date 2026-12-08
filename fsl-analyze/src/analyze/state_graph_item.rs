@@ -2070,7 +2070,7 @@ fn replay_instance(
         .flatten()
         .map(|model| fsl_replay::TimedReplay {
             model,
-            exploration: fsl_eval::simulation::Limits::default(),
+            exploration: fsl_eval::simulation::ExplorationLimits::default(),
             max_clocks: read
                 .form
                 .max_clocks

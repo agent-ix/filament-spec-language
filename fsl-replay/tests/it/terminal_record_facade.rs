@@ -112,8 +112,8 @@ fn refuted_record_requires_replay_and_backend_evidence() {
 #[test]
 fn non_violating_replay_is_refused() {
     let replay = ReplayResult::Witness(WitnessArmResult::settle(
-        fsl_replay::Verdict::from_category(Category::Success),
-        fsl_replay::Verdict::from_category(Category::Success),
+        fsl_replay::ReplayResultVerdict::from_category(Category::Success),
+        fsl_replay::ReplayResultVerdict::from_category(Category::Success),
         Category::Success,
         Some(EvaluatedValue::Boolean(true)),
         fsl_replay::WitnessCheck::Agrees(None),

@@ -476,8 +476,8 @@ fn on_each_timed_window_document_rejects_each_single_mutation() {
                 allowed_to_survive: allowed.clone(),
             },
             |bytes| match check_window_document(&world, bytes) {
-                Ok(()) => fsl_certificate_mutation::Verdict::Accepted,
-                Err(_) => fsl_certificate_mutation::Verdict::Rejected,
+                Ok(()) => fsl_certificate_mutation::MutationCheckVerdict::Accepted,
+                Err(_) => fsl_certificate_mutation::MutationCheckVerdict::Rejected,
             },
         );
         match outcome {

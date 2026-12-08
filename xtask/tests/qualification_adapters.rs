@@ -1635,10 +1635,8 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         authority: "test".to_owned(),
         identity: "ix://test/observation".to_owned(),
     };
-    let source_documents = replay_source_documents::function_source_documents(
-        &source_invocation,
-        &observation,
-    );
+    let source_documents =
+        replay_source_documents::function_source_documents(&source_invocation, &observation);
     let native_request = fsl_replay::PluginReplayContext::new(
         &checked,
         &emitted,

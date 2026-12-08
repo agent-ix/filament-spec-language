@@ -8,9 +8,7 @@
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{
-    analyze_with_unused_temporal, label, request_over, Workspace,
-};
+use crate::analyze_cli_support::{analyze_with_unused_temporal, label, request_over, Workspace};
 
 /// A protocol `P` whose `Main` sequence is `run`, with the item `kind` over
 /// `claim`.
@@ -98,8 +96,8 @@ fn request_with_other_item_protocol(
     kind: &str,
 ) -> std::path::PathBuf {
     let function = "function f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }\n";
-    let protocols = crate::fill::protocol("P", "", run, "d")
-        + &crate::fill::protocol("Q", "", run, "d");
+    let protocols =
+        crate::fill::protocol("P", "", run, "d") + &crate::fill::protocol("Q", "", run, "d");
     let body = crate::fill::contracts("self.v = 0") + function + &protocols;
     let mut documents = crate::fill::Documents::new();
     documents.start("s0", &[("c", 0)]);
@@ -297,12 +295,14 @@ fn unreadable_repeat_reachability_proof_stays_on_source_route() {
     );
     let (package, package_reads) = analyze_with_unused_temporal(&package_ws, &path, true);
     assert_ne!(
-        package.document()["category"], "refusal",
+        package.document()["category"],
+        "refusal",
         "the reaches fixture reaches analysis admission: {}",
         package.document()
     );
     assert_eq!(
-        package_reads, 1,
+        package_reads,
+        1,
         "one strict read precedes the unsupported reaches projection: {}",
         package.document()
     );
@@ -318,7 +318,8 @@ fn unreadable_repeat_reachability_proof_stays_on_source_route() {
     );
     let (source, source_reads) = analyze_with_unused_temporal(&source_ws, &path, false);
     assert_eq!(
-        source_reads, 0,
+        source_reads,
+        0,
         "the graph-only program emission keeps settlement on source: {}",
         source.document()
     );
@@ -345,7 +346,8 @@ fn loop_proof_item_with_a_different_temporal_protocol_stays_on_source_route() {
     // The shared attempt-call/read path accounts for the one strict read;
     // the mismatched item subject leaves its loop proof on source.
     assert_eq!(
-        reads, 1,
+        reads,
+        1,
         "one shared strict read; the mismatched loop item stays on source: {}",
         run.document()
     );

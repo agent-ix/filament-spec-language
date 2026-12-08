@@ -13,7 +13,7 @@ fn neutral_package_input(
         fsl_foundation::SourceIdentity::new("agent-ix", "model-unit-test"),
         "model-unit.fsl",
         source_bytes,
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("model-unit source parses");
     let compiled = fsl_model_intake::compile_model_unit_with_causes(

@@ -242,7 +242,10 @@ fn only_actual_native_complete_moves_to_a_causeless_shared_stream() {
             let (stream, calls) = run(system, bytes, 100_000_000, false);
             let usage = stream.usage();
             match stream.try_into_complete::<core::convert::Infallible>() {
-                Ok(DiagnosticWarningStream::Complete { warnings, usage: moved }) => {
+                Ok(DiagnosticWarningStream::Complete {
+                    warnings,
+                    usage: moved,
+                }) => {
                     assert_ne!(bytes, 0);
                     assert!(warnings.is_empty());
                     assert_eq!(moved, usage);

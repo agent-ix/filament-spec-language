@@ -85,15 +85,17 @@ fn settle_without_replay(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &Cancel,
 ) -> SettledModelCheckForTest {
-    SettledModelCheckForTest(fsl_replay::settle_model_check_with_source(
-        outcome,
-        limits,
-        request,
-        output_owner,
-        cancel,
-        |_, _output_owner| panic!("a proof replays nothing"),
+    SettledModelCheckForTest(
+        fsl_replay::settle_model_check_with_source(
+            outcome,
+            limits,
+            request,
+            output_owner,
+            cancel,
+            |_, _output_owner| panic!("a proof replays nothing"),
+        )
+        .expect("the fixture native construction succeeds"),
     )
-    .expect("the fixture native construction succeeds"))
 }
 
 /// A Counter subject over the counters `keys`, from one initial snapshot.
@@ -2363,7 +2365,7 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
         if rejection.rule == CertificateRule::InitialMissing)
     );
     let tight = ModelCheckLimits {
-        limits: fsl_eval::simulation::Limits {
+        limits: fsl_eval::simulation::ExplorationLimits {
             max_states: 1,
             ..limits.limits
         },
@@ -2427,7 +2429,7 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
         let mut proof = certificates.into_iter().next().expect("one binding");
         proof.components = None;
         let limits = ModelCheckLimits {
-            limits: fsl_eval::simulation::Limits {
+            limits: fsl_eval::simulation::ExplorationLimits {
                 max_states: 0,
                 max_transitions: 0,
             },
@@ -2522,7 +2524,7 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     };
     *product_members_mut(&mut certificates[0]) = original_members;
     let tight = ModelCheckLimits {
-        limits: fsl_eval::simulation::Limits {
+        limits: fsl_eval::simulation::ExplorationLimits {
             max_states: 1,
             ..limits.limits
         },

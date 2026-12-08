@@ -16,7 +16,7 @@ use fsl_analyze::analyze::{
     SubjectBinding, TemporalItem,
 };
 use fsl_analyze::provider;
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;

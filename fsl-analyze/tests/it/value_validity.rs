@@ -32,7 +32,9 @@ use fsl_analyze::provider::{provider_item, ExternalProvider, ProviderRequest, Pr
 use fsl_analyze::value_check::{manifest, ValueRequest};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
-use fsl_replay::value_check::{ParameterDomain, Selection, ValueTarget, Verdict, Violation};
+use fsl_replay::value_check::{
+    ParameterDomain, ValueCheckSelection, ValueCheckVerdict, ValueTarget, Violation,
+};
 use fsl_replay::OutcomeItem;
 use fsl_replay::{
     Certification, DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit,
@@ -1122,15 +1124,15 @@ fn a_value_evaluation_over_its_case_budget_reports_the_case_limit() {
     assert_eq!(fsl_replay::value_check::DEFAULT_MAX_CASES, 1_048_576);
     assert!(matches!(
         target.evaluate(&at, &cancel).unwrap(),
-        Verdict::Holds
+        ValueCheckVerdict::Holds
     ));
     assert!(matches!(
         target.evaluate_with_case_budget(&at, &cancel, 0).unwrap(),
-        (Verdict::CaseLimit, 0)
+        (ValueCheckVerdict::CaseLimit, 0)
     ));
     assert!(matches!(
         target.evaluate_with_case_budget(&at, &cancel, 1).unwrap(),
-        (Verdict::Holds, 1)
+        (ValueCheckVerdict::Holds, 1)
     ));
 }
 
@@ -1150,7 +1152,7 @@ fn a_replay_confirms_the_violation_it_was_asked_about_and_no_other() {
     );
     let target = ValueTarget::select(&package, "subject", &key).unwrap();
     let at = [integer(1), integer(0)];
-    let Verdict::Violated(actual) = target.evaluate(&at, &Cancel::new()).unwrap() else {
+    let ValueCheckVerdict::Violated(actual) = target.evaluate(&at, &Cancel::new()).unwrap() else {
         panic!("undefined at b = 0")
     };
     assert!(target
@@ -1180,7 +1182,7 @@ fn a_replay_confirms_the_violation_it_was_asked_about_and_no_other() {
     let fine = [integer(1), integer(1)];
     assert_eq!(
         target.evaluate(&fine, &Cancel::new()).unwrap(),
-        Verdict::Holds
+        ValueCheckVerdict::Holds
     );
     assert!(target
         .replay(&fine, &actual, &Cancel::new())
@@ -1219,14 +1221,14 @@ fn a_claim_that_selects_no_form_is_declined_without_a_check() {
     );
     assert!(matches!(
         ValueTarget::select(&package, "f", &none),
-        Err(Selection::NoForm)
+        Err(ValueCheckSelection::NoForm)
     ));
     // A non-Boolean function is not a clause, by either role.
     for role in ["declaration", "claim"] {
         let key = OccurrenceKey::new(wire_of(&package, "f"), Origin::new(Role::new(role), 0));
         assert!(matches!(
             ValueTarget::select(&package, "f", &key),
-            Err(Selection::NoForm)
+            Err(ValueCheckSelection::NoForm)
         ));
     }
     // A node the package does not hold has no family, so FR-507 refuses it
@@ -1236,7 +1238,7 @@ fn a_claim_that_selects_no_form_is_declined_without_a_check() {
         OccurrenceKey::new(wire_of(&package, "a"), Origin::new(Role::new("claim"), 0));
     assert!(matches!(
         ValueTarget::select(&package, "b", &clause_of_a),
-        Err(Selection::NoForm)
+        Err(ValueCheckSelection::NoForm)
     ));
     let (record, mut _record_output_owner) = run(&package, &clause_of_a, "b", None);
     let TerminalValue::Declined { cause, .. } = terminal(&record) else {
@@ -1912,7 +1914,7 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
         .all(|p| matches!(p.domain(), ParameterDomain::Unbounded)));
     let at = [integer(1_i128 << 100), integer(0)];
     assert!(target.admits(&at), "an Integer counterexample is admitted");
-    let Verdict::Violated(found) = target.evaluate(&at, &Cancel::new()).unwrap() else {
+    let ValueCheckVerdict::Violated(found) = target.evaluate(&at, &Cancel::new()).unwrap() else {
         panic!("a / 0 is undefined")
     };
     let undefined = found.undefined.as_ref().expect("undefined, not false");
@@ -1928,7 +1930,7 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     let defined = [integer(7), integer(2)];
     assert_eq!(
         target.evaluate(&defined, &Cancel::new()).unwrap(),
-        Verdict::Holds
+        ValueCheckVerdict::Holds
     );
     assert!(target
         .replay(&defined, &found, &Cancel::new())
@@ -1957,7 +1959,10 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     ] {
         let verdict = target.evaluate(&at, &Cancel::new()).unwrap();
         assert!(
-            matches!(verdict, Verdict::Holds | Verdict::NotDecisive),
+            matches!(
+                verdict,
+                ValueCheckVerdict::Holds | ValueCheckVerdict::NotDecisive
+            ),
             "{at:?}: {verdict:?}"
         );
     }

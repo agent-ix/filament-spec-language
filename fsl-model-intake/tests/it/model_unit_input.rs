@@ -170,7 +170,7 @@ fn compile_model_unit_returns_its_identity_and_stable_document_bytes() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:shop-model"),
         "shop.fsl",
         SHOP.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source metadata admitted");
     let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default())
@@ -371,7 +371,7 @@ population nodes: Node;
         fsl_foundation::SourceIdentity::new("test", "graph-model"),
         "graph.fsl",
         source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source metadata admitted");
     let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default())
@@ -490,7 +490,7 @@ object Node { relationship next: Ghost [0, 1]; }
         fsl_foundation::SourceIdentity::new("test", "ghost-model"),
         "ghost.fsl",
         source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source metadata admitted");
     let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
@@ -522,7 +522,7 @@ object Node { }
         fsl_foundation::SourceIdentity::new("test", "duplicate-model"),
         "duplicate.fsl",
         source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source metadata admitted");
     let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
@@ -556,7 +556,7 @@ process Flow {
         fsl_foundation::SourceIdentity::new("test", "duplicate-process-step"),
         "duplicate-step.fsl",
         source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the duplicate-step source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -592,7 +592,7 @@ record Row { amount: Integer; operation update(); }
         fsl_foundation::SourceIdentity::new("test", "record-operation-model"),
         "records.fsl",
         source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source metadata admitted");
     let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
@@ -623,7 +623,7 @@ domain "filament/native/x";
         fsl_foundation::SourceIdentity::new("test", "reserved-model-unit"),
         "reserved.fsl",
         source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source metadata admitted");
     let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
@@ -659,7 +659,7 @@ population items: Item;
         fsl_foundation::SourceIdentity::new("test", "scalar-model"),
         "scalar.fsl",
         source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source metadata admitted");
     let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default())
@@ -1213,7 +1213,7 @@ fn inline_integer_fields_retain_exact_admitted_bounds_and_origins() {
             fsl_foundation::SourceIdentity::new("test", "inline-bounds"),
             "inline.native",
             source.as_bytes(),
-            fsl_forms::cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .unwrap();
         let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default())
@@ -1317,7 +1317,7 @@ fn inline_integer_fields_refuse_invalid_intervals_at_the_authored_type() {
             fsl_foundation::SourceIdentity::new("test", "invalid-inline-bounds"),
             "inline.native",
             source.as_bytes(),
-            fsl_forms::cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .unwrap();
         let diagnostics =
@@ -1357,7 +1357,7 @@ fn inline_integer_fields_refuse_constrained_alias_identity_collisions() {
             fsl_foundation::SourceIdentity::new("test", "inline-collision"),
             "inline.native",
             source.as_bytes(),
-            fsl_forms::cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .unwrap();
         let diagnostics =
@@ -1400,7 +1400,7 @@ fn inline_integer_machine_and_process_fields_preserve_admitted_intervals() {
             fsl_foundation::SourceIdentity::new("test", "bounded-owners"),
             "bounded.native",
             source.as_bytes(),
-            fsl_forms::cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .unwrap();
         let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default())
@@ -1556,7 +1556,7 @@ fn assert_inline_integer_refusal(
         fsl_foundation::SourceIdentity::new("test", "inline-owner-refusal"),
         "inline.native",
         source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .unwrap();
     let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
@@ -1588,7 +1588,7 @@ population counters: Counter;
         fsl_foundation::SourceIdentity::new("test", "duplicate-operation-clause"),
         "duplicate-clause.fsl",
         source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the duplicate-clause source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

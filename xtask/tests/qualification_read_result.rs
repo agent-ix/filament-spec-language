@@ -31,17 +31,31 @@ impl Fixture {
         }
         // The required-class rule wants an authored positive and refusal vector
         // per capability, so a companion of the other class always passes.
-        let class = if expected["disposition"] == "refusal" { "refusal" } else { "positive" };
-        let (companion_class, companion_document, companion_expected) = if class == "refusal" {
-            ("positive", PROTOCOL.as_bytes().to_vec(), json!({"disposition": "value", "value": serde_json::from_str::<Value>(PROTOCOL).unwrap()}))
+        let class = if expected["disposition"] == "refusal" {
+            "refusal"
         } else {
-            ("refusal", with(PROTOCOL, |v| v["format"] = json!("native-run-result/1")), refusal("unsupported-version", Some("format")))
+            "positive"
+        };
+        let (companion_class, companion_document, companion_expected) = if class == "refusal" {
+            (
+                "positive",
+                PROTOCOL.as_bytes().to_vec(),
+                json!({"disposition": "value", "value": serde_json::from_str::<Value>(PROTOCOL).unwrap()}),
+            )
+        } else {
+            (
+                "refusal",
+                with(PROTOCOL, |v| v["format"] = json!("native-run-result/1")),
+                refusal("unsupported-version", Some("format")),
+            )
         };
         fs::write(corpus.join("inputs/companion.json"), companion_document).unwrap();
-        let vector = |id: &str, class: &str, files: Value, expected: Value| json!({"id": id, "capability_id": "V1-EVID-007", "class": class,
+        let vector = |id: &str, class: &str, files: Value, expected: Value| {
+            json!({"id": id, "capability_id": "V1-EVID-007", "class": class,
             "subject": {"consumer_type": "tool", "operation": "read-result"},
             "applicability": {"consumer_types": ["tool"]},
-            "input": {"files": files}, "expected": expected});
+            "input": {"files": files}, "expected": expected})
+        };
         let value = json!({
             "contract_version": "filament.conformance-corpus/v1",
             "vectors": [
@@ -54,7 +68,13 @@ impl Fixture {
                 "criteria_rollups": [], "consumer_rollups": []}
         });
         let fspec_path = fspec.path().to_path_buf();
-        Self { _temp: temp, _fspec: fspec, corpus, fspec: fspec_path, value }
+        Self {
+            _temp: temp,
+            _fspec: fspec,
+            corpus,
+            fspec: fspec_path,
+            value,
+        }
     }
 
     fn run(&self) -> Value {

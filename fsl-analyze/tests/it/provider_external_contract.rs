@@ -1517,19 +1517,14 @@ fn a_required_certification_withholds_provider_proofs_at_both_entries() {
             CertificationPolicy::RequireCertified,
             vec![fixture.item(&engines, ExtentClassification::Bounded)],
         );
-        let analyzed_document = serde_json::to_value(
-            analyzed.document().expect("the analyze outcome projects"),
-        )
-        .expect("the analyze document is JSON");
-        let served_document = serde_json::to_value(
-            served.document().expect("the provider outcome projects"),
-        )
-        .expect("the provider document is JSON");
+        let analyzed_document =
+            serde_json::to_value(analyzed.document().expect("the analyze outcome projects"))
+                .expect("the analyze document is JSON");
+        let served_document =
+            serde_json::to_value(served.document().expect("the provider outcome projects"))
+                .expect("the provider document is JSON");
         assert_eq!(analyzed_document["items"], served_document["items"]);
-        for item in [
-            &analyzed_document["items"][0],
-            &served_document["items"][0],
-        ] {
+        for item in [&analyzed_document["items"][0], &served_document["items"][0]] {
             assert_eq!(item["result"], "inconclusive", "{item}");
             assert!(item["record"].get("certification").is_none(), "{item}");
             assert_eq!(item["cause"]["kind"], "proof-not-certified", "{item}");

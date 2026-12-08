@@ -181,8 +181,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
             limits.accounting = request.meter;
             limits.emit = request.emit;
-            let mut output_owner =
-                crate::analyze_cli_support::output_admission_for_limits(&limits);
+            let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
             let subject = PackageClauseSubject::new(
                 &input,
                 emission.package().bytes(),

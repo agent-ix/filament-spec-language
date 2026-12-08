@@ -15,7 +15,7 @@ use fsl_analyze::analyze::{
 };
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use fsl_analyze::provider;
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     Certification, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ProofBasis,

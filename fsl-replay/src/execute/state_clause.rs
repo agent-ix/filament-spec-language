@@ -31,8 +31,9 @@ use crate::bounds::ReplayLimits;
 use crate::identity::DefinitionSourceRef;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{
-    DecidingElement, EvaluatedValue, InputArmResult, ReplayResult, SeparatingWitnessRecord,
-    SeparationReason, SeparationRefusal, Verdict, WitnessArmResult, WitnessCheck, WitnessFailure,
+    DecidingElement, EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict,
+    SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessArmResult, WitnessCheck,
+    WitnessFailure,
 };
 use crate::spine::{
     check_clause_admitted, convert_outcome, CallOutcome, CallRefusal, CallValue, ClauseCheck,
@@ -89,7 +90,7 @@ pub struct StateClauseReplayResult {
     result: ReplayResult,
     source: DefinitionSourceRef,
     package_name: LibraryName,
-    clause: crate::identity::QualifiedName,
+    clause: fsl_foundation::QualifiedName,
     clause_node: NodeKey,
     occurrence_key: OccurrenceKey,
     observation: ClauseSelectionInput,
@@ -101,7 +102,7 @@ pub struct StateClauseReplayResult {
 /// evaluation. FR-269's public derivation entry consumes the same checked
 /// evaluation and derived record as replay.
 pub(crate) struct PreparedStateClause {
-    pub(crate) target: crate::identity::QualifiedName,
+    pub(crate) target: fsl_foundation::QualifiedName,
     pub(crate) source: DefinitionSourceRef,
     pub(crate) compiled: super::Recompiled,
     pub(crate) sources: Vec<Source>,
@@ -124,7 +125,7 @@ impl StateClauseReplayResult {
         &self.package_name
     }
     /// The request's `state_clause`.
-    pub fn clause(&self) -> &crate::identity::QualifiedName {
+    pub fn clause(&self) -> &fsl_foundation::QualifiedName {
         &self.clause
     }
     /// The envelope's clause node.
@@ -318,7 +319,7 @@ pub fn replay_state_clause(
             range_violations,
         });
     }
-    let proved = Verdict::from_category(Category::Violation);
+    let proved = ReplayResultVerdict::from_category(Category::Violation);
     // FR-268: an agreeing verdict compares the payload's record with the
     // re-derived one, then checks the record separates the clause.
     let witness = if value == Some(EvaluatedValue::Boolean(false)) {
@@ -353,7 +354,7 @@ pub fn replay_state_clause(
     let result = match envelope.source() {
         EnvelopeSource::Witness(_) => ReplayResult::Witness(WitnessArmResult::settle(
             proved,
-            Verdict::from_category(replayed),
+            ReplayResultVerdict::from_category(replayed),
             replayed,
             value,
             witness,
@@ -362,7 +363,7 @@ pub fn replay_state_clause(
         )),
         EnvelopeSource::Input(_) => ReplayResult::Input(InputArmResult::settle(
             proved,
-            Verdict::from_category(replayed),
+            ReplayResultVerdict::from_category(replayed),
             replayed,
             value,
             witness,

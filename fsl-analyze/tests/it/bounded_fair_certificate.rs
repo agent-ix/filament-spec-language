@@ -81,12 +81,12 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         panic!("the actual input must evaluate as undefined, not refuse or return false");
     };
     let result = subject.check_document(
-            undefined.package.graph().probabilistic_model().claims(),
-            &item,
-            &bytes,
-            limits(),
-            &Cancel::new()
-        );
+        undefined.package.graph().probabilistic_model().claims(),
+        &item,
+        &bytes,
+        limits(),
+        &Cancel::new(),
+    );
     let Err(ProbabilityDocumentError::UndefinedPredicate(actual)) = result else {
         panic!("the exact undefined predicate cause is returned: {result:?}");
     };

@@ -15,7 +15,7 @@ use fsl_analyze::zone_check::{
     settle_zone_check, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRecord, ZoneItem, ZoneStats,
 };
 use fsl_eval::simulation::model::{TimedState, TimedSystem};
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
@@ -832,8 +832,8 @@ fn each_timed_verdict_row_settles_as_stated() {
     assert!(record.counterexample.is_some());
     // V-6: a replay that settles inconclusive, and one that refuses.
     let cause = DisagreementCause::NoValue {
-        proved: fsl_replay::Verdict::from_category(Category::Violation),
-        replayed: fsl_replay::Verdict::from_category(Category::Incomplete),
+        proved: fsl_replay::ReplayResultVerdict::from_category(Category::Violation),
+        replayed: fsl_replay::ReplayResultVerdict::from_category(Category::Incomplete),
     };
     let record = settle(
         &mut output_admission,
@@ -850,11 +850,11 @@ fn each_timed_verdict_row_settles_as_stated() {
     };
     assert_eq!(
         *proved,
-        fsl_replay::Verdict::from_category(Category::Violation)
+        fsl_replay::ReplayResultVerdict::from_category(Category::Violation)
     );
     assert_eq!(
         *replayed,
-        fsl_replay::Verdict::from_category(Category::Incomplete)
+        fsl_replay::ReplayResultVerdict::from_category(Category::Incomplete)
     );
     let refused =
         ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::LoopZeroDelay { entry: 0 }));

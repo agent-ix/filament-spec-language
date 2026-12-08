@@ -4761,7 +4761,9 @@ impl ClaimItem {
                         std::iter::empty(),
                         finite_bound_available,
                         |node| {
-                            serde_json::to_value(fsl_foundation::node_wire::NodeId(node.clone()))
+                            serde_json::to_value(fsl_foundation::node_wire::WireNodeId(
+                                node.clone(),
+                            ))
                         },
                     )?
                 }
@@ -6499,7 +6501,7 @@ fn native_requirement_extent(
         ClaimExtent::Unbounded(domains) => crate::provider::unbounded_extent_wire(
             domains.iter(),
             domains.all_boundable(),
-            |node| serde_json::to_value(fsl_foundation::node_wire::NodeId(node.clone())),
+            |node| serde_json::to_value(fsl_foundation::node_wire::WireNodeId(node.clone())),
         ),
     }
 }

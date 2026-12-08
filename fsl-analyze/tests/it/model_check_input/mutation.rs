@@ -8,7 +8,7 @@ use fsl_analyze::analyze::{
     deadlock_model_item, AnalyzeLimits, DeadlineSupply, PackageDeadlockSubject, RunInput,
     TemporalItem,
 };
-use fsl_certificate_mutation::{check_document, Fixture, Verdict};
+use fsl_certificate_mutation::{check_document, Fixture, MutationCheckVerdict};
 use fsl_replay::{CounterexampleKind, ModelCheckOutcome, ModelTraceSettlement, ModelTraceValue};
 use fsl_route::request::{DerivedLimits, ItemKind};
 use ix_trace_rs::trace;
@@ -101,7 +101,7 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
         },
         |bytes| {
             let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
-                return Verdict::Rejected;
+                return MutationCheckVerdict::Rejected;
             };
             let mut parseable = value;
             parseable["kind"] = "formula".into();
@@ -109,7 +109,7 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
             let Ok(mut payload) =
                 fsl_replay::read_temporal_counterexample::<ModelTransition>(&parseable)
             else {
-                return Verdict::Rejected;
+                return MutationCheckVerdict::Rejected;
             };
             payload.kind = CounterexampleKind::Deadlock;
             let mut output_owner = fixture_output_admission();
@@ -127,9 +127,9 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
                         }
                     ) =>
                 {
-                    Verdict::Accepted
+                    MutationCheckVerdict::Accepted
                 }
-                _ => Verdict::Rejected,
+                _ => MutationCheckVerdict::Rejected,
             }
         },
     )

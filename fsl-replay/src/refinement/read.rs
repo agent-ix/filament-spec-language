@@ -217,7 +217,7 @@ pub enum StepMappingView<'a> {
     /// The original checked source step row.
     Source(&'a StepRow),
     /// The original admitted package step row.
-    Package(&'a super::package::Step<'a>),
+    Package(&'a super::package::RefinementPackageStep<'a>),
 }
 
 /// Borrowed members of an original step mapping.
@@ -486,7 +486,7 @@ mod tests {
         StageLimits,
     };
     use fsl_eval::simulation::model::ModelCheckInput;
-    use fsl_eval::simulation::Limits;
+    use fsl_eval::simulation::ExplorationLimits;
     use ix_trace_rs::trace;
 
     use super::refinement_fixture::{cas_refines_counter, documents, Variant, World, CAS};
@@ -558,7 +558,7 @@ mod tests {
                 },
                 abstract_protocol_binding: None,
                 limits: crate::ModelCheckLimits {
-                    limits: Limits::default(),
+                    limits: ExplorationLimits::default()(),
                     ..crate::ModelCheckLimits::default()
                 },
                 retained: None,

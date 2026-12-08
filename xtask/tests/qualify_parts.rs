@@ -1014,12 +1014,7 @@ fn a_location_named_by_function_survives_a_line_shift() {
 }
 
 #[cfg(feature = "test-support")]
-#[trace(
-    "FR-560-AC-3",
-    "FR-563-AC-17",
-    "FR-563-AC-19",
-    "FR-563-AC-20"
-)]
+#[trace("FR-560-AC-3", "FR-563-AC-17", "FR-563-AC-19", "FR-563-AC-20")]
 #[test]
 fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
     use std::collections::BTreeSet;

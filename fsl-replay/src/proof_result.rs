@@ -4735,8 +4735,8 @@ mod tests {
         use std::sync::Arc;
 
         let parity = || DisagreementCause::Witness {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
             given: None,
             derived: None,
             failure: crate::WitnessFailure::Separation {
@@ -5115,7 +5115,7 @@ mod tests {
 
     use super::*;
     use crate::bounds::DEFAULT_INPUT_BYTES;
-    use crate::result::Verdict;
+    use crate::result::ReplayResultVerdict;
     use crate::scalar::{ScalarClaim, ScalarOutcome};
     use crate::witness::{CanonicalAssignment, WitnessValue};
     use filament_contract_model::std001_code;
@@ -5476,8 +5476,8 @@ mod tests {
 
     fn parity_cause() -> DisagreementCause {
         DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Success),
         }
     }
 
@@ -5665,8 +5665,8 @@ mod tests {
     fn replay_verdict_disagreement_reads_as_replay_parity() {
         use crate::result::{EvaluatedValue, WitnessArmResult, WitnessCheck, WitnessSettlement};
 
-        let proved = Verdict::from_category(Category::Violation);
-        let replayed = Verdict::from_category(Category::Success);
+        let proved = ReplayResultVerdict::from_category(Category::Violation);
+        let replayed = ReplayResultVerdict::from_category(Category::Success);
         let replay = WitnessArmResult::settle(
             proved,
             replayed,
@@ -6129,7 +6129,7 @@ mod tests {
             },
             trace_position: None,
         };
-        let violation = Verdict::from_category(Category::Violation);
+        let violation = ReplayResultVerdict::from_category(Category::Violation);
         let replay = ReplayResult::Witness(crate::WitnessArmResult::settle(
             violation,
             violation,
@@ -6238,7 +6238,7 @@ mod tests {
         }
 
         fn witness_source(record: crate::SeparatingWitnessRecord) -> BackendProviderSource {
-            let verdict = Verdict::from_category(Category::Violation);
+            let verdict = ReplayResultVerdict::from_category(Category::Violation);
             replay_source(ReplayResult::Witness(crate::WitnessArmResult::settle(
                 verdict,
                 verdict,
@@ -6319,8 +6319,8 @@ mod tests {
         check("retained ReplayResult", &bare, &base);
 
         let refusal_cause = || DisagreementCause::Witness {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
             given: None,
             derived: None,
             failure: crate::WitnessFailure::Separation {
@@ -6431,7 +6431,7 @@ mod tests {
         ));
 
         let disagreeing = |cause: &str, is_witness: bool| {
-            let verdict = Verdict::from_category(Category::Violation);
+            let verdict = ReplayResultVerdict::from_category(Category::Violation);
             let disagreement = crate::WitnessCheck::Disagrees {
                 given: None,
                 derived: None,
@@ -6523,9 +6523,9 @@ mod tests {
     #[trace("TC-516", "FR-121-AC-17")]
     #[test]
     fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
-        use crate::identity::QualifiedName;
         use filament_exact::Identifier;
         use filament_semantic_value::catalog::InternalFault;
+        use fsl_foundation::QualifiedName;
 
         let compile = CallSiteRefusal::Compile {
             code: Code::StaleDependency,
@@ -6627,8 +6627,8 @@ mod tests {
         use std::collections::BTreeMap;
 
         let cause = DisagreementCause::Witness {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
             given: None,
             derived: None,
             failure: WitnessFailure::Separation {

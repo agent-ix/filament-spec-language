@@ -2874,10 +2874,13 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
                     .map(|_| ()),
                 _ => unreachable!(),
             };
-            assert!(matches!(
-                outcome,
-                Err(RuleStop::Cancelled(actual)) if actual == cause
-            ), "{operation}");
+            assert!(
+                matches!(
+                    outcome,
+                    Err(RuleStop::Cancelled(actual)) if actual == cause
+                ),
+                "{operation}"
+            );
         }
     }
     let accounting_limits = ScalarLimits {
@@ -4279,7 +4282,10 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
                 .try_initial()
                 .expect("the fixture native initial domain constructs")[0],
         ),
-        Err(RuleStop::Accounting { counter: "work_units", value: 1 })
+        Err(RuleStop::Accounting {
+            counter: "work_units",
+            value: 1
+        })
     ));
     let paid = preparation_totals(&system);
     assert_eq!(paid.0, 1);
@@ -4292,7 +4298,10 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
                 .try_initial()
                 .expect("the fixture native initial domain constructs")[0],
         ),
-        Err(RuleStop::Accounting { counter: "work_units", value: 1 })
+        Err(RuleStop::Accounting {
+            counter: "work_units",
+            value: 1
+        })
     ));
     assert_eq!(preparation_totals(&system), paid);
 }

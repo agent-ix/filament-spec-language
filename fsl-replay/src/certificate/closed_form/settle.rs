@@ -13,7 +13,7 @@ use crate::certificate::closed_form::task_set::ScheduleSubject;
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, TerminalValue,
 };
-use crate::result::{DisagreementCause, Verdict};
+use crate::result::{DisagreementCause, ReplayResultVerdict};
 
 #[cfg(test)]
 mod retention_tests;
@@ -132,8 +132,8 @@ fn check_claim(
         // verdict is the inconclusive one.
         ClosedFormCheck::Disagrees(_) => TerminalValue::Inconclusive(
             InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
-                proved: Verdict::from_category(claimed),
-                replayed: Verdict::from_category(Category::Inconclusive),
+                proved: ReplayResultVerdict::from_category(claimed),
+                replayed: ReplayResultVerdict::from_category(Category::Inconclusive),
             }),
         ),
     }
