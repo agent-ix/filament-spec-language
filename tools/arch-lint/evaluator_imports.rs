@@ -4,16 +4,16 @@
 use std::fmt;
 use std::path::Path;
 
-use arch_lint::walk::UseLeafKind;
+use crate::walk::UseLeafKind;
 use ix_trace_rs::implements;
 use proc_macro2::Span;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::UseTree;
 
-use crate::definition_scan::has_cfg_test;
 use crate::error::Result;
 use crate::typestate_scan::shipped_files;
+use crate::walk::has_cfg_test;
 
 const ALLOWED_CHECK_ITEMS: [&str; 2] = ["ValueFunctionFamily", "ProtocolClauseFamily"];
 const WRONG_SNAPSHOT_CAUSE_PATH: [&str; 3] =
@@ -68,6 +68,22 @@ pub fn scan(root: &Path) -> Result<Vec<Finding>> {
     });
     findings.dedup();
     Ok(findings)
+}
+
+/// Run FR-400-AC-2 and report any forbidden evaluator imports.
+#[implements("FR-400-AC-2")]
+pub fn run(root: &Path) -> Result<(String, bool)> {
+    let findings = scan(root)?;
+    let mut report = String::from("FR-400 evaluator import check\n");
+    if findings.is_empty() {
+        report.push_str("  PASS\n");
+    } else {
+        report.push_str("  FAIL\n");
+        for finding in &findings {
+            report.push_str(&format!("  {finding}\n"));
+        }
+    }
+    Ok((report, findings.is_empty()))
 }
 
 struct ImportVisitor {
@@ -127,7 +143,7 @@ impl ImportVisitor {
     #[implements("FR-400-AC-2")]
     #[implements("FR-356-AC-10")]
     fn record_use_tree(&mut self, tree: &UseTree) {
-        for leaf in arch_lint::walk::use_leaves(tree) {
+        for leaf in crate::walk::use_leaves(tree) {
             let mut path: Vec<String> = leaf.prefix.iter().map(ToString::to_string).collect();
             let span = match leaf.kind {
                 UseLeafKind::Name(name) => {
@@ -194,7 +210,8 @@ mod tests {
     fn workspace_root() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("xtask has a parent directory")
+            .and_then(Path::parent)
+            .expect("arch-lint has a workspace root parent")
             .to_path_buf()
     }
 

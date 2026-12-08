@@ -65,7 +65,7 @@ seam-probe-capability:
 # string comparison or string `match` outside a `#[string_edge]`-marked
 # function. Part of `ci:` -- the lint gate FR-064 requires it to run in.
 string-edge:
-	cargo run --package xtask -- string-edge
+	cargo run --package arch-lint -- string-edge --fsl .
 
 # The local push check keeps the fast source-shape checks at the front of the
 # developer loop. Keep string-edge after formatting and Clippy so a push cannot
@@ -74,38 +74,38 @@ string-edge:
 pre-push:
 	cargo fmt --all -- --check
 	cargo clippy --locked --workspace --all-targets -- -D warnings
-	cargo run --locked --package xtask -- string-edge
+	cargo run --locked --package arch-lint -- string-edge --fsl .
 
 # FR-080-AC-3: scans the #185 registry crate (every file under
 # fsl-route/src) for a static, OnceLock or thread_local! item -- ADR-012
 # §5.3's registry evidence requires the registry stay an ordinary value,
 # never ambient state.
 route-lint:
-	cargo run --package xtask -- route-lint
+	cargo run --package arch-lint -- route-lint --fsl .
 
 # FR-255 (QSL-3573): fails when production code puts a type's maximum, an
 # `UNLIMITED` constant or `unbounded()` where a limit goes, past what
-# xtask/limit-literals.allow names.
+# tools/arch-lint/limit-literals.allow names.
 limit-literals:
-	cargo run --package xtask -- limit-literals
+	cargo run --package arch-lint -- limit-literals --fsl .
 
 # QSL-4185: fails when a `.rs` file cites a whole-literal `FR-n-AC-m` or
 # `NFR-n-AC-m` id that no `| id |` row under spec/ defines (a standard id
 # carries the `FSpec-` prefix and is not read).
 trace-ids:
-	cargo run --package xtask -- trace-ids
+	cargo run --package arch-lint -- trace-ids --fsl .
 
 # QSL-4399: workspace function (300 lines) and Rust source-file (3,000 lines)
 # limits; current overages are recorded in the shrink-only baseline.
-# In CI_CHECKS and covered by the xtask size_ratchet test.
+# In CI_CHECKS and covered by the arch-lint size_ratchet test.
 function-size:
-	cargo run --package xtask -- function-size
+	cargo run --package arch-lint -- size-ratchet --fsl .
 
 # FR-270 (ADR-032 CK-1 to CK-5): fails when an execution, routing or replay
 # stage entry takes a pre-check representation, or a stage crate calls a
 # pre-check stage function.
 checked-input:
-	cargo run --package xtask -- checked-input
+	cargo run --locked -p arch-lint -- checked-input --fsl .
 
 # NFR-017: prove the documented build works without host Cargo caches or patches.
 # Run this and the release targets below with TMPDIR outside $HOME; the gate
@@ -124,7 +124,7 @@ tag-release:
 # QSL-608 (FR-272): every `/// filament:canonical` type has one definition across
 # the workspace's dependency graph. Part of `ci:`.
 canonical-types:
-	cargo run --locked --package xtask -- canonical-types
+	cargo run --locked -p arch-lint -- canonical-types --fsl .
 
 # FR-340/FR-344 (ADR-017 RF-2): fails when a superseding revision in the real
 # corpus does not admit a case its prior revision admitted, or when the gate
@@ -539,7 +539,7 @@ fuzz-protocol_source:
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
 # retain their existing behavior; this ordering belongs to the aggregate gate.
-CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features check-test-support-off check-root-features test-deep-format test-deep-measurements ci-clean-build seam-probe string-edge route-lint limit-literals function-size checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
+CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features check-test-support-off check-root-features test-deep-format test-deep-measurements ci-clean-build seam-probe arch-lint-guards checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
 CI_TARGETS := $(CI_CHECKS)
 # The public aggregate validates the native documents before the xtask wrapper
 # runs the focused conformance lanes.
@@ -660,7 +660,7 @@ IR_CLONE ?=
 RT_CLONE ?=
 CG_CLONE ?=
 
-.PHONY: arch-lint-layering arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base arch-lint-replay-split
+.PHONY: arch-lint-layering arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base arch-lint-crate-split
 
 arch-lint-layering:
 	cargo run --jobs 4 --locked -p arch-lint -- layering --fsl .
@@ -693,14 +693,24 @@ arch-lint-qualified-core:
 arch-lint-trusted-base:
 	cargo run --locked -p arch-lint -- trusted-base --fsl .
 
-# QSL-4182: the planned split of `fsl-replay` into crates. The module graph
-# must not rise above the ratchet in spec/architecture/replay-split.toml, the
-# root surface must equal spec/architecture/replay-root-surface.txt, and the
-# path consumers listed in spec/architecture/replay-path-consumers.txt must
-# still name the crate. Needs only this repository. Run by hand; it is not in
-# CI_CHECKS or `arch-lint` until the split lands (QSL-4182 PR B).
-arch-lint-replay-split:
-	cargo run --locked -p arch-lint -- replay-split --fsl .
+# QSL-4435: choose a static split plan with CRATE_SPLIT_PLAN. Each plan owns
+# its source root, ratchets and optional facade snapshot/inventories.
+CRATE_SPLIT_PLAN ?= spec/architecture/replay-split.toml
+.PHONY: arch-lint-crate-split
+arch-lint-crate-split:
+	cargo run --locked -p arch-lint -- crate-split $(CRATE_SPLIT_PLAN) --fsl .
+
+# The required static architecture guard command. Backend repository roots are
+# optional on local FSL CI; the FSL-only checks and the changed-file base scan
+# always run.
+ARCH_LINT_BASE ?= origin/main
+.PHONY: arch-lint-guards arch-lint-guards-slow
+arch-lint-guards:
+	cargo run --locked -p arch-lint -- guards --fsl . --base $(ARCH_LINT_BASE)
+
+arch-lint-guards-slow:
+	cargo run --locked -p arch-lint -- guards-slow --fsl . --base $(ARCH_LINT_BASE)
+
 
 # Inventory unclassified recursion and stale exceptions against FR-356.
 .PHONY: recursion-scan

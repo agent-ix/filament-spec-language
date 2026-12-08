@@ -58,7 +58,6 @@ use filament_contract_model::{
 use filament_semantic_value::protocol::LossSelector;
 use ix_trace_rs::implements;
 
-use crate::bare::fault::malformed_protocol_view as malformed;
 use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
 pub use fsl_semantics::check::{EdgeKind, Port, ProtocolNodeId};
@@ -2250,6 +2249,14 @@ pub fn selection(
             member: "profile_selections",
             name: format!("{role:?}"),
         })
+}
+
+/// Builds the typed refusal for a missing protocol-view member.
+fn malformed(node: &CheckedNodeId, member: &'static str) -> ViewRefusal {
+    ViewRefusal::MalformedMember {
+        node: node.clone(),
+        member,
+    }
 }
 
 #[cfg(test)]

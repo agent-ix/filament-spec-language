@@ -903,6 +903,11 @@ fn descend_false_formula(
     decisions.pop().unwrap_or(FormulaDecision::Unknown)
 }
 
+/// Builds a fault for a trace-subject temporal letter.
+fn fault(invariant: &'static str) -> LetterStop {
+    LetterStop::Fault(crate::fault::identity("FR-330.trace-subject", invariant))
+}
+
 #[cfg(test)]
 mod decisive_aggregate_tests {
     use super::*;
@@ -1052,8 +1057,6 @@ fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super
         },
     }
 }
-
-use crate::fault::trace_subject as fault;
 
 struct Predicate<'a> {
     body: CheckedNode<'a>,

@@ -12,6 +12,7 @@ use std::{
     ops::ControlFlow,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 use arch_lint::walk::{walk_modules, Entry, ModuleVisitor};
@@ -51,7 +52,7 @@ pub(super) struct Target {
 pub(super) struct SourceFile {
     /// Relative to the workspace root, `/`-separated.
     pub(super) relative: String,
-    pub(super) syntax: syn::File,
+    pub(super) syntax: Arc<syn::File>,
 }
 
 /// One module: a file or an inline `mod`.
@@ -421,8 +422,7 @@ impl Index {
         parent: Option<usize>,
         is_mod_root: bool,
     ) -> Result<Option<(ModuleScope, Vec<syn::Item>)>> {
-        let source = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
-        let syntax = syn::parse_file(&source).map_err(|error| Error::source_parse(file, error))?;
+        let syntax = arch_lint::workspace::parse_file(root, &relative_to(root, file))?;
         if is_test_only(&syntax.attrs) {
             return Ok(None);
         }
@@ -430,7 +430,7 @@ impl Index {
         let items = syntax.items.clone();
         self.files.push(SourceFile {
             relative: relative_to(root, file),
-            syntax,
+            syntax: Arc::clone(&syntax),
         });
         let module = self.add_module(target, path, file_id, parent);
         let directory = file.parent().unwrap_or(root);

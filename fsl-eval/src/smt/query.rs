@@ -16,7 +16,6 @@
 //! positions past the end of a finite behaviour, which closes only at a
 //! terminal copy, and every atom reads false there.
 
-pub(super) use crate::fault::smt_refusal as fault;
 use std::collections::HashSet;
 use std::ops::Not;
 
@@ -155,7 +154,7 @@ impl Atoms<'_, '_> {
 
     fn guard(&self, instance: usize, copy: &StateCopy) -> Result<(Term, Term), SmtEncodingRefusal> {
         let (guard, _): (CheckedNode<'_>, usize) = self.node.guard().ok_or_else(|| {
-            crate::fault::smt_refusal("a guarded activation has its checked condition")
+            SmtEncodingRefusal::fault("a guarded activation has its checked condition")
         })?;
         let trigger_type = self
             .node
@@ -167,10 +166,10 @@ impl Atoms<'_, '_> {
                 _ => None,
             })
             .ok_or_else(|| {
-                crate::fault::smt_refusal("a guarded activation has a reference trigger")
+                SmtEncodingRefusal::fault("a guarded activation has a reference trigger")
             })?;
         let over = *self.instances.get(instance).ok_or_else(|| {
-            crate::fault::smt_refusal("a guarded activation's clause has an instance")
+            SmtEncodingRefusal::fault("a guarded activation's clause has an instance")
         })?;
         let trigger = if self.subject.types.conforms(
             self.subject.objects[over].type_id.clone(),
@@ -432,7 +431,7 @@ pub fn encode_smt_query(
     let claimed = match clause {
         Some(clause) => {
             if !matches!(&clause.over().1, filament_exact::ValueType::Reference(_)) {
-                return Err(crate::fault::smt_refusal("an `over` that is no reference"));
+                return Err(SmtEncodingRefusal::fault("an `over` that is no reference"));
             }
             Some(
                 system
@@ -475,7 +474,7 @@ pub fn encode_smt_query(
     if let (Some(clause), Some(found)) = (clause, &claimed) {
         let over = match &clause.over().1 {
             filament_exact::ValueType::Reference(over) => over.clone(),
-            _ => return Err(crate::fault::smt_refusal("an `over` that is no reference")),
+            _ => return Err(SmtEncodingRefusal::fault("an `over` that is no reference")),
         };
         for instance in found.as_slice() {
             let position = symbolic
@@ -550,19 +549,19 @@ pub fn encode_smt_query(
                 (None, Some(atom)) => {
                     Property::Invariant(FormulaNodeId::from_arena_index(atom.index()))
                 }
-                (None, None) => return Err(crate::fault::smt_refusal("an item with no property")),
+                (None, None) => return Err(SmtEncodingRefusal::fault("an item with no property")),
             }
         }
     };
     let (Some(apps), Some(first)) = (apps, first) else {
-        return Err(crate::fault::smt_refusal(
+        return Err(SmtEncodingRefusal::fault(
             "applications read before their count",
         ));
     };
     // Row 15 `candidates`, then row 16 `out-of-fragment` of the reading.
     let first = first?;
     let terminals = fsl_package::resolve_terminals(symbolic.package)
-        .map_err(|_| crate::fault::smt_refusal("the package's terminal nodes did not resolve"))?;
+        .map_err(|_| SmtEncodingRefusal::fault("the package's terminal nodes did not resolve"))?;
     Query {
         kind,
         layout: &layout,
@@ -686,14 +685,14 @@ impl Query<'_, '_> {
         let atoms = self
             .atoms
             .as_ref()
-            .ok_or_else(|| crate::fault::smt_refusal("an item with no atoms"))?;
+            .ok_or_else(|| SmtEncodingRefusal::fault("an item with no atoms"))?;
         atoms.read(atom, instance, &StateCopy::at(position))
     }
 
     fn guard(&self, instance: usize, position: u64) -> Result<(Term, Term), SmtEncodingRefusal> {
         self.atoms
             .as_ref()
-            .ok_or_else(|| crate::fault::smt_refusal("an item with no activation"))?
+            .ok_or_else(|| SmtEncodingRefusal::fault("an item with no activation"))?
             .guard(instance, &StateCopy::at(position))
     }
 
@@ -836,7 +835,7 @@ impl Query<'_, '_> {
         let terminal = self
             .facts(step)?
             .terminal()
-            .ok_or_else(|| crate::fault::smt_refusal("a terminal read that was not asked for"))?;
+            .ok_or_else(|| SmtEncodingRefusal::fault("a terminal read that was not asked for"))?;
         Ok(Term::all([
             is.clone().equal(Term::any([was, terminal])),
             Term::any([is, relation.operation_step()]),
@@ -866,7 +865,7 @@ impl Query<'_, '_> {
                 for step in table.moves() {
                     let reads = if table.end_letter() == Some(step.letter) {
                         self.ended(position).ok_or_else(|| {
-                            crate::fault::smt_refusal("an end letter without a finite trace")
+                            SmtEncodingRefusal::fault("an end letter without a finite trace")
                         })?
                     } else {
                         letter_term(step.letter, &letter)
@@ -874,7 +873,7 @@ impl Query<'_, '_> {
                     let reached = self
                         .monitor_value_for(position, instance)
                         .equal(Term::int(i64::try_from(step.to).map_err(|_| {
-                            crate::fault::smt_refusal("a monitor state index")
+                            SmtEncodingRefusal::fault("a monitor state index")
                         })?));
                     let condition = if position == 0 {
                         if !self.kind.starts_initial() || step.from != table.initial() {
@@ -885,7 +884,7 @@ impl Query<'_, '_> {
                         let before =
                             self.monitor_value_for(position - 1, instance)
                                 .equal(Term::int(i64::try_from(step.from).map_err(|_| {
-                                    crate::fault::smt_refusal("a monitor state index")
+                                    SmtEncodingRefusal::fault("a monitor state index")
                                 })?));
                         Term::all([before, reads])
                     };
@@ -955,7 +954,7 @@ impl Query<'_, '_> {
                         violations.push(self.monitor_value_for(position, instance).equal(
                             Term::int(
                                 i64::try_from(rejecting).map_err(|_| {
-                                    crate::fault::smt_refusal("a monitor state index")
+                                    SmtEncodingRefusal::fault("a monitor state index")
                                 })?,
                             ),
                         ));
@@ -964,7 +963,7 @@ impl Query<'_, '_> {
             }
             Property::Deadlock => {
                 let terminal = facts.terminal().ok_or_else(|| {
-                    crate::fault::smt_refusal("a terminal read that was not asked for")
+                    SmtEncodingRefusal::fault("a terminal read that was not asked for")
                 })?;
                 let (intended, _) = self.intended(position)?;
                 violations.push(Term::all([terminal, intended.not()]));
@@ -999,7 +998,7 @@ impl Query<'_, '_> {
                             .map(|(index, _)| vec![Some(Sym::Object(index))])
                             .collect(),
                         _ => {
-                            return Err(crate::fault::smt_refusal(
+                            return Err(SmtEncodingRefusal::fault(
                                 "a terminal predicate with invalid parameters",
                             ))
                         }
@@ -1080,7 +1079,7 @@ impl Query<'_, '_> {
         }
         if matches!(self.property, Property::Deadlock) {
             let terminal = facts.terminal().ok_or_else(|| {
-                crate::fault::smt_refusal("a terminal read that was not asked for")
+                SmtEncodingRefusal::fault("a terminal read that was not asked for")
             })?;
             disjuncts.push(Term::all([terminal, self.intended(position)?.1]));
         }

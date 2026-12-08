@@ -114,13 +114,13 @@ fn refinement_of<'p>(
     }
     Err(match failure {
         Some(RefinementV2EncodingError::MissingSubject) => {
-            crate::fault::smt_refusal("the refinement selects its model subjects")
+            SmtEncodingRefusal::fault("the refinement selects its model subjects")
         }
         Some(RefinementV2EncodingError::MissingRows) => {
-            crate::fault::smt_refusal("the refinement rows are lowered to node keys")
+            SmtEncodingRefusal::fault("the refinement rows are lowered to node keys")
         }
-        Some(_) => crate::fault::smt_refusal("the refinement emits its V2 body"),
-        None => crate::fault::smt_refusal("the request names a refinement of its package"),
+        Some(_) => SmtEncodingRefusal::fault("the refinement emits its V2 body"),
+        None => SmtEncodingRefusal::fault("the request names a refinement of its package"),
     })
 }
 
@@ -146,7 +146,7 @@ pub fn encode_refinement_query(
                 .ok()
                 .and_then(|row| refinement.steps().get(row))
                 .ok_or_else(|| {
-                    crate::fault::smt_refusal("the step row is a row of the refinement")
+                    SmtEncodingRefusal::fault("the step row is a row of the refinement")
                 })?;
             Some((row, source))
         }
@@ -298,7 +298,7 @@ fn preimages(
                 .find(|row| row.abstract_population == object.population)
                 .map(|row| &row.concrete_population)
                 .ok_or_else(|| {
-                    crate::fault::smt_refusal("every abstract population has a population row")
+                    SmtEncodingRefusal::fault("every abstract population has a population row")
                 })?;
             concrete
                 .objects
@@ -307,7 +307,7 @@ fn preimages(
                     candidate.population == *population && candidate.key == object.key
                 })
                 .ok_or_else(|| {
-                    crate::fault::smt_refusal(
+                    SmtEncodingRefusal::fault(
                         "every abstract object is the image of a concrete object",
                     )
                 })
@@ -438,7 +438,7 @@ impl Sides<'_, '_> {
                     )
                 })?;
             if row.abstract_type != object.type_key {
-                return Err(crate::fault::smt_refusal(
+                return Err(SmtEncodingRefusal::fault(
                     "an object maps to the abstract object of its key",
                 ));
             }
@@ -449,7 +449,7 @@ impl Sides<'_, '_> {
                     .iter()
                     .find(|mapping| mapping.field == declared.key)
                     .ok_or_else(|| {
-                        crate::fault::smt_refusal(
+                        SmtEncodingRefusal::fault(
                             "a refinement with no hidden field maps every field",
                         )
                     })?;
@@ -532,14 +532,14 @@ impl Sides<'_, '_> {
             for (index, values) in state.iter().enumerate() {
                 for (field, value) in values.iter().enumerate() {
                     let terms = mapped.terms((index, field)).ok_or_else(|| {
-                        crate::fault::smt_refusal("the mapped state holds every abstract field")
+                        SmtEncodingRefusal::fault("the mapped state holds every abstract field")
                     })?;
                     match (value, &terms.present) {
                         (None, Some(present)) => conjuncts.push(present.clone().not()),
                         (None, None) => conjuncts.push(Term::literal(false)),
                         (Some(value), present) => {
                             let term = value_term(value).ok_or_else(|| {
-                                crate::fault::smt_refusal("an initial value of no SMT sort")
+                                SmtEncodingRefusal::fault("an initial value of no SMT sort")
                             })?;
                             conjuncts.extend(present.clone());
                             conjuncts.push(terms.value.clone().equal(term));
@@ -571,7 +571,7 @@ impl Sides<'_, '_> {
                 let mut conjuncts = Vec::new();
                 for (at, later) in &after.fields {
                     let earlier = before.terms(*at).ok_or_else(|| {
-                        crate::fault::smt_refusal("both mapped states hold every abstract field")
+                        SmtEncodingRefusal::fault("both mapped states hold every abstract field")
                     })?;
                     conjuncts.push(agree(later, earlier));
                 }
@@ -690,7 +690,7 @@ impl Sides<'_, '_> {
         for (at, later) in &after.fields {
             if !writes(subject, declared, receiver, *at) {
                 let earlier = before.terms(*at).ok_or_else(|| {
-                    crate::fault::smt_refusal("both mapped states hold every abstract field")
+                    SmtEncodingRefusal::fault("both mapped states hold every abstract field")
                 })?;
                 conjuncts.push(agree(later, earlier));
             }

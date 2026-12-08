@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `cargo xtask limit-literals`: reports production code that puts a type's
+//! `arch-lint limit-literals`: reports production code that puts a type's
 //! maximum, an `UNLIMITED` constant or an `unbounded()` constructor where a
 //! limit goes. FR-255 gives every limit a published value, so no layer
 //! substitutes one of these for it.
@@ -14,14 +14,51 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use arch_lint::walk::{self, Kind};
+use crate::walk::{self, Kind};
 use ix_trace_rs::implements;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::definition_scan::has_cfg_test;
-use crate::error::{Error, Result};
-use crate::string_edge::crate_roots;
+use crate::walk::has_cfg_test;
+use crate::workspace::crate_roots;
+
+/// Failure while scanning production literal limits.
+#[derive(Debug)]
+pub enum ScanError {
+    /// A source file or directory could not be read.
+    Io {
+        /// The unreadable path.
+        path: PathBuf,
+        /// The filesystem error.
+        source: std::io::Error,
+    },
+    /// A Rust source file did not parse.
+    Parse {
+        /// The invalid source path.
+        path: PathBuf,
+        /// The syntax error.
+        source: syn::Error,
+    },
+    /// Findings differ from the checked-in allowlist.
+    Findings {
+        /// The report of findings.
+        summary: String,
+    },
+}
+
+impl std::fmt::Display for ScanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io { path, source } => write!(f, "io: {source} ({})", path.display()),
+            Self::Parse { path, source } => {
+                write!(f, "import-graph-parse: {source} ({})", path.display())
+            }
+            Self::Findings { summary } => f.write_str(summary),
+        }
+    }
+}
+
+impl std::error::Error for ScanError {}
 
 /// One reported use.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -161,17 +198,32 @@ impl<'ast> Visit<'ast> for Scan {
 /// The `syn` error of a text that does not parse.
 pub fn scan_source(source: &str) -> std::result::Result<Vec<Finding>, syn::Error> {
     let file = syn::parse_file(source)?;
+    Ok(scan_parsed(&file))
+}
+
+fn scan_parsed(file: &syn::File) -> Vec<Finding> {
     let mut scan = Scan::default();
-    scan.visit_file(&file);
+    scan.visit_file(file);
     scan.findings.sort_by_key(|finding| finding.line);
-    Ok(scan.findings)
+    scan.findings
 }
 
 /// Append every production `.rs` file under `dir` to `out`, sorted; a
 /// symbolic link to a directory is not followed.
 #[ix_trace_rs::string_edge]
 #[implements("FR-356-AC-10")]
-pub(crate) fn production_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+pub(crate) fn production_files(
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+) -> std::result::Result<(), ScanError> {
+    if let Some(files) = crate::workspace::shared_paths_under(dir) {
+        out.extend(files.into_iter().filter(|path| {
+            let stem = path.file_stem().and_then(std::ffi::OsStr::to_str);
+            !stem.is_some_and(|stem| stem == "tests" || stem.ends_with("_tests"))
+        }));
+        out.sort();
+        return Ok(());
+    }
     let files = walk::rs_files(dir, |path, kind| {
         let stem = path.file_stem().and_then(std::ffi::OsStr::to_str);
         // `tests` and `*_tests` modules are compiled under `cfg(test)`.
@@ -180,7 +232,10 @@ pub(crate) fn production_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()>
         }
         kind == Kind::Dir || walk::is_rs(path)
     })
-    .map_err(|error| Error::io(error.path, error.source))?;
+    .map_err(|error| ScanError::Io {
+        path: error.path,
+        source: error.source,
+    })?;
     out.extend(files);
     out.sort();
     Ok(())
@@ -188,7 +243,7 @@ pub(crate) fn production_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()>
 
 /// The allowlist: one `path<TAB>kind<TAB>count<TAB>reason` row per file and
 /// kind, `#` lines and blank lines ignored.
-const ALLOWLIST: &str = include_str!("../limit-literals.allow");
+const ALLOWLIST: &str = include_str!("limit-literals.allow");
 
 /// The ticket the baseline rows were written under. A row naming only this
 /// ticket cannot be raised above its `baseline N`.
@@ -342,9 +397,9 @@ fn violations(found: &BTreeMap<Key, Vec<usize>>, allowed: &BTreeMap<Key, Row>) -
 /// # Errors
 ///
 /// A source root that cannot be read or a file that does not parse, or
-/// [`Error::LimitLiteralsFound`] when the findings differ from the allowlist.
+/// [`ScanError::Findings`] when the findings differ from the allowlist.
 #[ix_trace_rs::string_edge]
-pub fn run(workspace_root: &Path) -> Result<String> {
+pub fn check(workspace_root: &Path) -> std::result::Result<(String, bool), ScanError> {
     let mut report = String::new();
     let mut count = 0_usize;
     let mut found = BTreeMap::<Key, Vec<usize>>::new();
@@ -355,11 +410,25 @@ pub fn run(workspace_root: &Path) -> Result<String> {
         let mut files = Vec::new();
         production_files(&workspace_root.join(&root), &mut files)?;
         for path in files {
-            let source = fs::read_to_string(&path).map_err(|source| Error::io(&path, source))?;
-            let findings = scan_source(&source).map_err(|source| Error::ImportGraphParse {
-                path: path.clone(),
-                source,
-            })?;
+            let findings = match crate::workspace::shared_syntax_path(&path) {
+                Some(Ok(parsed)) => scan_parsed(&parsed),
+                Some(Err(error)) => {
+                    return Err(ScanError::Parse {
+                        path: path.clone(),
+                        source: syn::Error::new(proc_macro2::Span::call_site(), error.to_string()),
+                    });
+                }
+                None => {
+                    let source = fs::read_to_string(&path).map_err(|source| ScanError::Io {
+                        path: path.clone(),
+                        source,
+                    })?;
+                    scan_source(&source).map_err(|source| ScanError::Parse {
+                        path: path.clone(),
+                        source,
+                    })?
+                }
+            };
             let shown = path.strip_prefix(workspace_root).unwrap_or(&path);
             for finding in findings {
                 count += 1;
@@ -380,11 +449,19 @@ pub fn run(workspace_root: &Path) -> Result<String> {
     let _ = writeln!(report, "limit-literals: {count} to read");
     let problems = violations(&found, &allowed(ALLOWLIST));
     if problems.is_empty() {
-        return Ok(report);
+        return Ok((report, true));
     }
-    Err(Error::LimitLiteralsFound {
-        summary: problems.join("\n"),
-    })
+    Ok((problems.join("\n"), false))
+}
+
+/// Run the guard, returning a failure when findings differ from the allowlist.
+pub fn run(workspace_root: &Path) -> std::result::Result<String, ScanError> {
+    let (report, passed) = check(workspace_root)?;
+    if passed {
+        Ok(report)
+    } else {
+        Err(ScanError::Findings { summary: report })
+    }
 }
 
 #[cfg(test)]

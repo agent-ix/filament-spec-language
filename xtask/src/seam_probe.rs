@@ -1975,9 +1975,9 @@ mod tests {
         // `NodeKind` (FR-400) and `WrongSnapshotCause` (FR-401 S1) are
         // defined in shared leaves: read each source from the dependency
         // `cargo metadata` resolves, as `canonical_types` reads the leaves.
-        let metadata =
-            crate::canonical_types::cargo_metadata(workspace_root).expect("cargo metadata runs");
-        let packages = crate::canonical_types::packages(&metadata).expect("metadata reads");
+        let metadata = arch_lint::canonical_types::cargo_metadata(workspace_root)
+            .expect("cargo metadata runs");
+        let packages = arch_lint::canonical_types::packages(&metadata).expect("metadata reads");
         for (package, file, name) in [
             ("filament-checked", "node.rs", "NodeKind"),
             ("filament-semantic-value", "call.rs", "WrongSnapshotCause"),

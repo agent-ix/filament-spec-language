@@ -51,9 +51,30 @@ const DEFAULT_COMMANDS: &[&[&str]] = &[
         "--test",
         "it_refinement_cx1",
     ],
-    &["test", "--locked", "-p", "fsl-analyze", "--test", "it_model_check"],
-    &["test", "--locked", "-p", "fsl-analyze", "--test", "it_probabilistic"],
-    &["test", "--locked", "-p", "fsl-analyze", "--test", "it_refinement"],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "fsl-analyze",
+        "--test",
+        "it_model_check",
+    ],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "fsl-analyze",
+        "--test",
+        "it_probabilistic",
+    ],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "fsl-analyze",
+        "--test",
+        "it_refinement",
+    ],
     &["test", "--locked", "-p", "fsl-analyze", "--doc"],
     &[
         "clippy",
@@ -676,16 +697,10 @@ fn aggregate_reaches_default_then_all_features_without_changing_recipe_order() {
         "check-test-support-off",
         "check-root-features",
         "seam-probe",
-        "string-edge",
-        "route-lint",
-        "limit-literals",
-        "checked-input",
+        "arch-lint-guards",
         "refinement-versioning",
         "cargo-deny-bans",
         "ci-docs",
-        "arch-lint-api-surface-fsl",
-        "arch-lint-qualified-core",
-        "arch-lint-trusted-base",
         "build-no-std",
         "examples-check",
         "termination-scaling",
@@ -714,16 +729,27 @@ fn aggregate_reaches_default_then_all_features_without_changing_recipe_order() {
             + &expected(
                 "caller target",
                 &[
-                    &["run", "--package", "xtask", "--", "function-size"],
                     &[
                         "run",
                         "--locked",
-                        "--package",
-                        "xtask",
+                        "-p",
+                        "arch-lint",
                         "--",
-                        "canonical-types"
-                    ]
-                ]
+                        "checked-input",
+                        "--fsl",
+                        ".",
+                    ],
+                    &[
+                        "run",
+                        "--locked",
+                        "-p",
+                        "arch-lint",
+                        "--",
+                        "canonical-types",
+                        "--fsl",
+                        ".",
+                    ],
+                ],
             )
             + &expected(
                 "caller target",
@@ -797,9 +823,34 @@ fn clean_and_core_tooling_retain_their_own_target_and_features() {
                     "--target-dir",
                     "caller target/clean"
                 ],
-                &["run", "--package", "xtask", "--", "string-edge"],
-                &["run", "--package", "xtask", "--", "route-lint"],
-                &["run", "--package", "xtask", "--", "checked-input"],
+                &[
+                    "run",
+                    "--package",
+                    "arch-lint",
+                    "--",
+                    "string-edge",
+                    "--fsl",
+                    ".",
+                ],
+                &[
+                    "run",
+                    "--package",
+                    "arch-lint",
+                    "--",
+                    "route-lint",
+                    "--fsl",
+                    ".",
+                ],
+                &[
+                    "run",
+                    "--locked",
+                    "-p",
+                    "arch-lint",
+                    "--",
+                    "checked-input",
+                    "--fsl",
+                    ".",
+                ],
             ]
         )
     );

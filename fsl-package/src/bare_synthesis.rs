@@ -7,7 +7,6 @@ use filament_exact::{Integer, IntegerInterval, NodeKey};
 use filament_semantic_value::location::ExpressionOwner;
 use ix_trace_rs::implements;
 
-use crate::bare::fault::malformed_slot as malformed;
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure};
@@ -465,6 +464,24 @@ fn parse_objective(term: &CheckedTerm) -> Option<(&str, &str, &CheckedNodeId)> {
         })?;
     let root = binding(objective, "expression").and_then(reference)?;
     Some((direction, text, root))
+}
+
+/// Turns an absent selected slot into its typed malformed refusal.
+fn malformed(package: &CheckedPackageV2, declaration: &CheckedNodeId) -> BareSelectionFailure {
+    use crate::protocol_selection::SlotSelectionFailure;
+
+    let key = crate::checked_v2::wire_graph(package)
+        .ok()
+        .and_then(|graph| graph.key(declaration).ok());
+    match key {
+        Some(key) => SlotSelectionFailure::MalformedNode(key).into(),
+        None => BareSelectionFailure::from(SlotSelectionFailure::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "bare-synthesis",
+                "bare-package-has-structural-keys",
+            ),
+        )),
+    }
 }
 
 #[cfg(test)]
