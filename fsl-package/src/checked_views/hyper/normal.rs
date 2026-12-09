@@ -818,10 +818,7 @@ fn copy_group_with_budget(
     if opaque {
         return Ok((
             plain,
-            CopyGroup {
-                classes: Vec::new(),
-                generators: Vec::new(),
-            },
+            filament_checked::construct::copy_group(Vec::new(), Vec::new()),
         ));
     }
     let mut classes: Vec<Vec<usize>> = Vec::new();
@@ -866,11 +863,9 @@ fn copy_group_with_budget(
             let Some(atoms) = exchange(&atom_bytes, &swapped_atoms, budget)? else {
                 continue;
             };
-            generators.push(CopyGenerator {
-                first: earlier,
-                second: later,
-                atoms,
-            });
+            generators.push(filament_checked::construct::copy_generator(
+                earlier, later, atoms,
+            ));
             class.push(later);
             joined = true;
             break;
@@ -881,8 +876,8 @@ fn copy_group_with_budget(
     }
     Ok((
         plain,
-        CopyGroup {
-            classes: classes
+        filament_checked::construct::copy_group(
+            classes
                 .into_iter()
                 .filter(|class| class.len() >= 2)
                 .map(|class| {
@@ -893,7 +888,7 @@ fn copy_group_with_budget(
                 })
                 .collect(),
             generators,
-        },
+        ),
     ))
 }
 #[cfg(test)]

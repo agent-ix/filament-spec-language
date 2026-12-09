@@ -8416,12 +8416,8 @@ pub(crate) struct TimedModelRef<'g> {
 }
 
 impl<'g> TimedModelRef<'g> {
-    fn model(&self) -> &'g str {
-        self.model.model()
-    }
-
-    fn model_node(&self) -> &'g NodeKey {
-        self.model.model_node()
+    fn place_nodes(&self) -> &'g [NodeKey] {
+        self.model.place_nodes()
     }
 
     fn urgency(&self) -> &'g [filament_checked::model::timed::CheckedUrgency] {
@@ -10227,7 +10223,7 @@ fn write_time_source(
     );
     model.clock_places = source_timed_models
         .iter()
-        .flat_map(|timed| timed.place_nodes())
+        .flat_map(|timed| timed.place_nodes().iter())
         .map(|key| {
             let id = node_id(ids, key);
             let written =

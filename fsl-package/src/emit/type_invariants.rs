@@ -34,11 +34,11 @@ pub(super) fn rows(
     }
     let mut keyed = Vec::new();
     for invariant in graph.type_invariants() {
-        let Some(lowered) = invariant.lowered() else {
+        let Some(lowered) = graph.type_invariant_lowered(invariant) else {
             continue;
         };
-        let clause = invariant
-            .clause_id()
+        let clause = graph
+            .type_invariant_clause_id(invariant)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         let id = |key: &NodeKey| ids.get(key).cloned();
         let (Some(owner), Some(body), Some(self_parameter)) = (

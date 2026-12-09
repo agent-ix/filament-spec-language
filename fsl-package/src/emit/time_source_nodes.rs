@@ -118,7 +118,7 @@ pub(super) fn append_time_source_nodes(
         model.clock_places =
             source_timed_models
                 .iter()
-                .flat_map(|timed| timed.place_nodes())
+                .flat_map(|timed| timed.place_nodes().iter())
                 .map(|key| {
                     let id = node_id(ids, key);
                     let written = clock_place_nodes.get(&id).ok_or(
