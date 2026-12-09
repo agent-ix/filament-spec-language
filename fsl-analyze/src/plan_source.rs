@@ -129,6 +129,7 @@ pub struct SourcePlan<'a> {
     package: &'a CheckedPackage,
     synthesis: &'a CheckedSynthesis,
     plan: &'a CheckedPlan,
+    facts: &'a fsl_semantics::source::PlanFacts,
     system: &'a ModelSystem<'a>,
     limits: ScalarLimits,
     /// The index in the plan value's operation list of each operation text a
@@ -211,6 +212,9 @@ impl<'a> SourcePlan<'a> {
         let plan = synthesis
             .plan()
             .ok_or_else(|| PlanSourceError::NotAPlan(synthesis.name().to_owned()))?;
+        let facts = synthesis
+            .plan_facts()
+            .ok_or_else(|| PlanSourceError::NotAPlan(synthesis.name().to_owned()))?;
         let positive_length =
             !matches!(synthesis.domain(), ValueType::Int(domain) if domain.upper().is_zero());
         let positive_policies = policies
@@ -235,12 +239,12 @@ impl<'a> SourcePlan<'a> {
             let index = shape
                 .operations()
                 .iter()
-                .position(|operation| operation.declaring() == declaring && operation.name() == name)
+                .position(|operation| operation.declaring() == &declaring && operation.name() == name)
                 .ok_or_else(|| PlanSourceError::UnknownOperation(name.to_owned()))?;
             operations.insert(text.to_owned(), index);
         }
         for operation in shape.operations() {
-            let declaration = plan
+            let declaration = facts
                 .scope()
                 .operations()
                 .declared_by(operation.declaring().clone())
@@ -290,7 +294,7 @@ impl<'a> SourcePlan<'a> {
         let native_operations = shape
             .operations()
             .iter()
-            .map(|operation| (operation.declaring().clone(), operation.name().clone()))
+            .map(|operation| (operation.declaring().clone(), operation.name().to_owned()))
             .collect::<Vec<_>>()
             .into();
         let direction = match synthesis.objective_direction() {
@@ -298,19 +302,19 @@ impl<'a> SourcePlan<'a> {
             _ => Direction::Minimize,
         };
         let plan_key = shape.plan().clone();
-        let objective_reads_elapsed = plan.shape().time_source.is_some()
+        let objective_reads_elapsed = facts.time_source().is_some()
             && synthesis
                 .objective()
                 .is_none_or(|body| reads_field(body, &plan_key, "elapsed"));
         let kind = match synthesis.objective() {
-            None if plan.shape().time_source.is_some() => ObjectiveKind::General,
+            None if facts.time_source().is_some() => ObjectiveKind::General,
             None => ObjectiveKind::StepSum,
             Some(body) if is_step_sum(body, &plan_key) => ObjectiveKind::StepSum,
             Some(_) => ObjectiveKind::General,
         };
         // FSpec FR-801: prefixes with equal nodes merge unless the goal, or
         // an objective that is no per-step sum, reads `steps`.
-        let merges = plan.shape().time_source.is_none()
+        let merges = facts.time_source().is_none()
             && !reads_field(synthesis.satisfies(), &plan_key, "steps")
             && (kind == ObjectiveKind::StepSum
                 || synthesis
@@ -343,7 +347,7 @@ impl<'a> SourcePlan<'a> {
                             system
                                 .type_identity(&object.type_identity)
                                 .is_some_and(|identity| {
-                                    plan.scope()
+                                    facts.scope()
                                         .types()
                                         .conforms(identity, shape.grammar().clone())
                                 })
@@ -352,7 +356,7 @@ impl<'a> SourcePlan<'a> {
                         == 1
                 });
             let deletes = shape.operations().iter().any(|operation| {
-                plan.scope()
+                facts.scope()
                     .operations()
                     .declared_by(operation.declaring().clone())
                     .iter()
@@ -386,7 +390,7 @@ impl<'a> SourcePlan<'a> {
             }
         }
 
-        let timed = match &plan.shape().time_source {
+        let timed = match facts.time_source() {
             Some(source) => Some(
                 fsl_eval::simulation::model::TimedSystem::new(system, &source.model).map_err(
                     |_| PlanSourceError::UnsupportedForm {
@@ -416,6 +420,7 @@ impl<'a> SourcePlan<'a> {
             });
 
         Ok(Self {
+            facts,
             package,
             synthesis,
             plan,
@@ -461,14 +466,14 @@ impl<'a> SourcePlan<'a> {
     /// The name of the operation `step` invokes.
     pub fn operation_name(&self, step: &ModelTransition) -> Option<&str> {
         self.operation(step)
-            .map(|operation| operation.name().as_str())
+            .map(|operation| operation.name())
     }
 
     /// The timed value-form delay carried by a plan step, when the grammar is
     /// timed (FSpec FR-808).
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     pub fn timed_delay(&self, step: &PlanStep) -> Option<(Rational, &str)> {
-        let source = self.plan.shape().time_source.as_ref()?;
+        let source = self.facts.time_source()?;
         Some((step.delay().clone(), source.unit.as_str()))
     }
 
@@ -693,7 +698,7 @@ impl<'a> SourcePlan<'a> {
             FieldValue::Present(states.first()?.clone()),
             FieldValue::Present(steps),
         ];
-        if let Some(time_source) = &shape.time_source {
+        if let Some(time_source) = self.facts.time_source() {
             let elapsed = self.elapsed(view)?;
             fields.push(FieldValue::Present(Value::Quantity(
                 filament_exact::Quantity::new(
@@ -702,7 +707,7 @@ impl<'a> SourcePlan<'a> {
                 ),
             )));
         }
-        if shape.probability.is_some() {
+        if self.facts.probability().is_some() {
             fields.push(FieldValue::Present(Value::Rational(
                 view.probability
                     .cloned()
@@ -718,7 +723,7 @@ impl<'a> SourcePlan<'a> {
     /// Exact elapsed time of a timed plan (FSpec FR-808).
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn elapsed(&self, view: &PlanView<'_>) -> Option<Rational> {
-        let time_source = self.plan.shape().time_source.as_ref()?;
+        let time_source = self.facts.time_source()?;
         view.steps
             .iter()
             .try_fold(Rational::from_integer(Integer::zero()), |sum, step| {
@@ -748,9 +753,13 @@ impl<'a> SourcePlan<'a> {
     ) -> Option<Value> {
         let shape = self.plan.shape();
         let operation = self.operation(step)?;
+        let operation_index = shape
+            .operations()
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, operation))?;
         let (native_receiver, native_arguments) = self.invocation_values(step)?;
-        let member = shape
-            .operation_enum
+        let member = self.facts
+            .operation_enum()
             .members
             .iter()
             .find(|member| member.case() == operation.name())?;
@@ -764,7 +773,12 @@ impl<'a> SourcePlan<'a> {
                     .iter()
                     .position(|(parameter, _)| parameter == name)
                 {
-                    Some(position) if operation.random_parameters.contains(&position) => {
+                    Some(position)
+                        if self
+                            .facts
+                            .random_parameters(operation_index)
+                            .contains(&position) =>
+                    {
                         Some(FieldValue::Absent)
                     }
                     Some(position) => {
@@ -778,7 +792,7 @@ impl<'a> SourcePlan<'a> {
         let receiver = if shape.receiver_type().is_some() {
             let reference = native_receiver;
             if !self
-                .plan
+                .facts
                 .scope()
                 .types()
                 .conforms(reference.object_type().clone(), operation.declaring().clone())
@@ -786,13 +800,13 @@ impl<'a> SourcePlan<'a> {
                 return None;
             }
             let value = Value::Reference(reference.clone());
-            if let Some(handle) = &shape.receiver_union() {
+            if let Some(handle) = shape.receiver_union() {
                 let (_, case) = shape
                     .receiver_cases()
                     .iter()
-                    .find(|(ty, _)| ty == &operation.declaring())?;
+                    .find(|(ty, _)| ty == operation.declaring())?;
                 let CompositeShape::Union(members) =
-                    self.plan.scope().types().composite(handle.clone())?.shape()
+                    self.facts.scope().types().composite(handle.clone())?.shape()
                 else {
                     return None;
                 };
@@ -825,7 +839,7 @@ impl<'a> SourcePlan<'a> {
         if let Some(receiver) = receiver {
             step_slots.insert(2, FieldValue::Present(receiver));
         }
-        if let Some(time_source) = &shape.time_source {
+        if let Some(time_source) = self.facts.time_source() {
             step_slots.push(FieldValue::Present(Value::Quantity(
                 filament_exact::Quantity::new(
                     step.delay().clone(),
@@ -844,7 +858,7 @@ impl<'a> SourcePlan<'a> {
     /// exactly one.
     fn state_value(&self, state: &ModelSimState) -> Option<Value> {
         let shape = self.plan.shape();
-        let types = self.plan.scope().types();
+        let types = self.facts.scope().types();
         let declaration = types.composite(shape.state().clone())?;
         let CompositeShape::Record(fields) = declaration.shape() else {
             return None;
@@ -908,7 +922,7 @@ impl<'a> SourcePlan<'a> {
         object: &StateObject,
         record: &filament_exact::NodeKey,
     ) -> Option<Value> {
-        let declaration = self.plan.scope().types().composite(record.clone())?;
+        let declaration = self.facts.scope().types().composite(record.clone())?;
         let CompositeShape::Record(fields) = declaration.shape() else {
             return None;
         };
@@ -961,7 +975,7 @@ impl<'a> SourcePlan<'a> {
         self.poll_cancellation()?;
         let evaluation = fsl_eval::value::evaluate_plan_node(
             self.package,
-            self.plan.scope(),
+            self.facts.scope(),
             node,
             vec![Some(plan)],
             &mut self.system.evaluation_meter(),
@@ -1401,7 +1415,7 @@ impl<'a> SourcePlan<'a> {
     ) -> Option<(&'s filament_exact::ObjectReference, &'s [Value])> {
         let operation = self.operation(step)?;
         let (receiver, arguments) = step.native_values()?;
-        let types = self.plan.scope().types();
+        let types = self.facts.scope().types();
         if !types.conforms(receiver.object_type().clone(), operation.declaring().clone())
             || arguments.len() != operation.parameters().len()
             || !operation
@@ -1426,7 +1440,7 @@ impl<'a> SourcePlan<'a> {
         if !reads_attributes {
             return true;
         }
-        let types = self.plan.scope().types();
+        let types = self.facts.scope().types();
         let grammar = self.plan.shape().grammar().clone();
         view.states.iter().all(|state| {
             let mut count = 0_usize;
@@ -1717,7 +1731,7 @@ impl PlanRules for SourcePlan<'_> {
         if self.timed.is_none() {
             return Ok(Some(step.clone()));
         }
-        let Some(source) = self.plan.shape().time_source.as_ref() else {
+        let Some(source) = self.facts.time_source() else {
             self.fault
                 .get_or_insert_with(|| "a timed subject has no plan time source".to_owned());
             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
@@ -1771,7 +1785,7 @@ impl PlanRules for SourcePlan<'_> {
 
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
     fn probabilistic(&self) -> bool {
-        self.plan.shape().probability.is_some()
+        self.facts.probability().is_some()
     }
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]

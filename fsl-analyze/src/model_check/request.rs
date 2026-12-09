@@ -150,12 +150,15 @@ impl<'s, 'a> SubjectContext<'s, 'a> {
             .source_package()
             .ok_or_else(missing)?
             .graph();
-        let record = refinement
+        let facts =
+            crate::source_facts::refinement_facts(package, refinement).ok_or_else(missing)?;
+        let record = facts
             .requirement_occurrence()
             .and_then(|occurrence| package.requirements().get(occurrence))
             .ok_or_else(missing)?;
         let item = ModelRefinementItem {
             refinement,
+            facts,
             subject: &self.identity,
             abstract_initial,
             package,
