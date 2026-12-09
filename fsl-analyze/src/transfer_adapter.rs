@@ -4,9 +4,12 @@
 use filament_exact::ValueType;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_foundation::Code;
-use fsl_replay::planner::{read_premise_item, read_result_entry, EntryOrigin, ItemKey};
+use fsl_replay::planner::{
+    read_premise_item, read_result_entry, EntryOrigin, ItemKey, TransferFacts,
+    TransferPremiseValue, TransferSettlement,
+};
 use fsl_replay::planner::{strength_implies, PlannerValue, StepArm, StepForStep, StepRow};
-use fsl_replay::{Certification, ItemLabel};
+use fsl_replay::{Certification, CertificationPolicy, ItemLabel};
 use fsl_semantics::check::{
     AbstractSide, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode, TemporalProfile,
 };
@@ -202,6 +205,56 @@ fn declaration_kind(graph: &fsl_semantics::CheckedGraph, name: &str) -> Option<&
             .any(|node| node.clause().name() == name)
             .then_some("temporal clause")
     }
+}
+
+/// Build and settle one transfer from checked declarations and admitted premises.
+#[implements("FR-1030-AC-1", "FR-1030-AC-2")]
+pub fn settle_clause(
+    package: &str,
+    refinement_node: &filament_exact::NodeKey,
+    refinement: &CheckedRefinement,
+    clause: &TemporalClauseNode,
+    subject: Value,
+    refinement_identity: Value,
+    claim_identity: Value,
+    step_for_step: StepForStep,
+    stutter_closure: bool,
+    refinement_value: TransferPremiseValue,
+    claim_value: TransferPremiseValue,
+    budget: fsl_replay::planner::Budget,
+    certification: CertificationPolicy,
+) -> Result<fsl_replay::planner::SettledTransfer, fsl_replay::planner::KeyWireError> {
+    let unimplied = clause
+        .clause()
+        .fairness()
+        .iter()
+        .find(|needed| !fairness_implies(refinement, needed))
+        .cloned();
+    let facts = TransferFacts {
+        package: package.to_owned(),
+        refinement: refinement_node.clone(),
+        clause: clause.identity(),
+        subject,
+        refinement_identity,
+        abstract_claim_identity: claim_identity,
+        step_for_step,
+        fragment_operator: clause.clause().position_counting_operator(),
+        fairness_implied: unimplied.is_none(),
+        unimplied_constraint: unimplied,
+        liveness: matches!(
+            clause.clause().property_form(),
+            Some(filament_semantic_value::fairness::PropertyForm::Liveness)
+        ),
+    };
+    let settlement = TransferSettlement::from_settled_facts(
+        &facts,
+        stutter_closure,
+        [
+            (facts.refinement_identity.clone(), refinement_value),
+            (facts.abstract_claim_identity.clone(), claim_value),
+        ],
+    );
+    fsl_replay::planner::settle_transfer(&settlement, budget, certification)
 }
 
 /// A supplied transfer premise and its selected slot value.

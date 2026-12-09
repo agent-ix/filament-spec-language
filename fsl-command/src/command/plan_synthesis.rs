@@ -16,7 +16,7 @@ use filament_exact::{Cancel, Integer, ValueType};
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
 use fsl_analyze::hybrid_plan_adapter::ScheduleFailure;
 use fsl_analyze::plan_search::{
-    Direction, PlanExplored, PlanLengths, PlanResult, PlanSearchError, PlanStatus, ReportedPlan,
+    PlanExplored, PlanLengths, PlanResult, PlanSearchError, PlanStatus, ReportedPlan,
 };
 use fsl_analyze::plan_source::{PlanSourceError, SourcePlan};
 use fsl_eval::simulation::model::{
@@ -34,7 +34,7 @@ use super::analyze::deadline::with_deadline;
 use super::overrides::{effective_limits, stated_emit, RequestLimits, RunRoute};
 use super::plan_request::{
     self, OutcomeHeader, PlanObjective, PlanRequest, PlanRequestRefusal, RenderedPlan,
-    RenderedStep, ValueForm, NATIVE_RUN_POINTER,
+    RenderedStep, NATIVE_RUN_POINTER,
 };
 use super::{Intake, RunCause};
 
@@ -132,91 +132,30 @@ fn lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, RunCause> {
     })
 }
 
-/// The objective as the outcome names it.
-#[implements(
-    "FSpec-FR-802-AC-3",
-    "FSpec-FR-805-AC-7",
-    "FSpec-FR-808-AC-1",
-    "FSpec-FR-808-AC-2",
-    "FSpec-FR-808-AC-3"
-)]
+/// Build the outcome objective from the checked declaration in the analyze adapter.
 fn objective(
     package: &CheckedPackage,
     package_name: &str,
     checked: &CheckedSynthesis,
 ) -> Result<PlanObjective, RunCause> {
-    let (direction, expression, value_type) = match checked.objective() {
-        None => (Direction::Minimize, "length", None),
-        Some(body) => (
-            match checked.objective_direction() {
-                Some("maximize") => Direction::Maximize,
-                _ => Direction::Minimize,
-            },
-            checked.objective_source().unwrap_or("length"),
-            Some(body.root().value_type().clone()),
-        ),
-    };
-    let form = match &value_type {
-        Some(ValueType::Decimal(decimal)) => ValueForm::Decimal {
-            scale: decimal.max_scale(),
-        },
-        Some(ValueType::Rational(_)) => ValueForm::Rational,
-        Some(ValueType::Float(float)) => ValueForm::Float {
-            width: float.width(),
-        },
-        Some(ValueType::Quantity(unit)) => quantity_value_form(package, package_name, unit)?,
-        Some(ValueType::BoundedQuantity(quantity)) => {
-            quantity_value_form(package, package_name, quantity.unit())?
-        }
-        Some(ValueType::CarriedQuantity(quantity)) => {
-            quantity_value_form(package, package_name, quantity.unit())?
-        }
-        None if checked
-            .plan()
-            .is_some_and(|plan| plan.shape().time_source.is_some()) =>
-        {
-            let source = checked
-                .plan()
-                .and_then(|plan| plan.shape().time_source.as_ref())
-                .ok_or_else(|| {
-                    refusal(
-                        "/request/synthesis/declaration/objective",
-                        "invalid-value",
-                        "the timed plan objective has no time source",
-                    )
-                })?;
-            ValueForm::Quantity {
-                unit: source.unit.clone(),
+    fsl_analyze::plan_adapter::objective(package, package_name, checked).map_err(
+        |error| match error {
+            fsl_analyze::plan_adapter::PlanObjectiveError::MissingTimeSource => refusal(
+                "/request/synthesis/declaration/objective",
+                "invalid-value",
+                "the timed plan objective has no time source",
+            ),
+            fsl_analyze::plan_adapter::PlanObjectiveError::UnitUnresolved => {
+                RunCause::SynthesisRequest {
+                    last_stage: None,
+                    path: "/request/synthesis".to_owned(),
+                    code: Code::RuntimeInvariant,
+                    cause: "objective-unit-unresolved",
+                    reason: "the checked objective's quantity unit has no source name".to_owned(),
+                }
             }
-        }
-        _ => ValueForm::Integer,
-    };
-    Ok(PlanObjective {
-        direction,
-        expression: expression.to_owned(),
-        form,
-    })
-}
-
-#[implements("FSpec-FR-802-AC-3", "FSpec-FR-805-AC-7")]
-fn quantity_value_form(
-    package: &CheckedPackage,
-    package_name: &str,
-    unit: &filament_exact::UnitId,
-) -> Result<ValueForm, RunCause> {
-    fsl_semantics::model::observation::unit_name_of(
-        package.graph().scope().types(),
-        package_name,
-        unit,
+        },
     )
-    .map(|unit| ValueForm::Quantity { unit })
-    .ok_or_else(|| RunCause::SynthesisRequest {
-        last_stage: None,
-        path: "/request/synthesis".to_owned(),
-        code: Code::RuntimeInvariant,
-        cause: "objective-unit-unresolved",
-        reason: "the checked objective's quantity unit has no source name".to_owned(),
-    })
 }
 
 /// Run `plan` over the plan synthesis.

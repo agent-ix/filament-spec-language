@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
-use filament_exact::{CancelCause, IeeeWidth, Integer, Rational};
+use filament_exact::{CancelCause, Integer, Rational};
 use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
     PlanStopCause,
@@ -328,105 +328,13 @@ fn exact_positive(value: &Value) -> Result<Rational, PlanRequestCause> {
     Ok(rational)
 }
 
-/// The FR-181 typed form an objective value is written in.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ValueForm {
-    /// `{"type": "integer", "value": ...}`.
-    Integer,
-    /// `{"type": "decimal", "coefficient": ..., "scale": ...}` at `scale`.
-    Decimal {
-        /// The retained scale.
-        scale: u32,
-    },
-    /// The normalized `{"type": "rational", ...}` form.
-    Rational,
-    /// The normalized rational form with its `unit`.
-    Quantity {
-        /// The unit symbol, e.g. `min`.
-        unit: String,
-    },
-    /// The exact IEEE bits in their width's total-order value projection.
-    Float {
-        /// The binary32 or binary64 interchange width.
-        width: IeeeWidth,
-    },
-}
-
-impl ValueForm {
-    /// `value` in this form; `None` for an integer or decimal form that
-    /// cannot hold it exactly.
-    pub fn write(&self, value: &Rational) -> Option<Value> {
-        match self {
-            Self::Integer => value
-                .is_integer()
-                .then(|| json!({"type": "integer", "value": value.numerator().to_string()})),
-            Self::Decimal { scale } => {
-                let shifted = value.mul(&Rational::from_integer(ten_to(*scale)));
-                shifted.is_integer().then(|| {
-                    json!({"type": "decimal", "coefficient": shifted.numerator().to_string(),
-                        "scale": scale.to_string()})
-                })
-            }
-            Self::Rational => Some(rational(value)),
-            Self::Quantity { unit } => {
-                let mut written = rational(value);
-                written["unit"] = Value::String(unit.clone());
-                Some(written)
-            }
-            Self::Float { width } => {
-                if !value.is_integer() {
-                    return None;
-                }
-                let key = value.numerator().to_u64()?;
-                let bit_width = width.bits();
-                let mask = if bit_width == 64 {
-                    u64::MAX
-                } else {
-                    (1_u64 << bit_width) - 1
-                };
-                if key > mask {
-                    return None;
-                }
-                let sign = 1_u64 << (bit_width - 1);
-                let bits = if key & sign != 0 {
-                    key ^ sign
-                } else {
-                    !key & mask
-                };
-                let tag = match width {
-                    IeeeWidth::Binary32 => "float32",
-                    IeeeWidth::Binary64 => "float64",
-                };
-                Some(json!({
-                    "type": tag,
-                    "bits": format!("{:0width$x}", bits, width = (bit_width / 4) as usize),
-                }))
-            }
-        }
-    }
-}
-
-fn ten_to(exponent: u32) -> Integer {
-    (0..exponent).fold(Integer::from(1_i64), |power, _| {
-        power.mul(&Integer::from(10_i64))
-    })
-}
-
 fn rational(value: &Rational) -> Value {
     json!({"type": "rational", "numerator": value.numerator().to_string(),
         "denominator": value.denominator().to_string()})
 }
 
-/// The objective as the outcome names it (FSpec FR-805 `objective`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PlanObjective {
-    /// `minimize` or `maximize`.
-    pub direction: Direction,
-    /// The objective's source text; `length` when the declaration has none.
-    pub expression: String,
-    /// The form its value is written in.
-    pub form: ValueForm,
-}
+/// Objective value forms and metadata produced by the analyze adapter.
+pub use fsl_analyze::plan_adapter::{PlanObjective, ValueForm};
 
 /// One plan step as the outcome writes it.
 #[derive(Clone, Debug, PartialEq)]

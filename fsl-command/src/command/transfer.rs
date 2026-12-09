@@ -17,9 +17,7 @@ use fsl_analyze::analyze::document::{
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, SourceProvision};
 use fsl_foundation::Code;
-use fsl_replay::planner::{
-    read_premise_item, ItemKey, TransferFacts, TransferPremiseValue, TransferSettlement,
-};
+use fsl_replay::planner::{read_premise_item, ItemKey, TransferPremiseValue};
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CallerLimits, CertificationPolicy};
 <<<<<<< HEAD
@@ -346,36 +344,18 @@ impl Transfer<'_> {
                     (analyze_record(record)?, true)
                 }
             };
-            let liveness = matches!(node.clause().property_form(), Some(PropertyForm::Liveness));
-            let unimplied = node
-                .clause()
-                .fairness()
-                .iter()
-                .find(|needed| !fsl_analyze::transfer_adapter::fairness_implies(refinement, needed))
-                .cloned();
-            let facts = TransferFacts {
-                package: package_name(self.checked.source().identity()),
-                refinement: refinement_node.clone(),
-                clause: node.identity(),
-                subject: concrete_subject.clone(),
-                refinement_identity: refinement_premise.identity.clone(),
-                abstract_claim_identity: premise.identity,
-                step_for_step: step_for_step.clone(),
-                fragment_operator: node.clause().position_counting_operator(),
-                fairness_implied: unimplied.is_none(),
-                unimplied_constraint: unimplied,
-                liveness,
-            };
-            let settlement = TransferSettlement::from_settled_facts(
-                &facts,
+            let result = fsl_analyze::transfer_adapter::settle_clause(
+                &package_name(self.checked.source().identity()),
+                &refinement_node,
+                refinement,
+                node,
+                concrete_subject.clone(),
+                refinement_premise.identity.clone(),
+                premise.identity,
+                step_for_step.clone(),
                 stutter_closure,
-                [
-                    (facts.refinement_identity.clone(), settled_refinement),
-                    (facts.abstract_claim_identity.clone(), claim),
-                ],
-            );
-            let result = fsl_replay::planner::settle_transfer(
-                &settlement,
+                settled_refinement,
+                claim,
                 budget,
                 super::analyze::certification_for_profile(
                     self.certification_override,
