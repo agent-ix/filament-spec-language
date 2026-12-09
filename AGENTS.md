@@ -21,7 +21,7 @@ with C before overlapping edits.
 - Keep private research, traces and issue links out of public releases.
 - Use isolated worktrees for concurrent code sessions; preserve unrelated edits.
 - Run the actual build/test commands documented in README.md.
-- New integration tests go in `tests/it/<name>.rs` with a `mod <name>;` line added to `tests/it/main.rs` never a new top-level `tests/*.rs` file. In `fsl-eval` and `fsl-semantics`, add the `mod` line to the crate root under `tests/it/` that owns the area (`main.rs`, `temporal.rs`, `model.rs`, plus `qualification.rs` and `protocol.rs` in `fsl-eval`).
+- New integration tests go in `tests/it/<name>.rs` with a `mod <name>;` line added to `tests/it/main.rs` never a new top-level `tests/*.rs` file. In `fsl-eval` and `fsl-semantics`, add the `mod` line to the crate root under `tests/it/` that owns the area (`main.rs`, `temporal.rs`, `model.rs`, plus `qualification.rs` and `protocol.rs` in `fsl-eval`). In `fsl-analyze`, add it to the root that owns the area: `main.rs` (analyze API and CLI), `package_binary.rs`, `oracle_binary.rs`, `model_check_binary.rs`, `state_graph_binary.rs`, `timed_binary.rs`, `zone_binary.rs`, `protocol_binary.rs`, `probabilistic.rs`, `statistical_binary.rs`, `hyper_binary.rs` or `refinement.rs`; the model-check and probabilistic children run with `RUST_MIN_STACK=16777216`, the others without.
 - Owner directive: qualification checks run locally until stable. The native compiler CI workflow remains manual-dispatch only (`workflow_dispatch`); do not add automatic qualification triggers or dispatch a run without explicit direction. The existing CLA workflow is separate. See NFR-002.
 
 <!-- required-language-policy:start -->

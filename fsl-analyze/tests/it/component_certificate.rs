@@ -46,6 +46,13 @@ use crate::por_world::{
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::units::World;
 
+#[allow(
+    dead_code,
+    reason = "the fixtures are shared by split integration test binaries that each use part of them"
+)]
+#[path = "../support/component_certificate_fixtures.rs"]
+mod component_certificate_fixtures;
+
 fn output_admission() -> fsl_foundation::budget::OutputAdmission {
     let limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -405,29 +412,6 @@ fn swapping_counter_components_reports_the_source_of_a_backward_edge() {
     assert_eq!(
         at, source,
         "the cause names the source state of the backward edge"
-    );
-}
-
-/// `value` is written as a `certificate-rejected` cause under `rule` at
-/// exactly `at`, which FSpec FR-331 admits as the locus form `locus` and in
-/// that pair.
-pub(crate) fn assert_written_rejection(
-    value: TerminalValue,
-    rule: &str,
-    locus: &str,
-    at: &serde_json::Value,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) {
-    let cause = written_cause(value, output_owner);
-    assert_eq!(
-        cause,
-        json!({"type": "certificate-rejected", "rule": rule, "at": at})
-    );
-    assert_valid(&provider_definition(locus), &cause["at"], locus);
-    assert_valid(
-        &provider_definition("CertificateRejected"),
-        &cause,
-        "the certificate-rejected cause",
     );
 }
 

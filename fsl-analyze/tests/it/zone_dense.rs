@@ -3,7 +3,6 @@
 //! clocks, the reductions EN-6 does not apply, and strong fairness read
 //! over time.
 
-use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::model_check::admit;
 use fsl_analyze::zone_check::{
@@ -21,9 +20,7 @@ use fsl_replay::{
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
 
-use crate::timed_world::{
-    document, ident, symmetric_document, world, world_armed, World, DENSE, PACKAGE,
-};
+use crate::timed_world::{document, world, World, DENSE};
 use crate::zone_liveness::decide;
 use crate::zone_replay::{replay, reproduced};
 use crate::zone_search::{
@@ -31,13 +28,13 @@ use crate::zone_search::{
     time_lock_item_with, violated, INFINITE, TIMED,
 };
 
-/// The population of [`timers`].
-fn calls() -> DeclarationKey {
-    DeclarationKey {
-        package: PACKAGE.to_owned(),
-        node: ident("calls"),
-    }
-}
+#[allow(
+    dead_code,
+    reason = "the fixtures are shared by split integration test binaries that each use part of them"
+)]
+#[path = "../support/zone_dense_fixtures.rs"]
+mod zone_dense_fixtures;
+pub(crate) use zone_dense_fixtures::{calls, swap, timers_declaring, ClaimHeader, STEPS};
 
 /// FR-430-AC-3's `Timer`: objects `t1` and `t2` of a `symmetric`
 /// population, each with `armed` (here `inflight`) and clock `x`; `arm`,
@@ -59,65 +56,8 @@ fn timers_over(latching: bool, body: &str, keys: &[&str], armed: &[&str]) -> Wor
     timers_declaring(latching, body, keys, armed, "", STEPS)
 }
 
-/// A temporal profile and the header that reads a claim under it.
-type ClaimHeader = (&'static str, &'static str);
-
-/// A claim over `model-steps`, which reads no timed interval.
-const STEPS: ClaimHeader = (
-    INFINITE,
-    "using inf over (t: M::Call) clock \"model-steps\"",
-);
-
 /// A claim over `model-time`, which reads timed intervals.
 const CLOCKED: ClaimHeader = (TIMED, "using tt over (t: M::Call) clock \"model-time\"");
-
-/// FR-430-AC-3's latching `Timer` pair, whose both-armed state is terminal,
-/// with the model text `terminal` (a `terminal` declaration, or none)
-/// (FR-411-AC-5).
-pub(crate) fn latching_timers(terminal: &str) -> World {
-    timers_declaring(
-        true,
-        "always holds(not t.inflight)",
-        &["t1", "t2"],
-        &[],
-        terminal,
-        STEPS,
-    )
-}
-
-/// [`timers_over`] with the extra model text `terminal`.
-fn timers_declaring(
-    latching: bool,
-    body: &str,
-    keys: &[&str],
-    armed: &[&str],
-    terminal: &str,
-    (profile, header): ClaimHeader,
-) -> World {
-    let arm: (&str, &[&str]) = ("arm", &["inflight", "x"]);
-    let both = [arm, ("disarm", &["inflight", "x"])];
-    let operations: &[(&str, &[&str])] = if latching { &both[..1] } else { &both };
-    let disarm = if latching {
-        ""
-    } else {
-        "pre Disarm using v on M::Call::disarm { self.inflight and self.x >= 1 ms }\n\
-         post Disarmed using v on M::Call::disarm { not self.inflight and self.x = 0 ms }\n"
-    };
-    world_armed(
-        &symmetric_document(&["x"], operations),
-        profile,
-        &format!(
-            "{DENSE}\
-             pre Arm using v on M::Call::arm {{ not self.inflight and self.x >= 1 ms }}\n\
-             post Armed using v on M::Call::arm {{ self.inflight and self.x = 0 ms }}\n\
-             {disarm}\
-             {terminal}\
-             temporal Unarmed {header} on origin {{ {body} }}\n"
-        ),
-        keys,
-        armed,
-    )
-}
 
 /// `outcome` settles V-8 naming symmetry, with no state stored.
 fn refused_symmetry(outcome: ZoneCheckOutcome<&'static str>) {
@@ -133,17 +73,6 @@ fn refused_symmetry(outcome: ZoneCheckOutcome<&'static str>) {
         ),
         "{outcome:?}"
     );
-}
-
-/// The symmetry `[[t1, t2]]` over [`calls`].
-pub(crate) fn swap() -> Reductions {
-    Reductions {
-        symmetry: vec![SymmetryDeclaration {
-            population: calls(),
-            classes: vec![vec!["t1".to_owned(), "t2".to_owned()]],
-        }],
-        ..Reductions::default()
-    }
 }
 
 fn stored(outcome: &ZoneCheckOutcome<&'static str>) -> u64 {

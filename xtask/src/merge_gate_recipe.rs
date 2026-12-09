@@ -4629,16 +4629,16 @@ mod tests {
             return "it";
         }
         match filter {
-            "analyze_composition_cli" | "analyze_package_provider" | "analyze_request_wire" => "it",
-            "analyze_package_selection"
-            | "native_correlation"
-            | "protocol_bounded_lasso"
-            | "timed_"
-            | "timed_within_200"
-            | "timed_within_201" => "it_model_check",
+            "analyze_composition_cli" | "analyze_request_wire" => "it",
+            "analyze_package_provider" => "it_package",
+            "analyze_package_selection" => "it_model_check",
+            "native_correlation" | "protocol_bounded_lasso" => "it_protocol",
+            "timed_" => "it_timed",
+            "timed_within_200" | "timed_within_201" => "it_zone",
             "package_forms" => "it_model_check",
             "monitor_" => "it_monitor_protocol",
-            "hyper" | "probabilistic" => "it_probabilistic",
+            "hyper" => "it_hyper",
+            "probabilistic" => "it_probabilistic",
             "race_freedom" => "it_refinement",
             other => panic!("name the binary that owns the filter {other:?}"),
         }
@@ -5561,7 +5561,7 @@ mod tests {
             ),
             (
                 "fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json",
-                vec![module("fsl-analyze", "it", "package_recommendation_bridge")],
+                vec![module("fsl-analyze", "it_package", "package_recommendation_bridge")],
             ),
             (
                 "tools/fsl-probability-check/tests/fixtures/link.native",

@@ -1604,14 +1604,13 @@ fn select_extensions(
                     }
                 }
             }
-            Err(mut refusals) => profile_refusals.append(&mut refusals),
+            Err(refusals) => profile_refusals.extend(refusals),
         }
     }
-    if !profile_refusals.is_empty() {
-        let span = profile_refusals[0].identity_span;
+    if let Ok(profile_refusals) = fsl_foundation::NonEmptyVec::try_from_vec(profile_refusals) {
+        let span = profile_refusals.first().identity_span;
         return Err(Box::new(CompileRefusal::Profile {
-            refusals: fsl_foundation::NonEmptyVec::try_from_vec(profile_refusals)
-                .expect("profile refusal is returned only when the list is non-empty"),
+            refusals: profile_refusals,
             region: region(header.source().reference(), span),
         }));
     }
@@ -4122,11 +4121,8 @@ impl<'a> Resolution<'a> {
         };
         resolve_profiles(&unit.selections().profiles, &held_extension).map_err(|refusals| {
             Box::new(CompileRefusal::Profile {
-                region: refusals
-                    .first()
-                    .and_then(|refusal| region(&raw, refusal.identity_span)),
-                refusals: fsl_foundation::NonEmptyVec::try_from_vec(refusals)
-                    .expect("profile resolution refusal is non-empty"),
+                region: region(&raw, refusals.first().identity_span),
+                refusals,
             })
         })?;
         let cancel = self.cancel;

@@ -37,6 +37,14 @@ use ix_trace_rs::trace;
 use crate::fill::{instance, model_subject, package, source_memory, PACKAGE};
 use crate::protocol_projection::{admitted, admitted_source, clause, named, root as assessed_root};
 
+/// The output owner under the published limits, for a request whose engine meter
+/// bounds the search only.
+fn published_output_admission() -> fsl_foundation::budget::OutputAdmission {
+    crate::analyze_cli_support::output_admission_for_limits(&AnalyzeLimits::published(
+        DeadlineSupply::Unbounded,
+    ))
+}
+
 fn request_output_admission(
     request: &RealizabilityRequest<'_>,
 ) -> fsl_foundation::budget::OutputAdmission {
@@ -238,7 +246,34 @@ impl Fixture {
     }
 
     fn decide(&self, request: RealizabilityRequest<'_>) -> RealizabilityOutcome {
-        let mut output_admission = request_output_admission(&request);
+        self.decide_needing(request, AnalyzeLimits::published(DeadlineSupply::Unbounded).accounting.work_units)
+    }
+
+    /// [`Self::decide`] under an output owner of `work_units`, for a case whose
+    /// measured output Work exceeds the published allowance.
+    fn decide_needing(
+        &self,
+        request: RealizabilityRequest<'_>,
+        work_units: u64,
+    ) -> RealizabilityOutcome {
+        let published = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        self.decide_needing_output(request, work_units, published.emit.output_bytes)
+    }
+
+    /// [`Self::decide`] under an output owner of `work_units` and
+    /// `output_bytes`, for a case whose measured output exceeds both published
+    /// allowances.
+    fn decide_needing_output(
+        &self,
+        request: RealizabilityRequest<'_>,
+        work_units: u64,
+        output_bytes: u64,
+    ) -> RealizabilityOutcome {
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.accounting.work_units = work_units;
+        limits.emit.output_bytes = output_bytes;
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&limits);
         realize(
             &self.admitted,
             request,
@@ -613,7 +648,10 @@ fn an_admitted_loss_is_an_environment_defeat() {
 #[test]
 fn an_open_delivery_range_leaves_a_strategy_inconclusive() {
     let fixture = worked("at-least-once", PICK, CANCELLED);
-    assert_eq!(inconclusive(fixture.run()), InconclusiveCause::CutCount);
+    assert_eq!(
+        inconclusive(fixture.decide_needing(fixture.request(64), 1_180_000)),
+        InconclusiveCause::CutCount
+    );
 }
 
 fn assert_protocol_witness_equal(
@@ -1204,7 +1242,7 @@ fn a_history_ending_at_a_finding_is_refused() {
         obligation: finish,
     };
     let request = tight();
-    let mut output_admission = request_output_admission(&request);
+    let mut output_admission = published_output_admission();
     assert_eq!(
         replay_counterexample(&costly.admitted, request, &claim, &mut output_admission)
             .expect("admitted")
@@ -1619,7 +1657,10 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         &open.admitted,
         open.request(64),
     ));
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    // One owner covers all 13 items; their measured output Work is 1,299,629
+    // (1,291,984 on main before this PR).
+    let mut output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    output_limits.accounting.work_units = 1_299_700;
     let mut engine_output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
@@ -1857,7 +1898,8 @@ fn realizability_settles_over_activation_on_each() {
     );
     let mut request = fixture.request(64);
     request.strategy_profile = Some("bounded".to_owned());
-    let outcome = fixture.decide(request);
+    // Measured output: 57,154,269 Work and 89,464,586 bytes (85.3 MiB).
+    let outcome = fixture.decide_needing_output(request, 59_000_000, 92_000_000);
     assert!(
         !matches!(outcome.outcome, AnalysisOutcome::Unsupported(_)),
         "{:?}",

@@ -6990,7 +6990,9 @@ fn rebuild_model_trace(
                     return Ok(None);
                 }
                 let state_findings = view.findings_at_stop(&current);
-                if !state_findings.is_empty() {
+                if let Ok(state_findings) =
+                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                {
                     let (_, state_key) = system
                         .state_key(
                             &current,
@@ -7002,15 +7004,14 @@ fn rebuild_model_trace(
                     findings.push(StateFindings {
                         state: state_key,
                         depth: index,
-                        findings: fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
-                            .expect("state findings are guarded by a non-empty check"),
+                        findings: state_findings,
                     });
                 }
                 stopped = Some(StopReason::Stopped(stop.cause));
                 break;
             }
         };
-        if !at_state.is_empty() {
+        if let Ok(at_state) = fsl_foundation::NonEmptyVec::try_from_vec(at_state) {
             let (_, state_key) = system
                 .state_key(
                     &current,
@@ -7022,8 +7023,7 @@ fn rebuild_model_trace(
             findings.push(StateFindings {
                 state: state_key,
                 depth: index,
-                findings: fsl_foundation::NonEmptyVec::try_from_vec(at_state)
-                    .expect("state findings are guarded by a non-empty check"),
+                findings: at_state,
             });
         }
         if index == requested.len() {

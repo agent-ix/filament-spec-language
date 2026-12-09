@@ -1417,7 +1417,7 @@ pub fn component_key_held(
 }
 
 /// The pointer of the component key's declaration-owned peer assumptions.
-const ASSUMPTIONS: &str = "/temporal/subject/assumptions";
+const ASSUMPTIONS: &str = "/assumptions";
 
 /// One checked-package document's `semantic_graph`: the rebuilt key of every
 /// node, by graph index, and the index of every key.
@@ -3332,10 +3332,10 @@ mod tests {
     /// `["composite_type", "set", {"node": index}]`.
     fn library_key(index: u64, identity: &str) -> serde_json::Value {
         serde_json::json!({"component_package": identity.split_once(" using ").map_or(identity, |(package, _)| package),
-            "claim": {"node": {"package": LIBRARY, "ordinal": 0,
+            "assumptions": [], "claim": {"node": {"package": LIBRARY, "ordinal": 0,
             "path": ["composite_type", "set", {"node": index}]},
             "occurrence": {"role": "claim", "ordinal": 0}},
-            "temporal": {"subject": {"identity": identity, "assumptions": []}}})
+            "temporal": {"subject": {"identity": identity}}})
     }
 
     /// FR-322-AC-520 (NI-25): the key's claim node, written with index
@@ -3646,8 +3646,8 @@ mod component_slot_tests {
         .expect("graph");
         let structural = serde_json::json!({"claim": {"node":
             {"package": "a", "path": ["g"], "ordinal": 0}},
-            "component_package": "a",
-            "temporal": {"subject": {"identity": "a using m", "assumptions": [3, 7]}}});
+            "component_package": "a", "assumptions": [3, 7],
+            "temporal": {"subject": {"identity": "a using m"}}});
         (own, structural)
     }
 
@@ -3655,10 +3655,7 @@ mod component_slot_tests {
     #[test]
     fn component_metadata_stays_separate_and_foreign_owners_refuse_in_both_forms() {
         let (graph, key) = assumed_key();
-        assert_eq!(
-            key["temporal"]["subject"]["assumptions"],
-            serde_json::json!([3, 7])
-        );
+        assert!(key["temporal"]["subject"].get("assumptions").is_none());
         let mut foreign = key.clone();
         foreign["component_package"] = serde_json::json!("foreign");
         assert!(matches!(
@@ -3691,10 +3688,7 @@ mod component_slot_tests {
     fn assumption_slot_indices_preserve_the_declaration_binding() {
         let (own, structural) = assumed_key();
         let held = component_key_held(&own, &structural, &[3, 7]).expect("held");
-        assert_eq!(
-            held["temporal"]["subject"]["assumptions"],
-            serde_json::json!([3, 7])
-        );
+        assert_eq!(held["assumptions"], serde_json::json!([3, 7]));
         assert_eq!(
             component_key_structural(&own, Some("a"), &held, &[3, 7]).expect("resolves"),
             structural
@@ -3719,7 +3713,7 @@ mod component_slot_tests {
             serde_json::json!([{"package": "a", "path": ["g"], "ordinal": 0}, 7]),
         ] {
             let mut key = structural.clone();
-            key["temporal"]["subject"]["assumptions"] = malformed;
+            key["assumptions"] = malformed;
             assert!(component_key_held(&own, &key, &[3, 7]).is_err());
             assert!(component_key_structural(&own, Some("a"), &key, &[3, 7]).is_err());
         }
@@ -3735,7 +3729,7 @@ mod component_slot_tests {
             Err(WireGraphError::Assumptions(AssumptionsRefusal::Differ))
         ));
         let mut key = structural.clone();
-        key["temporal"]["subject"]["assumptions"] = serde_json::json!(null);
+        key["assumptions"] = serde_json::json!(null);
         assert_eq!(
             check_component_assumptions(&key, &[3, 7]),
             Err(AssumptionsRefusal::NotSlotIndices)

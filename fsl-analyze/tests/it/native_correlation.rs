@@ -526,6 +526,17 @@ fn package_protocol_forms_weak_results_and_replays_survive_poisoned_source_and_d
                 "ra" => json!({"max_messages": 2}),
                 _ => json!({}),
             };
+            let mut extra = json!({"invocation": crate::analyze_cli_support::function_invocation(), "subject": {"protocol": {"protocol": "P",
+                    "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
+                    "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
+                    "items": [{"claim": "P", "kind": "temporal-satisfaction",
+                        "temporal": {"item_kind": "deadlock-freedom", "limits": limits}}]});
+            if model == "ra" {
+                // The release-acquire pre-check needs the request's explicit
+                // diagnostic grant (FSpec FR-520-AC-11).
+                extra["diagnostics"] =
+                    json!({"load_buffering": crate::analyze_cli_support::zero_diagnostic_grant()});
+            }
             let path = request_over(
                 &ws,
                 &fill::unit_text(&fixture.body),
@@ -536,11 +547,7 @@ fn package_protocol_forms_weak_results_and_replays_survive_poisoned_source_and_d
                     .values()
                     .cloned()
                     .collect::<Vec<_>>(),
-                json!({"invocation": crate::analyze_cli_support::function_invocation(), "subject": {"protocol": {"protocol": "P",
-                    "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
-                    "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
-                    "items": [{"claim": "P", "kind": "temporal-satisfaction",
-                        "temporal": {"item_kind": "deadlock-freedom", "limits": limits}}]}),
+                extra,
             );
             let source = analyze(&path);
             assert_eq!(label(&source.item(0)), "refuted", "{}", source.document());

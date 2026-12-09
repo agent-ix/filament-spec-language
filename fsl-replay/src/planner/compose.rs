@@ -249,8 +249,81 @@ struct Composition<'a> {
     supplies: Vec<Parts>,
 }
 
+/// Select the guarantee pool entry the admitted request's existing FR-489
+/// discharge rule chooses for one slot, without settling the composition.
+#[implements("FSpec-FR-492-AC-21")]
+pub(super) fn selected_guarantee(
+    request: &SettlementRequest,
+    slot: usize,
+) -> Result<Option<usize>, KeyWireError> {
+    let declaration = &request.declaration;
+    let Some(derived) = declaration.slots.get(slot) else {
+        return Ok(None);
+    };
+    if !matches!(derived.role, SlotRole::Rely | SlotRole::LivenessDependency) {
+        return Ok(None);
+    }
+    let supplies = declaration
+        .supplies
+        .iter()
+        .map(|constraint| {
+            let key = FairnessKey::of(constraint)?;
+            Ok(Parts::of(&key))
+        })
+        .collect::<Result<Vec<_>, KeyWireError>>()?
+        .into_iter()
+        .flatten()
+        .collect();
+    let composition = Composition {
+        declaration,
+        request,
+        supplies,
+    };
+    let named = composition.named_pool_candidates(slot);
+    for index in named
+        .iter()
+        .copied()
+        .chain((0..request.guarantees.len()).filter(|index| !named.contains(index)))
+    {
+        let Some(guarantee) = request.guarantees.get(index) else {
+            continue;
+        };
+        if composition.discharges(derived, guarantee) {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+/// The `incomplete` result of a settlement that exhausted its work limit.
+fn work_limited(
+    declaration: &PlannerDeclaration,
+    request: &SettlementRequest,
+    item: (super::declaration::ItemRole, filament_exact::NodeKey),
+    max_work: u64,
+    slots: Vec<SlotOutcome>,
+    entries: Vec<DischargeEntry>,
+) -> Result<PlannerResult, SettleRefusal> {
+    Ok(PlannerResult {
+        item,
+        request: request.result_request()?,
+        value: PlannerValue::Incomplete,
+        cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
+        certification: None,
+        slots,
+        conclusion: None,
+        discharge: Some(DischargeRecord {
+            entries,
+            composition_profile: declaration.composition_profile.clone(),
+            iterations: Vec::new(),
+        }),
+        mismatch: None,
+    })
+}
+
 /// Settle an `assume-guarantee` composition from its admitted request.
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
+#[implements("FSpec-FR-492-AC-20")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub(super) fn settle_composition(
     declaration: &PlannerDeclaration,
@@ -315,6 +388,7 @@ pub(super) fn settle_composition(
     if exhausted {
         return Ok(PlannerResult {
             item,
+            request: request.result_request()?,
             value: PlannerValue::Incomplete,
             cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
             certification: None,
@@ -327,6 +401,7 @@ pub(super) fn settle_composition(
     if let Some(mismatch) = declaration.mismatch.clone() {
         return Ok(PlannerResult {
             item,
+            request: request.result_request()?,
             value: PlannerValue::Refuted,
             cause: None,
             certification: None,
@@ -340,6 +415,7 @@ pub(super) fn settle_composition(
     let certification = (value == PlannerValue::Proved).then(|| fold_certification(&slots));
     Ok(PlannerResult {
         item,
+        request: request.result_request()?,
         value,
         cause,
         certification,
@@ -351,6 +427,7 @@ pub(super) fn settle_composition(
 }
 
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
+#[implements("FSpec-FR-492-AC-20")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn settle_fixed_point(
     declaration: &PlannerDeclaration,
@@ -373,6 +450,7 @@ fn settle_fixed_point(
     if meter.exhausted_n(request.fixed_point_comparisons)? || request.fixed_point_exhausted {
         return Ok(PlannerResult {
             item,
+            request: request.result_request()?,
             value: PlannerValue::Incomplete,
             cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
             certification: None,
@@ -396,20 +474,7 @@ fn settle_fixed_point(
             }
             Err(Exhausted::Original(error)) => return Err(error.into()),
             Err(Exhausted::Planner) => {
-                return Ok(PlannerResult {
-                    item,
-                    value: PlannerValue::Incomplete,
-                    cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
-                    certification: None,
-                    slots,
-                    conclusion: None,
-                    discharge: Some(DischargeRecord {
-                        entries,
-                        composition_profile: declaration.composition_profile.clone(),
-                        iterations: Vec::new(),
-                    }),
-                    mismatch: None,
-                });
+                return work_limited(declaration, request, item, max_work, slots, entries);
             }
         }
     }
@@ -420,6 +485,7 @@ fn settle_fixed_point(
     if mismatch.is_some() {
         return Ok(PlannerResult {
             item,
+            request: request.result_request()?,
             value: PlannerValue::Refuted,
             cause: None,
             certification: None,
@@ -657,6 +723,7 @@ fn settle_fixed_point(
     let certification = (value == PlannerValue::Proved).then(|| fold_certification(&slots));
     Ok(PlannerResult {
         item,
+        request: request.result_request()?,
         value,
         cause,
         certification,
@@ -760,21 +827,12 @@ impl Composition<'_> {
         meter: &mut Meter,
     ) -> Result<Settled, Exhausted> {
         let pool = &self.request.guarantees;
-        let named: Vec<usize> = self
-            .request
-            .discharges
-            .iter()
-            .filter(|discharge| discharge.slot == index)
-            .filter_map(|discharge| match discharge.by {
-                Discharger::Guarantee(at) => Some(at),
-                Discharger::Environment(_) => None,
-            })
-            .collect();
-        let order = named
+        let named = self.named_pool_candidates(index);
+        for at in named
             .iter()
             .copied()
-            .chain((0..pool.len()).filter(|at| !named.contains(at)));
-        for at in order {
+            .chain((0..pool.len()).filter(|at| !named.contains(at)))
+        {
             meter.charge()?;
             let entry = &pool[at];
             if let Some(context) = meter.context {
@@ -860,6 +918,18 @@ impl Composition<'_> {
                         .any(|supplied| supplied.implies(&needed))
                 })
             })
+    }
+
+    fn named_pool_candidates(&self, index: usize) -> Vec<usize> {
+        self.request
+            .discharges
+            .iter()
+            .filter(|discharge| discharge.slot == index)
+            .filter_map(|discharge| match discharge.by {
+                Discharger::Guarantee(at) => Some(at),
+                Discharger::Environment(_) => None,
+            })
+            .collect()
     }
 
     /// A `fairness` slot is discharged by a supplied constraint that implies

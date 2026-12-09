@@ -17,6 +17,14 @@ use serde_json::{json, Value};
 use crate::prob_world::{self, Model, Operation, World, BOOLEAN};
 use crate::provider_schema_support::{assert_valid, provider_definition};
 
+#[allow(
+    dead_code,
+    reason = "the fixtures are shared by split integration test binaries that each use part of them"
+)]
+#[path = "../support/statistical_witness_wire_fixtures.rs"]
+mod statistical_witness_wire_fixtures;
+pub(crate) use statistical_witness_wire_fixtures::assert_schema_admits;
+
 /// The outcome item of `claim` of `world` decided by Okamoto at seed 7.
 fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -97,15 +105,6 @@ fn reference(package: &str, object: &str, hex: &str) -> Value {
         "object_type": {"original": {"package": package, "node": name},
             "owner_effective_type": null},
         "identity": hex})
-}
-
-/// `witness` is admitted by FSpec's `SampledWitness`, receivers included.
-pub(crate) fn assert_schema_admits(witness: &Value) {
-    assert_valid(
-        &provider_definition("SampledWitness"),
-        witness,
-        "the written witness",
-    );
 }
 
 fn integer(value: &str) -> Value {

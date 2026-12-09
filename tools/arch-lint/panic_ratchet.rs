@@ -147,6 +147,7 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
             .collect();
         let test_modules = crate::api_surface::cfg_test_module_declarations(&modules)
             .map_err(|error| error.to_string())?;
+        let test_only_includes = test_only_include_files(&modules)?;
         let mut counts = Counts::default();
         for (path, module) in modules {
             if is_test_file(&path) {
@@ -155,6 +156,9 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
             if test_modules.iter().any(|test_module| {
                 module == *test_module || module.starts_with(&format!("{test_module}::"))
             }) {
+                continue;
+            }
+            if test_only_includes.contains(&path.canonicalize().unwrap_or_else(|_| path.clone())) {
                 continue;
             }
             let parsed = match arch_lint::workspace::shared_syntax_path(&path) {
@@ -174,6 +178,64 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
         all.insert(crate_name.to_owned(), counts);
     }
     Ok(all)
+}
+
+fn test_only_include_files(
+    modules: &[(std::path::PathBuf, String)],
+) -> Result<std::collections::BTreeSet<std::path::PathBuf>, String> {
+    let mut test_only = std::collections::BTreeSet::new();
+    let mut production = std::collections::BTreeSet::new();
+    for (path, _) in modules {
+        let parsed = match arch_lint::workspace::shared_syntax_path(path) {
+            Some(parsed) => parsed.map_err(|error| error.to_string())?,
+            None => {
+                let text = fs::read_to_string(path)
+                    .map_err(|error| format!("io: {error} ({})", path.display()))?;
+                syn::parse_file(&text)
+                    .map_err(|error| format!("source-parse: {error} ({})", path.display()))?
+                    .into()
+            }
+        };
+        let mut visitor = IncludePathCollector {
+            parent: path.parent().unwrap_or(Path::new(".")),
+            in_test_module: false,
+            test_only: &mut test_only,
+            production: &mut production,
+        };
+        visitor.visit_file(&parsed);
+    }
+    Ok(test_only.difference(&production).cloned().collect())
+}
+
+struct IncludePathCollector<'a> {
+    parent: &'a Path,
+    in_test_module: bool,
+    test_only: &'a mut std::collections::BTreeSet<std::path::PathBuf>,
+    production: &'a mut std::collections::BTreeSet<std::path::PathBuf>,
+}
+
+impl<'ast> Visit<'ast> for IncludePathCollector<'_> {
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        let previous = self.in_test_module;
+        self.in_test_module |= arch_lint::walk::has_cfg_test(&item.attrs);
+        syn::visit::visit_item_mod(self, item);
+        self.in_test_module = previous;
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if mac.path.is_ident("include") {
+            if let Ok(literal) = syn::parse2::<syn::LitStr>(mac.tokens.clone()) {
+                let path = self.parent.join(literal.value());
+                let path = path.canonicalize().unwrap_or(path);
+                if self.in_test_module {
+                    self.test_only.insert(path);
+                } else {
+                    self.production.insert(path);
+                }
+            }
+        }
+        syn::visit::visit_macro(self, mac);
+    }
 }
 
 fn is_test_file(path: &Path) -> bool {
