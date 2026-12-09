@@ -16,14 +16,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             "<= rational(3,4)",
         );
         for name in ["Lower", "Upper"] {
-            let original = world
-                .package
-                .graph()
-                .probabilistic_model()
-                .claims()
-                .iter()
-                .find(|claim| claim.name() == name)
-                .unwrap();
+            let original = crate::test_claims::claim_ref(world.package.graph(), name);
             let base = world.system();
             let cancel = Cancel::new();
             let work = WorkScope::new(base.meter_limits());

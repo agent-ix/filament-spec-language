@@ -6,25 +6,19 @@ use filament_checked::model::timed::CheckedClockGuardPart;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
 use filament_exact::{Integer, Rational};
-use fsl_foundation::source::Span;
-use fsl_semantics::check::{QuantifiedFamily}; // 4f
 use ix_trace_rs::trace;
 
 fn part(label: usize, children: Vec<Vec<CheckedClockGuardPart>>) -> CheckedClockGuardPart {
-    let constraint = CheckedClockConstraint::from_parts( // 4f
+    let constraint = filament_checked::construct::checked_clock_constraint(
         ClockId::from_index(label),
         Vec::new(),
         Vec::new(),
         None,
         ClockOp::Less,
         Rational::from_integer(Integer::from(1_i64)),
-        Span {
-            start: label,
-            end: label + 1,
-        },
         None,
     );
-    CheckedClockGuardPart::from_parts( // 4f
+    let built = filament_checked::construct::checked_clock_guard_part(
         None,
         Vec::new(),
         Vec::new(),
@@ -34,10 +28,11 @@ fn part(label: usize, children: Vec<Vec<CheckedClockGuardPart>>) -> CheckedClock
         vec![constraint],
         children
             .into_iter()
-            .map(|parts| QuantifiedFamily::fixture(Vec::new(), true, parts))
+            .map(|parts| filament_checked::construct::checked_clock_family(Vec::new(), true, parts))
             .collect(),
-    )
-    .expect("a nonempty constraint part")
+    );
+    assert!(!built.clocks().is_empty(), "a nonempty constraint part");
+    built
 }
 
 /// The recursive body replaced by `constraints_of`.

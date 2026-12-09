@@ -4046,7 +4046,8 @@ mod tests {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            // A test request borrows the source refinement for the world's lifetime.
+            refinement: Box::leak(Box::new(world.refinement())),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -4111,7 +4112,7 @@ mod tests {
     fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         let world = failing_compensation();
         let systems = crate::model_check::refinement_kernel::open_protocol_systems(
-            world.refinement(),
+            &world.refinement(),
             &world.concrete_request(UNLIMITED),
             world.package(),
             vec![world.abstract_initial()],
@@ -4129,7 +4130,7 @@ mod tests {
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         let StepVerdict::Passes { post: position, .. } = check_protocol_initial(
-            world.refinement(),
+            &world.refinement(),
             &systems.concrete,
             &systems.abstract_system,
             protocol,
@@ -4150,7 +4151,7 @@ mod tests {
             .next()
             .expect("bump is enabled");
         let StepVerdict::Passes { taken, .. } = check_protocol_step(
-            world.refinement(),
+            &world.refinement(),
             &systems.concrete,
             &systems.abstract_system,
             protocol,
@@ -4174,7 +4175,7 @@ mod tests {
             other => panic!("bump takes protocol traces: {other:?}"),
         };
         let fairness: Vec<_> =
-            crate::model_check::refinement_kernel::abstract_operation_fairness(world.refinement())
+            crate::model_check::refinement_kernel::abstract_operation_fairness(&world.refinement())
                 .cloned()
                 .collect();
         let classes = abstract_classes(&systems.abstract_system, &fairness, &[])
@@ -4182,7 +4183,7 @@ mod tests {
         let cancel = Cancel::new();
         let mut run = Run {
             accounting: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: &systems.concrete,
             abstract_system: &systems.abstract_system,
             abstract_protocol: Some(protocol),

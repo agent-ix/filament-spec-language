@@ -2429,7 +2429,10 @@ protocol Flow using p over (input: M::Widget) on origin {
         };
         let selection = fsl_package::TemporalClockSelection::new(
             package.graph().source().clone(),
-            awaited.span,
+            crate::source_facts::protocol_facts(package.graph(), protocol)
+                .expect("the protocol's facts")
+                .await_span(0)
+                .expect("the await's span"),
             clock.clone(),
         );
         let provision =
@@ -2501,7 +2504,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             ReplayShape {
                 target: RequestTargetWire::function(target.clone(), occurrence.clone()),
                 members: ReplayTargetMembers::function(target),
-                node: anchor,
+                node: anchor.clone(),
                 occurrence,
                 transcript: "<<<assertion|model_check|deadlock|>>>",
             },

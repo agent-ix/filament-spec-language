@@ -2259,7 +2259,7 @@ mod tests {
         let claim = analysis
             .package
             .graph()
-            .probabilistic_model()
+            .probabilistic_facts()
             .claims()
             .first()
             .expect("the checked Delivered claim");
@@ -2378,7 +2378,7 @@ mod tests {
         let claim = analysis
             .package
             .graph()
-            .probabilistic_model()
+            .probabilistic_facts()
             .claims()
             .first()
             .and_then(|claim| claim.occurrence())

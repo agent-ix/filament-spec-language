@@ -10566,13 +10566,7 @@ mod potential_enabled_tests {
         for reset in [false, true] {
             let world = mixed_world(reset);
             let system = world.system();
-            let claim = world
-                .package
-                .graph()
-                .probabilistic_model()
-                .claims()
-                .first()
-                .unwrap();
+            let claim = crate::test_claims::claim_refs(world.package.graph())[0];
             let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let initial = timed
                 .initial()
@@ -10680,13 +10674,7 @@ mod potential_enabled_tests {
     fn potential_enabled_zero_suppressed_or_unselected_mixed_identity_can_be_disabled() {
         let world = mixed_world(false);
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claims()
-            .first()
-            .unwrap();
+        let claim = crate::test_claims::claim_refs(world.package.graph())[0];
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let initial = timed
             .initial()
@@ -10782,13 +10770,7 @@ mod potential_enabled_tests {
             &body,
         );
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claims()
-            .first()
-            .unwrap();
+        let claim = crate::test_claims::claim_refs(world.package.graph())[0];
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let initial = timed
             .initial()
@@ -10847,13 +10829,7 @@ mod potential_enabled_tests {
             for case in 0..3 {
                 let world = mixed_world(false);
                 let system = world.system();
-                let claim = world
-                    .package
-                    .graph()
-                    .probabilistic_model()
-                    .claims()
-                    .first()
-                    .unwrap();
+                let claim = crate::test_claims::claim_refs(world.package.graph())[0];
                 let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
                 let initial = timed
                     .initial()
