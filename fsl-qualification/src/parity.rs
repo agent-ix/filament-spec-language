@@ -783,6 +783,15 @@ fn record_unprepared_unit(
     }
 }
 
+#[implements(
+    "FR-295-AC-1",
+    "FR-295-AC-2",
+    "FR-295-AC-3",
+    "FR-295-AC-4",
+    "FR-295-AC-5",
+    "FR-295-AC-6",
+    "FR-295-AC-7"
+)]
 fn compare_unit(
     reference: &dyn SuppliedBackend,
     backends: &[BackendEntry<'_>],
@@ -793,21 +802,7 @@ fn compare_unit(
     reports: &mut [BackendReport],
 ) -> Result<(), ParityRefusal> {
     let package = unit.package.package();
-    let selections = unit
-        .functions
-        .iter()
-        .filter_map(|function| {
-            QualifiedName::unqualified(&function.name)
-                .ok()
-                .map(EntrySelection::function)
-        })
-        .collect::<Vec<_>>();
-    let mut selections = selections;
-    selections.extend(unit.clauses.iter().filter_map(|clause| {
-        QualifiedName::unqualified(&clause.name)
-            .ok()
-            .map(EntrySelection::clause)
-    }));
+    let selections = selected_entries(unit);
     let reference_prepared =
         match reference.prepare_entries(package, &selections, &limits.prepare, cancel) {
             Ok(prepared) => prepared,
@@ -975,114 +970,19 @@ fn compare_unit(
             }
         }
 
-        for (function_index, function) in unit.functions.iter().enumerate() {
-            let Some(name) = QualifiedName::unqualified(&function.name).ok() else {
-                continue;
-            };
-            let unsupported = prepared.unsupported().iter().any(|(selection, _)| {
-                selection.kind() == fsl_eval::execution::EntryKind::Function
-                    && selection.name() == Some(&name)
-            });
-            if let Some((fault, fault_arguments)) = reference_faults.get(&function_index) {
-                record_finding(
-                    report,
-                    limits.max_reported,
-                    make_finding(
-                        FindingKind::ReferenceFault,
-                        *choice,
-                        seed,
-                        unit.finding_unit(),
-                        FindingCall {
-                            entry: function.name.clone(),
-                            arguments: fault_arguments.clone(),
-                            reference: Some(Err(fault.clone())),
-                            ..FindingCall::default()
-                        },
-                    ),
-                );
-                continue;
-            }
-            for arguments in &function.arguments {
-                check_cancel(cancel)?;
-                if unsupported {
-                    continue;
-                }
-                let expected = call(
-                    reference_prepared.as_ref(),
-                    &name,
-                    arguments,
-                    environment,
-                    &call_limits,
-                    limits.accounting,
-                    cancel,
-                );
-                if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
-                    return Err(ParityRefusal::Cancelled);
-                }
-                let first = call(
-                    prepared.as_ref(),
-                    &name,
-                    arguments,
-                    environment,
-                    &call_limits,
-                    limits.accounting,
-                    cancel,
-                );
-                if matches!(first, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
-                    return Err(ParityRefusal::Cancelled);
-                }
-                let second = call(
-                    prepared.as_ref(),
-                    &name,
-                    arguments,
-                    environment,
-                    &call_limits,
-                    limits.accounting,
-                    cancel,
-                );
-                if matches!(second, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
-                    return Err(ParityRefusal::Cancelled);
-                }
-                report.compared = report.compared.saturating_add(1);
-                if difference(&first, &second, cancel)?.is_some() {
-                    record_finding(
-                        report,
-                        limits.max_reported,
-                        make_finding(
-                            FindingKind::Nondeterministic,
-                            *choice,
-                            seed,
-                            unit.finding_unit(),
-                            FindingCall {
-                                entry: function.name.clone(),
-                                arguments: arguments.clone(),
-                                reference: Some(first),
-                                result: Some(second),
-                            },
-                        ),
-                    );
-                    continue;
-                }
-                if let Some(member) = difference(&expected, &first, cancel)? {
-                    record_finding(
-                        report,
-                        limits.max_reported,
-                        make_finding(
-                            FindingKind::Difference(member),
-                            *choice,
-                            seed,
-                            unit.finding_unit(),
-                            FindingCall {
-                                entry: function.name.clone(),
-                                arguments: arguments.clone(),
-                                reference: Some(expected),
-                                result: Some(first),
-                            },
-                        ),
-                    );
-                }
-            }
-        }
+        compare_functions(
+            reference_prepared.as_ref(),
+            prepared.as_ref(),
+            choice,
+            unit,
+            seed,
+            limits,
+            cancel,
+            report,
+            &reference_faults,
+            &call_limits,
+            environment,
+        )?;
         for (clause_index, clause) in unit.clauses.iter().enumerate() {
             let Some(name) = QualifiedName::unqualified(&clause.name).ok() else {
                 continue;
@@ -1177,6 +1077,156 @@ fn compare_unit(
                         FindingCall {
                             entry: clause.name.clone(),
                             arguments: clause_arguments,
+                            reference: Some(expected),
+                            result: Some(first),
+                        },
+                    ),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[implements("FR-295-AC-1", "FR-295-AC-2", "FR-295-AC-3", "FR-295-AC-4")]
+fn selected_entries(unit: &ParityUnit) -> Vec<EntrySelection> {
+    let mut selections = unit
+        .functions
+        .iter()
+        .filter_map(|function| {
+            QualifiedName::unqualified(&function.name)
+                .ok()
+                .map(EntrySelection::function)
+        })
+        .collect::<Vec<_>>();
+    selections.extend(unit.clauses.iter().filter_map(|clause| {
+        QualifiedName::unqualified(&clause.name)
+            .ok()
+            .map(EntrySelection::clause)
+    }));
+    selections
+}
+
+#[implements(
+    "FR-295-AC-1",
+    "FR-295-AC-2",
+    "FR-295-AC-3",
+    "FR-295-AC-4",
+    "FR-295-AC-6"
+)]
+fn compare_functions(
+    reference_prepared: &dyn PreparedEntries,
+    prepared: &dyn PreparedEntries,
+    choice: &ExecutionBackendChoice,
+    unit: &ParityUnit,
+    seed: u64,
+    limits: &ParityLimits,
+    cancel: &Cancel,
+    report: &mut BackendReport,
+    reference_faults: &std::collections::BTreeMap<usize, (CallFailure, Vec<Value>)>,
+    call_limits: &CallLimits,
+    environment: &ObjectEnvironment,
+) -> Result<(), ParityRefusal> {
+    for (function_index, function) in unit.functions.iter().enumerate() {
+        let Some(name) = QualifiedName::unqualified(&function.name).ok() else {
+            continue;
+        };
+        let unsupported = prepared.unsupported().iter().any(|(selection, _)| {
+            selection.kind() == fsl_eval::execution::EntryKind::Function
+                && selection.name() == Some(&name)
+        });
+        if let Some((fault, fault_arguments)) = reference_faults.get(&function_index) {
+            record_finding(
+                report,
+                limits.max_reported,
+                make_finding(
+                    FindingKind::ReferenceFault,
+                    *choice,
+                    seed,
+                    unit.finding_unit(),
+                    FindingCall {
+                        entry: function.name.clone(),
+                        arguments: fault_arguments.clone(),
+                        reference: Some(Err(fault.clone())),
+                        ..FindingCall::default()
+                    },
+                ),
+            );
+            continue;
+        }
+        for arguments in &function.arguments {
+            check_cancel(cancel)?;
+            if unsupported {
+                continue;
+            }
+            let expected = call(
+                reference_prepared,
+                &name,
+                arguments,
+                environment,
+                call_limits,
+                limits.accounting,
+                cancel,
+            );
+            if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
+                return Err(ParityRefusal::Cancelled);
+            }
+            let first = call(
+                prepared,
+                &name,
+                arguments,
+                environment,
+                call_limits,
+                limits.accounting,
+                cancel,
+            );
+            if matches!(first, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
+                return Err(ParityRefusal::Cancelled);
+            }
+            let second = call(
+                prepared,
+                &name,
+                arguments,
+                environment,
+                call_limits,
+                limits.accounting,
+                cancel,
+            );
+            if matches!(second, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
+                return Err(ParityRefusal::Cancelled);
+            }
+            report.compared = report.compared.saturating_add(1);
+            if difference(&first, &second, cancel)?.is_some() {
+                record_finding(
+                    report,
+                    limits.max_reported,
+                    make_finding(
+                        FindingKind::Nondeterministic,
+                        *choice,
+                        seed,
+                        unit.finding_unit(),
+                        FindingCall {
+                            entry: function.name.clone(),
+                            arguments: arguments.clone(),
+                            reference: Some(first),
+                            result: Some(second),
+                        },
+                    ),
+                );
+                continue;
+            }
+            if let Some(member) = difference(&expected, &first, cancel)? {
+                record_finding(
+                    report,
+                    limits.max_reported,
+                    make_finding(
+                        FindingKind::Difference(member),
+                        *choice,
+                        seed,
+                        unit.finding_unit(),
+                        FindingCall {
+                            entry: function.name.clone(),
+                            arguments: arguments.clone(),
                             reference: Some(expected),
                             result: Some(first),
                         },
