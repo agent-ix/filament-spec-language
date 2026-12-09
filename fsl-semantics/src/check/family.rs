@@ -45,7 +45,7 @@
 
 use filament_checked::node::{NodeKind, OrderedKind};
 use filament_semantic_value::checking::CheckMode;
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 

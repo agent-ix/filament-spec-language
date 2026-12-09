@@ -54,7 +54,7 @@ impl CauseCodecError {
     #[implements("FR-286-AC-43")]
     pub fn catalog(&self) -> (Code, &'static str) {
         if let Some(failure) = self.output_admission_failure() {
-            return crate::execute::output_admission_catalog(failure);
+            return crate::shared_wire::diagnostic::output_admission_catalog(failure);
         }
         let allocation = (Code::ResourceExhausted, "allocation-failed");
         let capacity = (Code::ResourceExhausted, "reservation-size-overflow");
@@ -227,7 +227,7 @@ mod tests {
                     requested,
                 } => ("output_bytes", limit, consumed, requested),
             };
-            let (code, cause) = crate::execute::output_admission_catalog(original);
+            let (code, cause) = crate::shared_wire::diagnostic::output_admission_catalog(original);
             let diagnostic = crate::OutcomeDiagnostic::from_cause_codec_error(&error);
             let wire = serde_json::to_value(&diagnostic).expect("canonical diagnostic");
             assert_eq!(wire["code"], code.as_str());

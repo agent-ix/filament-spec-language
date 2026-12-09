@@ -75,7 +75,7 @@ code through `simulation`:
   and `engine`, which are in the first group or name `simulation`.
 - `probabilistic/key.rs` names `ModelKeyError`, `ModelRestoreBudget` and
   `encode_reference`; the rest is free.
-- `fairness` names only `fsl_foundation::walk::drop_children`.
+- `fairness` names only `filament_walk::drop_children`.
 
 The certificate checker in `fsl-replay` keeps its own automaton code
 (`fsl-replay/src/certificate/automaton`, 25 files, 9,006 lines). It shares

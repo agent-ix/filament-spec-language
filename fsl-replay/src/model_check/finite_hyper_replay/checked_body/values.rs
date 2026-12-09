@@ -334,7 +334,7 @@ impl<'a> Values<'a, '_> {
                     *optional,
                     node.value_type(),
                 )
-                .map_err(invariant)?
+                .map_err(|fault| invariant(fault.invariant()))?
                 .value
             }
             NodeKind::Present(_) => {
@@ -358,13 +358,13 @@ impl<'a> Values<'a, '_> {
             } => {
                 let arguments = self.pop_many(arguments.len())?;
                 let value = construct_tuple(self.scope.types(), declaration, arguments)
-                    .map_err(invariant)?;
+                    .map_err(|fault| invariant(fault.invariant()))?;
                 outcome_into_stop(retain_composite(value, self.meter))?
             }
             NodeKind::Record { declaration, slots } => {
                 let values = self.pop_many(present_slots(slots))?;
                 let value = construct_record(self.scope.types(), declaration, slots, values)
-                    .map_err(invariant)?;
+                    .map_err(|fault| invariant(fault.invariant()))?;
                 outcome_into_stop(retain_composite(value, self.meter))?
             }
             NodeKind::Collection {

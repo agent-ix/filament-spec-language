@@ -12,7 +12,7 @@ use fsl_semantics::model::domain_package::{
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::{
-    EffectiveId, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
+    DerivationDefect, EffectiveId, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };
 use fsl_semantics::model::links::{ExpandError, Links};
 use fsl_semantics::model::normalize::{
@@ -615,7 +615,7 @@ fn n10_unsorted_derivation_is_refused() {
         .expect("B")
         .to_entry();
     entry.preimage.derivation.swap(0, 1);
-    let (cause, _) = entry
+    let DerivationDefect { cause, .. } = entry
         .preimage
         .validate_derivation()
         .expect_err("a moved fact breaks the ordinals");

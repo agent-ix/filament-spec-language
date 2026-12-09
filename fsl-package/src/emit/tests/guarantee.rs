@@ -286,7 +286,7 @@ fn the_declaration_form_refusals_are_located() {
         panic!("an assembly refusal");
     };
     let gate = refusal
-        .errors
+        .errors()
         .iter()
         .find_map(|error| match &error.cause {
             AssemblyCause::UnselectedModelConstruct(gate)

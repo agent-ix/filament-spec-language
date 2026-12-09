@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! `fsl-cst`: the ADR-011 §6.1 layer **1** crate (ADR-011 §7.3 X-3).
 //!
 //! This layer preserves an exact, recovering concrete syntax tree for the

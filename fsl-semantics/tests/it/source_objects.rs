@@ -79,7 +79,7 @@ fn refusals(declarations: &str) -> Vec<(Refused, String)> {
     let text = format!("{HEADER}{declarations}\n");
     let refusal = assemble(declarations).expect_err("the unit is refused");
     refusal
-        .errors
+        .errors()
         .iter()
         .map(|error| {
             (
@@ -95,7 +95,7 @@ fn refusals(declarations: &str) -> Vec<(Refused, String)> {
 fn refusals_at(declarations: &str) -> Vec<(Refused, usize)> {
     let refusal = assemble(declarations).expect_err("the unit is refused");
     refusal
-        .errors
+        .errors()
         .iter()
         .map(|error| {
             (
@@ -451,7 +451,7 @@ fn model_text(declarations: &str) -> String {
 fn model_refusals_at(declarations: &str) -> Vec<(Refused, usize)> {
     assemble_model(declarations, model_package(false))
         .expect_err("the unit is refused")
-        .errors
+        .errors()
         .iter()
         .map(|error| {
             (
@@ -708,7 +708,7 @@ fn a_redefinition_of_an_operation_the_supertype_lacks_is_refused_at_the_operatio
 fn a_supertype_cycle_is_one_definition_cycle_naming_both_edges() {
     let refusal = assemble("object A extends B { }\nobject B extends A { }")
         .expect_err("the cycle is refused");
-    let [error] = &refusal.errors[..] else {
+    let [error] = refusal.errors() else {
         panic!("one refusal: {refusal:?}");
     };
     let AssemblyCause::SourceObject(SourceObjectFault::SupertypeCycle { edges }) = &error.cause
@@ -1174,7 +1174,7 @@ fn a_source_type_is_visible_only_in_the_unit_that_declares_it() {
             &[],
         )
         .expect_err("the other unit does not see the type");
-        let [error] = &refusal.errors[..] else {
+        let [error] = refusal.errors() else {
             panic!("one refusal: {refusal:?}");
         };
         assert!(
@@ -1250,9 +1250,9 @@ fn source_populations_with_one_name_across_units_are_ambiguous() {
 
     match crate::model_operations::try_assemble_units(&units, &[]) {
         Err(refusal) => {
-            assert_eq!(refusal.errors.len(), 2, "{refusal:?}");
+            assert_eq!(refusal.errors().len(), 2, "{refusal:?}");
             assert!(
-                refusal.errors.iter().all(|error| {
+                refusal.errors().iter().all(|error| {
                     matches!(
                         &error.cause,
                         AssemblyCause::AmbiguousTypeName {
@@ -1265,7 +1265,7 @@ fn source_populations_with_one_name_across_units_are_ambiguous() {
                 "a duplicate source population name must be ambiguous: {refusal:?}"
             );
             let mut observed_spans: Vec<_> = refusal
-                .errors
+                .errors()
                 .iter()
                 .map(|error| (error.span.start, error.span.end))
                 .collect();
@@ -1369,8 +1369,8 @@ fn a_role_and_an_over_see_only_their_own_units_source_types() {
         // the refusal is the assembler's or the check's.
         match assembled {
             Err(refusal) => {
-                assert!(!refusal.errors.is_empty(), "{variant}");
-                for error in &refusal.errors {
+                assert!(!refusal.errors().is_empty(), "{variant}");
+                for error in refusal.errors() {
                     assert!(
                         matches!(& error.cause, AssemblyCause::UnresolvedTypeName { name } if name == "Order"),
                         "{variant}: {error:?}"
@@ -1534,7 +1534,7 @@ post Output using P on O::echo { true }\n";
 fn a_model_typed_member_that_names_nothing_is_refused_at_the_name() {
     let text = "object Z { total: M::Ghost; }\n";
     let refused = assemble_model(text, model_package(false)).expect_err("M::Ghost names nothing");
-    let [error] = &refused.errors[..] else {
+    let [error] = refused.errors() else {
         panic!("one refusal: {refused:?}");
     };
     assert_eq!(
@@ -1727,7 +1727,7 @@ fn a_model_type_resolves_only_through_the_declaring_units_own_aliases() {
     for (a, b) in [(selecting, bare), (bare, selecting)] {
         let refused = assemble_two_units(a, b, models.clone())
             .expect_err("the unit that selects no M cannot name M::Total");
-        let [error] = &refused.errors[..] else {
+        let [error] = refused.errors() else {
             panic!("one refusal: {refused:?}");
         };
         assert_eq!(
@@ -1785,7 +1785,7 @@ unit m : L = rational(1, 1);
 fn refusal_codes(declarations: &str) -> Vec<(Code, Option<&'static str>)> {
     match assemble(declarations) {
         Err(refusal) => refusal
-            .errors
+            .errors()
             .iter()
             .map(|error| (error.cause.code(), Some(error.cause.catalog_code().cause())))
             .collect(),

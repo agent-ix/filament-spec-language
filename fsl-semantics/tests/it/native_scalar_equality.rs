@@ -427,7 +427,7 @@ fn a_declared_form_named_like_a_native_type_makes_the_use_ambiguous() {
     let record = span_of("UUID", 0);
     let used = span_of("UUID", 1);
     let refusal = assemble(declarations).expect_err("the use is ambiguous");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one error: {refusal:?}");
     };
     assert_eq!(error.span, used);
@@ -467,7 +467,7 @@ fn a_near_miss_of_a_native_name_stays_unresolved() {
         .expect_err("not a native name");
         assert!(
             matches!(
-                refusal.errors.as_slice(),
+                refusal.errors(),
                 [error] if error.cause == AssemblyCause::UnresolvedTypeName { name: name.to_owned() }
             ),
             "{name}: {refusal:?}"
@@ -557,7 +557,7 @@ fn a_declared_bytes_record_makes_the_native_name_ambiguous() {
         }
     };
     let refusal = assemble(declarations).expect_err("the use is ambiguous");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one error: {refusal:?}");
     };
     assert_eq!(error.span, span_of(1));

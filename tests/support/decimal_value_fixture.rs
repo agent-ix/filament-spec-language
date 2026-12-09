@@ -93,7 +93,7 @@ pub(super) fn cash_value_type(document: &mut Value) -> Value {
 }
 
 /// An alias and member with their authored Decimal policy removed.
-pub(super) fn policy_less_cash_alias_document() -> Value {
+pub(crate) fn policy_less_cash_alias_document() -> Value {
     let mut document = golden();
     let cash_identity = "ix://test/decimal/Cash";
     let mut cash = type_mut(&mut document, "Rate").clone();

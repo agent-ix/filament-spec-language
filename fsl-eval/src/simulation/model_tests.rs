@@ -59,7 +59,7 @@ mod tests {
                     findings: vec![StateFindings {
                         state: initial.clone(),
                         depth: 0,
-                        findings: vec![incomplete_finding()],
+                        findings: fsl_foundation::NonEmptyVec::new(incomplete_finding(), []),
                     }],
                     initial,
                     steps: Vec::new(),

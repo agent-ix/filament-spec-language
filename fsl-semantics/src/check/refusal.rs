@@ -14,6 +14,7 @@ use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_forms::BinaryOperator;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_foundation::NonEmptyVec;
 use fsl_foundation::Setting;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
@@ -564,7 +565,7 @@ pub enum ProtocolAnchorCause {
         cases: Vec<String>,
         /// What the valuations show, in the order `missing-arm`,
         /// `duplicate-arm`; never empty.
-        failed: Vec<ArmFault>,
+        failed: NonEmptyVec<ArmFault>,
         /// The `choice`'s name span.
         span: Span,
     },
@@ -4079,7 +4080,7 @@ impl<T: Hollow> Drop for Edge<T> {
         self.hollow_payload(&mut pending);
         // Each cause comes off the stack with its own edges still full: hollow
         // them, then let the cause drop, its edges finding nothing to walk.
-        fsl_foundation::walk::drop_owned(pending, |mut cause, pending| {
+        filament_walk::drop_owned(pending, |mut cause, pending| {
             cause.hollow_edges(pending);
         });
     }
@@ -4223,7 +4224,7 @@ impl Drop for TemporalCause {
     fn drop(&mut self) {
         let mut pending = Vec::new();
         self.hollow(&mut pending);
-        fsl_foundation::walk::drop_owned(pending, |mut cause, pending| {
+        filament_walk::drop_owned(pending, |mut cause, pending| {
             cause.hollow_edges(pending);
         });
     }

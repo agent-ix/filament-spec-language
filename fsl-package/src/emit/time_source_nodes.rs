@@ -15,8 +15,7 @@ pub(super) struct TimeSourceNodeRequest<'a> {
     pub(super) graph: &'a CheckedGraph,
     pub(super) timed_models_by_source: &'a TimedModelsBySource<'a>,
     pub(super) existing_node_ids: &'a mut BTreeSet<CheckedNodeId>,
-    pub(super) clock_place_nodes:
-        &'a BTreeMap<CheckedNodeId, Result<CheckedClockPlace, &'static str>>,
+    pub(super) clock_place_nodes: &'a ClockPlaces,
     pub(super) text_type: &'a CheckedNodeId,
     pub(super) rational_type: &'a CheckedNodeId,
     pub(super) nodes: &'a mut Vec<CheckedSemanticNodeV2>,
@@ -125,9 +124,7 @@ pub(super) fn append_time_source_nodes(
                     let written = clock_place_nodes.get(&id).ok_or(
                         EmitRefusal::TimedModelWriterInvariant("a clock place S3 wrote is emitted"),
                     )?;
-                    written
-                        .clone()
-                        .map_err(EmitRefusal::TimedModelWriterInvariant)
+                    written.clone().map_err(EmitRefusal::from)
                 })
                 .collect::<Result<_, _>>()?;
         // FSpec FR-322 "Timed-model nodes": one `urgency` node for each
@@ -273,10 +270,7 @@ pub(super) fn append_time_source_nodes(
         for nominal in &source.nominal_nodes {
             write_time_nominal(ids, graph, nominal, &source_region, nodes, source_map)?;
         }
-        for node in model
-            .write_nodes()
-            .map_err(EmitRefusal::TimedModelWriterInvariant)?
-        {
+        for node in model.write_nodes()? {
             // A clock place is S3's node, emitted with the graph.
             if existing_node_ids.contains(&node.node_id) {
                 continue;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! Non-core request-file intake and orchestration (FR-027, FR-100, FR-287).
 //!
 //! Filesystem reads live here, above the qualified core. The driver consumes

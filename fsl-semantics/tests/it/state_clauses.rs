@@ -59,7 +59,7 @@ fn check(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<(Code, Option<
         Ok(declarations) => declarations,
         Err(refusal) => {
             return Err(refusal
-                .errors
+                .errors()
                 .iter()
                 .map(|error| (error.cause.code(), Some(error.cause.catalog_code().cause())))
                 .collect())
@@ -101,7 +101,8 @@ fn check_refusals(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<Seman
 fn assembly_refusals(document: &[u8], body: &str) -> Vec<AssemblyError> {
     admit_and_assemble_with_body(document, body)
         .expect_err("assembly refused")
-        .errors
+        .into_errors()
+        .into_vec()
 }
 
 #[trace("FR-104-AC-7", "TC-902")]

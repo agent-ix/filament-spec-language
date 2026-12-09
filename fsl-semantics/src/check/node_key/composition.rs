@@ -68,7 +68,7 @@ pub struct CompositionTerm {
     environment: Vec<EnvironmentEntry>,
 }
 
-fsl_foundation::debug_with_struct!(CompositionTerm, "CompositionTerm" { rule: plain, composition_profile: plain, components: with, guarantees: with, relies: with, liveness_dependencies: with, supplies: with, environment: with });
+filament_semantic_value::debug_with_struct!(CompositionTerm, "CompositionTerm" { rule: plain, composition_profile: plain, components: with, guarantees: with, relies: with, liveness_dependencies: with, supplies: with, environment: with });
 
 /// The ordered body arrays of a component composition term.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -87,7 +87,7 @@ pub struct CompositionEntries {
     pub environment: Vec<EnvironmentEntry>,
 }
 
-fsl_foundation::debug_with_struct!(CompositionEntries, "CompositionEntries" { components: with, guarantees: with, relies: with, liveness_dependencies: with, supplies: with, environment: with });
+filament_semantic_value::debug_with_struct!(CompositionEntries, "CompositionEntries" { components: with, guarantees: with, relies: with, liveness_dependencies: with, supplies: with, environment: with });
 
 /// One component: `{name, package, subject}`.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -97,7 +97,7 @@ pub struct ComponentEntry {
     subject: NodeRef,
 }
 
-fsl_foundation::debug_with_struct!(ComponentEntry, "ComponentEntry" { name: plain, package: plain, subject: with });
+filament_semantic_value::debug_with_struct!(ComponentEntry, "ComponentEntry" { name: plain, package: plain, subject: with });
 
 /// A component's temporal clause: `{component, clause}`.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -106,7 +106,7 @@ pub struct ClauseEntry {
     clause: NodeRef,
 }
 
-fsl_foundation::debug_with_struct!(ClauseEntry, "ClauseEntry" { component: plain, clause: with });
+filament_semantic_value::debug_with_struct!(ClauseEntry, "ClauseEntry" { component: plain, clause: with });
 
 /// A `rely` or `depends` premise: `{guarantee, on}`.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -115,7 +115,7 @@ pub struct PremiseEntry {
     on: ClauseEntry,
 }
 
-fsl_foundation::debug_with_struct!(PremiseEntry, "PremiseEntry" { guarantee: with, on: with });
+filament_semantic_value::debug_with_struct!(PremiseEntry, "PremiseEntry" { guarantee: with, on: with });
 
 /// A scheduling `supplies` constraint: `{kind, granularity, context,
 /// operation}`.
@@ -127,7 +127,7 @@ pub struct SupplyEntry {
     operation: String,
 }
 
-fsl_foundation::debug_with_struct!(SupplyEntry, "SupplyEntry" { kind: plain, granularity: plain, context: with, operation: plain });
+filament_semantic_value::debug_with_struct!(SupplyEntry, "SupplyEntry" { kind: plain, granularity: plain, context: with, operation: plain });
 
 impl ComponentEntry {
     /// The component `name` over the package `package`, whose subject is the

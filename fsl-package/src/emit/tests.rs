@@ -525,7 +525,7 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
         [7, 2, 7].map(CheckedOperandEntry::Node)
     );
     let (_, emission) = emit_from_text("function f using v(): Integer pure { 1 }\n");
-    let graph = WireGraph::of_package_bytes(emission.package.bytes()).unwrap();
+    let graph = WireGraph::read_package_bytes(emission.package.bytes()).unwrap();
     let mut nodes = typed_nodes(&emission);
     let foreign = CheckedTerm::DependencyReference {
         package: "dependency".into(),
@@ -3762,7 +3762,7 @@ fn an_unknown_model_type_refuses_at_the_assembler_and_a_missing_package_at_intak
         Vec::new(),
     )
     .expect_err("M::Nope refuses");
-    let [error] = &refusal.errors[..] else {
+    let [error] = &refusal.errors()[..] else {
         panic!("one error: {refusal:?}");
     };
     assert_eq!(
@@ -3825,7 +3825,7 @@ fn a_model_declaration_with_no_admitted_package_refuses_at_the_assembler() {
         Vec::new(),
     )
     .expect_err("no package is admitted for M");
-    let first = &refusal.errors[0];
+    let first = &refusal.errors()[0];
     assert_eq!(
         first.cause,
         fsl_semantics::check::AssemblyCause::UnadmittedModel {

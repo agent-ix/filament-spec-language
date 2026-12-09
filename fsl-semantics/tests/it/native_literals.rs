@@ -1134,7 +1134,7 @@ fn refused_in_any_stage(declarations: &str) -> CatalogCode {
         SelectedModels::default(),
         Vec::new(),
     ) {
-        Err(refusal) => refusal.errors[0].cause.catalog_code(),
+        Err(refusal) => refusal.errors()[0].cause.catalog_code(),
         Ok(declarations) => {
             let refusals = declarations
                 .check(

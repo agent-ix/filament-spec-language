@@ -8,12 +8,13 @@ use std::path::{Path, PathBuf};
 
 use ix_trace_rs::implements;
 use quote::ToTokens;
+use syn::parse::{Parse, ParseStream};
 use syn::visit::Visit;
 use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 
 const BASELINE: &str = include_str!("public-surface.baseline");
-const ORIGIN_FINGERPRINT: u64 = 0xf1a9f08f0c7ce9b3;
-const ACTIVE_FINGERPRINT: u64 = 0xf00c2a258f356e9f;
+const ORIGIN_FINGERPRINT: u64 = 0x086f2a655d39ebaa;
+const ACTIVE_FINGERPRINT: u64 = 0xa7675ff6e30284ae;
 
 /// Generated baseline contents and the fingerprints the caller must pin.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -867,12 +868,56 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
     }
 
     fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
+        if item.mac.path.is_ident("test_support_public") {
+            if let Ok(mut input) = syn::parse2::<TestSupportPublicInput>(item.mac.tokens.clone()) {
+                set_public_visibility(&mut input.item);
+                let previous = self.test_support;
+                self.test_support = true;
+                self.visit_item(&input.item);
+                self.test_support = previous;
+            }
+        }
         if has_macro_export(&item.attrs) {
             if let Some(name) = &item.ident {
                 self.add(vec![name.to_string()], "macro", self.test_support);
             }
         }
         syn::visit::visit_item_macro(self, item);
+    }
+}
+
+struct TestSupportPublicInput {
+    item: Item,
+}
+
+impl Parse for TestSupportPublicInput {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let _: Visibility = input.parse()?;
+        input.parse::<syn::Token![,]>()?;
+        let attributes = Attribute::parse_outer(input)?;
+        let mut item: Item = input.parse()?;
+        match &mut item {
+            Item::Enum(item) => item.attrs.splice(0..0, attributes),
+            Item::Fn(item) => item.attrs.splice(0..0, attributes),
+            Item::Struct(item) => item.attrs.splice(0..0, attributes),
+            Item::Trait(item) => item.attrs.splice(0..0, attributes),
+            _ => return Err(input.error("unsupported test_support_public item")),
+        };
+        if input.peek(syn::Token![,]) {
+            input.parse::<syn::Token![,]>()?;
+        }
+        Ok(Self { item })
+    }
+}
+
+fn set_public_visibility(item: &mut Item) {
+    let public: Visibility = syn::parse_quote!(pub);
+    match item {
+        Item::Enum(item) => item.vis = public,
+        Item::Fn(item) => item.vis = public,
+        Item::Struct(item) => item.vis = public,
+        Item::Trait(item) => item.vis = public,
+        _ => {}
     }
 }
 
@@ -1597,6 +1642,7 @@ mod tests {
     use super::{check_fingerprints, check_with_baseline, fingerprint, unused_public_items};
     use ix_trace_rs::trace;
     use std::fs;
+    use std::io::Write;
 
     fn fixture() -> tempfile::TempDir {
         let root = tempfile::tempdir().expect("fixture root");
@@ -1608,13 +1654,14 @@ mod tests {
         fs::create_dir_all(root.path().join("provider/src")).unwrap();
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
         fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
+        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\n").unwrap();
         fs::create_dir_all(root.path().join("consumer/src")).unwrap();
         fs::create_dir_all(root.path().join("consumer/tests")).unwrap();
         fs::write(root.path().join("consumer/Cargo.toml"), "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n[dev-dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n").unwrap();
         fs::write(root.path().join("consumer/src/lib.rs"), "use provider::{Metrics, PublicAlias, Service, Used, ViaGlob};\npub struct Local;\nimpl provider::Hooks for Local { fn called(&self) {} }\npub struct Wrapped { metrics: Metrics }\npub fn use_api(_: Used) { let service: Service = Service; service.called(); let alias: PublicAlias = PublicAlias; alias.works(); let _: ViaGlob = ViaGlob; let wrapped = Wrapped { metrics: Metrics { used: 1, dormant: 0, value: 0 } }; assert_eq!(wrapped.metrics.used, 1); let decoy = LocalDecoy { value: 2 }; assert_eq!(decoy.value, 2); }\npub struct LocalDecoy { value: usize }\npub fn use_hook(hook: &dyn provider::Hooks) { hook.called(); }\n").unwrap();
         fs::write(
             root.path().join("consumer/tests/api.rs"),
-            "use provider::{SupportOnly, TestOnly};\nfn exercise(_: SupportOnly, _: TestOnly) {}\n",
+            "use provider::{MacroUsed, SupportOnly, TestOnly};\nfn exercise(_: MacroUsed, _: SupportOnly, _: TestOnly) {}\n",
         )
         .unwrap();
         root
@@ -1631,6 +1678,8 @@ mod tests {
         assert!(paths.contains(&"Metrics::dormant"));
         assert!(paths.contains(&"Metrics::value"));
         assert!(paths.contains(&"TestOnly"));
+        assert!(paths.contains(&"MacroUnused"));
+        assert!(paths.contains(&"MacroUnused::Variant"));
         assert!(!paths.contains(&"Used"));
         assert!(!paths.contains(&"Service::called"));
         assert!(!paths.contains(&"Metrics::used"));
@@ -1639,6 +1688,7 @@ mod tests {
         assert!(!paths.contains(&"PublicAlias::works"));
         assert!(!paths.contains(&"ViaGlob"));
         assert!(!paths.contains(&"SupportOnly"));
+        assert!(!paths.contains(&"MacroUsed"));
     }
 
     #[trace("FR-060-AC-11")]

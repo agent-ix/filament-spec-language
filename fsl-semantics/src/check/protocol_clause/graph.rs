@@ -24,6 +24,50 @@ use super::types::{
 use crate::check::refusal::{internal::semantic_key, KeyFault};
 use crate::check::refusal::{ProtocolAnchorCause, SemanticCheckRefusal};
 
+/// A protocol form the structural edges need and S2 did not supply.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{}", self.invariant())]
+enum ProtocolShape {
+    /// `protocol-case-body`.
+    CaseBody,
+    /// `protocol-parallel-form`.
+    ParallelForm,
+    /// `protocol-branch-body`.
+    BranchBody,
+    /// `protocol-repeat-form`.
+    RepeatForm,
+    /// `protocol-repeat-body`.
+    RepeatBody,
+    /// `protocol-repeat-exhausted`.
+    RepeatExhausted,
+    /// `protocol-await-form`.
+    AwaitForm,
+    /// `protocol-await-event`.
+    AwaitEvent,
+    /// `protocol-await-then`.
+    AwaitThen,
+    /// `protocol-await-timeout`.
+    AwaitTimeout,
+}
+
+impl ProtocolShape {
+    /// The broken invariant's name.
+    const fn invariant(self) -> &'static str {
+        match self {
+            Self::CaseBody => "protocol-case-body",
+            Self::ParallelForm => "protocol-parallel-form",
+            Self::BranchBody => "protocol-branch-body",
+            Self::RepeatForm => "protocol-repeat-form",
+            Self::RepeatBody => "protocol-repeat-body",
+            Self::RepeatExhausted => "protocol-repeat-exhausted",
+            Self::AwaitForm => "protocol-await-form",
+            Self::AwaitEvent => "protocol-await-event",
+            Self::AwaitThen => "protocol-await-then",
+            Self::AwaitTimeout => "protocol-await-timeout",
+        }
+    }
+}
+
 /// What [`compile`] builds: the control tree and its edge relation.
 pub(super) struct Compiled {
     pub(super) tree: CheckedControlTree,
@@ -155,7 +199,7 @@ impl Builder<'_> {
     }
 
     /// The structural edges of `node` (FSpec FR-464 table).
-    fn structural(&mut self, node: usize) -> Result<(), &'static str> {
+    fn structural(&mut self, node: usize) -> Result<(), ProtocolShape> {
         let protocol = self.protocol;
         let kind = protocol.declarations[node].kind;
         match kind {
@@ -174,7 +218,7 @@ impl Builder<'_> {
             }
             ProtocolNodeKind::Choice => {
                 for case in self.children(node).to_vec() {
-                    let body = self.body(case).ok_or("protocol-case-body")?;
+                    let body = self.body(case).ok_or(ProtocolShape::CaseBody)?;
                     self.edge(EdgeKind::Branch, enter(node), enter(body));
                     self.edge(EdgeKind::Branch, exit(body), exit(node));
                 }
@@ -184,14 +228,14 @@ impl Builder<'_> {
                     .parallels
                     .iter()
                     .find(|parallel| parallel.declaration == node)
-                    .ok_or("protocol-parallel-form")?;
+                    .ok_or(ProtocolShape::ParallelForm)?;
                 let joined: BTreeSet<&str> = form
                     .labels
                     .iter()
                     .map(|label| label.name.as_str())
                     .collect();
                 for branch in self.children(node).to_vec() {
-                    let body = self.body(branch).ok_or("protocol-branch-body")?;
+                    let body = self.body(branch).ok_or(ProtocolShape::BranchBody)?;
                     self.edge(EdgeKind::Branch, enter(node), enter(body));
                     if joined.contains(protocol.declarations[branch].name.name.as_str()) {
                         self.edge(EdgeKind::Join, exit(body), exit(node));
@@ -203,16 +247,16 @@ impl Builder<'_> {
                     .repeats
                     .iter()
                     .find(|repeat| repeat.declaration == node)
-                    .ok_or("protocol-repeat-form")?;
+                    .ok_or(ProtocolShape::RepeatForm)?;
                 let body = self
                     .child_within(node, form.body)
-                    .ok_or("protocol-repeat-body")?;
+                    .ok_or(ProtocolShape::RepeatBody)?;
                 self.edge(EdgeKind::RepeatProgress, enter(node), enter(body));
                 self.edge(EdgeKind::RepeatProgress, exit(body), exit(node));
                 if let Some(span) = form.exhausted {
                     let exhausted = self
                         .child_within(node, span)
-                        .ok_or("protocol-repeat-exhausted")?;
+                        .ok_or(ProtocolShape::RepeatExhausted)?;
                     self.edge(EdgeKind::RepeatProgress, enter(node), enter(exhausted));
                     self.edge(EdgeKind::RepeatProgress, exit(exhausted), exit(node));
                 }
@@ -223,19 +267,19 @@ impl Builder<'_> {
                     .awaits
                     .iter()
                     .find(|await_form| await_form.declaration == node)
-                    .ok_or("protocol-await-form")?;
+                    .ok_or(ProtocolShape::AwaitForm)?;
                 let event = self
                     .children(node)
                     .iter()
                     .copied()
                     .find(|&child| protocol.declarations[child].name.span == form.matched.span)
-                    .ok_or("protocol-await-event")?;
+                    .ok_or(ProtocolShape::AwaitEvent)?;
                 let then = self
                     .child_within(node, form.then)
-                    .ok_or("protocol-await-then")?;
+                    .ok_or(ProtocolShape::AwaitThen)?;
                 let timeout = self
                     .child_within(node, form.timeout)
-                    .ok_or("protocol-await-timeout")?;
+                    .ok_or(ProtocolShape::AwaitTimeout)?;
                 self.edge(EdgeKind::AwaitSuccess, enter(node), enter(event));
                 self.edge(EdgeKind::AwaitSuccess, exit(event), enter(then));
                 self.edge(EdgeKind::AwaitSuccess, exit(then), exit(node));
@@ -312,8 +356,8 @@ pub(super) fn compile(
         });
     }
     for control in &controls {
-        if let Err(invariant) = builder.structural(control.node.0) {
-            return Err(fault(invariant));
+        if let Err(shape) = builder.structural(control.node.0) {
+            return Err(fault(shape.invariant()));
         }
     }
 

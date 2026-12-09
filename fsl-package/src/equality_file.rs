@@ -6,7 +6,7 @@
 //! The rows are Contract IR's `SelectedEqualityApplicationRow`,
 //! `SelectedEqualityFactRow` and `SelectedSourceUnitRow`. Their node ids and
 //! keys are spelled with the wire node ids of the package
-//! (`WireGraph::of_package_bytes`). `read` derives no row from the package
+//! (`WireGraph::read_package_bytes`). `read` derives no row from the package
 //! bytes, a display name or source text.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -105,7 +105,7 @@ impl Drop for Json {
     /// Moves every nested value onto one heap stack and drops each with its
     /// children already taken, so dropping a deep value never recurses.
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, |json, out| match json {
+        filament_walk::drop_children(self, |json, out| match json {
             Json::Array(items) => out.append(items),
             Json::Object(members) => out.extend(members.drain(..).map(|(_, value)| value)),
             Json::Null | Json::Bool(_) | Json::Int(_) | Json::Text(_) => {}

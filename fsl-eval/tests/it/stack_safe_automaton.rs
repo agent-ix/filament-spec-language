@@ -112,6 +112,9 @@ fn timed_clause(formula: CheckedFormula) -> CheckedTemporalClause {
         Vec::new(),
         temporal_claim(BTreeMap::new(), true, Vec::new(), BTreeSet::new(), false),
         CaptureSite::Never,
+        Default::default(),
+        None,
+        true,
     )
 }
 

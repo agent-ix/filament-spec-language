@@ -433,7 +433,7 @@ fn a_second_claim_with_a_name_refuses_at_the_second() {
     let (unit, _) = config_unit_with_body(&document, &body);
     let refusal = admit_and_assemble_with_body(&document, &body)
         .expect_err("a duplicate name refuses at assembly");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one error: {refusal:?}");
     };
     assert_eq!(error.cause.code(), Code::ConflictingDeclaration);
@@ -466,7 +466,7 @@ fn an_over_type_that_is_not_an_object_type_refuses_at_the_type() {
     let (unit, _) = config_unit_with_body(&document, body);
     let refusal = admit_and_assemble_with_body(&document, body)
         .expect_err("a non-object over type refuses at assembly");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one error: {refusal:?}");
     };
     assert_eq!(error.cause.code(), Code::IllTyped);

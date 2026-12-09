@@ -187,7 +187,7 @@ impl<'a> Model<'a, '_> {
                     node.value_type(),
                     witnessed,
                 )
-                .map_err(invariant)
+                .map_err(|fault| invariant(fault.invariant()))
             }
             NodeKind::History { field, .. } => {
                 let Value::Reference(reference) = self.pop()? else {

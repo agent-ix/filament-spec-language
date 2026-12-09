@@ -2100,10 +2100,8 @@ fn finish_recording_acquisition_headers(
         let mut valid = header.set_str("locus", "");
         match error {
             Read::NativePrefix(_) | Read::RecordingPreparation(_)
-                if recording_read_native_prefix(error).is_some() =>
+                if let Some(native) = recording_read_native_prefix(error) =>
             {
-                let native =
-                    recording_read_native_prefix(error).expect("matched original native source");
                 use fsl_analyze::protocol_analysis::recording::RecordingRefusal;
                 use fsl_eval::simulation::model::{
                     ModelKeyError as Key, ModelKeyExpansionError as Expansion,
@@ -3627,30 +3625,20 @@ fn check_argv(
         });
     }
     if fences {
-        if markdown
-            || extensions_file.is_some()
-            || inventory_root.is_none()
-            || fence_alias.is_none()
-        {
+        let both = markdown || extensions_file.is_some();
+        let (false, Some(root), Some(alias)) = (both, inventory_root, fence_alias) else {
             return Err(check_option_refusal(
                 "--fences",
                 "requires --root and --alias and cannot be combined with --markdown or --extensions",
             ));
-        }
+        };
         if positionals.is_empty() || module_roots.is_empty() {
             return Err(check_option_refusal(
                 "--fences",
                 "requires at least one artifact path and one --module-root",
             ));
         }
-        return check_fences_argv(
-            directory,
-            inventory_root.expect("validated root"),
-            fence_alias.expect("validated alias"),
-            &module_roots,
-            &positionals,
-        )
-        .map(Some);
+        return check_fences_argv(directory, root, alias, &module_roots, &positionals).map(Some);
     }
     if inventory_root.is_some() || fence_alias.is_some() || !module_roots.is_empty() {
         return Err(check_option_refusal(

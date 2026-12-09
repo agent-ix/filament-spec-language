@@ -9,7 +9,7 @@ description = "ADR-011 §6.1 layer F: absence/json-number/serde-object utilities
 
 [features]
 default = ["std"]
-std = ["serde/std", "serde_json/std", "thiserror/std"]
+std = ["serde/std", "serde_json/std", "thiserror/std", "filament-semantic-value/std"]
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
@@ -31,7 +31,6 @@ thiserror = { version = "2.0.20", default-features = false }
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-unreachable_pub = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [lints.clippy]

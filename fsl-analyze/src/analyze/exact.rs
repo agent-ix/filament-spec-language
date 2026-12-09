@@ -135,9 +135,10 @@ pub struct ExactProbabilityEvidence {
     pub side: ProbabilityBoundSide,
 }
 
+test_support_public!(pub(super),
 /// Work phases exposed to the probabilistic integration tests.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ExactWorkPhase {
+enum ExactWorkPhase {
     /// The first product construction.
     Product,
     /// The proof-only product used to discover an undefined path.
@@ -159,6 +160,7 @@ pub enum ExactWorkPhase {
     /// Independently replaying an undefined witness.
     UndefinedReplay,
 }
+);
 
 /// A cumulative item-work boundary around one exact phase.
 #[cfg(feature = "test-support")]
@@ -5382,8 +5384,9 @@ fn settle_certificate(
         }
         _ => None,
     };
-    let certificate = match (bounded_formula, qualified.as_ref()) {
-        (Some(_), Some(monitor)) => bounded_certificate_of(
+    let budget = candidate_budget.as_mut();
+    let certificate = match (bounded_formula, qualified.as_ref(), budget) {
+        (Some(_), Some(monitor), budget) => bounded_certificate_of(
             product,
             reference,
             values,
@@ -5396,17 +5399,10 @@ fn settle_certificate(
                 },
             ),
             cancel,
-            candidate_budget.as_mut(),
+            budget,
         ),
-        (None, _) if candidate_budget.is_some() => candidate::values(
-            product,
-            bindings,
-            values,
-            candidate_budget
-                .as_mut()
-                .expect("quantitative candidate budget"),
-        ),
-        (None, _) => certificate_of(
+        (None, _, Some(budget)) => candidate::values(product, bindings, values, budget),
+        (None, _, None) => certificate_of(
             product,
             reference,
             values,
@@ -5423,7 +5419,7 @@ fn settle_certificate(
             },
             cancel,
         ),
-        (Some(_), None) => return broken(),
+        (Some(_), None, _) => return broken(),
     };
     let mut certificate = match certificate {
         Ok(certificate) => certificate,

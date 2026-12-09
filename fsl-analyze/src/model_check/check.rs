@@ -1889,10 +1889,11 @@ pub fn check_protocol_with_cycle_reads(
     .and_then(|output| output)
 }
 
+test_support_public!(pub(crate),
 /// Settle a protocol outcome while its exact admitted native system is alive.
 /// An implementation performs all work that borrows the system before returning;
 /// the output cannot retain this check's local subject borrow.
-pub trait ProtocolFinalizer {
+trait ProtocolFinalizer {
     /// The settlement owned after this one original native check.
     type Output;
 
@@ -1939,14 +1940,16 @@ pub trait ProtocolFinalizer {
         system: ProtocolSystem<'_, M>,
     ) -> Self::Output;
 }
+);
 
+test_support_public!(pub(super),
 /// Run the original protocol check under its original published verdict
 /// allowance, preserving its admitted system through the one-shot finalizer.
 /// Ordinary checking immediately shares this same budget and dispatch policy.
 /// The test-support export exposes this native lifetime seam, not an evaluator
 /// or a diagnostic completion callback.
 #[implements("FR-226-AC-13", "FR-225-AC-4")]
-pub fn check_protocol_finalizing_published<F: ProtocolFinalizer>(
+fn check_protocol_finalizing_published<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     cancel: &Cancel,
@@ -1965,6 +1968,7 @@ pub fn check_protocol_finalizing_published<F: ProtocolFinalizer>(
         finalizer,
     )
 }
+);
 
 struct OutcomeOnly;
 
@@ -4919,11 +4923,10 @@ where
         instances: &[Instance],
     ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
         self.capture_search_entry();
-        if self
+        if let Some(ceiling) = self
             .spill_memory_ceiling_bytes
-            .is_some_and(|ceiling| ceiling < 64)
+            .filter(|ceiling| *ceiling < 64)
         {
-            let ceiling = self.spill_memory_ceiling_bytes.expect("checked above");
             return Ok(ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
                 limit: Some(ReachedLimit {
@@ -6033,15 +6036,14 @@ where
             }
         }
         if spill_exact_key {
-            if self.scratch.is_none() {
-                self.scratch =
-                    Some(Scratch::create("seen-set").map_err(ModelCheckRefusal::SpillStorage)?);
-            }
+            let scratch = match &mut self.scratch {
+                Some(scratch) => scratch,
+                empty => empty
+                    .insert(Scratch::create("seen-set").map_err(ModelCheckRefusal::SpillStorage)?),
+            };
             if self.state_keys.is_none() {
                 self.state_keys = Some(
-                    self.scratch
-                        .as_ref()
-                        .expect("scratch is created above")
+                    scratch
                         .create_state_key_store()
                         .map_err(ModelCheckRefusal::SpillStorage)?,
                 );

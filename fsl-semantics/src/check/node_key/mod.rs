@@ -7,8 +7,9 @@
 //! they no longer derive identities from canonical preimages or digests.
 
 use filament_canonical::FixedShape;
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
-use fsl_foundation::walk::{drop_owned, fold, Entered, Fold, Kids};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
+use filament_walk::drop_owned;
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 use serde::Serialize;
 

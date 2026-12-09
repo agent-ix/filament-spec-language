@@ -327,24 +327,20 @@ impl ProtocolSelection {
     /// Checks that every supplied Quire identity is present and unambiguous.
     /// Classification semantics stay with PLAT-1864 and are not recomputed.
     #[implements("FR-1050-AC-9")]
-    pub fn validate_quire_assignments(&self) -> Result<(), &'static str> {
+    pub fn validate_quire_assignments(&self) -> Result<(), QuireAssignmentError> {
         let mut declarations = BTreeSet::new();
         let mut assignments = BTreeSet::new();
         for role in self.roles.values() {
             let Some(input) = &role.quire_assignment else {
                 if role.expected_role_spec.is_some() || role.selected_scope.is_some() {
-                    return Err(
-                        "subject.protocol.roles expected_role_spec and selected_scope require quire_assignment",
-                    );
+                    return Err(QuireAssignmentError::WithoutAssignment);
                 }
                 continue;
             };
             let (Some(expected_role_spec), Some(selected_scope)) =
                 (&role.expected_role_spec, &role.selected_scope)
             else {
-                return Err(
-                    "subject.protocol.roles.quire_assignment requires independent expected_role_spec and selected_scope identities",
-                );
+                return Err(QuireAssignmentError::WithoutIndependentIdentities);
             };
             let identities = [
                 expected_role_spec,
@@ -360,58 +356,42 @@ impl ProtocolSelection {
                 .iter()
                 .any(|reference| reference.authority.is_empty() || reference.identity.is_empty())
             {
-                return Err("subject.protocol.roles.quire_assignment contains an empty identity");
+                return Err(QuireAssignmentError::EmptyIdentity);
             }
             if input.assigned_principal != input.principal {
-                return Err(
-                    "subject.protocol.roles.quire_assignment assigned_principal does not resolve to its Principal",
-                );
+                return Err(QuireAssignmentError::PrincipalUnresolved);
             }
             if input.assigned_role != input.role_spec {
-                return Err(
-                    "subject.protocol.roles.quire_assignment assigned_role does not resolve to its RoleSpec",
-                );
+                return Err(QuireAssignmentError::RoleUnresolved);
             }
             if input.role_spec != *expected_role_spec {
-                return Err(
-                    "subject.protocol.roles.quire_assignment RoleSpec does not match expected_role_spec",
-                );
+                return Err(QuireAssignmentError::RoleSpecMismatch);
             }
             if input.applies_to_scope.is_empty()
                 || input.applies_to_scope.iter().any(|reference| {
                     reference.authority.is_empty() || reference.identity.is_empty()
                 })
             {
-                return Err(
-                    "subject.protocol.roles.quire_assignment.applies_to_scope must contain resolved identities",
-                );
+                return Err(QuireAssignmentError::UnresolvedScope);
             }
             let scopes: BTreeSet<_> = input.applies_to_scope.iter().collect();
             if scopes.len() != input.applies_to_scope.len() {
-                return Err(
-                    "subject.protocol.roles.quire_assignment.applies_to_scope contains an ambiguous duplicate reference",
-                );
+                return Err(QuireAssignmentError::DuplicateScope);
             }
             if !input.applies_to_scope.contains(selected_scope) {
-                return Err(
-                    "subject.protocol.roles.quire_assignment.applies_to_scope does not include selected_scope",
-                );
+                return Err(QuireAssignmentError::ScopeNotIncluded);
             }
             if !declarations.insert((
                 input.declaration.authority.as_str(),
                 input.declaration.identity.as_str(),
             )) {
-                return Err(
-                    "subject.protocol.roles contains an ambiguous duplicate RoleAssignment declaration",
-                );
+                return Err(QuireAssignmentError::DuplicateDeclaration);
             }
             if !assignments.insert((
                 input.assignment.authority.as_str(),
                 input.assignment.identity.as_str(),
             )) {
-                return Err(
-                    "subject.protocol.roles contains an ambiguous duplicate RoleAssignment reference",
-                );
+                return Err(QuireAssignmentError::DuplicateReference);
             }
         }
         Ok(())
@@ -2500,6 +2480,9 @@ mod held_identity;
 mod package_run;
 #[cfg(feature = "test-support")]
 pub use package_run::simulation_extents;
+pub use package_run::OperationContractFact;
+mod quire_assignment;
+pub use quire_assignment::QuireAssignmentError;
 pub(crate) mod package_value;
 pub use package_value::{clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim};
 
@@ -3662,7 +3645,7 @@ fn protocol_analysis_selection(
     };
     let assessed_root_draft =
         fsl_replay::protocol_analysis::AssessedRootDraft::read_wire(root_wire)
-            .map_err(|member| invalid_member_cause(index, name, member, "invalid-value"))?;
+            .map_err(|member| invalid_member_cause(index, name, member.path(), "invalid-value"))?;
     if kind == Capability::LocalProjection && role.is_none() {
         return Err(invalid_member(index, name, "options.role"));
     }
@@ -3772,7 +3755,7 @@ fn recording_assessed_root(
     }
     fsl_replay::protocol_analysis::AssessedRootDraft::read_wire(root)
         .map(Some)
-        .map_err(|member| invalid_member_cause(index, name, member, "invalid-value"))
+        .map_err(|member| invalid_member_cause(index, name, member.path(), "invalid-value"))
 }
 
 #[implements("FR-636-AC-9", "FR-636-AC-10")]

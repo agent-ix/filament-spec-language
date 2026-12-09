@@ -10,7 +10,9 @@ use fsl_semantics::model::domain_package::{
     ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
-use fsl_semantics::model::key::{EffectiveDeclarationPreimage, Fact, RULE_QUALIFY};
+use fsl_semantics::model::key::{
+    DerivationDefect, EffectiveDeclarationPreimage, Fact, RULE_QUALIFY,
+};
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome, ViewEntry};
 use fsl_semantics::model::refusal::ModelRefusalCause;
 use ix_trace_rs::trace;
@@ -150,7 +152,7 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
 
     let mut unsorted = d_x.clone();
     unsorted.derivation.swap(0, 1);
-    let (cause, _) = unsorted
+    let DerivationDefect { cause, .. } = unsorted
         .validate_derivation()
         .expect_err("swapped ordinals refuse");
     assert!(matches!(
@@ -179,7 +181,7 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
             },
         ],
     };
-    let (cause, _) = duplicate
+    let DerivationDefect { cause, .. } = duplicate
         .validate_derivation()
         .expect_err("same rule and inputs refuse");
     assert!(matches!(
@@ -218,7 +220,7 @@ fn exact_qualify_duplicate_path_is_rejected_from_another_crate() {
         ],
     };
 
-    let (cause, _) = preimage
+    let DerivationDefect { cause, .. } = preimage
         .validate_derivation()
         .expect_err("duplicate qualify path is refused");
     assert_eq!(

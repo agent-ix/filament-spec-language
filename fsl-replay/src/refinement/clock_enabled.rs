@@ -63,16 +63,49 @@ fn holds(op: ClockOp, value: &Value, after: &Rational, bound: &Rational) -> bool
     }
 }
 
+/// Why the abstract clocks of a loop cannot be read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{}", self.label())]
+pub enum ClockReadError {
+    /// Timed-abstract-loop-shape.
+    LoopShape,
+    /// Timed-abstract-midpoint.
+    Midpoint,
+    /// Timed-abstract-invariant.
+    Invariant,
+    /// Timed-abstract-state-key.
+    StateKey,
+    /// Timed-abstract-guard.
+    Guard,
+    /// Timed-abstract-rows.
+    Rows,
+}
+
+impl ClockReadError {
+    /// The fault label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::LoopShape => "timed-abstract-loop-shape",
+            Self::Midpoint => "timed-abstract-midpoint",
+            Self::Invariant => "timed-abstract-invariant",
+            Self::StateKey => "timed-abstract-state-key",
+            Self::Guard => "timed-abstract-guard",
+            Self::Rows => "timed-abstract-rows",
+        }
+    }
+}
+
 /// Each convex part of `step`'s guard with the target's time invariants on
 /// the clocks the step does not reset; none when a reset value breaks a
 /// target bound.
 fn enabling_parts(
     timed: &TimedSystem<'_, '_>,
     step: &GuardedStep,
-) -> Result<Vec<Vec<PlaceConstraint>>, &'static str> {
+) -> Result<Vec<Vec<PlaceConstraint>>, ClockReadError> {
     let target = timed
         .invariants(step.post())
-        .map_err(|_| "timed-abstract-invariant")?;
+        .map_err(|_| ClockReadError::Invariant)?;
     let mut pulled_back = Vec::with_capacity(target.len());
     for bound in target {
         if let Some((_, value)) = step
@@ -118,17 +151,17 @@ fn candidate_invariants(
     abstract_system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     candidates: &[ModelState],
-) -> Result<CandidateInvariants, &'static str> {
+) -> Result<CandidateInvariants, ClockReadError> {
     let mut held = Vec::with_capacity(candidates.len());
     for (ordinal, candidate) in candidates.iter().enumerate() {
         let key = abstract_system
             .state_key_of(candidate)
-            .map_err(|_| "timed-abstract-state-key")?
+            .map_err(|_| ClockReadError::StateKey)?
             .0;
         let state = abstract_system.pre_state(candidate.clone(), abstract_system.declared_anchor());
         let own = timed
             .invariants(&state)
-            .map_err(|_| "timed-abstract-invariant")?;
+            .map_err(|_| ClockReadError::Invariant)?;
         held.push((ordinal, key, own));
     }
     Ok(held)
@@ -148,17 +181,17 @@ fn enablings(
     abstract_system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     candidates: &[ModelState],
-) -> Result<Vec<Enabling>, &'static str> {
+) -> Result<Vec<Enabling>, ClockReadError> {
     let mut held = Vec::new();
     for (ordinal, candidate) in candidates.iter().enumerate() {
         let key = abstract_system
             .state_key_of(candidate)
-            .map_err(|_| "timed-abstract-state-key")?
+            .map_err(|_| ClockReadError::StateKey)?
             .0;
         let state = abstract_system.pre_state(candidate.clone(), abstract_system.declared_anchor());
         for step in timed
             .guarded_steps(&state)
-            .map_err(|_| "timed-abstract-guard")?
+            .map_err(|_| ClockReadError::Guard)?
         {
             held.push(Enabling {
                 ordinal,
@@ -179,7 +212,7 @@ fn clock_step(
     timed: &TimedSystem<'_, '_>,
     candidates: &[ModelState],
     taken: &Taken,
-) -> Result<Result<Option<GuardedStep>, ()>, &'static str> {
+) -> Result<Result<Option<GuardedStep>, ()>, ClockReadError> {
     match taken {
         Taken::Stutter => Ok(Ok(None)),
         Taken::Abstract(transitions) => {
@@ -188,7 +221,7 @@ fn clock_step(
                     abstract_system.pre_state(candidate.clone(), abstract_system.declared_anchor());
                 for step in timed
                     .guarded_steps(&state)
-                    .map_err(|_| "timed-abstract-guard")?
+                    .map_err(|_| ClockReadError::Guard)?
                 {
                     if transitions.contains(step.transition()) {
                         return Ok(Ok(Some(step)));
@@ -199,7 +232,7 @@ fn clock_step(
         }
         Taken::CandidateSteps(rows) => {
             match row_clock_step(abstract_system, timed, candidates, rows)
-                .map_err(|_| "timed-abstract-rows")?
+                .map_err(|_| ClockReadError::Rows)?
             {
                 RowClockStep::Stutter => Ok(Ok(None)),
                 RowClockStep::Agreed(step) => Ok(Ok(Some(*step))),
@@ -287,7 +320,7 @@ fn instants_of(
     parts: &[Vec<PlaceConstraint>],
     values: &[Value],
     span: Option<&Rational>,
-) -> Result<Vec<Rational>, &'static str> {
+) -> Result<Vec<Rational>, ClockReadError> {
     let two = Rational::from_integer(Integer::one().add(&Integer::one()));
     let mut crossings = vec![zero()];
     if let Some(span) = span {
@@ -308,7 +341,7 @@ fn instants_of(
     for (position, point) in points.iter().enumerate() {
         instants.push(point.clone());
         if let Some(next) = points.get(position + 1) {
-            instants.push(point.add(next).div(&two).ok_or("timed-abstract-midpoint")?);
+            instants.push(point.add(next).div(&two).ok_or(ClockReadError::Midpoint)?);
         }
     }
     Ok(instants)
@@ -333,7 +366,7 @@ fn part_holds(parts: &[Vec<PlaceConstraint>], values: &[Value], instant: &Ration
 ///
 /// # Errors
 ///
-/// A fault label when the abstract subject cannot be read or the inputs
+/// A [`ClockReadError`] when the abstract subject cannot be read or the inputs
 /// disagree in length.
 pub fn loop_segments(
     abstract_system: &ModelSystem<'_>,
@@ -341,9 +374,9 @@ pub fn loop_segments(
     candidates: &[&[ModelState]],
     taken: &[Taken],
     delays: &[Option<Rational>],
-) -> Result<Option<Vec<Vec<Segment>>>, &'static str> {
+) -> Result<Option<Vec<Vec<Segment>>>, ClockReadError> {
     if candidates.len() != taken.len() || taken.len() != delays.len() {
-        return Err("timed-abstract-loop-shape");
+        return Err(ClockReadError::LoopShape);
     }
     let places = timed.places().len();
     let mut moves = Vec::with_capacity(taken.len());
