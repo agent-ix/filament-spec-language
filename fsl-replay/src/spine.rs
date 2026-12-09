@@ -999,6 +999,7 @@ impl CompileRefusal {
                 | Setting::ZoneCheckMaxAutomatonStates
                 | Setting::ZoneCheckMaxZoneBytes
                 | Setting::ZoneCheckMaxCheckWork
+                | Setting::TaskProductMaxWork
                 | Setting::AnalysisRetainedBytes
                 | Setting::CertificateCheckMaxCertificateEdges
                 | Setting::CertificateCheckMaxCertificateBytes

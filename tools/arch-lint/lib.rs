@@ -13,6 +13,8 @@ pub mod canonical_types;
 pub mod checked_input;
 /// Per-crate ratchet for ignored `map_err` sources.
 pub mod discarded_error_ratchet;
+/// Duplicate production `*Limits` type name guard.
+pub mod duplicate_limits;
 /// Architecture-check diagnostic types.
 pub mod error;
 /// Evaluator checker-dependency source guard.
@@ -25,12 +27,12 @@ pub mod import_graph;
 pub mod layering;
 /// Production literal-limit source guard.
 pub mod limit_literals;
+/// Shrink-only unused-public-item inventory.
+pub mod public_surface;
 /// Registry ambient-state source guard.
 pub mod route_lint;
 mod size_baseline;
 pub mod size_ratchet;
-/// Shrink-only unused-public-item inventory.
-pub mod public_surface;
 /// String comparison edge source guard.
 pub mod string_edge;
 /// Read-refusal shape and exhaustive-match source guard.
