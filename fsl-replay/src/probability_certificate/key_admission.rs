@@ -148,6 +148,9 @@ impl<'a> ProbabilityKeyAdmission<'a> {
             ModelKeyError::Cancelled(cause) => ProbabilityDocumentError::Cancelled(cause),
             ModelKeyError::Encoding(error) => ProbabilityDocumentError::KeyEncoding(error),
             ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Unsupported,
+            ModelKeyError::Fault(_) => ProbabilityDocumentError::Build(Box::new(
+                crate::ExactProbBuildIssue::BrokenInvariant,
+            )),
             ModelKeyError::SizeOverflow | ModelKeyError::Origins(OriginError::SizeOverflow) => {
                 ProbabilityDocumentError::KeySizeOverflow
             }

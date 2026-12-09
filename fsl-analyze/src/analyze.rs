@@ -2516,7 +2516,8 @@ impl AnalyzeRefusal {
                     | ModelKeyError::Unsupported(_)
                     | ModelKeyError::Encoding(_)
                     | ModelKeyError::Origins(_)
-                    | ModelKeyError::TransitionIdentity(_) => None,
+                    | ModelKeyError::TransitionIdentity(_)
+                    | ModelKeyError::Fault(_) => None,
                 };
                 if let Some(requested) = requested {
                     return OutcomeDocument::native_allocation(operation, requested, None);

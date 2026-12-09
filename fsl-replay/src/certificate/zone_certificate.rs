@@ -816,6 +816,7 @@ fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError) -> Code {
         ModelKeyError::Denied | ModelKeyError::SizeOverflow => Code::ResourceExhausted,
         ModelKeyError::Cancelled(_) => Code::Cancelled,
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
+        ModelKeyError::Fault(_) => Code::RuntimeInvariant,
         ModelKeyError::Encoding(error) => match error {
             fsl_eval::simulation::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
             fsl_eval::simulation::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,

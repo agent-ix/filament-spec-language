@@ -665,6 +665,7 @@ impl RecordingRefusal {
                     RefusalKind::Native,
                     fsl_foundation::diagnostic::ALLOCATION_FAILED,
                 ),
+                K::Fault(fault) => (RefusalKind::Fault, fault.catalog_code()),
                 K::Unsupported(_)
                 | K::Encoding(E::NoEncoding(_))
                 | K::Origins(_)
