@@ -21,7 +21,7 @@
 //! (thresholds, confidence parameters, a quantile over a fraction), then, once
 //! well formed, its resolution and typing -- subject, profile, scheduler,
 //! rewards, predicates, units and event -- recorded as a
-//! [`CheckedProbabilisticClaim`] with its obligation identity (FR-186). The
+//! [`ClaimDraft`] with its obligation identity (FR-186). The
 //! forms only exact evidence decides (FR-195) are typed with them: an
 //! unbounded reachability event under the infinite-trace profile and an
 //! `expected accumulate` claim. The forms the timed checks own refuse
@@ -36,19 +36,23 @@ mod node_key;
 
 pub use claim::{admit_confidence, weighting_reward, weighting_reward_name};
 pub use claim::{
-    ActivationGuard, Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedTemporalFormula, ClaimActivation, ClaimClockPart, ClaimMemberPath, ClaimNormalForm,
-    Event, FractionMeasure, ModelSubjectRef, OverBinding, PackageEachActivation, PackageGuard,
-    PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbForm, ProbScheduler, ReachTarget,
+    package_claim, package_temporal_formula, ClaimMemberPath, ClaimNormalForm, OverBinding,
+    PackageEachActivation, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
+};
+pub(crate) use claim::{
+    ActivationDraft, ActivationGuard, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft,
+    MeasureDraft, PackageGuard, PredicateDraft, ProbFormDraft, ReachDraft, TemporalFormulaDraft,
 };
 pub(crate) use model::{
     check, precondition_reads, site_spans, PreconditionRead, ProbabilisticInput, Unresolved,
 };
+pub(crate) use model::{
+    declaration_location, evaluation_location, ProbabilisticModelDraft, RewardDraft,
+};
 pub use model::{
-    CheckedProbabilisticModel, Delay, PackageDelay, PackageDelayFamily, PackageLiteral,
+    package_probabilistic_model, PackageDelay, PackageDelayFamily, PackageLiteral,
     PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter, PackageReward,
     PackageSupport, PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticFeature,
-    ProbabilisticOperation, RandomParameter, ReadReward, Reward, SupportValue, Workload,
 };
 pub use node_key::{ClaimReadFault, ClaimReads, FairnessRead, SchedulerRead, Statement};
 
