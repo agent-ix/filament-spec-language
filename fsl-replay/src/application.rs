@@ -7,7 +7,7 @@ use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use filament_checked::model::expression::CheckedExpression;
+use fsl_semantics::check::ExpressionRecord;
 use filament_checked::CheckedNode;
 use filament_eval::{
     Admission, BodyFactory, CallFailure, Evaluation, Progress, Registry, Session, SessionLimits,
@@ -166,7 +166,7 @@ pub enum ClosureOwnerRefusal {
     OwnUnit,
 }
 
-type Adapter = PackageClosure<Arc<CheckedPackage>, Arc<CheckedExpression>>;
+type Adapter = PackageClosure<Arc<CheckedPackage>, Arc<ExpressionRecord>>;
 
 /// An emitted package, its admitted tables, and its retained checked closure.
 pub struct CheckedClosureCompilation {
