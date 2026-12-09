@@ -4813,13 +4813,18 @@ fn typed_in(
     })?;
     Ok((
         (
-            construct::checked_timed_predicate(
-                typed.parameters,
-                Some(typed.body),
-                None,
-                false,
-                typed.slots,
-            ),
+            {
+                // Whether the predicate reads `self`, its first slot (FR-230
+                // "Time invariants and urgency").
+                let reads_self = typed.body.reads_local(0);
+                construct::checked_timed_predicate(
+                    typed.parameters,
+                    Some(typed.body),
+                    None,
+                    reads_self,
+                    typed.slots,
+                )
+            },
             PredicateFacts::new(typed.slot_names),
         ),
         typed.nodes_used,
