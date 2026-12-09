@@ -59,7 +59,7 @@ pub(super) fn append_time_source_nodes(
             .declared_in
             .clone()
             .unwrap_or_else(|| graph.source().clone());
-        let mut model = CheckedTimedModel::from_checked_time_source(
+        let mut model = TimedModelNodes::from_checked_time_source(
             source,
             placeholder("source")?,
             root_id,
@@ -155,7 +155,7 @@ pub(super) fn append_time_source_nodes(
                 };
                 let node = match urgency {
                     filament_checked::model::timed::CheckedUrgency::When { .. } => {
-                        CheckedUrgency::When {
+                        UrgencyNode::When {
                             metadata,
                             predicate: timed
                                 .urgency_predicate_node(at)
@@ -168,7 +168,7 @@ pub(super) fn append_time_source_nodes(
                     filament_checked::model::timed::CheckedUrgency::Operation {
                         operation_name,
                         ..
-                    } => CheckedUrgency::Operation {
+                    } => UrgencyNode::Operation {
                         metadata,
                         model: model.model.clone(),
                         operation_name: operation_name.clone(),
@@ -179,24 +179,24 @@ pub(super) fn append_time_source_nodes(
             }
         }
         declared.sort_by_key(|(region, _)| *region);
-        let mut urgencies: Vec<CheckedUrgency> = Vec::new();
+        let mut urgencies: Vec<UrgencyNode> = Vec::new();
         for (region, node) in declared {
             let same = urgencies
                 .iter_mut()
                 .find(|written| match (&**written, &node) {
                     (
-                        CheckedUrgency::When { predicate, .. },
-                        CheckedUrgency::When {
+                        UrgencyNode::When { predicate, .. },
+                        UrgencyNode::When {
                             predicate: other, ..
                         },
                     ) => predicate == other,
                     (
-                        CheckedUrgency::Operation {
+                        UrgencyNode::Operation {
                             model,
                             operation_name,
                             ..
                         },
-                        CheckedUrgency::Operation {
+                        UrgencyNode::Operation {
                             model: other_model,
                             operation_name: other_name,
                             ..
@@ -207,8 +207,8 @@ pub(super) fn append_time_source_nodes(
             let (written, metadata) = match same {
                 Some(written) => {
                     let metadata = match written {
-                        CheckedUrgency::When { metadata, .. }
-                        | CheckedUrgency::Operation { metadata, .. } => metadata,
+                        UrgencyNode::When { metadata, .. }
+                        | UrgencyNode::Operation { metadata, .. } => metadata,
                     };
                     let ordinal = metadata.occurrences.len() as u64;
                     metadata.occurrences.push(CheckedOccurrence {
@@ -219,8 +219,8 @@ pub(super) fn append_time_source_nodes(
                 }
                 None => {
                     let id = match &node {
-                        CheckedUrgency::When { metadata, .. }
-                        | CheckedUrgency::Operation { metadata, .. } => metadata.node_id.clone(),
+                        UrgencyNode::When { metadata, .. }
+                        | UrgencyNode::Operation { metadata, .. } => metadata.node_id.clone(),
                     };
                     (false, id)
                 }

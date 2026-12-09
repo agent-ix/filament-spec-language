@@ -205,12 +205,12 @@ fn a_protocol_tp3_claim_settles_from_the_package_as_from_source() {
 /// FR-1030-AC-11 (emission half), FR-337: the checked package the compile
 /// writes for an `on each` clause carries that activation in the clause's
 /// `temporal_clause` node, read back through the strict reader over the
-/// emitted bytes: unguarded and guarded `on each` read as `Activation::Each`
+/// emitted bytes: unguarded and guarded `on each` read as `ActivationArgument::Each`
 /// (the guard present only for the guarded clause), `on origin` as `Origin`.
 #[trace("TC-2920", "FR-1030-AC-11")]
 #[test]
 fn the_emitted_clause_node_carries_its_on_each_activation() {
-    use fsl_package::checked_views::Activation;
+    use fsl_package::checked_views::ActivationArgument as Activation;
     use fsl_package::{AnalysisView, BarePackage, EmitLimits, V2ReadLimits};
 
     let model = crate::counter::document(false);
@@ -246,10 +246,10 @@ fn the_emitted_clause_node_carries_its_on_each_activation() {
             .temporal_subject(&row.declaration)
             .expect("the clause node reads back");
         match (subject.activation(), guarded) {
-            (Activation::Each { guard, .. }, Some(guarded)) => {
+            (ActivationArgument::Each { guard, .. }, Some(guarded)) => {
                 assert_eq!(guard.is_some(), guarded, "{activation}");
             }
-            (Activation::Origin, None) => {}
+            (ActivationArgument::Origin, None) => {}
             (other, _) => panic!("{activation}: read back as {other:?}"),
         }
     }

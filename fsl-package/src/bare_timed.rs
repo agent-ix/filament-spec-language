@@ -30,7 +30,7 @@ use crate::{
     protocol_view::{group_member, text},
     reader_protocol_projection::BareWalker,
     BarePackage, CheckedConstraintTarget, CheckedResetTarget, CheckedTimeSourceKind,
-    CheckedTimedModel, ClockComparison, ClockPathStep,
+    ClockComparison, ClockPathStep, TimedModelNodes,
 };
 use ix_trace_rs::implements;
 
@@ -204,7 +204,7 @@ impl BarePackage<'_> {
             return Ok((Vec::new(), Vec::new()));
         };
         let failure = || BareTimedModelFailure::Unread(first.node_id.clone());
-        let roots = CheckedTimedModel::from_admitted(self.package()).map_err(|_| failure())?;
+        let roots = TimedModelNodes::from_admitted(self.package()).map_err(|_| failure())?;
         let declarations = self.clock_declarations().map_err(|_| failure())?;
         let state_clauses = self.state_clause_declarations().map_err(|_| failure())?;
         let operation_table = state

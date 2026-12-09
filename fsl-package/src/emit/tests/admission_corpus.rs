@@ -1230,7 +1230,7 @@ fn every_emitted_node_family_is_admitted() {
             .or_default()
             .push("not emitted: FSL writes no extension node yet (QSL-978)".to_owned());
     }
-    // `CheckedTimedModel::write_nodes` writes the complete closed timed-model
+    // `TimedModelNodes::write_nodes` writes the complete closed timed-model
     // family; its emitted-package conformance test reads the result through I2.
     for kind in all
         .iter()

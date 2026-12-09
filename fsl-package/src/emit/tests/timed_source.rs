@@ -4,7 +4,7 @@
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{read_checked_package_v2, CheckedTimedModel};
+use crate::checked_v2::{read_checked_package_v2, TimedModelNodes};
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
 
@@ -216,7 +216,7 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
         filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
     );
     let typed =
-        CheckedTimedModel::from_admitted(&admitted).expect("I2 reconstructs the typed timed model");
+        TimedModelNodes::from_admitted(&admitted).expect("I2 reconstructs the typed timed model");
     let [timed] = typed.as_slice() else {
         panic!("one timed model reads back");
     };
@@ -561,7 +561,7 @@ fn a_tick_time_source_emits_its_exact_period_and_operation_anchor() {
         &evidence,
     )
     .unwrap_or_else(|failure| panic!("the I2 read admits the tick model: {failure:?}"));
-    let typed = CheckedTimedModel::from_admitted(&read.into_value().admitted)
+    let typed = TimedModelNodes::from_admitted(&read.into_value().admitted)
         .expect("I2 reconstructs the tick model");
     let [timed] = typed.as_slice() else {
         panic!("one timed model reads back");
@@ -728,7 +728,7 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
             .any(|row| row.record.is_some()),
         "the scalar function carries value-validity records"
     );
-    let mut typed = CheckedTimedModel::from_admitted(&base).expect("the tick model reads back");
+    let mut typed = TimedModelNodes::from_admitted(&base).expect("the tick model reads back");
     let [timed] = typed.as_mut_slice() else {
         panic!("one timed model reads back");
     };

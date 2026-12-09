@@ -200,7 +200,7 @@ pub struct Instance {
 
 /// The result of [`activate`].
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Activation {
+pub struct ActivationResult {
     /// The instances the lists resolved, in order of first appearance.
     pub instances: Vec<Instance>,
     /// The identities whose deliveries had a false guard: no instance.
@@ -337,7 +337,7 @@ pub fn activate(
     obligation: &ObligationKey,
     input: ActivationInput,
     call: &mut CallMeter<'_>,
-) -> Result<Activation, ActivationStop> {
+) -> Result<ActivationResult, ActivationStop> {
     if let Some(contradiction) = input.contradiction(obligation) {
         return Err(ActivationStop::Contradiction(contradiction));
     }
@@ -434,7 +434,7 @@ pub fn activate(
             }
         }
     }
-    Ok(Activation {
+    Ok(ActivationResult {
         instances,
         guard_false,
         ledger,

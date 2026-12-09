@@ -14,8 +14,8 @@ use super::reachability::lower_with;
 use super::temporal_clause::{admit, compile, unit, EVENT, INFINITE};
 use super::*;
 use crate::checked_views::{
-    checked_predicate, temporal_subject, Activation, CheckedPredicateView, ClauseOccurrence,
-    PredicateKind, PredicateSelection, ViewRefusal,
+    checked_predicate, temporal_subject, ActivationArgument, CheckedPredicateView,
+    ClauseOccurrence, PredicateKind, PredicateSelection, ViewRefusal,
 };
 
 const FIXED: &str = "filament.temporal.fixed-sample.false-extension/v1";
@@ -217,7 +217,7 @@ fn each_clause_of_the_package_reads_its_node_facts() {
         assert_eq!(view.clock(), Some(row));
         assert_eq!(row.clock, clock, "{profile}");
         assert_eq!(&*row.clock_name, text(&argument(wire, &id, 1)["value"]));
-        assert_eq!(*view.activation(), Activation::Origin);
+        assert_eq!(*view.activation(), ActivationArgument::Origin);
         assert_eq!(view.captures(), []);
         let source = package
             .source_map()
@@ -292,18 +292,18 @@ fn the_activation_and_its_guard_are_read_from_the_clause() {
     let activation =
         |id: &CheckedNodeId| temporal_subject(&package, id).unwrap().activation().clone();
     let ids = clause_ids(&package);
-    let pick = |wanted: &dyn Fn(&Activation) -> bool| {
+    let pick = |wanted: &dyn Fn(&ActivationArgument) -> bool| {
         let found: Vec<_> = ids.iter().filter(|id| wanted(&activation(id))).collect();
         let [id] = found[..] else {
             panic!("one clause: {found:?}");
         };
         id.clone()
     };
-    let origin = pick(&|a| *a == Activation::Origin);
-    let guarded = pick(&|a| matches!(a, Activation::Each { guard: Some(_), .. }));
-    let unguarded = pick(&|a| matches!(a, Activation::Each { guard: None, .. }));
+    let origin = pick(&|a| *a == ActivationArgument::Origin);
+    let guarded = pick(&|a| matches!(a, ActivationArgument::Each { guard: Some(_), .. }));
+    let unguarded = pick(&|a| matches!(a, ActivationArgument::Each { guard: None, .. }));
 
-    assert_eq!(activation(&origin), Activation::Origin);
+    assert_eq!(activation(&origin), ActivationArgument::Origin);
     let member = |id: &CheckedNodeId, name: &str| {
         argument(wire, id, 2)["members"]
             .as_array()
@@ -315,7 +315,7 @@ fn the_activation_and_its_guard_are_read_from_the_clause() {
     let trigger = parameter(wire, "q");
     assert_eq!(
         activation(&guarded),
-        Activation::Each {
+        ActivationArgument::Each {
             trigger: trigger.clone(),
             guard: member(&guarded, "guard"),
         }
@@ -323,7 +323,7 @@ fn the_activation_and_its_guard_are_read_from_the_clause() {
     assert!(member(&guarded, "guard").is_some());
     assert_eq!(
         activation(&unguarded),
-        Activation::Each {
+        ActivationArgument::Each {
             trigger,
             guard: None,
         }
@@ -944,7 +944,7 @@ fn temporal_clause_names_are_selected_by_declaration_and_occurrence() {
         gamma_view.name_of(&gamma_view.occurrences()[0]),
         Some("Gamma")
     );
-    let Activation::Each {
+    let ActivationArgument::Each {
         guard: Some(guard), ..
     } = gamma_view.activation().clone()
     else {
@@ -1056,7 +1056,7 @@ fn a_guard_equal_to_a_holds_operand_is_one_node_in_both_places() {
     let package = admit(&compiled);
     let id = only_clause(&package);
     let subject = temporal_subject(&package, &id).unwrap();
-    let Activation::Each {
+    let ActivationArgument::Each {
         guard: Some(guard), ..
     } = subject.activation().clone()
     else {
@@ -1128,7 +1128,7 @@ fn an_activation_guard_reads_a_source_entry_of_its_node() {
     ));
     let package = admit(&compiled);
     let id = only_clause(&package);
-    let Activation::Each {
+    let ActivationArgument::Each {
         guard: Some(guard), ..
     } = temporal_subject(&package, &id)
         .unwrap()
@@ -1317,13 +1317,13 @@ fn a_sub_term_of_the_activation_guard_is_a_clause_leaf() {
         .find(|id| {
             matches!(
                 temporal_subject(&package, id).unwrap().activation(),
-                Activation::Each { .. }
+                ActivationArgument::Each { .. }
             )
         })
         .unwrap()
         .clone();
     let plain = ids.iter().find(|id| **id != guarded).unwrap().clone();
-    let Activation::Each {
+    let ActivationArgument::Each {
         guard: Some(guard), ..
     } = temporal_subject(&package, &guarded)
         .unwrap()

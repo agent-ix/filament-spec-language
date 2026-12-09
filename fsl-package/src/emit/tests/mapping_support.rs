@@ -12,7 +12,7 @@ use super::temporal_clause::{
 use super::*;
 use crate::checked_v2::V2ReadRefusal;
 use crate::checked_views::{
-    mapping_support, temporal_subject, Activation, Classification, Closure, MappingRefusal,
+    mapping_support, temporal_subject, ActivationArgument, Classification, Closure, MappingRefusal,
     Support, Target, Unmatched, ViewRefusal, OUTSTANDING_PREMISES,
 };
 
@@ -307,7 +307,7 @@ fn an_unsupported_result_retains_the_native_subject() {
     assert_eq!(classified.retained.activation, *view.activation());
     assert!(matches!(
         classified.retained.activation,
-        Activation::Each { guard: Some(_), .. }
+        ActivationArgument::Each { guard: Some(_), .. }
     ));
     assert_eq!(*package, before);
 }

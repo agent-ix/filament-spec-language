@@ -19,7 +19,7 @@ pub use error::TimedModelError;
 
 /// One admitted timed model, reconstructed from its closed graph nodes.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedTimedModel {
+pub struct TimedModelNodes {
     /// The root node's identity and checked wire metadata.
     pub metadata: TimedNodeMetadata,
     /// The model node this temporal model describes.
@@ -31,16 +31,16 @@ pub struct CheckedTimedModel {
     /// Clock places in the root's declared order.
     pub clock_places: Vec<CheckedClockPlace>,
     /// Clock resets in the root's declared order.
-    pub resets: Vec<CheckedClockReset>,
+    pub resets: Vec<ClockResetNode>,
     /// One guard for each guarded operation, in the root's declared order.
-    pub guards: Vec<CheckedClockGuard>,
+    pub guards: Vec<ClockGuardNode>,
     /// Time invariants in the root's declared order.
-    pub invariants: Vec<CheckedTimeInvariant>,
+    pub invariants: Vec<TimeInvariantNode>,
     /// Urgency declarations in the root's declared order.
-    pub urgencies: Vec<CheckedUrgency>,
+    pub urgencies: Vec<UrgencyNode>,
     /// Every constraint a guard part or an invariant names, in the root's
     /// declared order.
-    pub constraints: Vec<CheckedClockConstraint>,
+    pub constraints: Vec<ClockConstraintNode>,
     /// Primitive scalar type identities used by timed-node literals.
     pub literal_types: TimedLiteralTypes,
 }
@@ -191,7 +191,7 @@ pub enum CheckedGuardQuantifier {
 
 /// One operation's `clock_guard`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedClockGuard {
+pub struct ClockGuardNode {
     /// The node's checked wire metadata.
     pub metadata: TimedNodeMetadata,
     /// The no-point `state`/`operation_anchor` of the guarded operation.
@@ -205,7 +205,7 @@ pub struct CheckedClockGuard {
 
 /// One `time_invariant`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedTimeInvariant {
+pub struct TimeInvariantNode {
     /// The node's checked wire metadata.
     pub metadata: TimedNodeMetadata,
     /// The Boolean expression node where the bounds hold.
@@ -313,7 +313,7 @@ pub struct CheckedClockPlace {
 
 /// A checked clock reset with an exact normalized nonnegative value.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedClockReset {
+pub struct ClockResetNode {
     /// The node's checked wire metadata.
     pub metadata: TimedNodeMetadata,
     /// The no-point `state`/`operation_anchor` of the resetting operation.
@@ -331,7 +331,7 @@ pub struct CheckedClockReset {
 
 /// A data-predicate or operation urgency.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum CheckedUrgency {
+pub enum UrgencyNode {
     /// `urgent when predicate`.
     When {
         /// The urgency node.
@@ -352,7 +352,7 @@ pub enum CheckedUrgency {
 
 /// One exact normalized clock bound.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedClockConstraint {
+pub struct ClockConstraintNode {
     /// The node's checked wire metadata.
     pub metadata: TimedNodeMetadata,
     /// The constrained clock.
@@ -391,7 +391,7 @@ impl CheckedClockPlace {
     }
 }
 
-impl CheckedTimedModel {
+impl TimedModelNodes {
     /// Construct the timed root and source represented by one S3 time
     /// declaration. The emitter rekeys both placeholders from their bodies.
     pub(crate) fn from_checked_time_source(
@@ -696,7 +696,7 @@ fn write_place(
     ))
 }
 
-fn write_reset(reset: &CheckedClockReset, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
+fn write_reset(reset: &ClockResetNode, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
     let value = binding_term(
         "value",
         CheckedTerm::literal_quantity(reset.value_type.clone(), reset.value.as_str()),
@@ -735,7 +735,7 @@ fn write_reset(reset: &CheckedClockReset, types: &TimedLiteralTypes) -> CheckedS
     reset.metadata.node("clock_reset", aggregate_term(members))
 }
 
-fn write_guard(guard: &CheckedClockGuard, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
+fn write_guard(guard: &ClockGuardNode, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
     let parts = guard
         .parts
         .iter()
@@ -778,7 +778,7 @@ fn point_anchor_term(anchor: Option<&CheckedNodeId>) -> Option<CheckedTerm> {
     anchor.map(|anchor| binding_term("point_anchor", reference_term(anchor)))
 }
 
-fn write_invariant(invariant: &CheckedTimeInvariant) -> CheckedSemanticNodeV2 {
+fn write_invariant(invariant: &TimeInvariantNode) -> CheckedSemanticNodeV2 {
     let binders = (!invariant.binders.is_empty())
         .then(|| binding_term("binders", reference_terms(&invariant.binders)));
     invariant.metadata.node(
@@ -798,9 +798,9 @@ fn write_invariant(invariant: &CheckedTimeInvariant) -> CheckedSemanticNodeV2 {
     )
 }
 
-fn write_urgency(urgency: &CheckedUrgency, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
+fn write_urgency(urgency: &UrgencyNode, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
     match urgency {
-        CheckedUrgency::When {
+        UrgencyNode::When {
             metadata,
             predicate,
         } => metadata.node(
@@ -810,7 +810,7 @@ fn write_urgency(urgency: &CheckedUrgency, types: &TimedLiteralTypes) -> Checked
                 binding_term("predicate", reference_term(predicate)),
             ]),
         ),
-        CheckedUrgency::Operation {
+        UrgencyNode::Operation {
             metadata,
             model,
             operation_name,
@@ -826,7 +826,7 @@ fn write_urgency(urgency: &CheckedUrgency, types: &TimedLiteralTypes) -> Checked
 }
 
 fn write_constraint(
-    constraint: &CheckedClockConstraint,
+    constraint: &ClockConstraintNode,
     types: &TimedLiteralTypes,
 ) -> CheckedSemanticNodeV2 {
     let tail = [
@@ -865,7 +865,7 @@ fn write_constraint(
     )
 }
 
-fn write_root(model: &CheckedTimedModel) -> CheckedSemanticNodeV2 {
+fn write_root(model: &TimedModelNodes) -> CheckedSemanticNodeV2 {
     let references =
         |ids: Vec<&CheckedNodeId>| aggregate_term(ids.into_iter().map(reference_term).collect());
     model.metadata.node(
@@ -939,11 +939,9 @@ fn write_root(model: &CheckedTimedModel) -> CheckedSemanticNodeV2 {
     )
 }
 
-fn urgency_metadata(urgency: &CheckedUrgency) -> &TimedNodeMetadata {
+fn urgency_metadata(urgency: &UrgencyNode) -> &TimedNodeMetadata {
     match urgency {
-        CheckedUrgency::When { metadata, .. } | CheckedUrgency::Operation { metadata, .. } => {
-            metadata
-        }
+        UrgencyNode::When { metadata, .. } | UrgencyNode::Operation { metadata, .. } => metadata,
     }
 }
 
@@ -979,7 +977,7 @@ fn project_root(
     root: &CheckedSemanticNodeV2,
     nodes: &BTreeMap<CheckedNodeId, &CheckedSemanticNodeV2>,
     literal_types: &TimedLiteralTypes,
-) -> Result<CheckedTimedModel, TimedModelError> {
+) -> Result<TimedModelNodes, TimedModelError> {
     let body = &root.body;
     let model = reference(binding(body, "model")?)?;
     let time_dimension = reference(binding(body, "time_dimension")?)?;
@@ -1009,7 +1007,7 @@ fn project_root(
         .into_iter()
         .map(|id| project_constraint(referenced_node_by_id(&id, nodes)?))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(CheckedTimedModel {
+    Ok(TimedModelNodes {
         metadata: TimedNodeMetadata::from_node(root),
         model,
         time_dimension,
@@ -1134,7 +1132,7 @@ fn project_resolved_step(value: &CheckedTerm) -> Result<ResolvedClockPathStep, T
 // The `kind` word is consumed once into CheckedResetTarget; an unknown kind
 // refuses.
 #[ix_trace_rs::string_edge]
-fn project_reset(node: &CheckedSemanticNodeV2) -> Result<CheckedClockReset, TimedModelError> {
+fn project_reset(node: &CheckedSemanticNodeV2) -> Result<ClockResetNode, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Reset) {
         return Err(TimedModelError::ClockResetReferenceHasWrongForm);
     }
@@ -1152,7 +1150,7 @@ fn project_reset(node: &CheckedSemanticNodeV2) -> Result<CheckedClockReset, Time
         },
         _ => return Err(TimedModelError::UnknownClockResetKind),
     };
-    Ok(CheckedClockReset {
+    Ok(ClockResetNode {
         metadata: TimedNodeMetadata::from_node(node),
         operation: reference(binding(body, "operation")?)?,
         target,
@@ -1167,7 +1165,7 @@ fn project_reset(node: &CheckedSemanticNodeV2) -> Result<CheckedClockReset, Time
 // Intake proof: clause_intake_is_total_and_round_trips_the_clause_fixture.
 // A part's leading binding must be `predicate`; any other name refuses.
 #[ix_trace_rs::string_edge]
-fn project_guard(node: &CheckedSemanticNodeV2) -> Result<CheckedClockGuard, TimedModelError> {
+fn project_guard(node: &CheckedSemanticNodeV2) -> Result<ClockGuardNode, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Guard) {
         return Err(TimedModelError::ClockGuardReferenceHasWrongForm);
     }
@@ -1220,7 +1218,7 @@ fn project_guard(node: &CheckedSemanticNodeV2) -> Result<CheckedClockGuard, Time
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(CheckedClockGuard {
+    Ok(ClockGuardNode {
         metadata: TimedNodeMetadata::from_node(node),
         operation: reference(binding(body, "operation")?)?,
         parts,
@@ -1230,9 +1228,7 @@ fn project_guard(node: &CheckedSemanticNodeV2) -> Result<CheckedClockGuard, Time
     })
 }
 
-fn project_invariant(
-    node: &CheckedSemanticNodeV2,
-) -> Result<CheckedTimeInvariant, TimedModelError> {
+fn project_invariant(node: &CheckedSemanticNodeV2) -> Result<TimeInvariantNode, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Invariant) {
         return Err(TimedModelError::TimeInvariantReferenceHasWrongForm);
     }
@@ -1241,7 +1237,7 @@ fn project_invariant(
         .map(reference_list)
         .transpose()?
         .unwrap_or_default();
-    Ok(CheckedTimeInvariant {
+    Ok(TimeInvariantNode {
         metadata: TimedNodeMetadata::from_node(node),
         predicate: reference(binding(body, "predicate")?)?,
         binders,
@@ -1250,19 +1246,19 @@ fn project_invariant(
 }
 
 // Intake proof: urgency_intake_is_total_and_preserves_both_variants_or_refuses_unknown.
-// No wire kind escapes the CheckedUrgency variant conversion.
+// No wire kind escapes the UrgencyNode variant conversion.
 #[ix_trace_rs::string_edge]
-fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<CheckedUrgency, TimedModelError> {
+fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<UrgencyNode, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Urgency) {
         return Err(TimedModelError::UrgencyReferenceHasWrongForm);
     }
     let body = &node.body;
     match literal_text(binding(body, "kind")?)? {
-        "when" => Ok(CheckedUrgency::When {
+        "when" => Ok(UrgencyNode::When {
             metadata: TimedNodeMetadata::from_node(node),
             predicate: reference(binding(body, "predicate")?)?,
         }),
-        "operation" => Ok(CheckedUrgency::Operation {
+        "operation" => Ok(UrgencyNode::Operation {
             metadata: TimedNodeMetadata::from_node(node),
             model: reference(binding(body, "model")?)?,
             operation_name: literal_text(binding(body, "operation_name")?)?.to_owned(),
@@ -1277,7 +1273,7 @@ fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<CheckedUrgency, Timed
 #[ix_trace_rs::string_edge]
 fn project_constraint(
     node: &CheckedSemanticNodeV2,
-) -> Result<CheckedClockConstraint, TimedModelError> {
+) -> Result<ClockConstraintNode, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Constraint) {
         return Err(TimedModelError::ClockConstraintReferenceHasWrongForm);
     }
@@ -1294,7 +1290,7 @@ fn project_constraint(
         },
         _ => return Err(TimedModelError::UnknownClockConstraintKind),
     };
-    Ok(CheckedClockConstraint {
+    Ok(ClockConstraintNode {
         metadata: TimedNodeMetadata::from_node(node),
         target,
         comparison: ClockComparison::from_wire(literal_text(binding(body, "comparison")?)?)
@@ -1481,7 +1477,7 @@ mod intake_proofs {
     #[test]
     fn clause_intake_is_total_and_round_trips_the_clause_fixture() {
         let nodes = fixture_nodes("fixtures/positive-timed-clause-nodes.json");
-        let models = CheckedTimedModel::from_nodes(&nodes).expect("the clause fixture projects");
+        let models = TimedModelNodes::from_nodes(&nodes).expect("the clause fixture projects");
         let [model] = models.as_slice() else {
             panic!("one timed model");
         };
@@ -1711,7 +1707,7 @@ mod intake_proofs {
             CheckedTerm::binding("predicate", CheckedTerm::reference(target.clone())),
         ]);
         assert!(
-            matches!(project_urgency(&node), Ok(CheckedUrgency::When { predicate, .. }) if predicate == target)
+            matches!(project_urgency(&node), Ok(UrgencyNode::When { predicate, .. }) if predicate == target)
         );
         node.body = CheckedTerm::aggregate(vec![
             CheckedTerm::binding("kind", text("operation")),
@@ -1719,7 +1715,7 @@ mod intake_proofs {
             CheckedTerm::binding("operation_name", text("advance")),
         ]);
         assert!(
-            matches!(project_urgency(&node), Ok(CheckedUrgency::Operation { model, operation_name, .. }) if model == target && operation_name == "advance")
+            matches!(project_urgency(&node), Ok(UrgencyNode::Operation { model, operation_name, .. }) if model == target && operation_name == "advance")
         );
         replace_binding(&mut node.body, "kind", text("other"));
         assert_eq!(

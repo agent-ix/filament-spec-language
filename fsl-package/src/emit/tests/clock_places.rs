@@ -5,7 +5,7 @@
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{read_checked_package_v2, CheckedTimedModel};
+use crate::checked_v2::{read_checked_package_v2, TimedModelNodes};
 use crate::emit::timed_models_of;
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
@@ -338,8 +338,8 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
         .unwrap_or_else(|refusal| panic!("actual emitted package admits: {refusal:?}"))
         .into_value()
         .admitted;
-        let timed_models = CheckedTimedModel::from_admitted(&admitted)
-            .expect("actual admitted timed declarations");
+        let timed_models =
+            TimedModelNodes::from_admitted(&admitted).expect("actual admitted timed declarations");
         let declarations = crate::BarePackage::new(&admitted)
             .clock_declarations()
             .expect("admitted declaration provenance");
@@ -578,7 +578,7 @@ fn a_clock_collection_emits_one_template_place() {
 
 /// The emitted package over `document` with no further unit text, read back
 /// through I2 into its typed timed models.
-fn read_back(document: &[u8]) -> Result<Vec<CheckedTimedModel>, String> {
+fn read_back(document: &[u8]) -> Result<Vec<TimedModelNodes>, String> {
     let packages = fsl_model_intake::package_input([document]).unwrap();
     let graph = assemble_with_models(clocked_unit("").as_bytes(), &packages)
         .expect("the unit assembles")
@@ -604,7 +604,7 @@ fn read_back(document: &[u8]) -> Result<Vec<CheckedTimedModel>, String> {
         &evidence,
     )
     .map_err(|failure| format!("{failure:?}"))?;
-    CheckedTimedModel::from_admitted(&read.into_value().admitted).map_err(|error| error.to_string())
+    TimedModelNodes::from_admitted(&read.into_value().admitted).map_err(|error| error.to_string())
 }
 
 /// FSpec FR-322 "Timed-model nodes" read-back: the template place of `x:
@@ -818,7 +818,7 @@ fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &
         })
     );
     assert_eq!(
-        CheckedTimedModel::from_admitted(&admitted).expect("timed readback")[0]
+        TimedModelNodes::from_admitted(&admitted).expect("timed readback")[0]
             .clock_places
             .len(),
         1
@@ -1098,7 +1098,7 @@ pub(super) fn vector_document() -> Vec<u8> {
 }
 
 /// [`read_back`] of the unit with `body` after [`clocked_unit`]'s text.
-fn read_back_with(document: &[u8], body: &str) -> Result<Vec<CheckedTimedModel>, String> {
+fn read_back_with(document: &[u8], body: &str) -> Result<Vec<TimedModelNodes>, String> {
     let packages = fsl_model_intake::package_input([document]).unwrap();
     let graph = assemble_with_models(clocked_unit(body).as_bytes(), &packages)
         .expect("the unit assembles")
@@ -1124,7 +1124,7 @@ fn read_back_with(document: &[u8], body: &str) -> Result<Vec<CheckedTimedModel>,
         &evidence,
     )
     .map_err(|failure| format!("{failure:?}"))?;
-    CheckedTimedModel::from_admitted(&read.into_value().admitted).map_err(|error| error.to_string())
+    TimedModelNodes::from_admitted(&read.into_value().admitted).map_err(|error| error.to_string())
 }
 
 /// FR-230-AC-53 (TC-685 step 36), FSpec FR-322 "Timed-model nodes": a
@@ -1149,10 +1149,10 @@ fn urgency_declarations_emit_and_read_back() {
     let [when, operation] = timed.urgencies.as_slice() else {
         panic!("two urgencies: {:?}", timed.urgencies);
     };
-    let crate::checked_v2::CheckedUrgency::When { .. } = when else {
+    let crate::checked_v2::UrgencyNode::When { .. } = when else {
         panic!("the first is `when`: {when:?}");
     };
-    let crate::checked_v2::CheckedUrgency::Operation {
+    let crate::checked_v2::UrgencyNode::Operation {
         model,
         operation_name,
         ..
@@ -1810,7 +1810,7 @@ fn two_time_declarations_of_equal_content_are_one_source_with_two_occurrences() 
     )
     .unwrap_or_else(|failure| panic!("the strict read admits the package: {failure:?}"));
     let admitted = read.into_value().admitted;
-    let typed = CheckedTimedModel::from_admitted(&admitted).expect("read back");
+    let typed = TimedModelNodes::from_admitted(&admitted).expect("read back");
     assert_eq!(typed.len(), 2);
     let re_emitted =
         crate::emit::emit_timed_models(&admitted, &typed, crate::EmitLimits::fixture())

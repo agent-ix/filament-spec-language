@@ -421,7 +421,7 @@ pub(crate) const GUARDED: &str = "on each (q: Counter) when (q.level > 0)";
 pub(crate) fn run(
     env: &Env,
     input: ActivationInput,
-) -> Result<fsl_eval::temporal::evidence::Activation, ActivationStop> {
+) -> Result<fsl_eval::temporal::evidence::ActivationResult, ActivationStop> {
     let mut meter = unlimited();
     let mut call = CallMeter::new(TemporalEvidenceLimits::default(), &mut meter);
     activate(
@@ -435,7 +435,7 @@ pub(crate) fn run(
 pub(crate) fn activated(
     env: &Env,
     input: ActivationInput,
-) -> fsl_eval::temporal::evidence::Activation {
+) -> fsl_eval::temporal::evidence::ActivationResult {
     match run(env, input) {
         Ok(activation) => activation,
         Err(stop) => panic!("an activation, not {stop:?}"),
@@ -443,7 +443,7 @@ pub(crate) fn activated(
 }
 
 pub(crate) fn fault_of(
-    activation: &fsl_eval::temporal::evidence::Activation,
+    activation: &fsl_eval::temporal::evidence::ActivationResult,
     identity: &str,
 ) -> (FaultSubject, FaultKind) {
     let instance = activation

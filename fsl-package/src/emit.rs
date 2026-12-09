@@ -75,9 +75,9 @@ use ix_trace_rs::string_edge;
 use super::{CheckedPackage, EmittedPackage};
 use crate::checked::EmitLimits;
 use crate::checked_v2::{
-    CheckedClockConstraint, CheckedClockGuard, CheckedClockPlace, CheckedClockReset,
-    CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget, CheckedTimeInvariant,
-    CheckedTimedModel, CheckedUrgency, ClockComparison, ClockPlaces, TimedNodeMetadata,
+    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget,
+    ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPlaces, ClockResetNode,
+    TimeInvariantNode, TimedModelNodes, TimedNodeMetadata, UrgencyNode,
 };
 use crate::source_operation::{
     declared_source_operations, source_identity_segment, source_node_for_declaration,
@@ -7290,7 +7290,7 @@ fn occur(
 #[implements("FR-254-AC-14")]
 fn list_claim_constraints(
     ids: &StructuralIds,
-    model: &mut CheckedTimedModel,
+    model: &mut TimedModelNodes,
     claimed: &[(fsl_semantics::check::ConstraintNodes, NodeKey)],
     unit: &CheckedNodeId,
 ) -> Result<(), EmitRefusal> {
@@ -7329,7 +7329,7 @@ fn list_claim_constraints(
             role: CheckedOccurrenceRole::Expression,
             ordinal: 0,
         });
-        model.constraints.push(CheckedClockConstraint {
+        model.constraints.push(ClockConstraintNode {
             metadata,
             target,
             comparison,
@@ -7349,7 +7349,7 @@ fn list_claim_constraints(
 /// the root lists every constraint a part or an invariant names.
 fn write_clauses(
     ids: &StructuralIds,
-    model: &mut CheckedTimedModel,
+    model: &mut TimedModelNodes,
     clauses: &fsl_semantics::check::TimedClauseNodes,
     places: &[CheckedNodeId],
     unit: &CheckedNodeId,
@@ -7365,7 +7365,7 @@ fn write_clauses(
                 "a clause names a clock with no place",
             ))
     };
-    let constraint = |model: &mut CheckedTimedModel,
+    let constraint = |model: &mut TimedModelNodes,
                       regions: &mut BTreeMap<CheckedNodeId, Vec<(u64, u64)>>,
                       written: &fsl_semantics::check::ConstraintNodes|
      -> Result<CheckedNodeId, EmitRefusal> {
@@ -7400,7 +7400,7 @@ fn write_clauses(
             model.constraints.len()
         ))?);
         let id = occur(&mut metadata, region, regions, true);
-        model.constraints.push(CheckedClockConstraint {
+        model.constraints.push(ClockConstraintNode {
             metadata,
             target,
             comparison,
@@ -7428,7 +7428,7 @@ fn write_clauses(
         }
         let mut metadata = clause_metadata(placeholder(&format!("guard-{}", model.guards.len()))?);
         occur(&mut metadata, span_region(guard.span), regions, true);
-        model.guards.push(CheckedClockGuard {
+        model.guards.push(ClockGuardNode {
             metadata,
             operation: node_id(ids, &guard.operation),
             parts,
@@ -7463,7 +7463,7 @@ fn write_clauses(
             model.invariants.len()
         ))?);
         occur(&mut metadata, region, regions, true);
-        model.invariants.push(CheckedTimeInvariant {
+        model.invariants.push(TimeInvariantNode {
             metadata,
             predicate,
             binders: invariant
@@ -7508,7 +7508,7 @@ fn write_clauses(
         }
         let mut metadata = clause_metadata(placeholder(&format!("reset-{}", model.resets.len()))?);
         occur(&mut metadata, region, regions, true);
-        model.resets.push(CheckedClockReset {
+        model.resets.push(ClockResetNode {
             metadata,
             operation,
             target,
@@ -8469,7 +8469,7 @@ impl<'g> TimedModelRef<'g> {
 #[implements("FSpec-FR-322-AC-120", "FSpec-FR-415-AC-17")]
 pub fn emit_timed_models(
     base: &CheckedPackageV2,
-    models: &[CheckedTimedModel],
+    models: &[TimedModelNodes],
     limits: EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
     let artifact_identity = base
@@ -10179,7 +10179,7 @@ fn write_time_source(
         .declared_in
         .clone()
         .unwrap_or_else(|| graph.source().clone());
-    let mut model = CheckedTimedModel::from_checked_time_source(
+    let mut model = TimedModelNodes::from_checked_time_source(
         source,
         placeholder("source")?,
         root_id,
@@ -10272,7 +10272,7 @@ fn write_time_source(
                 owner: None,
             };
             let node = match urgency {
-                filament_checked::model::timed::CheckedUrgency::When { .. } => CheckedUrgency::When {
+                filament_checked::model::timed::CheckedUrgency::When { .. } => UrgencyNode::When {
                     metadata,
                     predicate: timed
                         .urgency_predicate_node(at)
@@ -10281,37 +10281,38 @@ fn write_time_source(
                             "an emitted `urgent when` has a lowered predicate",
                         ))?,
                 },
-                filament_checked::model::timed::CheckedUrgency::Operation { operation_name, .. } => {
-                    CheckedUrgency::Operation {
-                        metadata,
-                        model: model.model.clone(),
-                        operation_name: operation_name.clone(),
-                    }
-                }
+                filament_checked::model::timed::CheckedUrgency::Operation {
+                    operation_name,
+                    ..
+                } => UrgencyNode::Operation {
+                    metadata,
+                    model: model.model.clone(),
+                    operation_name: operation_name.clone(),
+                },
             };
             let span = timed.urgency_facts()[at].span();
             declared.push(((span.start as u64, span.end as u64), node));
         }
     }
     declared.sort_by_key(|(region, _)| *region);
-    let mut urgencies: Vec<CheckedUrgency> = Vec::new();
+    let mut urgencies: Vec<UrgencyNode> = Vec::new();
     for (region, node) in declared {
         let same = urgencies
             .iter_mut()
             .find(|written| match (&**written, &node) {
                 (
-                    CheckedUrgency::When { predicate, .. },
-                    CheckedUrgency::When {
+                    UrgencyNode::When { predicate, .. },
+                    UrgencyNode::When {
                         predicate: other, ..
                     },
                 ) => predicate == other,
                 (
-                    CheckedUrgency::Operation {
+                    UrgencyNode::Operation {
                         model,
                         operation_name,
                         ..
                     },
-                    CheckedUrgency::Operation {
+                    UrgencyNode::Operation {
                         model: other_model,
                         operation_name: other_name,
                         ..
@@ -10322,8 +10323,8 @@ fn write_time_source(
         let (written, metadata) = match same {
             Some(written) => {
                 let metadata = match written {
-                    CheckedUrgency::When { metadata, .. }
-                    | CheckedUrgency::Operation { metadata, .. } => metadata,
+                    UrgencyNode::When { metadata, .. }
+                    | UrgencyNode::Operation { metadata, .. } => metadata,
                 };
                 let ordinal = metadata.occurrences.len() as u64;
                 metadata.occurrences.push(CheckedOccurrence {
@@ -10334,8 +10335,8 @@ fn write_time_source(
             }
             None => {
                 let id = match &node {
-                    CheckedUrgency::When { metadata, .. }
-                    | CheckedUrgency::Operation { metadata, .. } => metadata.node_id.clone(),
+                    UrgencyNode::When { metadata, .. }
+                    | UrgencyNode::Operation { metadata, .. } => metadata.node_id.clone(),
                 };
                 (false, id)
             }

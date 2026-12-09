@@ -1448,7 +1448,7 @@ pub(super) fn lower(
     let mut raw = read_models(models)?;
     let mut contexts: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut reads: Vec<ClauseRead> = Vec::new();
-    let timed_models = fsl_package::CheckedTimedModel::from_admitted(graph.package)
+    let timed_models = fsl_package::TimedModelNodes::from_admitted(graph.package)
         .map_err(|message| refusal("checked package", message.invariant()))?;
     for (name, position) in wanted {
         if &*graph.node(*position).node_tag == "temporal" {
