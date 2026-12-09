@@ -15,12 +15,13 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use ix_trace_rs::implements;
 
 use crate::check::observation::Observations;
-use crate::check::{CheckedNode, CheckedStateClause, FslCheckedGraph};
+use crate::check::{CheckedStateClause, FslCheckedGraph};
 use crate::model::clause_observation::Observation;
 use crate::model::operation::OperationDeclaration;
 use crate::model::state::StateModel;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::NodeKind;
+use filament_checked::CheckedNode;
 
 mod read_node;
 
@@ -2720,7 +2721,7 @@ pub trait AtomNode<'a>: Copy {
 }
 
 impl<'a> AtomNode<'a> for CheckedNode<'a> {
-    type Children = super::ir::CheckedChildren<'a>;
+    type Children = filament_checked::node::CheckedChildren<'a>;
 
     fn form(self) -> AtomForm<'a, Self> {
         atom_form(

@@ -29,11 +29,11 @@ use fsl_foundation::Span;
 use ix_trace_rs::string_edge;
 
 use super::check::{Scope, Signatures, Typer};
-use super::ir::CheckedBody;
 use super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::type_form::resolve_type_form;
 use crate::family::CheckContext;
 use crate::library::extension::{HeldExtensions, Production};
+use filament_checked::CheckedBody;
 
 /// Why a selected extension's form was refused at S3.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

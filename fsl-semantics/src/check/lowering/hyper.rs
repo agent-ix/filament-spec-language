@@ -17,6 +17,7 @@
 //! When the clause has no object-parameter slots, its temporal wrapper is
 //! anchored to the first selected model root.
 
+use crate::check::node_walk::NodeWalk;
 use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use std::collections::BTreeMap;
 

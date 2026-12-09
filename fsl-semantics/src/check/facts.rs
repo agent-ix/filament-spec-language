@@ -30,13 +30,16 @@ mod proofs;
 
 use self::persistent::PersistentMap;
 use super::check::{holds_float, DispatchOperation};
-use super::ir::{CheckedNode, DispatchTable, NodeId, Slot};
 use super::observation::Observations;
 use super::refusal::{
     CheckCause, InvalidDispatchDeclaration, Obligation, OperandText, ProvedInterval,
     SemanticCheckRefusal,
 };
 use crate::model::clause_observation::Observation;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::node::NodeId;
+use filament_checked::node::Slot;
+use filament_checked::CheckedNode;
 use filament_exact::{
     compare_shifted, DecimalType, Integer, IntegerInterval, NonZeroInteger, Rational,
     RationalDomain,
@@ -963,6 +966,9 @@ pub(crate) struct Definedness<'a> {
     /// dispatch declaration refusal and a malformed Rational operand shape are
     /// unchanged. The walk still records every reachable call.
     mode: CheckMode,
+    /// The unit's node facts, read for the equality operand context of an
+    /// unproved contextual range refusal.
+    source_facts: Option<&'a super::source_facts::SourceFactsCell>,
 }
 
 impl<'a> Definedness<'a> {
@@ -982,7 +988,18 @@ impl<'a> Definedness<'a> {
             numeric_literals: BTreeMap::new(),
             initial: Facts::default(),
             mode: CheckMode::Linked,
+            source_facts: None,
         }
+    }
+
+    /// Read node facts from `facts`, the accumulator of the unit whose bodies
+    /// this walk checks.
+    pub(crate) fn with_source_facts(
+        mut self,
+        facts: &'a super::source_facts::SourceFactsCell,
+    ) -> Self {
+        self.source_facts = Some(facts);
+        self
     }
 
     /// Check under `mode`: `CheckMode::Kernel` records no unproved obligation.
@@ -1977,9 +1994,10 @@ impl<'a> Definedness<'a> {
                 if proved.within(&required) {
                     Ok(())
                 } else {
-                    let operand = node.equality_range_context().map_or_else(
-                        OperandText::default,
-                        |context| {
+                    let operand = self
+                        .source_facts
+                        .and_then(|facts| facts.equality_range_context(node))
+                        .map_or_else(OperandText::default, |context| {
                             let diagnostic = format!(
                                 "proved {}, expected {}, peer operand {}",
                                 interval_text(&proved),
@@ -1987,8 +2005,7 @@ impl<'a> Definedness<'a> {
                                 context.operand,
                             );
                             OperandText::new(&diagnostic)
-                        },
-                    );
+                        });
                     Err(SemanticCheckRefusal {
                         location: node.location().clone(),
                         cause: Box::new(CheckCause::Unproved(Obligation::Range {
@@ -2417,7 +2434,7 @@ impl<'a> Definedness<'a> {
                 let callees = self
                     .dispatch_tables
                     .get(table_index)
-                    .map(DispatchTable::callees)
+                    .map(super::node_walk::dispatch_callees)
                     .ok_or_else(|| SemanticCheckRefusal {
                         location: node.location().clone(),
                         cause: Box::new(CheckCause::InvalidDispatchDeclaration(Box::new(

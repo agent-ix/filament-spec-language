@@ -7,7 +7,7 @@
 //! `PackageDeclarations::check` drives; `tests/keys.rs` checks whole packages
 //! and reads the keys lowering gives their union nodes (FR-319).
 
-use crate::check::NodeId;
+use filament_checked::node::NodeId;
 use filament_checked::node::NodeKind;
 use filament_exact::{Identifier, IllTypedCause, NodeKey, UnionMember, ValueType};
 use filament_semantic_value::checking::CheckMode;
@@ -26,12 +26,14 @@ use ix_trace_rs::trace;
 use super::mint_union_member_key;
 use super::{ExhaustivenessObligation, SumCaseCause};
 use crate::check::check::{bind_parameters, Scope, Signatures, Typer};
-use crate::check::ir::{CheckedBody, CheckedNode, Slot};
 use crate::check::{
     CheckCause, CheckingLimitKind, EnumBinding, PackageDeclarations, QualifiedCandidate,
     SemanticCheckRefusal,
 };
 use crate::value::enumeration::{mint_union_variant_id, mint_variant_id};
+use filament_checked::node::Slot;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 
 const SHAPE: &str = "union Shape { Empty, Circle(Integer), Rect(Integer, Integer) }\n\
                      union Other { X }\n\
@@ -477,6 +479,7 @@ fn a_case_adds_no_claim_and_its_arm_bodies_are_claim_sites() {
         &parameters,
         &Unit::body(),
         &unit.package.types,
+        &crate::check::source_facts::SourceFactsCell::default(),
         u64::MAX,
     )
     .expect("the claims walk finds the binders of every arm");

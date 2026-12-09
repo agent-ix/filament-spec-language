@@ -40,12 +40,13 @@ use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 
-use super::ir::{CheckedBody, CheckedNode};
 use super::refusal::{CheckCause, PredicateRole, SemanticCheckRefusal, StateGraphCause};
 use super::state_clause::{check_clause, ClauseDeclarations, ClauseView};
 use crate::family::{CheckContext, CheckOutcome, ClaimExtent, FamilyContract, Requirements};
 use crate::value::layer::HeaderLayer;
 use filament_checked::model::capability::Capability;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 
 /// A state-graph claim as the assembler hands it to the check: its form, its
 /// `using` alias resolved to one of the unit's profile selections and its

@@ -24,7 +24,7 @@ impl CheckedModelRelation {
             self.name.clone(),
             executions,
             self.aliases.clone(),
-            self.typed_body.evaluator_view().clone(),
+            self.typed_body.clone(),
             self.body_parameters.clone(),
             self.component_reads
                 .iter()

@@ -579,7 +579,7 @@ pub fn probabilistic_claim(
             Some(value_type.clone()),
             guard.as_ref().map(|guard| {
                 construct::checked_probabilistic_predicate(
-                    Some(guard.evaluator_view().clone()),
+                    Some((**guard).clone()),
                     None,
                     *guard_slots,
                 )
@@ -624,7 +624,7 @@ impl super::CheckedExpression {
     pub fn evaluator_view(&self) -> filament_checked::model::expression::CheckedExpression {
         filament_checked::construct::checked_expression(
             self.parameters.clone(),
-            self.root.evaluator_view().clone(),
+            self.root.clone(),
             self.slots,
             self.formed_units.evaluator_view(),
         )

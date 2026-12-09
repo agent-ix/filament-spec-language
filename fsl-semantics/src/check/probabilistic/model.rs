@@ -12,6 +12,7 @@
 //! typed over the operation's parameters and must be an integer or a
 //! quantity.
 
+use crate::check::node_walk::NodeWalk;
 use crate::check::refusal::internal::semantic_stage;
 use crate::check::Edge;
 use filament_checked::model::probabilistic::DelayDistribution;
@@ -34,7 +35,6 @@ use ix_trace_rs::implements;
 
 use super::super::check::{bind_parameters, Scope, Signatures, Typer};
 use super::super::facts::Definedness;
-use super::super::ir::{CheckedBody, CheckedNode, DispatchTable};
 use super::super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::super::state_clause::ClauseOperation;
 use super::super::temporal_clause::{ModelTimeSource, TimeSourceKind};
@@ -47,6 +47,9 @@ use super::{
 use crate::family::CheckContext;
 use crate::model::operation::{OperationDeclaration, OperationLookup};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 
 mod package;
 pub use package::{
@@ -325,7 +328,7 @@ impl Reward {
 
     /// Source-free checked body used by evaluator model projections.
     pub fn evaluator_body(&self) -> &filament_checked::CheckedBody {
-        self.body.evaluator_view()
+        &self.body
     }
 
     /// The evaluation slot count.

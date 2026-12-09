@@ -35,7 +35,6 @@ use ix_trace_rs::implements;
 use super::use_capture::{CapturedLeaf, FormulaPart};
 use super::{fault, require_admitted, Binder, Binders, Lowering};
 use crate::check::family::OccurrenceRole;
-use crate::check::ir::CheckedNode;
 use crate::check::node_key::{
     Binding, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MemberTerm,
     NodeTag, Operation, OperationLaw, Operator,
@@ -51,6 +50,7 @@ use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::CheckedNode;
 
 type CapturedAggregate = (MemberTerm, Vec<(FormulaPart, Option<usize>)>);
 

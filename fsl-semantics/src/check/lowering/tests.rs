@@ -20,8 +20,8 @@ use super::test_support::{fixture_key, view};
 use super::*;
 use crate::check::depth_forms::{binary, boolean, function, int_form, integer_expr, name_expr};
 use crate::check::family::fixtures::{admitted_source, empty_scope, fixture_source, scope_with};
-use crate::check::ir::CheckedBody;
 use crate::check::{FslCheckedGraph, PackageDeclarations};
+use filament_checked::CheckedBody;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, FieldDeclaration, TypeEnvironment,

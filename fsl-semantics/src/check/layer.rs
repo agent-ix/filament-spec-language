@@ -17,6 +17,7 @@
 //! labels of a `hyper` clause belong to the temporal family, which no layer
 //! gates.
 
+use crate::check::node_walk::NodeWalk;
 use filament_checked::node::NodeKind;
 use std::collections::BTreeSet;
 
@@ -34,7 +35,7 @@ use filament_semantic_value::declaration::{CompositeShape, FieldDeclaration, Typ
 /// Check each equality's typed operands against the declaration's selected
 /// layer. References are leaves: their target's fields are not contained values.
 pub(super) fn typed_equalities(
-    body: &super::ir::CheckedBody,
+    body: &filament_checked::CheckedBody,
     selection: Option<&fsl_foundation::selection::AuthoredProfileSelection>,
     types: &TypeEnvironment,
     spans: Option<&ExpressionSpans>,

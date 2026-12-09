@@ -21,7 +21,7 @@ impl FslCheckedGraph {
         identity: &NodeKey,
         work: &mut impl FnMut(u64) -> Result<(), E>,
         comparison: &mut impl FnMut(&NodeKey, &NodeKey) -> Result<(), E>,
-    ) -> Result<Option<crate::CheckedNode<'_>>, E> {
+    ) -> Result<Option<filament_checked::CheckedNode<'_>>, E> {
         work(1)?;
         let mut keys = self.functions.by_identity.keys();
         loop {

@@ -7,8 +7,9 @@ use ix_trace_rs::implements;
 use std::collections::VecDeque;
 
 use super::facts::{ArgumentShape, CallSite, EdgeKind};
-use super::ir::{CheckedNode, Slot};
 use super::refusal::{CheckCause, MeasureObligation, SemanticCheckRefusal};
+use filament_checked::node::Slot;
+use filament_checked::CheckedNode;
 use filament_exact::ValueType;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
@@ -482,7 +483,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::check::ir::{BodyBuilder, CheckedBody, Node};
+    use crate::check::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
+    use filament_checked::CheckedBody;
 
     fn assert_same_refusal(actual: &SemanticCheckRefusal, expected: &SemanticCheckRefusal) {
         assert_eq!(actual.location, expected.location);
@@ -706,8 +708,8 @@ mod tests {
         ]
     }
 
-    fn local(slot: Slot) -> Node {
-        Node {
+    fn local(slot: Slot) -> NodeDraft {
+        NodeDraft {
             kind: NodeKind::Local(slot),
             value_type: ValueType::Integer,
             location: Location::root(Origin::Expression),
@@ -724,6 +726,7 @@ mod tests {
     /// arity), or `b` (not an element). Odd seeds have no measures at all.
     fn measures(seed: u64, count: usize) -> Vec<Option<CheckedBody>> {
         let mut rng = SplitMix(seed ^ 0x5EED);
+        let facts = SourceFactsCell::default();
         (0..count)
             .map(|_| {
                 if seed % 2 == 1 {
@@ -731,33 +734,38 @@ mod tests {
                 }
                 match rng.below(20) {
                     0 => None,
-                    1..=10 => Some(BodyBuilder::default().finish(local(0))),
-                    11..=13 => Some(BodyBuilder::default().finish(local(1))),
+                    1..=10 => Some(BodyBuilder::default().finish(local(0), &facts)),
+                    11..=13 => Some(BodyBuilder::default().finish(local(1), &facts)),
                     14..=17 => {
                         let mut body = BodyBuilder::default();
                         let arguments = vec![body.push(local(0)), body.push(local(1))];
                         Some(
-                            body.finish(Node {
-                                kind: NodeKind::Tuple {
-                                    declaration: filament_exact::NodeKey::new(
-                                        "fixture".to_owned(),
-                                        vec![filament_exact::PathSegment::Text("n3".to_owned())],
-                                        0,
-                                    )
-                                    .expect("a fixture key"),
-                                    arguments,
+                            body.finish(
+                                NodeDraft {
+                                    kind: NodeKind::Tuple {
+                                        declaration: filament_exact::NodeKey::new(
+                                            "fixture".to_owned(),
+                                            vec![filament_exact::PathSegment::Text(
+                                                "n3".to_owned(),
+                                            )],
+                                            0,
+                                        )
+                                        .expect("a fixture key"),
+                                        arguments,
+                                    },
+                                    value_type: ValueType::Integer,
+                                    location: local(0).location,
+                                    equality_producer: None,
+                                    field_population: None,
+                                    equality_range_context: None,
+                                    type_argument: None,
+                                    binder_annotation: None,
                                 },
-                                value_type: ValueType::Integer,
-                                location: local(0).location,
-                                equality_producer: None,
-                                field_population: None,
-                                equality_range_context: None,
-                                type_argument: None,
-                                binder_annotation: None,
-                            }),
+                                &facts,
+                            ),
                         )
                     }
-                    _ => Some(BodyBuilder::default().finish(local(2))),
+                    _ => Some(BodyBuilder::default().finish(local(2), &facts)),
                 }
             })
             .collect()

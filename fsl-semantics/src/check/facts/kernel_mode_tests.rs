@@ -15,12 +15,14 @@ use filament_semantic_value::location::{
 };
 use ix_trace_rs::trace;
 
-use super::super::ir::{BodyBuilder, CheckedBody, Node, NodeId};
+use super::super::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
 use super::super::{CheckCause, Obligation};
 use super::Definedness;
+use filament_checked::node::NodeId;
+use filament_checked::CheckedBody;
 
-fn node(kind: NodeKind<NodeId>, value_type: ValueType) -> Node {
-    Node {
+fn node(kind: NodeKind<NodeId>, value_type: ValueType) -> NodeDraft {
+    NodeDraft {
         kind,
         value_type,
         location: Location::root(Origin::Expression),
@@ -51,18 +53,25 @@ fn malformed_bodies() -> [CheckedBody; 2] {
     let mut sum = BodyBuilder::default();
     let left = sum.push(one());
     let right = sum.push(one());
-    let sum = sum.finish(node(
-        NodeKind::Rational {
-            operator: ArithmeticOperator::Add,
-            left,
-            right,
-            domain: domain(),
-        },
-        rational.clone(),
-    ));
+    let facts = SourceFactsCell::default();
+    let sum = sum.finish(
+        node(
+            NodeKind::Rational {
+                operator: ArithmeticOperator::Add,
+                left,
+                right,
+                domain: domain(),
+            },
+            rational.clone(),
+        ),
+        &facts,
+    );
     let mut negate = BodyBuilder::default();
     let operand = negate.push(one());
-    let negate = negate.finish(node(NodeKind::RationalNegate(operand, domain()), rational));
+    let negate = negate.finish(
+        node(NodeKind::RationalNegate(operand, domain()), rational),
+        &facts,
+    );
     [sum, negate]
 }
 

@@ -21,6 +21,7 @@ use crate::value::layer::HeaderLayer;
 use crate::value::member::TypeArgumentAlias;
 use filament_checked::integer_division::AdmittedIntegerDivision;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchTable;
 use filament_contract_model::{CheckedExtensionDefinition, CheckedOperationEffectRow};
 use filament_contract_model::{
     SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedTupleDeclarationRow,
@@ -273,7 +274,8 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) temporal_positions: Late<BTreeMap<usize, usize>>,
     pub(in crate::check) settled_temporal_keys: Late<Option<Vec<NodeKey>>>,
     pub(in crate::check) binders: Late<BTreeMap<claims::BinderSite, NodeKey>>,
-    pub(in crate::check) checked_node_keys: Late<BTreeMap<usize, lowering::CheckedNodeKeys>>,
+    pub(in crate::check) checked_node_keys:
+        Late<BTreeMap<filament_checked::BodyLookupKey, lowering::CheckedNodeKeys>>,
     pub(in crate::check) dispatch_producer_decisions:
         Late<BTreeMap<(NodeKey, Location), ir::DispatchProducerDecision>>,
     pub(in crate::check) equality_producer_data:

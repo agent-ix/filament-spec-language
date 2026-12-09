@@ -6,12 +6,13 @@
 //! `named_population`.
 
 use filament_checked::node::{NodeKind, Visit};
+use filament_checked::CheckedNode;
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, Identifier, IntegerInterval, ValueType,
 };
 use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::DomainKind;
-use fsl_semantics::check::{BodyTerm, CheckedNode, LeafTerm, LiteralValue, NodeTag};
+use fsl_semantics::check::{BodyTerm, LeafTerm, LiteralValue, NodeTag};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::CheckedGraph;

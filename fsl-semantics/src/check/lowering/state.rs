@@ -24,7 +24,6 @@ use ix_trace_rs::implements;
 use super::{fault, Binder, Binders, Lowering};
 use crate::check::claims::BinderSite;
 use crate::check::family::OccurrenceRole;
-use crate::check::ir::CheckedNode;
 use crate::check::node_key::{
     BindingValue, BodyTerm, FrameDeletesScoped, FrameField, FrameModifies, FrameScope, GroupTerm,
     LeafTerm, MemberTerm, NodeRef, NodeTag, Operation, Operator,
@@ -36,6 +35,7 @@ use crate::model::intake::member_identity_name;
 use crate::model::operation::OperationDeclaration;
 use crate::value::member::{AcceptedPoint, Member};
 use filament_checked::key::DeclarationKey;
+use filament_checked::CheckedNode;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as LocationOrigin,
 };

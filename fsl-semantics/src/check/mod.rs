@@ -68,9 +68,13 @@
 // file (`check.rs`, holding `Typer`/`Scope`/`bind_parameters` -- name
 // resolution and typing) -- the inception is the spec's own naming, not an
 // accidental collision this file introduced.
+use crate::check::node_walk::NodeWalk;
+use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::NodeKind;
+use filament_checked::node::{CollectionLoss, NodeId};
+use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 mod abstraction;
 mod assemble;
@@ -255,7 +259,7 @@ pub mod test_support {
         scope: &'a super::Scope,
         signatures: &'a Signatures,
         own_signature: &'a Signature,
-        dispatch_tables: &'a [super::DispatchTable],
+        dispatch_tables: &'a [filament_checked::model::dispatch::DispatchTable],
         checking_limits: filament_semantic_value::checking::CheckingLimits,
         location: &'a filament_semantic_value::location::ExpressionLocation,
     ) -> super::ValueDeclarations<'a> {
@@ -300,10 +304,8 @@ pub mod test_support {
     }
 }
 
+mod node_walk;
 mod settings;
-// Staged for the body switch (FR-400, QSL-4412 step 3b): the sidecar has no
-// reader until the FSL body is deleted.
-#[allow(dead_code)]
 mod source_facts;
 mod source_model;
 pub use source_model::{
@@ -652,11 +654,10 @@ pub use family::fixtures::{
     received_kernel_causes, root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
-    CheckedChildren, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,
-    EqualityDimensionRole, EqualityDimensionTermIdentity, EqualityOperandTypeFact,
-    EqualityOperandTypeIdentity, EqualityProducerData, EqualityProducerIdentity,
-    EqualityUnitIdentityFact, EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeChildIds,
-    NodeId, Slot,
+    EqualityConversionEdgeIdentity, EqualityDimensionIdentity, EqualityDimensionRole,
+    EqualityDimensionTermIdentity, EqualityOperandTypeFact, EqualityOperandTypeIdentity,
+    EqualityProducerData, EqualityProducerIdentity, EqualityUnitIdentityFact,
+    EqualityUnitOperandRole, EqualityUnitTypeFact,
 };
 
 pub use assemble::model_operation_table;
@@ -739,9 +740,7 @@ pub use identity::{
     CorrespondenceConflict, InvalidSumVariants, ModelCorrespondence, ScalarShape, SumVariant,
     SumVariants,
 };
-pub use ir::{
-    CollectionLoss, CollectionProperty, DispatchCandidate, DispatchProducerDecision, DispatchTable,
-};
+pub use ir::DispatchProducerDecision;
 pub use model_conformance::ModelConformanceFailure;
 pub use navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
 pub use profile::AssuranceProfile;
@@ -832,7 +831,7 @@ struct CheckedFunction {
     /// (`lowering`), independent of this function's position in the
     /// package's function list.
     identity: filament_exact::NodeKey,
-    body: ir::CheckedBody,
+    body: filament_checked::CheckedBody,
     slots: usize,
     /// Compound units the body's checked typing formed; evaluation needs
     /// these identities to read compound conversion sources and targets.
@@ -973,7 +972,7 @@ fn evaluator_functions(
                 signature.name.clone(),
                 signature.parameters.clone(),
                 signature.result.clone(),
-                function.body.evaluator_view().clone(),
+                function.body.clone(),
                 function.slots,
                 construct::formed_units(function.formed_units.as_slice().to_vec()),
                 signature.callable_by_name,
@@ -1000,9 +999,9 @@ fn evaluator_dispatch_tables(
                     (
                         receiver.clone(),
                         construct::dispatch_candidate(
-                            candidate.body,
-                            candidate.precondition,
-                            candidate.precondition_clauses.clone(),
+                            candidate.body(),
+                            candidate.precondition(),
+                            candidate.precondition_clauses().to_vec(),
                         ),
                     )
                 })
@@ -1197,7 +1196,8 @@ pub struct FslCheckedGraph {
     function_check_modes: BTreeMap<usize, CheckMode>,
     /// Producer-retained expression identities, owned by this graph rather
     /// than written into its borrowed checked bodies.
-    checked_node_keys: std::sync::Arc<BTreeMap<usize, lowering::CheckedNodeKeys>>,
+    checked_node_keys:
+        std::sync::Arc<BTreeMap<filament_checked::BodyLookupKey, lowering::CheckedNodeKeys>>,
     /// Cross-declaration reference occurrences, captured at their S3
     /// resolution sites and sorted by source position.
     dependency_references: Vec<CheckedDependencyReference>,
@@ -1803,25 +1803,25 @@ pub struct TemporalClauseNode {
     formula_nodes: Vec<filament_exact::NodeKey>,
     /// Each `holds` atom's checked condition and its slot count, by the
     /// atom's formula node index.
-    conditions: BTreeMap<usize, (ir::CheckedBody, usize)>,
+    conditions: BTreeMap<usize, (filament_checked::CheckedBody, usize)>,
     /// Each aggregate atom's checked expressions and slot counts.
     aggregates: BTreeMap<usize, CheckedAggregateConditions>,
     /// An `on each ... when (g)` activation's checked guard and its slot
     /// count.
-    guard: Option<(ir::CheckedBody, usize)>,
+    guard: Option<(filament_checked::CheckedBody, usize)>,
     /// Each capture's checked initializer and its slot count, in source
     /// order.
-    captures: Vec<(ir::CheckedBody, usize)>,
+    captures: Vec<(filament_checked::CheckedBody, usize)>,
     /// Actual lowered identities of the capture parameter nodes.
     capture_parameters: Vec<filament_exact::NodeKey>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct CheckedAggregateConditions {
-    value: Option<(ir::CheckedBody, usize)>,
-    filter: Option<(ir::CheckedBody, usize)>,
-    predicate: Option<(ir::CheckedBody, usize)>,
-    threshold: (ir::CheckedBody, usize),
+    value: Option<(filament_checked::CheckedBody, usize)>,
+    filter: Option<(filament_checked::CheckedBody, usize)>,
+    predicate: Option<(filament_checked::CheckedBody, usize)>,
+    threshold: (filament_checked::CheckedBody, usize),
 }
 
 /// Borrowed checked expressions of one temporal aggregate.
@@ -1988,7 +1988,7 @@ impl TemporalClauseNode {
             .chain(guard.iter().map(|(body, _)| body))
             .chain(captures.iter().map(|(body, _)| body))
         {
-            for read in body.evaluator_view().step_reads() {
+            for read in body.step_reads() {
                 reads.protocols.insert(read.protocol);
                 let set = match read.field {
                     filament_checked::node::StepIdentityField::Message => &mut reads.message,
@@ -2117,7 +2117,7 @@ impl TemporalClauseNode {
     pub fn dead_capture_reads(&self) -> Vec<usize> {
         let first = 1 + usize::from(self.clause.trigger().is_some());
         let count = self.clause.captures().len();
-        let capture = |kind: &NodeKind<ir::NodeId>| match kind {
+        let capture = |kind: &NodeKind<NodeId>| match kind {
             NodeKind::Local(slot) => slot.checked_sub(first).filter(|capture| *capture < count),
             _ => None,
         };
@@ -2182,7 +2182,7 @@ pub struct CheckedExpression {
     /// The exact checked graph that established this expression's typing.
     graph_identity: CheckedGraphIdentity,
     parameters: Vec<(String, ValueType)>,
-    root: ir::CheckedBody,
+    root: filament_checked::CheckedBody,
     slots: usize,
     /// Compound units the expression's checked typing formed.
     formed_units: FormedUnits,
@@ -2229,7 +2229,7 @@ impl CheckedExpression {
     }
 
     /// The checked expression's whole node arena.
-    pub fn body(&self) -> &ir::CheckedBody {
+    pub fn body(&self) -> &filament_checked::CheckedBody {
         &self.root
     }
 
@@ -4348,9 +4348,9 @@ impl FslCheckedGraph {
     /// index, and querying never mutates the checked body or this graph.
     pub fn node_key(&self, node: CheckedNode<'_>) -> Option<&filament_exact::NodeKey> {
         let identity = node.body().identity();
-        let owner = std::sync::Arc::as_ptr(identity) as usize;
+        let owner = identity.lookup_key();
         let retained = self.checked_node_keys.get(&owner)?;
-        if !std::sync::Arc::ptr_eq(identity, &retained.owner) {
+        if !identity.ptr_eq(&retained.owner) {
             return None;
         }
         retained.keys.get(node.id().index())?.as_ref()
@@ -4619,6 +4619,7 @@ impl FslCheckedGraph {
             &self.dispatch_tables,
             &self.scope.dispatch_operations,
         )
+        .with_source_facts(&self.scope.facts)
         .with_check_mode(mode)
         .check(root.root())?;
         let formed_units =
@@ -4885,7 +4886,7 @@ impl FslCheckedGraph {
         else {
             panic!("the guard is a conjunction");
         };
-        guard.cut_back_to(right);
+        *guard = self.scope.facts.cut_back_to(guard, right);
     }
 
     /// FR-113: the checked protocol declared `name`, or `None`.

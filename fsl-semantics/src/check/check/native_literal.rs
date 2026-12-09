@@ -18,8 +18,8 @@ use filament_semantic_value::location::{
 };
 
 use super::{mismatch, node, Typer};
-use crate::check::ir::Node;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
+use crate::check::source_facts::NodeDraft;
 use crate::check::type_form::{IntegerOutsideI128, IntegerSite};
 use fsl_forms::{ExprNode, ExprRef};
 use ix_trace_rs::implements;
@@ -66,7 +66,7 @@ impl Typer<'_> {
         arguments: &[fsl_forms::ExprId],
         hint: Option<&ValueType>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         self.single_candidate(name, location)?;
         let [argument] = arguments else {
             return Err(mismatch(location));

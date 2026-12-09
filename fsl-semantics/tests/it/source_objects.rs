@@ -730,7 +730,7 @@ fn a_supertype_cycle_is_one_definition_cycle_naming_both_edges() {
 
 /// Every checked node type under `node`, with the package identity written
 /// `P`, so that the source and model routes compare equal.
-fn type_names(node: fsl_semantics::check::CheckedNode<'_>, out: &mut Vec<String>) {
+fn type_names(node: filament_checked::CheckedNode<'_>, out: &mut Vec<String>) {
     out.push(
         format!("{:?}", node.value_type())
             .replace("source/fsl-semantics-integration-tests", "P")
@@ -764,7 +764,7 @@ fn function_types(graph: &CheckedGraph, name: &str) -> Vec<String> {
 }
 
 /// A checked expression's node kinds, package identities written `P`.
-fn shape_of(node: fsl_semantics::check::CheckedNode<'_>, out: &mut String) {
+fn shape_of(node: filament_checked::CheckedNode<'_>, out: &mut String) {
     out.push_str(
         &format!("{:?};", node.kind())
             .replace("source/fsl-semantics-integration-tests", "P")

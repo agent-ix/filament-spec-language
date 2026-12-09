@@ -18,6 +18,7 @@
 //! captures or the activation from being checked, and the refusals come
 //! back in source order.
 
+use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::model::protocol::CaptureOwner;
 use filament_checked::model::protocol::CaptureStage;
@@ -48,7 +49,6 @@ use super::check::{
     bind_parameters, reserved_slot_refusal, NamedScope, Scope, StateContext, Typer,
 };
 use super::facts::Definedness;
-use super::ir::CheckedBody;
 use super::lowering::{protocol_location, ProtocolSite};
 use super::observation::Observations;
 use super::protocol_clause::CheckedProtocol;
@@ -59,6 +59,7 @@ use crate::family::CheckContext;
 use crate::model::clause_observation::Observation;
 use crate::model::operation::OperationLookup;
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::CheckedBody;
 
 /// A slot no local carries: a protocol has no `self`, so a `self` written in
 /// one of its expressions finds no binding.
@@ -1321,6 +1322,7 @@ impl Checker<'_, '_> {
             self.input.dispatch_tables,
             &self.input.scope.dispatch_operations,
         )
+        .with_source_facts(&self.input.scope.facts)
         .with_observations(&observations)
         .check(body.root());
         if let Err(refusal) = defined {

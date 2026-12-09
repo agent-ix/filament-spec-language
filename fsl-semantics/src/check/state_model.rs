@@ -15,11 +15,12 @@ use ix_trace_rs::implements;
 
 use super::check::Scope;
 use super::check::UntypedKind;
-use super::ir::{Node, NodeId};
 use super::navigation::Navigable;
 use super::refusal::internal::semantic_stage;
 use super::refusal::{AmbiguousMember, CheckCause, MemberCandidate, SemanticCheckRefusal};
+use super::source_facts::NodeDraft;
 use crate::family::{CheckContext, CheckOutcome, FamilyContract, FamilyKind};
+use filament_checked::node::NodeId;
 
 /// A located refusal attributed to the model form that produced it.
 pub struct StateModelRefusal {
@@ -159,7 +160,7 @@ pub(crate) struct Request {
 }
 
 pub(crate) enum Checked {
-    Node(Box<Node>),
+    Node(Box<NodeDraft>),
     Type(ValueType),
     Operation(usize),
     Admitted,
@@ -297,7 +298,7 @@ impl FamilyContract for StateModelFamily {
             |at: &Location| refuse(at, CheckCause::IllTyped(IllTypedCause::OperatorIneligible));
         let missing = |name: &str| refuse(location, CheckCause::MissingName(name.to_owned()));
         let make = |kind, value_type| {
-            Checked::Node(Box::new(Node {
+            Checked::Node(Box::new(NodeDraft {
                 kind,
                 value_type,
                 location: location.clone(),

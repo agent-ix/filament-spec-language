@@ -40,7 +40,6 @@ use super::{
     ProtocolInput, ProtocolSite, RelatedSide,
 };
 use crate::check::family::OccurrenceRole;
-use crate::check::ir::CheckedBody;
 use crate::check::node_key::{
     BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, NodeTag, Operation,
     OperationLaw, Operator, TupleMember, TupleTerm,
@@ -51,6 +50,7 @@ use crate::check::protocol_slots::CheckedNodeBody;
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::value::member::Member;
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::CheckedBody;
 
 /// The nodes one protocol `attempt` names, which are keyed after the
 /// functions: its operation's `operation_anchor` (no execution point, FSpec

@@ -96,7 +96,7 @@ pub struct CheckedOperationClause {
     origin: Origin,
     member: MemberPath,
     parameters: Vec<(String, filament_exact::ValueType)>,
-    body: super::ir::CheckedBody,
+    body: filament_checked::CheckedBody,
     observations: Observations,
     slots: usize,
     has_result: bool,
@@ -246,7 +246,7 @@ impl CheckedOperationClause {
             self.kind,
             self.position,
             self.parameters.clone(),
-            self.body.evaluator_view().clone(),
+            self.body.clone(),
             construct::observations(observations),
             self.slots,
             self.has_result,
@@ -255,7 +255,7 @@ impl CheckedOperationClause {
 }
 
 impl StatePredicate for CheckedOperationClause {
-    fn body(&self) -> Option<super::CheckedNode<'_>> {
+    fn body(&self) -> Option<filament_checked::CheckedNode<'_>> {
         Some(self.body.root())
     }
 

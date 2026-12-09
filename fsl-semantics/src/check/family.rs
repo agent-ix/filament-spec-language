@@ -71,11 +71,13 @@ use fsl_foundation::Setting;
 use super::check::{bind_parameters, Signature, Signatures, Typer};
 use super::facts::{CallSite, Definedness};
 use super::imports::ImportedNames;
-use super::ir::{CheckedBody, Node};
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use super::source_facts::NodeDraft;
 use super::AdmittedImport;
-use super::{DeclarationRegions, DispatchTable, Scope};
+use super::{DeclarationRegions, Scope};
 use crate::family::ClassifyFailure;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::CheckedBody;
 use filament_exact::IeeeWidth;
 use filament_exact::IllTypedCause;
 use filament_exact::QuantityCarrier;
@@ -1395,17 +1397,17 @@ impl<'a> Application<'a> {
     /// The application node over its checked `arguments`.
     pub(crate) fn finish(
         self,
-        arguments: Vec<super::ir::NodeId>,
+        arguments: Vec<filament_checked::node::NodeId>,
         argument_types: Vec<ValueType>,
         location: &CheckLocation,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         match self {
             // FR-093: the call's identity is the key of the `expression`
             // node `check::lowering` builds for it once its callee is keyed.
             Self::Function {
                 function,
                 signature,
-            } => Ok(Node {
+            } => Ok(NodeDraft {
                 kind: NodeKind::Call {
                     function,
                     arguments,
@@ -1423,7 +1425,7 @@ impl<'a> Application<'a> {
                 function,
                 signature,
                 ..
-            } => Ok(Node {
+            } => Ok(NodeDraft {
                 kind: NodeKind::ImportedCall {
                     callee,
                     function,
@@ -1437,7 +1439,7 @@ impl<'a> Application<'a> {
                 type_argument: None,
                 binder_annotation: None,
             }),
-            Self::Tuple { declaration, .. } => Ok(Node {
+            Self::Tuple { declaration, .. } => Ok(NodeDraft {
                 kind: NodeKind::Tuple {
                     declaration: declaration.clone(),
                     arguments,
@@ -1489,7 +1491,7 @@ impl<'a> Application<'a> {
                         ));
                     }
                 };
-                Ok(Node {
+                Ok(NodeDraft {
                     kind,
                     value_type: if intrinsic.yields_float() {
                         ValueType::Float(*float)
@@ -1683,6 +1685,7 @@ pub(crate) fn check_declaration_body(
         input.dispatch_tables,
         &input.scope.dispatch_operations,
     )
+    .with_source_facts(&input.scope.facts)
     .with_check_mode(input.mode);
     definedness.check(body.root())?;
     // The measure's own definedness is checked in `Linked` mode in every
@@ -1696,6 +1699,7 @@ pub(crate) fn check_declaration_body(
             input.dispatch_tables,
             &input.scope.dispatch_operations,
         )
+        .with_source_facts(&input.scope.facts)
         .check(measure.root())?;
     }
     Ok(CheckedDeclarationBody {
@@ -2402,6 +2406,7 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
             &declarations.own_signature.parameters,
             declarations.location,
             declarations.scope.types(),
+            &declarations.scope.facts,
             cx.limits().node_count,
         )
         .map_err(|failure| match failure {
@@ -3208,8 +3213,8 @@ pub(crate) mod checking_tests {
     /// make it fail) and left the tag on what remained -- two diagnostic
     /// counts, each compared only to the literal `1` the loop already
     /// guarantees by construction. Comparing `CheckedDeclaration` by `==`
-    /// is not available: its checked `Node` tree deliberately carries no
-    /// `PartialEq` (`ir.rs`'s own doc on `Node`'s privacy), and adding one
+    /// is not available: its checked `NodeDraft` tree deliberately carries no
+    /// `PartialEq` (`ir.rs`'s own doc on `NodeDraft`'s privacy), and adding one
     /// across the whole IR is a change no ticket here owns. This repo's own
     /// established substitute for exactly this situation --
     /// `fsl-eval/tests/it/collection_algebra.rs` and
@@ -3531,7 +3536,15 @@ pub(crate) mod checking_tests {
         let mut findings = Vec::new();
         for file in &files {
             let text = std::fs::read_to_string(file).expect("source reads");
+            // The one per-unit accumulator behind `Scope` (FR-400): it is
+            // owned by one scope and its clones, never reachable from a
+            // static, and the checked graph that holds the scope must be
+            // `Send + Sync`.
+            let per_unit_accumulator = file.ends_with("check/source_facts.rs");
             for finding in global_state_findings(&text) {
+                if per_unit_accumulator && finding == "type Mutex" {
+                    continue;
+                }
                 findings.push(format!("{}: {finding}", file.display()));
             }
         }

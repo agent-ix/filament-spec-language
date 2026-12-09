@@ -135,49 +135,274 @@ impl SourceFacts {
     }
 }
 
-/// The nodes one typing pass builds as provider nodes, each pushed once a
-/// node naming it as an operand is built, so each is stored after its
-/// operands. Publishing mints the body's identity and writes the pushed
-/// facts to the accumulator.
-#[derive(Debug, Default)]
-pub(crate) struct ProviderBodyBuilder {
-    nodes: Vec<Node>,
-    facts: BTreeMap<usize, NodeFacts>,
+/// One typed node while its body is still being built: what it computes, its
+/// checked type and location, and the FSL facts typing attached. Publishing
+/// the body splits the facts into the accumulator and hands the rest to the
+/// provider as a checked node.
+///
+/// Only `check` builds or edits a draft, and a draft is never public.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::check) struct NodeDraft {
+    pub(in crate::check) kind: NodeKind<NodeId>,
+    pub(in crate::check) value_type: ValueType,
+    pub(in crate::check) location: Location,
+    pub(in crate::check) equality_producer: Option<Box<EqualityProducerData>>,
+    pub(in crate::check) field_population: Option<Box<AuthoredBound>>,
+    pub(in crate::check) equality_range_context: Option<EqualityRangeContext>,
+    pub(in crate::check) type_argument: Option<TypeArgumentAlias>,
+    pub(in crate::check) binder_annotation: Option<ValueType>,
 }
 
-impl ProviderBodyBuilder {
-    /// Store a node after every node pushed so far, and return its id.
-    pub(crate) fn push(
-        &mut self,
-        kind: NodeKind<NodeId>,
-        value_type: ValueType,
-        location: Location,
-        facts: NodeFacts,
-    ) -> NodeId {
-        let index = self.nodes.len();
-        self.nodes.push(construct::node(kind, value_type, location));
-        if !facts.is_empty() {
-            self.facts.insert(index, facts);
-        }
-        construct::node_id(index)
-    }
-
-    /// The body whose root is the node last pushed; `None` when none was.
-    pub(crate) fn finish_pushed(self, accumulator: &mut SourceFacts) -> Option<CheckedBody> {
-        accumulator.publish(construct::body_identity(), self.nodes, self.facts)
-    }
-
-    /// The body whose root is the node described by the arguments, stored
-    /// after every pushed node.
-    pub(crate) fn finish(
+impl NodeDraft {
+    pub(in crate::check) fn with_binder_annotation(
         mut self,
-        root: (NodeKind<NodeId>, ValueType, Location, NodeFacts),
-        accumulator: &mut SourceFacts,
+        annotation: Option<ValueType>,
+    ) -> Self {
+        self.binder_annotation = annotation;
+        self
+    }
+
+    pub(in crate::check) fn with_type_argument(mut self, alias: Option<TypeArgumentAlias>) -> Self {
+        self.type_argument = alias;
+        self
+    }
+
+    fn into_parts(self) -> (Node, NodeFacts) {
+        (
+            construct::node(self.kind, self.value_type, self.location),
+            NodeFacts {
+                equality_producer: self.equality_producer,
+                field_population: self.field_population,
+                equality_range_context: self.equality_range_context,
+                type_argument: self.type_argument,
+                binder_annotation: self.binder_annotation,
+            },
+        )
+    }
+}
+
+/// The nodes one typing pass builds, each pushed once a node naming it as an
+/// operand is built, so each is stored after its operands. Publishing mints
+/// the body's identity and writes the facts to the unit's accumulator.
+#[derive(Debug, Default)]
+pub(in crate::check) struct BodyBuilder {
+    nodes: Vec<NodeDraft>,
+}
+
+impl BodyBuilder {
+    /// Store `node` after every node pushed so far, and return its id.
+    pub(in crate::check) fn push(&mut self, node: NodeDraft) -> NodeId {
+        self.nodes.push(node);
+        construct::node_id(self.nodes.len() - 1)
+    }
+
+    /// The pushed node `id` names, when it names one.
+    pub(in crate::check) fn get(&self, id: NodeId) -> Option<&NodeDraft> {
+        self.nodes.get(id.index())
+    }
+
+    /// The body whose root is the node last pushed.
+    ///
+    /// # Panics
+    /// When nothing was pushed: a body holds its root.
+    pub(in crate::check) fn finish_pushed(self, facts: &SourceFactsCell) -> CheckedBody {
+        let mut nodes = Vec::with_capacity(self.nodes.len());
+        let mut node_facts = BTreeMap::new();
+        for (index, draft) in self.nodes.into_iter().enumerate() {
+            let (node, facts) = draft.into_parts();
+            nodes.push(node);
+            if !facts.is_empty() {
+                node_facts.insert(index, facts);
+            }
+        }
+        facts
+            .with(|accumulator| accumulator.publish(construct::body_identity(), nodes, node_facts))
+            .expect("a body holds its root node")
+    }
+
+    /// The body whose root is `root`, stored after every pushed node.
+    pub(in crate::check) fn finish(
+        mut self,
+        root: NodeDraft,
+        facts: &SourceFactsCell,
     ) -> CheckedBody {
-        let (kind, value_type, location, facts) = root;
-        self.push(kind, value_type, location, facts);
-        self.finish_pushed(accumulator)
-            .expect("a body holds the root just pushed")
+        self.nodes.push(root);
+        self.finish_pushed(facts)
+    }
+}
+
+/// The per-unit accumulator behind a shared reference, so every typing pass
+/// and the lowering of one unit read and write the same facts.
+/// A clone of a scope shares its unit's accumulator.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SourceFactsCell(std::sync::Arc<std::sync::Mutex<SourceFacts>>);
+
+impl SourceFactsCell {
+    fn with<R>(&self, read: impl FnOnce(&mut SourceFacts) -> R) -> R {
+        let mut guard = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        read(&mut guard)
+    }
+
+    /// The facts the checker set on `node`, when it set any.
+    pub(crate) fn node_facts(&self, node: filament_checked::CheckedNode<'_>) -> Option<NodeFacts> {
+        self.with(|facts| facts.node_facts(node.body(), node.id()).cloned())
+    }
+
+    /// The pre-wire equality facts typing selected for `node`, if any.
+    pub(crate) fn equality_producer(
+        &self,
+        node: filament_checked::CheckedNode<'_>,
+    ) -> Option<EqualityProducerData> {
+        self.node_facts(node)?.equality_producer.map(|data| *data)
+    }
+
+    /// The authored bound a field-edge `Reaches` is linked to (FR-380).
+    pub(crate) fn field_population(
+        &self,
+        node: filament_checked::CheckedNode<'_>,
+    ) -> Option<AuthoredBound> {
+        self.node_facts(node)?.field_population.map(|bound| *bound)
+    }
+
+    /// The peer that supplied a bounded integer type to an equality operand.
+    pub(crate) fn equality_range_context(
+        &self,
+        node: filament_checked::CheckedNode<'_>,
+    ) -> Option<EqualityRangeContext> {
+        self.node_facts(node)?.equality_range_context
+    }
+
+    /// The alias the source wrote as an aggregate's type argument.
+    pub(crate) fn type_argument(
+        &self,
+        node: filament_checked::CheckedNode<'_>,
+    ) -> Option<TypeArgumentAlias> {
+        self.node_facts(node)?.type_argument
+    }
+
+    /// The type an annotated `let` declares for its binder.
+    pub(crate) fn binder_annotation(
+        &self,
+        node: filament_checked::CheckedNode<'_>,
+    ) -> Option<ValueType> {
+        self.node_facts(node)?.binder_annotation
+    }
+
+    /// FR-495's lowered integer type of `node`: `Integer` for division-bound
+    /// locals and the hull of a control node's yielded leaves, else its
+    /// checked type.
+    pub(crate) fn lowered_value_type<'a>(
+        &self,
+        node: filament_checked::CheckedNode<'a>,
+    ) -> std::borrow::Cow<'a, ValueType> {
+        if self.with(|facts| facts.lowered_integer(node.body(), node.id())) {
+            std::borrow::Cow::Owned(ValueType::Integer)
+        } else {
+            std::borrow::Cow::Borrowed(node.value_type())
+        }
+    }
+
+    /// Link the reachability nodes of `body` to the authored bounds of the
+    /// populations they walk (FR-380). A node that is no such reachability is
+    /// left as it is.
+    pub(in crate::check) fn link_populations(
+        &self,
+        body: &CheckedBody,
+        linked: impl IntoIterator<Item = (NodeId, AuthoredBound)>,
+    ) -> CheckedBody {
+        let mut kinds: Vec<Option<NodeKind<NodeId>>> = vec![None; body.len()];
+        let mut populated = Vec::new();
+        for (id, bound) in linked {
+            let Some(slot) = kinds.get_mut(id.index()) else {
+                continue;
+            };
+            match body.node(id).kind() {
+                NodeKind::ReachesEnd { .. } => {
+                    let mut kind = body.node(id).kind().clone();
+                    if let NodeKind::ReachesEnd { population, .. } = &mut kind {
+                        *population = Some(bound);
+                    }
+                    *slot = Some(kind);
+                }
+                NodeKind::Reaches { .. } => populated.push((id, bound)),
+                _ => {}
+            }
+        }
+        let rebuilt = self.rebuild_with(body, |index, kind| {
+            kinds.get_mut(index).and_then(Option::take).unwrap_or(kind)
+        });
+        for (id, bound) in populated {
+            self.with(|facts| {
+                let mut current = facts.node_facts(&rebuilt, id).cloned().unwrap_or_default();
+                current.field_population = Some(Box::new(bound));
+                facts.set_node_facts(&rebuilt, id, current);
+            });
+        }
+        rebuilt
+    }
+
+    /// Replace the location of every node of `body` for which `relocate`
+    /// returns a new one. The result shares the body's identity, so its facts
+    /// stay.
+    pub(in crate::check) fn relocate(
+        &self,
+        body: &CheckedBody,
+        relocate: impl Fn(&Location) -> Option<Location>,
+    ) -> CheckedBody {
+        let nodes = (0..body.len())
+            .map(|index| {
+                let node = body.node(construct::node_id(index));
+                construct::node(
+                    node.kind().clone(),
+                    node.value_type().clone(),
+                    relocate(node.location()).unwrap_or_else(|| node.location().clone()),
+                )
+            })
+            .collect();
+        self.with(|facts| facts.rebuild(body, nodes))
+            .expect("a body holds its root node")
+    }
+
+    /// Cut `body` back to the node `root` and the nodes stored before it,
+    /// making `root` the root: a test's hand-built body, without the context
+    /// around `root` that discharged its obligations. Never shipped.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::check) fn cut_back_to(&self, body: &CheckedBody, root: NodeId) -> CheckedBody {
+        let nodes = (0..=root.index())
+            .map(|index| {
+                let node = body.node(construct::node_id(index));
+                construct::node(
+                    node.kind().clone(),
+                    node.value_type().clone(),
+                    node.location().clone(),
+                )
+            })
+            .collect();
+        self.with(|facts| facts.rebuild(body, nodes))
+            .expect("a body holds its root node")
+    }
+
+    fn rebuild_with(
+        &self,
+        body: &CheckedBody,
+        edit: impl FnMut(usize, NodeKind<NodeId>) -> NodeKind<NodeId>,
+    ) -> CheckedBody {
+        let mut edit = edit;
+        let nodes = (0..body.len())
+            .map(|index| {
+                let node = body.node(construct::node_id(index));
+                construct::node(
+                    edit(index, node.kind().clone()),
+                    node.value_type().clone(),
+                    node.location().clone(),
+                )
+            })
+            .collect();
+        self.with(|facts| facts.rebuild(body, nodes))
+            .expect("a body holds its root node")
     }
 }
 
@@ -248,78 +473,73 @@ mod tests {
         Location::root(ExpressionOwner::Expression)
     }
 
-    fn literal() -> NodeKind<NodeId> {
-        NodeKind::Literal(CheckedLiteral(Value::Boolean(true)))
+    fn draft(kind: NodeKind<NodeId>, value_type: ValueType) -> NodeDraft {
+        NodeDraft {
+            kind,
+            value_type,
+            location: root(),
+            equality_producer: None,
+            field_population: None,
+            equality_range_context: None,
+            type_argument: None,
+            binder_annotation: None,
+        }
     }
 
-    fn annotated(annotation: ValueType) -> NodeFacts {
+    fn literal(value_type: ValueType) -> NodeDraft {
+        draft(
+            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+            value_type,
+        )
+    }
+
+    fn annotated() -> NodeFacts {
         NodeFacts {
-            binder_annotation: Some(annotation),
+            binder_annotation: Some(ValueType::Integer),
             ..NodeFacts::default()
         }
     }
 
-    fn two_node_body(accumulator: &mut SourceFacts) -> (CheckedBody, NodeId) {
-        let mut builder = ProviderBodyBuilder::default();
-        let first = builder.push(literal(), ValueType::Boolean, root(), NodeFacts::default());
+    fn two_node_body(cell: &SourceFactsCell) -> (CheckedBody, NodeId) {
+        let mut builder = BodyBuilder::default();
+        let first = builder.push(literal(ValueType::Boolean));
         let body = builder.finish(
-            (
-                literal(),
-                ValueType::Boolean,
-                root(),
-                annotated(ValueType::Integer),
-            ),
-            accumulator,
+            literal(ValueType::Boolean).with_binder_annotation(Some(ValueType::Integer)),
+            cell,
         );
         (body, first)
     }
 
-    /// The accumulator finds a node's facts through a clone of the body and
-    /// through a rebuild under the same identity, and answers nothing for a
-    /// body it did not publish.
+    /// The accumulator finds a node's facts through a clone of the body,
+    /// through a relocation under the same identity, and answers nothing for
+    /// a body it did not publish.
     #[trace("FR-400-AC-58")]
     #[test]
-    fn facts_follow_the_body_identity_through_clone_and_rebuild() {
-        let mut accumulator = SourceFacts::default();
-        let (body, first) = two_node_body(&mut accumulator);
+    fn facts_follow_the_body_identity_through_clone_and_relocation() {
+        let cell = SourceFactsCell::default();
+        let (body, first) = two_node_body(&cell);
         let last = construct::node_id(1);
 
-        assert!(accumulator.node_facts(&body, first).is_none());
-        assert_eq!(
-            accumulator.node_facts(&body, last),
-            Some(&annotated(ValueType::Integer))
-        );
+        assert!(cell.node_facts(body.node(first)).is_none());
+        assert_eq!(cell.node_facts(body.node(last)), Some(annotated()));
 
         let clone = body.clone();
         assert!(clone.identity().ptr_eq(body.identity()));
-        assert_eq!(
-            accumulator.node_facts(&clone, last),
-            accumulator.node_facts(&body, last)
-        );
+        assert_eq!(cell.node_facts(clone.node(last)), Some(annotated()));
 
-        let nodes = (0..body.len())
-            .map(|index| {
-                let node = body.node(construct::node_id(index));
-                construct::node(
-                    node.kind().clone(),
-                    node.value_type().clone(),
-                    Location::root(ExpressionOwner::Measure {
-                        function: "f".to_owned(),
-                        index: 0,
-                    }),
-                )
-            })
-            .collect();
-        let relocated = accumulator.rebuild(&body, nodes).expect("a root");
+        let relocated = cell.relocate(&body, |_| {
+            Some(Location::root(ExpressionOwner::Measure {
+                function: "f".to_owned(),
+                index: 0,
+            }))
+        });
         assert!(relocated.identity().ptr_eq(body.identity()));
-        assert_eq!(
-            accumulator.node_facts(&relocated, last),
-            Some(&annotated(ValueType::Integer))
-        );
+        assert_eq!(cell.node_facts(relocated.node(last)), Some(annotated()));
+        assert_ne!(relocated.node(last).location(), body.node(last).location());
 
-        let mut other = SourceFacts::default();
-        let (stranger, _) = two_node_body(&mut other);
-        assert!(accumulator.node_facts(&stranger, last).is_none());
+        let other = SourceFactsCell::default();
+        let (stranger, _) = two_node_body(&other);
+        assert!(cell.node_facts(stranger.node(last)).is_none());
     }
 
     /// An integer-typed `let` whose bound value is `Integer` lowers at
@@ -327,12 +547,12 @@ mod tests {
     #[trace("FR-400-AC-58")]
     #[test]
     fn the_lowering_table_is_written_once_when_the_body_is_published() {
-        let mut accumulator = SourceFacts::default();
-        let mut builder = ProviderBodyBuilder::default();
-        let wide = builder.push(literal(), ValueType::Integer, root(), NodeFacts::default());
-        let narrow = builder.push(literal(), ValueType::Boolean, root(), NodeFacts::default());
+        let cell = SourceFactsCell::default();
+        let mut builder = BodyBuilder::default();
+        let wide = builder.push(literal(ValueType::Integer));
+        let narrow = builder.push(literal(ValueType::Boolean));
         let body = builder.finish(
-            (
+            draft(
                 NodeKind::Let {
                     slot: 0,
                     name: "x".to_owned(),
@@ -340,13 +560,12 @@ mod tests {
                     body: wide,
                 },
                 ValueType::Integer,
-                root(),
-                NodeFacts::default(),
             ),
-            &mut accumulator,
+            &cell,
         );
-        assert!(accumulator.lowered_integer(&body, wide));
-        assert!(!accumulator.lowered_integer(&body, narrow));
-        assert!(accumulator.lowered_integer(&body, construct::node_id(2)));
+        let lowered = |id| cell.lowered_value_type(body.node(id)).into_owned();
+        assert_eq!(lowered(wide), ValueType::Integer);
+        assert_eq!(lowered(narrow), ValueType::Boolean);
+        assert_eq!(lowered(construct::node_id(2)), ValueType::Integer);
     }
 }

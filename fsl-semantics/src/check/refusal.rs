@@ -3610,7 +3610,7 @@ pub enum CheckCause {
         /// The method's source span.
         span: Span,
     },
-    /// `invalid_package` / `invalid-value`: a supplied [`super::DispatchTable`]
+    /// `invalid_package` / `invalid-value`: a supplied [`filament_checked::model::dispatch::DispatchTable`]
     /// or [`super::DispatchOperation`] is malformed — an out-of-range table
     /// or function index, or a candidate whose signature does not match its
     /// dispatch operation's declared arity or types. Checked upfront in
@@ -3923,7 +3923,7 @@ pub enum DispatchFunctionRole {
 }
 
 /// The typed detail of [`CheckCause::InvalidDispatchDeclaration`]: what
-/// exactly is malformed about a supplied [`super::DispatchTable`] or
+/// exactly is malformed about a supplied [`filament_checked::model::dispatch::DispatchTable`] or
 /// [`super::DispatchOperation`], with the actual field/index path
 /// (`native-diagnostics.md`'s `invalid_package`/`invalid-value` row) rather
 /// than a free-form summary.

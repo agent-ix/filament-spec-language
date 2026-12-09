@@ -26,13 +26,14 @@ use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 use ix_trace_rs::string_edge;
 
-use super::ir::{CheckedBody, CheckedNode};
 use super::node_key::{BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag};
 use super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::state_clause::{ClauseDeclarations, ClauseView, PopulationDomain};
 use super::FslCheckedGraph;
 use super::SemanticNode;
 use crate::family::CheckContext;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 
 /// One `terminal` declaration the assembler resolved (FR-124 "Inputs"): its
 /// `using` alias to a profile selection and its model alias to a selected
@@ -101,7 +102,7 @@ impl CheckedTerminalPredicate {
     pub fn evaluator_view(&self) -> filament_checked::model::terminal::CheckedTerminalPredicate {
         filament_checked::construct::checked_terminal_predicate(
             self.parameters.clone(),
-            self.body.evaluator_view().clone(),
+            self.body.clone(),
             self.slots,
         )
     }

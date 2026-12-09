@@ -1383,9 +1383,9 @@ mod stack_safe_tests {
 
     /// The checked body of a closed Boolean function, the body of every
     /// data predicate (built once for each test thread).
-    fn data_body() -> crate::check::ir::CheckedBody {
+    fn data_body() -> filament_checked::CheckedBody {
         thread_local! {
-            static BODY: crate::check::ir::CheckedBody = {
+            static BODY: filament_checked::CheckedBody = {
                 let parser = fsl_cst::ParserContext::new();
                 let text = "language \"ix:native\" edition \"1-draft\";\n\
                      profile v = \"filament.value.complete/v1\";\n\

@@ -15,8 +15,8 @@ use fsl_forms::{ExprNode, ExprRef};
 use ix_trace_rs::implements;
 
 use super::{node, Typer};
-use crate::check::ir::Node;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
+use crate::check::source_facts::NodeDraft;
 use crate::check::step_read::{
     identity_of_field, identity_value_type, ResolvedStep, TargetRefusal,
 };
@@ -39,7 +39,7 @@ impl Typer<'_> {
         call: ExprRef<'_>,
         arguments: &[fsl_forms::ExprId],
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let ineligible =
             |at: &Location| SemanticCheckRefusal::ill_typed(at, IllTypedCause::OperatorIneligible);
         if !self.step_reads {

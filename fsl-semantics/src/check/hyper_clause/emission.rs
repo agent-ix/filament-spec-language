@@ -9,6 +9,7 @@
 //! declared by a systems interface, and a model read with no encodable
 //! component.
 
+use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::node::NodeKind;
 use std::collections::BTreeMap;
@@ -18,10 +19,11 @@ use fsl_foundation::Span;
 
 use super::{CheckedHyperClause, TemporalCause};
 use crate::check::check::Scope;
-use crate::check::ir::{CheckedNode, Slot};
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::AdmittedModel;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::node::Slot;
+use filament_checked::CheckedNode;
 use filament_semantic_value::location::ExpressionOwner as Origin;
 
 /// The refusal of `clause` at `span`, or the first reason no package

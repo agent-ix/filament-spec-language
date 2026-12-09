@@ -8,10 +8,10 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use ix_trace_rs::implements;
 
 use super::check::NamedScope;
-use super::ir::CheckedBody;
 pub use super::plan_value::{CheckedPlan, PlanOperation, PlanPopulation, PlanShape};
 use super::{CheckCause, Scope, SemanticCheckRefusal, Signatures, Typer};
 use crate::family::{CheckContext, DiagnosticSink, ScopeStack, StageLimits};
+use filament_checked::CheckedBody;
 
 /// The checked source identity needed to name an emitted synthesis claim.
 ///
@@ -229,7 +229,7 @@ pub(crate) struct SynthesisCheckContext<'a> {
     pub(crate) probabilistic: &'a [super::ProbabilisticDeclaration],
     pub(crate) time_sources: &'a [super::temporal_clause::ModelTimeSource],
     pub(crate) hybrids: &'a [super::HybridDeclaration],
-    pub(crate) dispatch_tables: &'a [super::DispatchTable],
+    pub(crate) dispatch_tables: &'a [filament_checked::model::dispatch::DispatchTable],
     pub(crate) sealing_meter: &'a mut filament_exact::Meter,
     /// The check's own `s3.*` limits, which each synthesis body is typed
     /// under (FR-255 "Behavior" 13).

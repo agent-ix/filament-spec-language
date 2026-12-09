@@ -21,12 +21,13 @@ use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, Nod
 use filament_semantic_value::temporal::StateClauseKind;
 use ix_trace_rs::implements;
 
-use super::ir::{CheckedBody, CheckedNode};
 use super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::state_clause::ClauseView;
 use crate::model::domain_package::ParsedTypeInvariant;
 use crate::model::refusal::MemberPath;
 use filament_checked::key::DeclarationKey;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 
 /// The type whose values an invariant ranges over, as a value shows it: a
 /// record or event value shows the declaration node of its most-specific
@@ -264,7 +265,7 @@ impl CheckedTypeInvariant {
             self.owner.clone(),
             applies_to,
             self.parameters.clone(),
-            self.body.evaluator_view().clone(),
+            self.body.clone(),
             self.slots,
         )
     }

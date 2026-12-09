@@ -184,9 +184,7 @@ fn nested_pre_keeps_ineligible_leaf_and_binding_refusal_locations() {
 /// Every node of `root`'s subtree, root included. `CheckedNode::descendants`
 /// is crate-private; `CheckedNode::children` is public, so this walks with
 /// it.
-fn descendants(
-    root: fsl_semantics::check::CheckedNode<'_>,
-) -> Vec<fsl_semantics::check::CheckedNode<'_>> {
+fn descendants(root: filament_checked::CheckedNode<'_>) -> Vec<filament_checked::CheckedNode<'_>> {
     let mut all = vec![root];
     let mut stack = root.children();
     while let Some(node) = stack.pop() {

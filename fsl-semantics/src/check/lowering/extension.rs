@@ -20,9 +20,9 @@ use crate::check::extension::{
     extension_location, CheckedClause, CheckedExtensionForm, ClauseValue,
 };
 use crate::check::family::OccurrenceRole;
-use crate::check::ir::CheckedNode;
 use crate::check::node_key::{BodyTerm, ExtensionClauseTerm, ExtensionTerm, NodeRef, NodeTag};
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
+use filament_checked::CheckedNode;
 
 /// One checked extension form, as lowering reads it.
 pub(crate) struct ExtensionFormInput<'a> {

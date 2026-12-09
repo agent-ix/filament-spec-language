@@ -33,6 +33,7 @@
 //! exhaustive and exclusive over its visible entries, and every other
 //! Boolean subterm of a guard, as independent Booleans.
 
+use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -51,7 +52,6 @@ use fsl_forms::{
 use fsl_foundation::{diagnostic::Locus, Span};
 
 use super::check::{NamedScope, Scope};
-use super::ir::CheckedBody;
 use super::lowering::{protocol_location, ProtocolSite};
 use super::protocol_clause::{record_binder, written_owner, BoundAttempt, CheckedProtocol};
 use super::protocol_obligation::{
@@ -66,6 +66,7 @@ use super::type_form::resolve_form;
 use crate::family::CheckContext;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::CheckedBody;
 
 /// One `case` of a checked `choice`.
 #[derive(Clone, Debug, PartialEq)]

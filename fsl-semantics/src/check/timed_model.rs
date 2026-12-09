@@ -54,7 +54,6 @@ use ix_trace_rs::implements;
 pub use self::collection_write::{CollectionWrite, Written};
 use super::assemble::TimedDeclaration;
 use super::check::NamedScope;
-use super::ir::{CheckedBody, CheckedNode};
 use super::lowering::{strictly_below, AdmittedModel, ClaimConstraint, CollectionShape, PlaceStep};
 use super::refusal::TimedConstruct;
 use super::refusal::{
@@ -70,6 +69,8 @@ use super::temporal_clause::{ModelTimeSource, TimeSourceKind};
 use super::time_units::{TimeScale, TimeUnits};
 use crate::family::CheckContext;
 use crate::value::member::AcceptedPoint;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 
 mod collection_write;
 mod owned_operations;

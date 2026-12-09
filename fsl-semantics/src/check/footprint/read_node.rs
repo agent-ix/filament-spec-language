@@ -16,10 +16,11 @@ use super::{
     FootprintBudget, FootprintDerivationError, FootprintObject, FootprintProvision,
     FootprintRefusal, Observed, Reader, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
-use crate::check::{CheckedNode, FslCheckedGraph};
+use crate::check::FslCheckedGraph;
 use crate::model::clause_observation::Observation;
 use crate::model::state::StateModel;
 use filament_checked::node::NodeKind;
+use filament_checked::CheckedNode;
 
 /// A node of an expression tree a body read derivation walks: the checked
 /// body of a source clause, or the reader projection of a package node
@@ -57,7 +58,7 @@ pub trait ReadNode<'a>: Copy + 'a {
     /// The visitor's first refusal, before any later operand is visited.
     #[implements("FR-155-AC-2", "FR-226-AC-13")]
     fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
-        crate::check::ir::try_for_each_node_child(self.kind(), &mut |id| child(self.at(id)))
+        crate::check::node_walk::try_for_each_node_child(self.kind(), &mut |id| child(self.at(id)))
     }
 
     /// The body of function `function` that a call at this node calls: out
@@ -86,9 +87,9 @@ pub trait ReadNode<'a>: Copy + 'a {
 }
 
 impl<'a> ReadNode<'a> for CheckedNode<'a> {
-    type Child = super::super::ir::NodeId;
+    type Child = filament_checked::node::NodeId;
     type Literal = filament_checked::node::CheckedLiteral;
-    type Children = super::super::ir::CheckedChildren<'a>;
+    type Children = filament_checked::node::CheckedChildren<'a>;
 
     fn kind(self) -> &'a NodeKind<Self::Child, Self::Literal> {
         CheckedNode::kind(self)
@@ -123,8 +124,8 @@ impl<'a> ReadNode<'a> for CheckedNode<'a> {
             .get(&(application, self.location().clone()))?;
         let mut functions = BTreeSet::new();
         for (_, candidate) in decision.table.entries() {
-            functions.insert(candidate.body);
-            functions.extend(candidate.precondition_clauses.iter().copied());
+            functions.insert(candidate.body());
+            functions.extend(candidate.precondition_clauses().iter().copied());
         }
         Some(functions.into_iter().collect())
     }
@@ -164,8 +165,8 @@ impl<'a> ReadNode<'a> for CheckedNode<'a> {
             let mut functions = Vec::new();
             for (_, candidate) in decision.table.entries() {
                 admission.work(1)?;
-                insert_function(&mut functions, candidate.body, &admission)?;
-                for function in &candidate.precondition_clauses {
+                insert_function(&mut functions, candidate.body(), &admission)?;
+                for function in candidate.precondition_clauses() {
                     admission.work(1)?;
                     insert_function(&mut functions, *function, &admission)?;
                 }

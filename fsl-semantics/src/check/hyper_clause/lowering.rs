@@ -32,12 +32,14 @@ use ix_trace_rs::implements;
 use crate::check::abstraction::OperationKey;
 use crate::check::check::{bind_parameters, HyperTyping, NamedScope, Scope, StateContext, Typer};
 use crate::check::facts::Definedness;
-use crate::check::ir::{CheckedBody, CheckedNode};
 use crate::check::observation::Observations;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
-use crate::check::{AdmittedModel, DispatchTable, Signatures};
+use crate::check::{AdmittedModel, Signatures};
 use crate::family::CheckContext;
 use crate::model::clause_observation::Observation;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 
 use super::StepRead;
 

@@ -18,6 +18,7 @@
 //! [`StateClauseForm`]: fsl_forms::StateClauseForm
 //! [`PackageDeclarations::check`]: super::PackageDeclarations::check
 
+use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::node::{AuthoredBound, NodeKind};
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
@@ -33,7 +34,6 @@ use fsl_foundation::selection::AuthoredProfileSelection;
 use super::check::{bind_parameters, Signatures, StateContext, Typer};
 use super::claims::{wire, RequirementRecord};
 use super::facts::{CheckedFacts, Definedness};
-use super::ir::{CheckedBody, CheckedNode, DispatchTable};
 use super::lowering::{AdmittedModel, LoweredClause};
 use super::observation::Observations;
 use super::references::{body_objects, ModelReferences};
@@ -48,6 +48,9 @@ use crate::model::domain_package::DomainPackageRecord;
 use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -409,7 +412,7 @@ impl<'a> FunctionGraph<'a> {
 }
 
 fn enqueue_calls<'a>(
-    body: super::ir::CheckedNode<'a>,
+    body: filament_checked::CheckedNode<'a>,
     graph: FunctionGraph<'a>,
     pending: &mut Vec<(FunctionGraph<'a>, FunctionTarget<'a>)>,
 ) {
@@ -449,11 +452,11 @@ fn enqueue_calls<'a>(
 /// The worklist follows each reachable function once, across local and
 /// imported checked graphs, so forwarding a reference alone does not count.
 fn reads_object_through_calls(
-    root: super::ir::CheckedNode<'_>,
+    root: filament_checked::CheckedNode<'_>,
     scope: &Scope,
     functions: &[&CheckedBody],
 ) -> bool {
-    fn has_object_read(root: super::ir::CheckedNode<'_>) -> bool {
+    fn has_object_read(root: filament_checked::CheckedNode<'_>) -> bool {
         root.descendants().into_iter().any(|node| {
             matches!(
                 node.kind(),
@@ -802,7 +805,7 @@ pub(crate) fn walked_populations(
 /// The domain and authored bound of each population of `named` that the
 /// checked `root` names (FR-391 "Requirements").
 pub(crate) fn named_domains(
-    root: super::ir::CheckedNode<'_>,
+    root: filament_checked::CheckedNode<'_>,
     named: &super::check::NamedScope,
 ) -> Vec<(PopulationDomain, Option<AuthoredBound>)> {
     root.descendants()
@@ -1106,6 +1109,7 @@ fn check_clause_typed(
         input.dispatch_tables,
         &input.scope.dispatch_operations,
     )
+    .with_source_facts(&input.scope.facts)
     .with_observations(&observations)
     .with_preconditions(input.preconditions, usize::from(has_result))
     .check_and_retain(body.root())?;
@@ -1158,8 +1162,7 @@ fn check_clause_typed(
             named_bounds.extend(bound);
         }
     }
-    let mut body = body;
-    body.link_populations(linked);
+    let body = input.scope.facts.link_populations(&body, linked);
     let mut claims = vec![ClauseClaim {
         subject: ClaimSubject::Clause,
         populations: clause_populations.into_iter().collect(),

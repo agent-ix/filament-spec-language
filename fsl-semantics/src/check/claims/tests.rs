@@ -11,8 +11,8 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use super::*;
-use crate::check::ir::{BodyBuilder, Node};
 use crate::check::node_key::NodeTag;
+use crate::check::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
 use crate::check::{FslCheckedGraph, PackageDeclarations};
 use filament_semantic_value::checking::CheckingLimits;
 
@@ -1128,7 +1128,7 @@ fn tc_160_a_classification_past_the_node_count_limit_is_a_stage_limit() {
 #[test]
 fn tc_160_a_root_of_an_undeclared_composite_is_a_fault() {
     let location = body(0, &[]);
-    let node = |kind, value_type| Node {
+    let node = |kind, value_type| NodeDraft {
         kind,
         value_type,
         location: location.clone(),
@@ -1157,16 +1157,21 @@ fn tc_160_a_root_of_an_undeclared_composite_is_a_fault() {
         )),
         ValueType::Integer,
     ));
-    let add = body.finish(node(
-        NodeKind::Arithmetic(filament_checked::node::Arithmetic::Add, field, one),
-        ValueType::Integer,
-    ));
+    let facts = SourceFactsCell::default();
+    let add = body.finish(
+        node(
+            NodeKind::Arithmetic(filament_checked::node::Arithmetic::Add, field, one),
+            ValueType::Integer,
+        ),
+        &facts,
+    );
     let parameters = [("r".to_owned(), ValueType::Composite(fixture_key("nine")))];
     let Err(ClassifyFailure::Fault(fault)) = claims_of(
         add.root(),
         &parameters,
         &location,
         &TypeEnvironment::default(),
+        &facts,
         u64::MAX,
     ) else {
         panic!("a fault");

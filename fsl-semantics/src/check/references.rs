@@ -11,13 +11,14 @@
 //! domains); [`FslCheckedGraph::item_elements`](super::FslCheckedGraph::item_elements)
 //! resolves them to declaration keys.
 
+use crate::check::node_walk::NodeWalk;
 use filament_checked::node::NodeKind;
 use std::collections::BTreeSet;
 
 use filament_exact::{EffectiveId, ValueType};
 
-use super::ir::CheckedNode;
 use super::state_clause::PopulationDomain;
+use filament_checked::CheckedNode;
 
 /// What one requirement record references (ADR-017 AR-4).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

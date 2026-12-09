@@ -24,13 +24,13 @@ use fsl_forms::{ActivationForm, ClauseKind, TemporalNodeForm};
 use super::CheckedTemporalClause;
 use crate::check::check::{bind_parameters, Scope, StateContext, Typer};
 use crate::check::facts::Definedness;
-use crate::check::ir::CheckedBody;
 use crate::check::lowering::{temporal_location, AggregatePart, TemporalSite};
 use crate::check::observation::Observations;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
 use crate::model::clause_observation::Observation;
+use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
 /// A slot no local carries: a condition has no `self`.
@@ -565,7 +565,7 @@ fn exact_fraction(
 }
 
 /// Whether `node` is an integer literal.
-fn is_integer_literal(node: crate::check::ir::CheckedNode<'_>) -> bool {
+fn is_integer_literal(node: filament_checked::CheckedNode<'_>) -> bool {
     matches!(
         node.kind(),
         filament_checked::node::NodeKind::Literal(filament_checked::node::CheckedLiteral(

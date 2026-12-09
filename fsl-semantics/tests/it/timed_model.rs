@@ -7,11 +7,12 @@
 
 use filament_checked::model::task::ClockOp;
 use filament_checked::node::NodeKind;
+use filament_checked::CheckedNode;
 use filament_exact::{Integer, Rational, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AggregateTerm, BodyTerm, CheckCause, CheckedNode, CheckingLimitKind, MeasureObligation,
+    AggregateTerm, BodyTerm, CheckCause, CheckingLimitKind, MeasureObligation,
     SemanticCheckRefusal, StatePredicate, TemporalCause, TimeSourceKind, TimedModel,
 };
 use fsl_semantics::model::intake::meaning;

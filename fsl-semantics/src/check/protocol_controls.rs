@@ -34,7 +34,6 @@ use fsl_forms::{
 };
 use fsl_foundation::Span;
 
-use super::ir::CheckedBody;
 use super::lowering::{protocol_location, ProtocolSite};
 use super::protocol_obligation::{
     model_state_reads, span_of, type_body, wraps, CheckedBinder, Goal,
@@ -46,6 +45,7 @@ use super::state_clause::ClauseDeclarations;
 use super::type_form::resolve_form;
 use super::Scope;
 use crate::family::CheckContext;
+use filament_checked::CheckedBody;
 
 /// A checked channel's ordering premise (FR-218 "Channels").
 #[derive(Clone, Debug, PartialEq)]

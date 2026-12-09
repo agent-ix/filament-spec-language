@@ -38,7 +38,6 @@ use super::checked_dispatch::{
     body_clause, body_function, checked_dispatch_core, rename_names, DispatchBridgeRefusal,
     DispatchRoot, OperationClauses,
 };
-use super::ir::{DispatchCandidate, DispatchTable};
 use super::lowering::ModelClause;
 use super::refusal::{DispatchLinkCause, DispatchSubtypeFailure};
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
@@ -652,20 +651,23 @@ impl PackageDeclarations {
                 .map(|(subtype, candidate)| {
                     (
                         subtype.clone(),
-                        DispatchCandidate {
-                            body: candidate.body + function_base,
-                            precondition: candidate.precondition.map(|index| index + function_base),
-                            precondition_clauses: candidate
-                                .precondition_clauses
+                        filament_checked::construct::dispatch_candidate(
+                            candidate.body() + function_base,
+                            candidate.precondition().map(|index| index + function_base),
+                            candidate
+                                .precondition_clauses()
                                 .iter()
                                 .map(|index| index + function_base)
                                 .collect(),
-                        },
+                        ),
                     )
                 })
                 .collect();
             self.dispatch_tables
-                .push(DispatchTable::new(entries, table.candidate_count()));
+                .push(filament_checked::construct::dispatch_table(
+                    entries,
+                    table.candidate_count(),
+                ));
         }
         Ok(())
     }

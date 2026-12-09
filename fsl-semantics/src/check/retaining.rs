@@ -3,6 +3,7 @@
 //! the function's own stage comments (QSL-4184).
 
 use super::*;
+use crate::check::node_walk::NodeWalk;
 use filament_checked::model::temporal::TemporalProfile;
 
 mod cx;
@@ -899,14 +900,14 @@ pub(super) fn stage_signatures_and_models(
         for (_, candidate) in table.entries() {
             if let Err(refusal) = validate_dispatch_function(
                 signatures.as_slice(),
-                candidate.body,
+                candidate.body(),
                 &operation.parameters,
                 &operation.result,
                 DispatchFunctionRole::Body,
             ) {
                 refusals.push(refusal);
             }
-            if let Some(precondition) = candidate.precondition {
+            if let Some(precondition) = candidate.precondition() {
                 if let Err(refusal) = validate_dispatch_function(
                     signatures.as_slice(),
                     precondition,
@@ -917,7 +918,7 @@ pub(super) fn stage_signatures_and_models(
                     refusals.push(refusal);
                 }
             }
-            for &clause in &candidate.precondition_clauses {
+            for &clause in candidate.precondition_clauses() {
                 if let Err(refusal) = validate_dispatch_function(
                     signatures.as_slice(),
                     clause,
@@ -1788,7 +1789,7 @@ pub(super) fn stage_state_clauses_and_contracts(
     // evaluation per value.
     let mut type_invariants = Vec::with_capacity(self_type_invariants.len());
     let mut type_invariant_carried = Vec::with_capacity(self_type_invariants.len());
-    let function_bodies: Vec<&ir::CheckedBody> =
+    let function_bodies: Vec<&filament_checked::CheckedBody> =
         drafts.iter().map(|(_, body, _)| &body.body).collect();
     for invariant in &self_type_invariants {
         type_spans.insert(
@@ -3455,7 +3456,10 @@ pub(super) fn stage_lowering_inputs(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
         .map(|(signature, body, _)| termination::TerminationSubject {
             name: &signature.name,
             parameters: &signature.parameters,
-            measure: body.measure.as_ref().map(ir::CheckedBody::root),
+            measure: body
+                .measure
+                .as_ref()
+                .map(filament_checked::CheckedBody::root),
             calls: &body.calls,
         })
         .collect();
@@ -3789,7 +3793,10 @@ pub(super) fn stage_lower_in_order(
                     result: &signature.result,
                     body: body.body.root(),
                     body_slots: &body.slot_names,
-                    measure: body.measure.as_ref().map(ir::CheckedBody::root),
+                    measure: body
+                        .measure
+                        .as_ref()
+                        .map(filament_checked::CheckedBody::root),
                     measure_slots: &body.measure_slot_names,
                     population_targets: population_targets
                         .get(index)
@@ -5400,7 +5407,7 @@ pub(super) fn stage_assemble_lowered(
         for checked in &mut checked_protocols {
             for related in &mut checked.slots.related {
                 for end in &mut related.ends {
-                    end.relocate(moved);
+                    *end = cx.scope.get().facts.relocate(end, moved);
                 }
             }
         }

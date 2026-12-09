@@ -53,13 +53,16 @@ use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use ix_trace_rs::implements;
 
 use super::family::{OccurrenceMap, OccurrenceRole};
-use super::ir::{coerce_node_builds_narrow, scalar_conversion_target, CheckedNode, Slot};
+use super::ir::{coerce_builds_narrow, scalar_conversion_target};
 use super::lowering::SemanticGraph;
 use super::node_key::{ApplicationTerm, BodyTerm, LeafTerm, MemberTerm, NodeKeyRefusal};
 use super::references::{read_object, ModelReferences};
 use super::refusal::KeyFault;
+use super::source_facts::SourceFactsCell;
 use crate::family::{classify_domains, ClaimExtent, ClassifyFailure, Requirements};
 use filament_checked::model::capability::Capability;
+use filament_checked::node::Slot;
+use filament_checked::CheckedNode;
 use filament_semantic_value::declaration::{
     CompositeShape, TypeEnvironment, UnionMemberDeclaration,
 };
@@ -974,6 +977,7 @@ pub(crate) fn claims_of(
     parameters: &[(String, ValueType)],
     location: &Location,
     types: &TypeEnvironment,
+    facts: &SourceFactsCell,
     position_limit: u64,
 ) -> Result<Vec<ValueClaim>, ClassifyFailure> {
     let mut roots = Roots::default();
@@ -986,6 +990,7 @@ pub(crate) fn claims_of(
         claims: Vec::new(),
         frames: Vec::new(),
         types,
+        facts,
         position_limit,
     };
     match filament_walk::walk(&mut walk, ClaimNode::Visit(body)) {
@@ -1002,6 +1007,7 @@ struct ClaimsWalk<'n, 't> {
     claims: Vec<ValueClaim>,
     frames: Vec<Frame<'n>>,
     types: &'t TypeEnvironment,
+    facts: &'t SourceFactsCell,
     position_limit: u64,
 }
 
@@ -1146,7 +1152,10 @@ impl<'n> ClaimsWalk<'n, '_> {
                 .last()
                 .and_then(|parent| match parent.node.kind() {
                     NodeKind::Coerce(operand, interval)
-                        if coerce_node_builds_narrow(parent.node.at(*operand), interval) =>
+                        if coerce_builds_narrow(
+                            &self.facts.lowered_value_type(parent.node.at(*operand)),
+                            interval,
+                        ) =>
                     {
                         Some(SiteBound::Narrowed(interval.clone()))
                     }

@@ -24,8 +24,9 @@ use std::marker::PhantomData;
 use std::ops::ControlFlow;
 
 use super::footprint::ReadNode;
-use super::ir::{CheckedNode, Slot};
 use crate::model::clause_observation::Observation;
+use filament_checked::node::Slot;
+use filament_checked::CheckedNode;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 /// The observation of every model read of one state clause body, by the

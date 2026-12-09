@@ -30,15 +30,19 @@ use super::{
 };
 use crate::check::call_target::{resolve_target, ResolvedTarget};
 use crate::check::family::Application;
-use crate::check::ir::{CheckedBody, IntegerRange, Node, NodeId, Slot};
+use crate::check::ir::IntegerRange;
 use crate::check::refusal::{
     CheckCause, CheckingLimitKind, CheckingStage, IdentityForm, IdentityNode, KeyFault, Obligation,
     SemanticCheckRefusal, StageLimitCause,
 };
+use crate::check::source_facts::NodeDraft;
 use crate::check::sum_case::{ArmHead, CaseBuilder, UnionMember, UnionRef};
 use crate::check::type_form::{IntegerOutsideI128, IntegerSite};
 use crate::check::DispatchOperation;
 use crate::model::state::MemberBound;
+use filament_checked::node::NodeId;
+use filament_checked::node::Slot;
+use filament_checked::CheckedBody;
 use filament_exact::Cancel;
 use filament_exact::{
     compare_keys, ArithmeticOperator, CollectionKind, CollectionType, DecimalType, FloatType,
@@ -102,7 +106,7 @@ fn seq_binder(
 }
 
 /// The population operand node of `population` at `location` (FR-391).
-fn population_operand(population: &super::NamedPopulation, location: &Location) -> Node {
+fn population_operand(population: &super::NamedPopulation, location: &Location) -> NodeDraft {
     node(
         NodeKind::NamedPopulation {
             population: population.key.clone(),
@@ -236,13 +240,13 @@ enum Goal<'e, 'r> {
 /// What the loop does next.
 #[allow(
     clippy::large_enum_variant,
-    reason = "Step is a per-iteration return value, never stored in a Vec; boxing its typed Node would add an allocation per checked node"
+    reason = "Step is a per-iteration return value, never stored in a Vec; boxing its typed NodeDraft would add an allocation per checked node"
 )]
 enum Step<'e, 'r> {
     /// Type a sub-expression.
     Descend(Goal<'e, 'r>),
     /// Hand this typed node to the frame below.
-    Typed(Node),
+    Typed(NodeDraft),
 }
 
 /// A `ref(p)` waiting on the owner of its place and the selectors on the way.
@@ -252,9 +256,9 @@ struct ClockRefFrame<'e> {
     /// The `ref` node's location.
     location: Location,
     /// The typed owner, once seen.
-    owner: Option<Node>,
+    owner: Option<NodeDraft>,
     /// The selector nodes typed so far.
-    selectors: Vec<Node>,
+    selectors: Vec<NodeDraft>,
 }
 
 /// One step of the place `ref` names: a field, or a selector `[s]` with the
@@ -283,7 +287,7 @@ enum Frame<'e, 'r> {
     /// `operand[index]` after its source expression is typed.
     Index(Box<IndexFrame<'e>>),
     /// The key type of a map index after its key expression is typed.
-    IndexKey(Box<(Node, Location)>),
+    IndexKey(Box<(NodeDraft, Location)>),
     /// The element-position obligation after the index has integer type.
     IndexPosition(
         NodeId,
@@ -334,12 +338,12 @@ struct MinMaxFrame<'e> {
     minimum: bool,
     second: ExprRef<'e>,
     location: Location,
-    first: Option<Node>,
+    first: Option<NodeDraft>,
 }
 
 #[allow(
     clippy::large_enum_variant,
-    reason = "this stage lives inside an already boxed Frame; boxing its Node payload would add a second allocation per node"
+    reason = "this stage lives inside an already boxed Frame; boxing its NodeDraft payload would add a second allocation per node"
 )]
 enum IfStage<'e> {
     Condition {
@@ -347,12 +351,12 @@ enum IfStage<'e> {
         otherwise: ExprRef<'e>,
     },
     Then {
-        condition: Node,
+        condition: NodeDraft,
         otherwise: ExprRef<'e>,
     },
     Otherwise {
-        condition: Node,
-        then: Node,
+        condition: NodeDraft,
+        then: NodeDraft,
     },
 }
 
@@ -367,7 +371,7 @@ struct LetFrame<'e, 'r> {
     /// The unit bounds of the model alias the annotation names.
     bounds: Vec<MemberBound>,
     /// The typed value and the slot it is bound to, once typed.
-    value: Option<(Node, Slot)>,
+    value: Option<(NodeDraft, Slot)>,
 }
 
 /// `case scrutinee { arms }` (FR-318): the scrutinee first, then each arm
@@ -420,12 +424,12 @@ enum Pair<'e, T> {
 struct ConnectiveFrame<'e> {
     connective: Connective,
     location: Location,
-    pair: Pair<'e, Node>,
+    pair: Pair<'e, NodeDraft>,
 }
 
 struct BytesConcatFrame<'e> {
     location: Location,
-    pair: Pair<'e, Node>,
+    pair: Pair<'e, NodeDraft>,
 }
 
 /// An arithmetic, ordering or equality operator: the non-contextual
@@ -447,21 +451,21 @@ enum PeerOperator {
 
 #[allow(
     clippy::large_enum_variant,
-    reason = "this stage lives inside an already boxed Frame; boxing its Node payload would add a second allocation per node"
+    reason = "this stage lives inside an already boxed Frame; boxing its NodeDraft payload would add a second allocation per node"
 )]
 enum PeerForm<'e, 'r> {
     Arithmetic {
         operator: ArithmeticOperator,
         hint: Option<Want<'r>>,
-        pair: Pair<'e, Node>,
+        pair: Pair<'e, NodeDraft>,
     },
     IntegerDivision {
         operator: IntegerDivisionOperator,
-        pair: Pair<'e, Node>,
+        pair: Pair<'e, NodeDraft>,
     },
     Ordering {
         operator: OrderingOperator,
-        pair: Pair<'e, Node>,
+        pair: Pair<'e, NodeDraft>,
     },
     Equality {
         operator: EqualityOperator,
@@ -476,7 +480,7 @@ enum PeerForm<'e, 'r> {
 /// with (`checked`, which names a conversion) and the one the stored equality
 /// compares (`stored`, which compares an already converted operand as typed).
 pub(super) struct TypedOperand {
-    pub(super) node: Node,
+    pub(super) node: NodeDraft,
     /// The equality operand authored before it is rewritten for the checked
     /// comparison. In particular, this preserves explicit conversion intent
     /// when the checked tree has a separate conversion node.
@@ -491,7 +495,7 @@ pub(super) struct TypedOperand {
 
 impl TypedOperand {
     /// An operand compared as it is typed.
-    fn typed(node: Node) -> Self {
+    fn typed(node: NodeDraft) -> Self {
         let source_type = node.value_type.clone();
         let operand = EqualityOperand::typed(source_type.clone());
         Self {
@@ -611,7 +615,7 @@ impl<'r> Callee<'r> {
         arguments: Vec<NodeId>,
         argument_types: Vec<ValueType>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         match self {
             Self::Value(application) => application.finish(arguments, argument_types, location),
             Self::Union(member) => Ok(member.finish(arguments, location)),
@@ -689,7 +693,7 @@ struct QueryFrame<'e> {
     location: Location,
     /// The typed source, the binder's slot and the source's collection
     /// type, once the source is typed.
-    source: Option<(Node, Slot, Arc<CollectionType>)>,
+    source: Option<(NodeDraft, Slot, Arc<CollectionType>)>,
 }
 
 /// `fold<A>(acc, x in c: step, identity: i)` or `reduce<A>(acc, x in c:
@@ -708,12 +712,12 @@ struct AccumulateFrame<'e> {
 
 #[allow(
     clippy::large_enum_variant,
-    reason = "this stage lives inside an already boxed Frame; boxing its Node payload would add a second allocation per node"
+    reason = "this stage lives inside an already boxed Frame; boxing its NodeDraft payload would add a second allocation per node"
 )]
 enum AccumulateStage {
     Source,
     Step {
-        source: Node,
+        source: NodeDraft,
         accumulator: Slot,
         binder: Slot,
         source_type: Arc<CollectionType>,
@@ -724,8 +728,8 @@ enum AccumulateStage {
 
 /// A `fold`/`reduce` whose source and step are typed.
 struct Fold {
-    source: Node,
-    step: Node,
+    source: NodeDraft,
+    step: NodeDraft,
     accumulator: Slot,
     binder: Slot,
     source_type: Arc<CollectionType>,
@@ -796,7 +800,7 @@ struct TallyFrame<'e> {
     body: ExprRef<'e>,
     location: Location,
     /// The typed source and the binder's slot, once the source is typed.
-    source: Option<(Node, Slot)>,
+    source: Option<(NodeDraft, Slot)>,
 }
 
 /// Which operand of a population-valued form is being typed.
@@ -812,13 +816,13 @@ enum PopulationAwait {
 struct PopulationFrame<'e> {
     form: PopulationForm,
     /// The population's objects, typed.
-    source: Node,
+    source: NodeDraft,
     /// The slot the binder reads.
     slot: Slot,
     /// The body of `sum` and `only`.
     body: Option<ExprRef<'e>>,
     /// The typed condition, once typed.
-    typed_condition: Option<Node>,
+    typed_condition: Option<NodeDraft>,
     awaiting: PopulationAwait,
     location: Location,
 }
@@ -827,11 +831,11 @@ struct PopulationFrame<'e> {
 enum SeqStage {
     Low,
     High {
-        low: Box<Node>,
+        low: Box<NodeDraft>,
     },
     Body {
-        low: Box<Node>,
-        high: Box<Node>,
+        low: Box<NodeDraft>,
+        high: Box<NodeDraft>,
         slot: Slot,
         maximum: Option<u64>,
         binder_type: Box<ValueType>,
@@ -860,7 +864,7 @@ struct ContainsFrame<'e> {
     item: ExprRef<'e>,
     location: Location,
     /// The typed collection and its element type, once typed.
-    collection: Option<(Node, ValueType)>,
+    collection: Option<(NodeDraft, ValueType)>,
 }
 
 /// `reaches(source, target, edge)` (FR-104): the source is typed first,
@@ -868,7 +872,7 @@ struct ContainsFrame<'e> {
 struct ReachesFrame<'e> {
     edge: &'e str,
     location: Location,
-    pair: Pair<'e, Node>,
+    pair: Pair<'e, NodeDraft>,
 }
 
 /// `lookup<T>(p, r) absent m`.
@@ -877,7 +881,7 @@ struct LookupFrame<'e> {
     reference: ExprRef<'e>,
     absence: AbsenceMode,
     location: Location,
-    population: Option<Node>,
+    population: Option<NodeDraft>,
 }
 
 /// `receiver.member(args)`, its receiver being typed.
@@ -890,7 +894,7 @@ struct DispatchFrame<'e> {
 /// `receiver.member(args)`, its receiver typed and resolved to an
 /// operation, its arguments being typed.
 struct DispatchArgumentsFrame<'e, 'r> {
-    receiver: Node,
+    receiver: NodeDraft,
     operation_index: usize,
     operation: &'r DispatchOperation,
     arguments: Vec<ExprRef<'e>>,
@@ -902,7 +906,10 @@ struct DispatchArgumentsFrame<'e, 'r> {
 /// order, is typed (FSpec FR-146 "Case result type"): the type every body
 /// shares, `Integer` when every body is `Integer` or an `Int[..]` type, and
 /// otherwise a refusal at the first body that has neither.
-fn case_result(result: Option<ValueType>, body: &Node) -> Result<ValueType, SemanticCheckRefusal> {
+fn case_result(
+    result: Option<ValueType>,
+    body: &NodeDraft,
+) -> Result<ValueType, SemanticCheckRefusal> {
     match result {
         None => Ok(body.value_type.clone()),
         Some(result) if result == body.value_type => Ok(result),
@@ -1030,7 +1037,7 @@ impl<'a> Typer<'a> {
     /// from its typed owner and the admitted model/record declarations.
     fn clock_selector_type(
         &self,
-        owner: &Node,
+        owner: &NodeDraft,
         path: &[RefStep<'_>],
         selector_index: usize,
     ) -> Option<ValueType> {
@@ -1187,7 +1194,7 @@ impl<'a> Typer<'a> {
         for bound in bounds {
             self.admit_written(Some(root), bound, bounds)?;
         }
-        Ok(std::mem::take(&mut self.body).finish_pushed())
+        Ok(std::mem::take(&mut self.body).finish_pushed(&self.scope.facts))
     }
 
     /// Type `expression` and append an explicit quantity conversion to the
@@ -1198,15 +1205,15 @@ impl<'a> Typer<'a> {
         expression: &Expression,
         target: &ValueType,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let source = self.run(Goal::Infer(expression.root(), None, location.clone()))?;
         self.convert(target, source, location)
     }
 
     /// Finish the current body at `root` without consuming the typing state;
     /// the caller still reads its slots and retained formed units.
-    pub(crate) fn finish_body(&mut self, root: Node) -> CheckedBody {
-        std::mem::take(&mut self.body).finish(root)
+    pub(crate) fn finish_body(&mut self, root: NodeDraft) -> CheckedBody {
+        std::mem::take(&mut self.body).finish(root, &self.scope.facts)
     }
 
     /// Type `expression`, with `hint` as the expected type of a contextual
@@ -1222,7 +1229,7 @@ impl<'a> Typer<'a> {
             hint.map(Cow::Borrowed),
             location.clone(),
         ))?;
-        Ok(std::mem::take(&mut self.body).finish(root))
+        Ok(std::mem::take(&mut self.body).finish(root, &self.scope.facts))
     }
 
     /// [`Self::infer`] where a constant the body ends in also satisfies
@@ -1245,7 +1252,7 @@ impl<'a> Typer<'a> {
         for bound in bounds {
             self.admit_written(Some(root), bound, bounds)?;
         }
-        Ok(std::mem::take(&mut self.body).finish_pushed())
+        Ok(std::mem::take(&mut self.body).finish_pushed(&self.scope.facts))
     }
 
     /// [`Self::infer`] where, in a postcondition, an equation `self.f = c` in
@@ -1306,7 +1313,7 @@ impl<'a> Typer<'a> {
                 _ => {}
             }
         }
-        Ok(std::mem::take(&mut self.body).finish_pushed())
+        Ok(std::mem::take(&mut self.body).finish_pushed(&self.scope.facts))
     }
 
     /// Type `expression`, then convert it to `unit_of` when both are
@@ -1333,7 +1340,7 @@ impl<'a> Typer<'a> {
             }
             _ => root,
         };
-        Ok(std::mem::take(&mut self.body).finish(root))
+        Ok(std::mem::take(&mut self.body).finish(root, &self.scope.facts))
     }
 
     /// Type the subexpression of `expression` rooted at `root`, located at
@@ -1350,7 +1357,7 @@ impl<'a> Typer<'a> {
             hint.map(Cow::Borrowed),
             location.clone(),
         ))?;
-        Ok(std::mem::take(&mut self.body).finish(root))
+        Ok(std::mem::take(&mut self.body).finish(root, &self.scope.facts))
     }
 
     /// `size(r.q)` for a clock collection place is a proof about the place's
@@ -1360,7 +1367,7 @@ impl<'a> Typer<'a> {
         &mut self,
         expression: ExprRef<'_>,
         location: &Location,
-    ) -> Result<Option<Node>, SemanticCheckRefusal> {
+    ) -> Result<Option<NodeDraft>, SemanticCheckRefusal> {
         let ExprNode::Field { operand, field, .. } = expression.node() else {
             return Ok(None);
         };
@@ -1385,7 +1392,7 @@ impl<'a> Typer<'a> {
     /// the frame below; the node no frame waits on is the root's.
     #[implements("FR-013-AC-3")]
     #[implements("FSpec-FR-006-AC-5")]
-    fn run<'e, 'r>(&mut self, goal: Goal<'e, 'r>) -> Result<Node, SemanticCheckRefusal>
+    fn run<'e, 'r>(&mut self, goal: Goal<'e, 'r>) -> Result<NodeDraft, SemanticCheckRefusal>
     where
         'a: 'r,
     {
@@ -1460,7 +1467,7 @@ impl<'a> Typer<'a> {
     /// or a branch, satisfies every bound on the slot. A value that is not
     /// constant is left to the run-time invariant.
     #[implements("FR-056-AC-74")]
-    fn admit_unit_bounds(&self, built: &Node) -> Result<(), SemanticCheckRefusal> {
+    fn admit_unit_bounds(&self, built: &NodeDraft) -> Result<(), SemanticCheckRefusal> {
         let declaration = match &built.kind {
             NodeKind::Record { declaration, .. } | NodeKind::Tuple { declaration, .. } => {
                 declaration
@@ -3200,7 +3207,7 @@ impl<'a> Typer<'a> {
         bits: u64,
         hint: Option<&ValueType>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let rounding = match hint {
             Some(ValueType::Float(float)) if float.width() == width => float.rounding(),
             Some(_) => return Err(mismatch(location)),
@@ -3480,7 +3487,7 @@ impl<'a> Typer<'a> {
     /// coercion.
     fn equality_typed(
         &mut self,
-        typed: Node,
+        typed: NodeDraft,
         converted: Option<(ValueType, Location)>,
         operator: EqualityOperator,
     ) -> Result<(TypedOperand, ValueType), SemanticCheckRefusal> {
@@ -3902,7 +3909,7 @@ impl<'a> Typer<'a> {
     fn accept_index<'e, 'r>(
         &mut self,
         frame: IndexFrame<'e>,
-        source: Node,
+        source: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
@@ -4020,7 +4027,7 @@ impl<'a> Typer<'a> {
     fn accept<'e, 'r>(
         &mut self,
         frame: Frame<'e, 'r>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
@@ -4204,7 +4211,7 @@ impl<'a> Typer<'a> {
                 if index % 2 == 0 {
                     if let NodeKind::Literal(CheckedLiteral(value)) = &typed.kind {
                         for previous in frame.typed.iter().step_by(2) {
-                            let Some(Node {
+                            let Some(NodeDraft {
                                 kind: NodeKind::Literal(CheckedLiteral(previous_value)),
                                 ..
                             }) = self.body.get(*previous)
@@ -4285,7 +4292,7 @@ impl<'a> Typer<'a> {
     fn accept_if<'e, 'r>(
         &mut self,
         frame: Box<IfFrame<'e, 'r>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let IfFrame {
@@ -4362,7 +4369,7 @@ impl<'a> Typer<'a> {
     fn accept_min_max<'e, 'r>(
         &mut self,
         mut frame: Box<MinMaxFrame<'e>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let Some(first) = frame.first.take() else {
@@ -4402,7 +4409,7 @@ impl<'a> Typer<'a> {
     fn accept_let<'e, 'r>(
         &mut self,
         mut frame: Box<LetFrame<'e, 'r>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match frame.value.take() {
@@ -4465,7 +4472,7 @@ impl<'a> Typer<'a> {
     fn accept_case<'e, 'r>(
         &mut self,
         mut frame: Box<CaseFrame<'e, 'r>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
@@ -4575,7 +4582,7 @@ impl<'a> Typer<'a> {
     fn accept_connective<'e, 'r>(
         &mut self,
         frame: Box<ConnectiveFrame<'e>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Step<'e, 'r> {
         let ConnectiveFrame {
@@ -4613,7 +4620,7 @@ impl<'a> Typer<'a> {
     fn accept_peer<'e, 'r>(
         &mut self,
         frame: Box<PeerFrame<'e, 'r>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let PeerFrame {
@@ -4946,8 +4953,8 @@ impl<'a> Typer<'a> {
     fn accept_unary(
         &mut self,
         frame: UnaryFrame<'_>,
-        operand: Node,
-    ) -> Result<Node, SemanticCheckRefusal> {
+        operand: NodeDraft,
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let UnaryFrame { form, location } = frame;
         match form {
             Unary::Negate(hint) => self.negate(operand, hint.as_deref(), &location),
@@ -5070,7 +5077,7 @@ impl<'a> Typer<'a> {
     fn accept_query<'e, 'r>(
         &mut self,
         mut frame: Box<QueryFrame<'e>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match frame.source.take() {
@@ -5105,7 +5112,7 @@ impl<'a> Typer<'a> {
     fn accept_accumulate<'e, 'r>(
         &mut self,
         mut frame: Box<AccumulateFrame<'e>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match std::mem::replace(&mut frame.stage, AccumulateStage::Source) {
@@ -5180,8 +5187,8 @@ impl<'a> Typer<'a> {
         &mut self,
         frame: AccumulateFrame<'_>,
         fold: Fold,
-        identity: Option<Node>,
-    ) -> Result<Node, SemanticCheckRefusal> {
+        identity: Option<NodeDraft>,
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if !fold.source_type.kind().is_ordered() && !fold.catalogued {
             let node = match frame.form {
                 Accumulation::Fold => IdentityNode::Fold,
@@ -5215,7 +5222,7 @@ impl<'a> Typer<'a> {
     fn accept_tally<'e, 'r>(
         &mut self,
         mut frame: Box<TallyFrame<'e>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match frame.source.take() {
@@ -5304,7 +5311,7 @@ impl<'a> Typer<'a> {
         &self,
         name: &str,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let population = self
             .population_named(name)
             .ok_or_else(|| refuse(location, CheckCause::MissingName(name.to_owned())))?;
@@ -5370,7 +5377,7 @@ impl<'a> Typer<'a> {
         &mut self,
         expression: ExprRef<'_>,
         location: &Location,
-    ) -> Result<Option<Node>, SemanticCheckRefusal> {
+    ) -> Result<Option<NodeDraft>, SemanticCheckRefusal> {
         let Some(population) = self.named_population(expression, None, location)? else {
             return Ok(None);
         };
@@ -5385,7 +5392,7 @@ impl<'a> Typer<'a> {
         expression: ExprRef<'_>,
         binder: &str,
         location: &Location,
-    ) -> Result<Option<Node>, SemanticCheckRefusal> {
+    ) -> Result<Option<NodeDraft>, SemanticCheckRefusal> {
         let Some(population) = self.named_population(expression, Some(binder), location)? else {
             return Ok(None);
         };
@@ -5399,7 +5406,7 @@ impl<'a> Typer<'a> {
         &mut self,
         population: &super::NamedPopulation,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         self.enter(location)?;
         let operand = population_operand(population, &location.child(0));
         self.all_instances(
@@ -5511,7 +5518,7 @@ impl<'a> Typer<'a> {
     fn accept_population<'e, 'r>(
         &mut self,
         mut frame: Box<PopulationFrame<'e>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match frame.awaiting {
@@ -5560,12 +5567,12 @@ impl<'a> Typer<'a> {
     fn finish_population(
         &mut self,
         form: PopulationForm,
-        source: Node,
+        source: NodeDraft,
         slot: Slot,
-        condition: Option<Node>,
-        body: Option<Node>,
+        condition: Option<NodeDraft>,
+        body: Option<NodeDraft>,
         location: &Location,
-    ) -> Result<Node, SemanticCheckRefusal> {
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
         self.unbind(1);
         let truth = |location: &Location| {
             node(
@@ -5574,7 +5581,7 @@ impl<'a> Typer<'a> {
                 location,
             )
         };
-        let query = |typer: &mut Self, visit, source: Node, body: Node, value_type| {
+        let query = |typer: &mut Self, visit, source: NodeDraft, body: NodeDraft, value_type| {
             Ok::<_, SemanticCheckRefusal>(node(
                 NodeKind::Query {
                     visit,
@@ -5587,7 +5594,11 @@ impl<'a> Typer<'a> {
                 location,
             ))
         };
-        let tally = |typer: &mut Self, visit, value_type, source: Node, condition: Option<Node>| {
+        let tally = |typer: &mut Self,
+                     visit,
+                     value_type,
+                     source: NodeDraft,
+                     condition: Option<NodeDraft>| {
             let body = condition.unwrap_or_else(|| truth(location));
             query(typer, visit, source, body, value_type)
         };
@@ -5682,7 +5693,7 @@ impl<'a> Typer<'a> {
     fn accept_seq<'e, 'r>(
         &mut self,
         mut frame: Box<SeqFrame<'e>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match std::mem::replace(&mut frame.stage, SeqStage::Low) {
@@ -5764,7 +5775,7 @@ impl<'a> Typer<'a> {
     fn accept_contains<'e, 'r>(
         &mut self,
         mut frame: Box<ContainsFrame<'e>>,
-        typed: Node,
+        typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match frame.collection.take() {

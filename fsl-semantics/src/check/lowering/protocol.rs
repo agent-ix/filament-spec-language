@@ -21,6 +21,7 @@
 //! itself a `{term: "reference", target}` leaf keyed by
 //! `filament.structural-node/v1`.
 
+use crate::check::node_walk::NodeWalk;
 use ix_trace_rs::implements;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,7 +43,6 @@ pub(crate) use controls::{AttemptNodes, CompensationNodes};
 
 use super::{fault, refuse, require_admitted, Binder, Binders, Lowering, NodeContent, NodeRef};
 use crate::check::family::OccurrenceRole;
-use crate::check::ir::{CheckedBody, CheckedNode};
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, MemberTerm,
     NodeTag, Operation, OperationLaw, Operator, StepReadTerm, TupleMember, TupleTerm,
@@ -66,6 +66,8 @@ use crate::value::member::Member;
 use filament_checked::model::protocol::CaptureOwner;
 use filament_checked::model::protocol::CaptureStage;
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 
 /// The `Origin::TypeDeclaration` name a protocol's declaration is located
 /// under. Spaced, so it names no declared type.

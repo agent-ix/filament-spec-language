@@ -105,19 +105,19 @@ impl FslCheckedGraph {
     #[implements("FR-226-AC-13")]
     pub fn authenticates_checked_body_with_work<E>(
         &self,
-        body: &super::ir::CheckedBody,
+        body: &filament_checked::CheckedBody,
         work: &mut impl FnMut(u64) -> Result<(), E>,
     ) -> Result<bool, E> {
         work(1)?;
         let identity = body.identity();
-        let owner = std::sync::Arc::as_ptr(identity) as usize;
+        let owner = identity.lookup_key();
         for _ in 0..self.checked_node_keys.len() {
             work(1)?;
         }
         let Some(retained) = self.checked_node_keys.get(&owner) else {
             return Ok(false);
         };
-        Ok(std::sync::Arc::ptr_eq(identity, &retained.owner))
+        Ok(identity.ptr_eq(&retained.owner))
     }
 
     /// Visit this original graph's recorded locations and the native occurrence

@@ -6,18 +6,16 @@
 //! FSL.
 
 pub use crate::check::footprint;
-pub use crate::check::ir::CheckedBody;
-pub use crate::check::ir::{CheckedChildren, NodeChildIds};
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
 pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;
+pub use crate::check::AbstractionKey;
 pub use crate::check::{operation_text, OperationKey};
-pub use crate::check::{AbstractionKey, NodeId};
 pub use crate::check::{
     AggregateComparison, AggregateWindow, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound,
     CheckedActivation, CheckedAggregate, CheckedAggregateConditionsRef, CheckedCommit,
     CheckedExpression, CheckedFormula, CheckedHyperClause, CheckedJoinPolicy, CheckedLifetime,
-    CheckedLoopProof, CheckedModelRelation, CheckedNode, CheckedOperationClause, CheckedOrdering,
+    CheckedLoopProof, CheckedModelRelation, CheckedOperationClause, CheckedOrdering,
     CheckedOutstanding, CheckedPlan, CheckedPredicateBody, CheckedProbabilisticModel,
     CheckedProtocol, CheckedProtocolNodeKeys, CheckedRefinement, CheckedRow, CheckedScheduling,
     CheckedStateClause, CheckedStateGraphClaim, CheckedStatePredicate, CheckedTemporalClause,
@@ -32,6 +30,7 @@ pub use crate::check::{
 };
 pub use crate::check::{CheckedPredicate, ModelSubjectRef, NodeTag};
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
+use filament_checked::CheckedNode;
 pub use filament_semantic_value::protocol::ProtocolNodeKind;
 pub use filament_semantic_value::temporal::StateClauseKind;
 

@@ -44,7 +44,6 @@ use ix_trace_rs::implements;
 
 use super::abstraction::{AbstractionKey, CheckedAbstractionRelation, OperationKey};
 use super::check::{HyperTyping, Signatures, Typer};
-use super::ir::{CheckedBody, CheckedNode};
 use super::refusal::{CheckCause, Obligation, SemanticCheckRefusal, TemporalCause};
 use super::state_clause::{populations_overlapping, PopulationDomain};
 use super::temporal_clause::{
@@ -60,6 +59,8 @@ use crate::model::state::StateModel;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 
 pub(crate) mod emission;
 mod evaluator_view;
@@ -123,7 +124,7 @@ pub struct HyperDeclarations<'a> {
     /// The unit's declared functions, which a body's calls resolve against.
     pub(crate) signatures: &'a Signatures,
     /// The unit's dispatch tables, which a condition's definedness reads.
-    pub(crate) dispatch_tables: &'a [super::DispatchTable],
+    pub(crate) dispatch_tables: &'a [filament_checked::model::dispatch::DispatchTable],
     /// The unit's checking limits, which a condition is typed under.
     pub(crate) checking_limits: filament_semantic_value::checking::CheckingLimits,
     /// The caller's cancellation handle, polled at every node charge.
@@ -616,7 +617,7 @@ pub struct CheckedFiniteHyperClause {
     quantifiers: Vec<CheckedFiniteTraceQuantifier>,
     body: fsl_forms::Expression,
     body_spans: ExpressionSpans,
-    typed_body: super::ir::CheckedBody,
+    typed_body: filament_checked::CheckedBody,
     body_slots: usize,
     body_formed_units: filament_semantic_value::quantity::UnitTable,
     body_parameters: Vec<(String, ValueType)>,
@@ -662,7 +663,7 @@ impl CheckedFiniteHyperClause {
         &self.body_spans
     }
     /// The typed Boolean body.
-    pub(crate) fn typed_body(&self) -> &super::ir::CheckedBody {
+    pub(crate) fn typed_body(&self) -> &filament_checked::CheckedBody {
         &self.typed_body
     }
     /// The body parameter names and their checked field types.
@@ -789,7 +790,7 @@ impl CheckedHyperClause {
             predicates
                 .iter()
                 .map(|predicate| {
-                    let condition = predicate.condition.body.evaluator_view().clone();
+                    let condition = predicate.condition.body.clone();
                     filament_checked::construct::checked_step_predicate(
                         predicate.variables.clone(),
                         predicate.reads.iter().map(step_read).collect(),
@@ -812,7 +813,7 @@ impl CheckedHyperClause {
                 (
                     *index,
                     filament_checked::construct::checked_atom_condition(
-                        atom.body.evaluator_view().clone(),
+                        atom.body.clone(),
                         atom.slots,
                         atom.components.clone(),
                     ),

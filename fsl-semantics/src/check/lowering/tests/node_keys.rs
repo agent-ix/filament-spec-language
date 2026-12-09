@@ -2,7 +2,7 @@
 //! Producer-retained expression identities read by execution backends.
 
 use super::*;
-use crate::check::ir::CheckedNode;
+use filament_checked::CheckedNode;
 use filament_semantic_value::checking::CheckMode;
 
 fn source(text: &str) -> FslCheckedGraph {

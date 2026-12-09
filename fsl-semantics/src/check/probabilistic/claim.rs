@@ -61,7 +61,6 @@ use ix_trace_rs::implements;
 use super::super::check::{bind_parameters, NamedScope, Scope, StateContext, Typer};
 use super::super::facts::Definedness;
 use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
-use super::super::ir::{CheckedBody, CheckedNode};
 use super::super::observation::Observations;
 use super::super::profile::CLAUSE_PROFILE_AUTHORITY;
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
@@ -80,6 +79,8 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 
 /// A slot no local carries: a predicate has no `self`.
 const NO_SLOT: usize = usize::MAX;
@@ -294,7 +295,7 @@ impl CheckedPredicate {
     /// Source-free checked body used by evaluator claim projections.
     pub fn evaluator_body(&self) -> Option<&filament_checked::CheckedBody> {
         match &self.body {
-            PredicateBody::Source(body) => Some(body.evaluator_view()),
+            PredicateBody::Source(body) => Some(body),
             PredicateBody::Package { .. } => None,
             PredicateBody::Clocked => None,
         }

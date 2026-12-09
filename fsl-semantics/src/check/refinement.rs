@@ -25,6 +25,7 @@
 //! and [`CheckedRefinement::admit_universes`] checks it against the type of
 //! the row's use once a subject supplies the universes.
 
+use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::node::{Arithmetic, NodeKind, Visit};
 mod catalog;
@@ -81,7 +82,7 @@ pub use step_label::{observation, LabelStep, RowObservation, StepLabel};
 use super::check::{
     bind_parameters, PopulationScope, ScopedHistory, ScopedPopulation, StateContext, Typer,
 };
-use super::ir::{static_integer_range, CheckedBody, CheckedNode};
+use super::ir::static_integer_range;
 use super::lowering::AdmittedModel;
 use super::observation::Observations;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
@@ -97,6 +98,8 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 use side_tables::ModelInvariant;
 
@@ -531,7 +534,7 @@ impl CheckedRow {
         construct::checked_row(
             self.name.clone(),
             self.parameters.clone(),
-            self.body.evaluator_view().clone(),
+            self.body.clone(),
             self.slots,
             population_uses,
             construct::observations(observations),
