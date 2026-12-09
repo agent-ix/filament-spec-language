@@ -534,10 +534,8 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                     .map_err(|message| Error::new(Code::SizeRatchet, message))?
                 {
                     for path in &binary.paths {
-                        report.push_str(&format!(
-                            "{}::{}\t{path}\n",
-                            binary.package, binary.target
-                        ));
+                        report
+                            .push_str(&format!("{}::{}\t{path}\n", binary.package, binary.target));
                     }
                 }
                 return Ok((report, true));

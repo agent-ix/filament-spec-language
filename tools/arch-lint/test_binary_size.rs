@@ -83,8 +83,11 @@ pub fn measure(workspace_root: &Path) -> Result<Vec<Binary>, String> {
                 lines: walked.lines,
                 files: walked.files,
                 paths: {
-                    let mut paths: Vec<String> =
-                        walked.paths.iter().map(|path| display(&root, path)).collect();
+                    let mut paths: Vec<String> = walked
+                        .paths
+                        .iter()
+                        .map(|path| display(&root, path))
+                        .collect();
                     paths.sort();
                     paths
                 },
@@ -255,6 +258,48 @@ fn walk_from(root_file: &Path, root_dir: &Path, collect_top: bool) -> Result<Wal
     })
 }
 
+/// Whether `source` declares a test: an attribute whose path ends in `test`
+/// (`#[test]`, `#[tokio::test]`) or a `proptest!` invocation. Comments and
+/// strings that mention the attribute do not count.
+fn declares_tests(source: &str) -> bool {
+    use syn::visit::Visit;
+
+    #[derive(Default)]
+    struct Finder {
+        found: bool,
+    }
+    impl<'ast> Visit<'ast> for Finder {
+        fn visit_attribute(&mut self, attribute: &'ast syn::Attribute) {
+            if attribute
+                .path()
+                .segments
+                .last()
+                .is_some_and(|segment| segment.ident == "test")
+            {
+                self.found = true;
+            }
+        }
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            if mac
+                .path
+                .segments
+                .last()
+                .is_some_and(|segment| segment.ident == "proptest")
+            {
+                self.found = true;
+            }
+            syn::visit::visit_macro(self, mac);
+        }
+    }
+
+    let Ok(file) = syn::parse_file(source) else {
+        return source.contains("#[test]");
+    };
+    let mut finder = Finder::default();
+    finder.visit_file(&file);
+    finder.found
+}
+
 /// The root modules that hold a test: a module of shared helpers needs no
 /// reason, because it adds no test to the binary.
 fn modules_with_tests(walked: &Walked) -> Result<Vec<String>, String> {
@@ -263,7 +308,7 @@ fn modules_with_tests(walked: &Walked) -> Result<Vec<String>, String> {
         if walk_from(file, child_dir, false)?
             .sources
             .iter()
-            .any(|source| source.contains("#[test]"))
+            .any(|source| declares_tests(source))
         {
             names.push(name.clone());
         }
@@ -660,5 +705,20 @@ mod tests {
         let binaries = measure(dir.path()).expect("measured");
         assert!(!binaries[0].in_root_package);
         check(&binaries, "").expect("no reasons for a member crate");
+    }
+
+    #[test]
+    #[trace("NFR-145-AC-2")]
+    fn only_real_test_declarations_make_a_module_need_a_reason() {
+        assert!(declares_tests("#[test]\nfn a() {}"));
+        assert!(declares_tests("#[tokio::test]\nasync fn a() {}"));
+        assert!(declares_tests("proptest! { fn a(x in 0..1) {} }"));
+        assert!(!declares_tests(
+            "// a note about #[test] attributes\nfn a() {}"
+        ));
+        assert!(!declares_tests(
+            "/// see `#[test]`\nfn a() { let _ = \"#[test]\"; }"
+        ));
+        assert!(!declares_tests("#[cfg(test)]\nfn a() {}"));
     }
 }

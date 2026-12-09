@@ -20,7 +20,9 @@ use super::checked_handoff::{admitted, request};
 
 #[path = "../support/bare_equality_helpers.rs"]
 mod helpers;
-pub(super) use helpers::{fixture_request, handoff, tc1070, tree};
+pub(super) use helpers::{fixture_request, handoff, tree};
+#[path = "../../fsl-semantics/tests/support/tc1070.rs"]
+pub(super) mod tc1070;
 
 fn read(request: &CheckedHandoffRequest, bytes: &[u8]) -> Box<CheckedPackageV2> {
     admitted(bytes, &evidence(request).expect("evidence"))

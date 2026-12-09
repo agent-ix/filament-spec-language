@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The handoff directory of a TC-1070 source, shared by the root binaries.
-//! `bare_equality` re-exports it; a binary without that module loads this
-//! file under its name, so callers write one path.
+//! `bare_equality` declares it as a child module; the `it` binary loads it
+//! through `bare_equality_alias.rs`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -31,9 +31,6 @@ pub(crate) fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
     files
 }
 
-#[path = "../../fsl-semantics/tests/support/tc1070.rs"]
-pub(crate) mod tc1070;
-
 /// The request that compiles TC-1070's source `source` (fixtures E and L).
 pub(crate) fn fixture_request(directory: &Path, source: &str) -> CheckedHandoffRequest {
     let unit = directory.join("unit.native");
@@ -41,7 +38,7 @@ pub(crate) fn fixture_request(directory: &Path, source: &str) -> CheckedHandoffR
     std::fs::write(&unit, source).expect("source");
     std::fs::write(
         &model,
-        serde_json::to_vec(&tc1070::document()).expect("model"),
+        serde_json::to_vec(&super::tc1070::document()).expect("model"),
     )
     .expect("model");
     CheckedHandoffRequest {

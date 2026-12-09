@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! analyze API and CLI integration tests.
 
-#[allow(
-    dead_code,
-    reason = "shared fixture support spans split integration test binaries"
-)]
-mod recording_fixture;
 #[path = "../support/world.rs"]
 mod shared_world;
 

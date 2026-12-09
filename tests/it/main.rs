@@ -38,7 +38,7 @@ const TEST_PACKAGE_NAME: &str = "root-integration-tests";
 
 #[cfg(feature = "checked-handoff")]
 #[allow(dead_code, reason = "package_run_route uses only the handoff helper")]
-#[path = "../support/bare_equality_helpers.rs"]
+#[path = "../support/bare_equality_alias.rs"]
 mod bare_equality;
 #[allow(
     dead_code,

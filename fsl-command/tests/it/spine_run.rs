@@ -13,10 +13,16 @@ fn run(directory: &Path) -> Output {
 
 /// The `seven`/`px` fixture (FR-027-AC-5), reused here since `seven` is
 /// exactly TC-450 step 1's fixture.
-const SEVEN_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/spine-compile.native");
+const SEVEN_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/fixtures/spine-compile.native"
+);
 
 /// The TC-451 fixture: `lt`, `flag`, `id`, `px`, `corner` and `seven`.
-const RUN_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/spine-run.native");
+const RUN_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/fixtures/spine-run.native"
+);
 
 fn program_source() -> Value {
     json!({"file":"program.native","authority":"agent-ix","identity":"test:spine-run",
@@ -1166,7 +1172,11 @@ fn tc_450_step_6_libraries_and_models_both_present_runs() {
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
     const LIBRARY: &str = "function f using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
     let library = format!("{HEADER}{LIBRARY}").into_bytes();
-    let document = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/spine-model.semantic-ir.json")).unwrap();
+    let document = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/spine-model.semantic-ir.json"
+    ))
+    .unwrap();
     let program = format!(
         "{HEADER}\
          import \"test/geometry\" as g;\n\
