@@ -73,6 +73,8 @@ const CLASSES: Classes = Classes {
         "hybrid.rs",
         "proof_result.rs",
         "proof_result/**",
+        "settle.rs",
+        "settle/**",
     ],
     out_of_scope_files: &["statistical/**", "protocol_analysis/**"],
     producer_files: &[

@@ -173,6 +173,7 @@ pub use shared_wire::{
     DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticCause,
     RecordedDiagnosticStream,
 };
+pub mod settle;
 pub mod source_inventory;
 pub mod spine;
 mod spine_eval_api;
@@ -499,13 +500,12 @@ pub use model_check::replay::{
     replay_protocol_model_subject_with_temporal_selections, replay_protocol_trace,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
-    with_native_protocol_prefix,
-    replay_protocol_wire, replay_task_product_counterexample, BehaviourValuationEnd,
-    BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
-    ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
-    NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
-    StrongFairnessHint, TimedReplay,
+    replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
+    BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
+    HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
+    ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember,
+    NativeProtocolPrefixRefusal, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
+    ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,

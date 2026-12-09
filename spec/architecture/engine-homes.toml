@@ -7,6 +7,32 @@ version = 1
 source = "fsl-analyze/src"
 surface = "spec/architecture/analyze-root-surface.txt"
 
+[settlement_vocabulary]
+items = ["TerminalValue", "ResultLabel", "SettlementBasis", "Certification"]
+settling_items = [
+    "settle_product_refusal", "settle_exact_prob_build_issue",
+    "settle_zone_check", "settle_timed_refinement",
+    "settle_contract_outcome", "settle_contract_unsupported",
+    "settle_contract_cross_model_state", "settle_value_outcome",
+    "settle_value_unsupported",
+]
+forbidden_crates = [
+    "fsl-engine-kernel", "fsl-engine-explicit", "fsl-engine-probabilistic",
+    "fsl-engine-zone", "fsl-engine-statistical", "fsl-engine-protocol",
+    "fsl-engine-plan", "fsl-engine-arms",
+]
+# `*` counts resolved references across the whole planned source crate.
+ratchet_crate = "*"
+ratchet_item = "TerminalValue"
+max_lines = 71
+
+# ADR-040 D-9: the current plan certificate check still evaluates the
+# producer's PlanRules. QSL-4411 replaces it with an independent checked-
+# package reader; do not describe this temporary check as a core checker.
+[[settlement_vocabulary.checker_exceptions]]
+item = "plan_search::certificate::check"
+ticket = "QSL-4411"
+
 [ratchet]
 upward = 22
 sideways = 18

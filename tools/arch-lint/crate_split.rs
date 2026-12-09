@@ -50,8 +50,31 @@ struct Policy {
     consumer_crate: Option<String>,
     #[serde(default)]
     items: Option<String>,
+    #[serde(default)]
+    settlement_vocabulary: Option<SettlementVocabulary>,
     ratchet: Ratchet,
     crates: Vec<PlannedCrate>,
+}
+
+/// Settlement types and functions that planned engine crates must not name.
+#[derive(Debug, Deserialize)]
+struct SettlementVocabulary {
+    items: Vec<String>,
+    #[serde(default)]
+    settling_items: Vec<String>,
+    #[serde(default)]
+    checker_exceptions: Vec<CheckerException>,
+    forbidden_crates: Vec<String>,
+    ratchet_crate: String,
+    ratchet_item: String,
+    max_lines: usize,
+}
+
+/// A temporary producer-side certificate checker explicitly retained by an ADR.
+#[derive(Debug, Deserialize)]
+struct CheckerException {
+    item: String,
+    ticket: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -819,6 +842,69 @@ struct Counts {
     cross: usize,
     upward: Vec<String>,
     sideways: Vec<String>,
+    settlement_lines: BTreeMap<String, BTreeSet<(String, usize, String)>>,
+}
+
+struct VocabularyReferences<'a> {
+    items: &'a BTreeSet<String>,
+    settling_items: &'a BTreeSet<String>,
+    found: BTreeSet<(usize, String)>,
+}
+
+impl<'ast> Visit<'ast> for VocabularyReferences<'_> {
+    #[implements("FR-059-AC-19")]
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        self.record(item.sig.ident.span(), &item.sig.ident.to_string());
+        syn::visit::visit_item_fn(self, item);
+    }
+
+    #[implements("FR-059-AC-19")]
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        self.record(item.ident.span(), &item.ident.to_string());
+        syn::visit::visit_item_struct(self, item);
+    }
+
+    #[implements("FR-059-AC-19")]
+    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        self.record(item.ident.span(), &item.ident.to_string());
+        syn::visit::visit_item_enum(self, item);
+    }
+
+    #[implements("FR-059-AC-19")]
+    fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
+        self.record(item.ident.span(), &item.ident.to_string());
+        syn::visit::visit_item_type(self, item);
+    }
+
+    #[implements("FR-059-AC-19")]
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        self.record(item.sig.ident.span(), &item.sig.ident.to_string());
+        syn::visit::visit_impl_item_fn(self, item);
+    }
+
+    #[implements("FR-059-AC-19")]
+    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+        self.record(item.sig.ident.span(), &item.sig.ident.to_string());
+        syn::visit::visit_trait_item_fn(self, item);
+    }
+
+    #[implements("FR-059-AC-19")]
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        for part in &path.segments {
+            let name = part.ident.to_string();
+            self.record(part.ident.span(), &name);
+        }
+        syn::visit::visit_path(self, path);
+    }
+}
+
+impl VocabularyReferences<'_> {
+    #[implements("FR-059-AC-19")]
+    fn record(&mut self, span: proc_macro2::Span, name: &str) {
+        if self.items.contains(name) || self.settling_items.contains(name) {
+            self.found.insert((span.start().line, name.to_owned()));
+        }
+    }
 }
 
 #[implements("FR-059-AC-19")]
@@ -833,6 +919,99 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
     let exports = root_exports(lib)?;
     let known = module_set(&sources);
     let reexported = reexports(&sources, &known)?;
+
+    if let Some(rule) = &policy.settlement_vocabulary {
+        for exception in &rule.checker_exceptions {
+            let mut path_parts = exception.item.split("::").collect::<Vec<_>>();
+            let Some(item_name) = path_parts.pop() else {
+                unreachable!("split of a string always has one element");
+            };
+            let module_path = path_parts.join("::");
+            let item_exists = sources.iter().any(|source| {
+                !source.module.is_empty()
+                    && source.module.join("::") == module_path
+                    && source.parsed.items.iter().any(|item| {
+                        matches!(item, syn::Item::Fn(function) if function.sig.ident == item_name)
+                    })
+            });
+            if exception.item.trim().is_empty()
+                || !item_exists
+                || !exception.ticket.starts_with("QSL-")
+                || exception.ticket.len() <= 4
+                || !exception.ticket[4..]
+                    .chars()
+                    .all(|digit| digit.is_ascii_digit())
+            {
+                return Err(Error::new(
+                    Code::LayeringPolicy,
+                    format!(
+                        "settlement-vocabulary checker exception must name a shipped function and QSL ticket: {} ({})",
+                        exception.item, exception.ticket
+                    ),
+                ));
+            }
+        }
+    }
+
+    let mut settlement_lines: BTreeMap<String, BTreeSet<(String, usize, String)>> = BTreeMap::new();
+    if let Some(rule) = &policy.settlement_vocabulary {
+        let names: BTreeSet<String> = rule.items.iter().cloned().collect();
+        let settling_items: BTreeSet<String> = rule.settling_items.iter().cloned().collect();
+        let known_crates: BTreeSet<&str> =
+            map.crates.iter().map(|krate| krate.name.as_str()).collect();
+        for crate_name in rule
+            .forbidden_crates
+            .iter()
+            .chain((rule.ratchet_crate != "*").then_some(&rule.ratchet_crate))
+        {
+            if !known_crates.contains(crate_name.as_str()) {
+                return Err(Error::new(
+                    Code::LayeringPolicy,
+                    format!("settlement-vocabulary names unknown crate {crate_name}"),
+                ));
+            }
+        }
+        if !names.contains(&rule.ratchet_item) {
+            return Err(Error::new(
+                Code::LayeringPolicy,
+                format!(
+                    "settlement-vocabulary ratchet item {} is not listed in items",
+                    rule.ratchet_item
+                ),
+            ));
+        }
+        for source in sources
+            .iter()
+            .filter(|source| !source.module.is_empty() && !is_test_file(&source.relative))
+        {
+            let Some((_, crate_index)) = map.owner(&source.module) else {
+                continue;
+            };
+            let crate_name = &map.crates[crate_index].name;
+            if !rule.forbidden_crates.contains(crate_name)
+                && rule.ratchet_crate != "*"
+                && crate_name != &rule.ratchet_crate
+            {
+                continue;
+            }
+            let excluded = cfg_test_lines(&source.parsed);
+            let mut visitor = VocabularyReferences {
+                items: &names,
+                settling_items: &settling_items,
+                found: BTreeSet::new(),
+            };
+            visitor.visit_file(&source.parsed);
+            for (line, item) in visitor.found {
+                if excluded.contains(&line) {
+                    continue;
+                }
+                settlement_lines
+                    .entry(crate_name.clone())
+                    .or_default()
+                    .insert((source.relative.display().to_string(), line, item));
+            }
+        }
+    }
 
     // Every module of the tree must be owned, so a new module cannot hide.
     let mut unmapped = BTreeSet::new();
@@ -1006,6 +1185,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
         cross: pairs.len(),
         upward,
         sideways,
+        settlement_lines,
     })
 }
 
@@ -1227,6 +1407,48 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
             ));
         }
     }
+    if let Some(rule) = &policy.settlement_vocabulary {
+        for crate_name in &rule.forbidden_crates {
+            let found = counts.settlement_lines.get(crate_name);
+            if let Some(found) = found.filter(|found| !found.is_empty()) {
+                passed = false;
+                report.push_str(&format!(
+                    "  FAIL settlement vocabulary: {crate_name} names {} forbidden item(s)\n",
+                    found.len()
+                ));
+                for (file, line, item) in found {
+                    report.push_str(&format!("    {file}:{line} {item}\n"));
+                }
+            }
+        }
+        for exception in &rule.checker_exceptions {
+            report.push_str(&format!(
+                "  temporary certificate-checker exception: {} ({})\n",
+                exception.item, exception.ticket
+            ));
+        }
+        let found = counts
+            .settlement_lines
+            .iter()
+            .filter(|(crate_name, _)| {
+                rule.ratchet_crate == "*" || *crate_name == &rule.ratchet_crate
+            })
+            .flat_map(|(_, lines)| lines.iter())
+            .filter(|(_, _, item)| item == &rule.ratchet_item)
+            .count();
+        if found > rule.max_lines {
+            passed = false;
+            report.push_str(&format!(
+                "  FAIL settlement vocabulary ratchet: {} names {} on {found} lines above maximum {}\n",
+                rule.ratchet_crate, rule.ratchet_item, rule.max_lines
+            ));
+        } else if found < rule.max_lines {
+            report.push_str(&format!(
+                "  settlement vocabulary ratchet: {} names {} on {found} lines below maximum {}; lower `max_lines` in {plan_name}\n",
+                rule.ratchet_crate, rule.ratchet_item, rule.max_lines
+            ));
+        }
+    }
     if let Some(items_path) = &policy.items {
         let table_path = root.join(items_path);
         let table_text =
@@ -1373,6 +1595,78 @@ paths = ["top"]
             "{report}"
         );
         assert!(report.contains(alternate), "{report}");
+    }
+
+    #[test]
+    #[trace("FR-059-AC-19")]
+    fn settlement_vocabulary_blocks_engine_names_and_ratchets_adapter_names() {
+        let dir = fixture(&[(
+            "high.rs",
+            "use crate::low::Item;\nstruct Item;\nfn decide(value: Item) -> Item { value }\nfn settle_item() {}\nimpl Item { fn settle_item(&self) {} }\nfn settle_user() { settle_item(); }\n",
+        )]);
+        let mut policy = fs::read_to_string(dir.path().join(DATA)).unwrap();
+        policy.push_str(
+            "\n[settlement_vocabulary]\nitems = [\"Item\"]\nsettling_items = [\"settle_item\"]\nforbidden_crates = [\"high\"]\nratchet_crate = \"low\"\nratchet_item = \"Item\"\nmax_lines = 0\n",
+        );
+        write(dir.path(), DATA, &policy);
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(
+            !passed
+                && report.contains("FAIL settlement vocabulary: high names")
+                && report.contains("high.rs:2 Item")
+                && report.contains("high.rs:5 settle_item")
+                && report.contains("high.rs:6 settle_item"),
+            "{report}"
+        );
+
+        write(dir.path(), "fsl-replay/src/high.rs", "pub struct Top;\n");
+        write(
+            dir.path(),
+            "fsl-replay/src/low.rs",
+            "pub struct Item;\nfn label(value: Item) -> Item { value }\n",
+        );
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(
+            !passed && report.contains("low names Item on 2 lines above maximum 0"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-059-AC-19")]
+    fn settlement_vocabulary_reports_named_checker_exception() {
+        let dir = fixture(&[
+            ("low.rs", "pub struct Item;\n"),
+            ("plan_search.rs", "pub mod certificate;\n"),
+            ("plan_search/certificate.rs", "pub fn check() {}\n"),
+        ]);
+        write(
+            dir.path(),
+            "fsl-replay/src/lib.rs",
+            "pub mod low;\npub mod high;\npub mod side;\npub mod split;\npub mod top;\npub mod plan_search;\npub use low::Item;\n",
+        );
+        write(
+            dir.path(),
+            SURFACE,
+            &(surface(dir.path(), Path::new(SRC)).unwrap().join("\n") + "\n"),
+        );
+        let mut policy = fs::read_to_string(dir.path().join(DATA)).unwrap();
+        policy = policy.replace(
+            "paths = [\"high\", \"split::up\"]",
+            "paths = [\"high\", \"split::up\", \"plan_search\"]",
+        );
+        policy.push_str(
+            "\n[settlement_vocabulary]\nitems = [\"Item\"]\nforbidden_crates = [\"high\"]\nratchet_crate = \"low\"\nratchet_item = \"Item\"\nmax_lines = 1\n\n[[settlement_vocabulary.checker_exceptions]]\nitem = \"plan_search::certificate::check\"\nticket = \"QSL-4411\"\n",
+        );
+        write(dir.path(), DATA, &policy);
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(passed, "{report}");
+        assert!(
+            report.contains(
+                "temporary certificate-checker exception: plan_search::certificate::check (QSL-4411)"
+            ),
+            "{report}"
+        );
     }
 
     fn counts(dir: &tempfile::TempDir) -> Counts {

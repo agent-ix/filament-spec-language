@@ -53,6 +53,7 @@ use crate::spine::kernel_undefined_reason;
 use ix_trace_rs::implements;
 
 mod domain_walk;
+pub use crate::outcome::engine::{Stop, ValueOutcome};
 
 /// The claim form a target selects (FSpec FR-484 "Forms").
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -177,15 +178,6 @@ pub struct Violation {
     /// `Some` when the goal had no value there (FSpec FR-484 "Clause and
     /// function application"); `None` when it was defined and false.
     pub undefined: Option<UndefinedAt>,
-}
-
-/// Why an evaluation stopped before a verdict.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Stop {
-    /// A scalar accounting counter was denied.
-    Meter(Incomplete),
-    /// The caller cancelled, or its deadline ended the run.
-    Cancelled(CancelCause),
 }
 
 /// What evaluating one assignment showed.

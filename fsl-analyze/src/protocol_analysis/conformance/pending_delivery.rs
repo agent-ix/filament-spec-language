@@ -302,6 +302,7 @@ mod tests {
 
     use super::super::clone_protocol_subject;
     use super::*;
+    use crate::counter::CounterStarts;
 
     /// FR-896-AC-13: a stopped expansion is the search's error with its
     /// cause; a holding check is refused with it, and a check that already
@@ -321,7 +322,7 @@ mod tests {
                  finish End as (outcome: Boolean) { true };\n\
              }\n",
         );
-        let mut documents = crate::counter::Documents::new(document);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("pending-search", &[("a", 0)])];
         let model = crate::counter::subject(
             &package,

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-483's mapping from value-validity outcomes to terminal records.
+
+use crate::value_check::{ClaimForm, ReproducedViolation, Stop, ValueOutcome};
+use crate::{
+    DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord, Verdict,
+};
+use filament_semantic_value::catalog::Category;
+
+/// Settle one value-validity engine outcome as its FR-331 terminal record.
+pub fn settle_value_outcome(
+    index: fsl_foundation::RequestIndex,
+    backend: fsl_foundation::BackendId,
+    outcome: ValueOutcome,
+) -> (TerminalRecord, Option<ReproducedViolation>) {
+    let (record, reproduced) = match outcome {
+        ValueOutcome::Proved { .. } => (TerminalRecord::exhaustive(index, backend), None),
+        ValueOutcome::Refuted(reproduced) => (
+            TerminalRecord::refuted_by_assignment(index, backend, &reproduced),
+            Some(*reproduced),
+        ),
+        ValueOutcome::ReplayParity => (
+            TerminalRecord::inconclusive(
+                index,
+                backend,
+                InconclusiveCause::ReplayParity(DisagreementCause::Verdicts {
+                    proved: Verdict::from_category(Category::Violation),
+                    replayed: Verdict::from_category(Category::Success),
+                }),
+            ),
+            None,
+        ),
+        ValueOutcome::Vacuous => (
+            TerminalRecord::inconclusive(index, backend, InconclusiveCause::KaniVacuousProof),
+            None,
+        ),
+        ValueOutcome::Undecided => (
+            TerminalRecord::inconclusive(
+                index,
+                backend,
+                InconclusiveCause::SolverInconclusive {
+                    trace: None,
+                    replay: None,
+                },
+            ),
+            None,
+        ),
+        ValueOutcome::MaxCases(value) => (
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ValueCheckMaxCases,
+                    value,
+                    required: None,
+                },
+            ),
+            None,
+        ),
+        ValueOutcome::Stopped(Stop::Cancelled(source)) => (
+            TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
+            None,
+        ),
+        ValueOutcome::Stopped(Stop::Meter(incomplete)) => (
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::EvaluationMeter {
+                        counter: incomplete.limit_kind,
+                    },
+                    value: incomplete.limit,
+                    required: None,
+                },
+            ),
+            None,
+        ),
+    };
+    (record, reproduced)
+}
+
+/// Settle a value-validity form the engine does not support.
+pub fn settle_value_unsupported(
+    index: fsl_foundation::RequestIndex,
+    backend: fsl_foundation::BackendId,
+    form: ClaimForm,
+    reason: crate::ValueCheckUnsupported,
+) -> TerminalRecord {
+    TerminalRecord::unsupported(
+        index,
+        backend,
+        crate::UnavailabilityCause::ValueCheck { form, reason },
+    )
+}

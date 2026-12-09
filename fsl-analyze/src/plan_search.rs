@@ -9,9 +9,10 @@
 //! canonical state key, the policy monitor states and the step count, and
 //! hands the caller-evaluated goal, objective and policy rules to the
 //! [`PlanRules`] it is given. Every reported plan is replayed natively
-//! ([`replay`]) and every certificate is checked by `certificate::check`,
-//! a function separate from the search, before a result claims `optimal`
-//! or `infeasible`.
+//! ([`replay`]). The current producer-local `certificate::check` also uses
+//! that [`PlanRules`] value and is not an independent checker. ADR-040 D-9
+//! tracks its replacement in `fsl-replay` under QSL-4411; until then it is a
+//! named exception and must not be described as a core checker.
 
 pub mod certificate;
 mod distribution;
