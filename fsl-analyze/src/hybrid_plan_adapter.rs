@@ -6,6 +6,190 @@ use fsl_forms::{BinaryOperator, ExprNode, ExpressionForm, HybridForm};
 use fsl_semantics::check::HybridPlanGoal;
 use ix_trace_rs::implements;
 
+/// Why an emitted hybrid candidate did not pass checked-package admission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum HybridCandidateAdmissionFailure {
+    /// Evidence derived from the source model could not be assembled.
+    #[error("candidate package evidence could not be assembled")]
+    Evidence,
+    /// The emitted candidate was refused by checked-package admission.
+    #[error("candidate package admission refused the emitted bytes")]
+    Admission,
+}
+
+/// Why an emitted hybrid candidate could not be validated by an analyzer.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum HybridCandidateValidationFailure {
+    /// Candidate bytes failed independent checked-package admission.
+    #[error(transparent)]
+    Admission(#[from] HybridCandidateAdmissionFailure),
+    /// The provider returned a trace that violates the input bounds.
+    #[error("provider trace {code} at {pointer} violates its bounds")]
+    InvalidTrace { code: String, pointer: String },
+}
+
+/// Whether the hybrid provider validated a final-mode candidate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FinalModeCandidateValidation {
+    /// The checked generated model matched the goal and the provider
+    /// validated its exact certificate.
+    Validated,
+    /// The generated candidate applies but the provider did not validate it.
+    Rejected,
+    /// The generated model does not represent this final-mode goal.
+    NotApplicable,
+}
+
+/// Independently admit an emitted hybrid-plan candidate against its model
+/// documents before it is evaluated by a registered provider.
+#[implements("FSpec-FR-819-AC-1")]
+pub fn admit_candidate(
+    package_bytes: &[u8],
+    model_documents: &fsl_semantics::model::intake::ModelPackageInput,
+    read_limits: fsl_package::V2ReadLimits,
+) -> Result<(), HybridCandidateAdmissionFailure> {
+    let evidence =
+        fsl_package::checked_package_evidence(model_documents, &std::collections::BTreeMap::new())
+            .map_err(|_| HybridCandidateAdmissionFailure::Evidence)?;
+    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let mut budget = read_limits.native_join_budget();
+    fsl_package::admit_checked_package_with_catalog(
+        package_bytes,
+        &evidence,
+        &definition_catalog,
+        read_limits,
+        &mut budget,
+    )
+    .map_err(|_| HybridCandidateAdmissionFailure::Admission)?;
+    Ok(())
+}
+
+/// Independently admit and ask the registered provider to validate a
+/// final-mode hybrid-plan candidate.
+#[implements("FSpec-FR-819-AC-1")]
+pub fn validate_final_mode_candidate(
+    graph: &fsl_semantics::CheckedGraph,
+    package_bytes: &[u8],
+    model_documents: &fsl_semantics::model::intake::ModelPackageInput,
+    read_limits: fsl_package::V2ReadLimits,
+    synthesis: &fsl_semantics::check::CheckedHybridSynthesis,
+    authored_model: &HybridForm,
+    schedule: &[crate::hybrid_plan_rendering::ScheduledTransition],
+    goal: &HybridPlanGoal,
+    claim_name: &str,
+    engines: &crate::analyze::Engines,
+    cancel: &filament_exact::Cancel,
+    remaining_deadline_ms: Option<u64>,
+) -> Result<FinalModeCandidateValidation, HybridCandidateValidationFailure> {
+    admit_candidate(package_bytes, model_documents, read_limits)?;
+    let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
+        return Ok(FinalModeCandidateValidation::NotApplicable);
+    };
+    let Some((expected_mode, equal)) = goal_mode(goal) else {
+        return Ok(FinalModeCandidateValidation::NotApplicable);
+    };
+    let Some(expected_name) = authored_model
+        .modes
+        .get(expected_mode)
+        .map(|mode| mode.name.name.as_str())
+    else {
+        return Ok(FinalModeCandidateValidation::NotApplicable);
+    };
+    let Some(initial) = model.initial.first() else {
+        return Ok(FinalModeCandidateValidation::NotApplicable);
+    };
+    if model.initial.len() != 1 {
+        return Ok(FinalModeCandidateValidation::NotApplicable);
+    }
+    let mut mode = initial.mode;
+    let mut dwells = Vec::with_capacity(schedule.len());
+    let mut target_modes = Vec::with_capacity(schedule.len());
+    for step in schedule {
+        let Some(source_mode) = model.modes.get(mode.get()) else {
+            return Ok(FinalModeCandidateValidation::NotApplicable);
+        };
+        if source_mode.transitions.len() != 1 {
+            return Ok(FinalModeCandidateValidation::NotApplicable);
+        }
+        let Some(transition) = source_mode.transitions.first() else {
+            return Ok(FinalModeCandidateValidation::NotApplicable);
+        };
+        dwells.push(step.dwell.clone());
+        target_modes.push(transition.target);
+        mode = transition.target;
+    }
+    let Some(terminal) = model.modes.get(mode.get()) else {
+        return Ok(FinalModeCandidateValidation::NotApplicable);
+    };
+    if (terminal.name.as_str() == expected_name) != equal {
+        return Ok(FinalModeCandidateValidation::NotApplicable);
+    }
+    let Some(claim_node) = graph
+        .hybrid_claim_sites()
+        .iter()
+        .find(|site| site.name == claim_name)
+        .map(|site| site.identity.clone())
+    else {
+        return Ok(FinalModeCandidateValidation::NotApplicable);
+    };
+    let Ok(wire) = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(package_bytes)
+    else {
+        return Ok(FinalModeCandidateValidation::NotApplicable);
+    };
+    let checked_schedule = fsl_replay::HybridPlanSchedule {
+        dwells,
+        target_modes,
+    };
+    let provider_request = fsl_replay::HybridPlanSolveRequest {
+        graph,
+        wire: &wire,
+        model,
+        synthesis: &claim_node,
+        schedule: &checked_schedule,
+        goal_mode: mode,
+        budget: fsl_replay::SolverBudget::default(),
+        options: std::collections::BTreeMap::new(),
+        deadline_ms: remaining_deadline_ms,
+    };
+    let Some(answer) = engines.solve_hybrid_plan(&provider_request, cancel) else {
+        return Ok(FinalModeCandidateValidation::Rejected);
+    };
+    if let Err(trace_error) = answer.check_trace_bounds() {
+        return Err(HybridCandidateValidationFailure::InvalidTrace {
+            code: trace_error.code.as_str().to_owned(),
+            pointer: trace_error.pointer,
+        });
+    }
+    let certificate_check = answer.check_exact_certificate(&provider_request);
+    drop(provider_request);
+    Ok(
+        if answer.verdict == fsl_replay::HybridPlanVerdict::Validated && certificate_check.is_ok() {
+            FinalModeCandidateValidation::Validated
+        } else {
+            FinalModeCandidateValidation::Rejected
+        },
+    )
+}
+
+#[cfg(test)]
+mod candidate_admission_tests {
+    use super::{admit_candidate, HybridCandidateAdmissionFailure};
+    use ix_trace_rs::trace;
+
+    #[trace("FSpec-FR-819-AC-1")]
+    #[test]
+    fn candidate_admission_rejects_non_package_bytes() {
+        let failure = admit_candidate(
+            b"not a checked package",
+            &fsl_semantics::model::intake::ModelPackageInput::default(),
+            fsl_package::V2ReadLimits::fixture(),
+        )
+        .expect_err("invalid bytes are rejected by checked-package admission");
+
+        assert_eq!(failure, HybridCandidateAdmissionFailure::Admission);
+    }
+}
+
 /// Why preparation could not produce an exact one-step hybrid candidate.
 pub use fsl_hybrid_reference::ScheduleFailure;
 

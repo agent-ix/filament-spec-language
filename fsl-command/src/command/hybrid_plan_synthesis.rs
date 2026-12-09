@@ -121,7 +121,12 @@ fn settle_generated_claim(
         return Ok(None);
     }
     let read_limits = spine.imports;
-    admit_compiled_candidate(&compiled, model_documents, read_limits)?;
+    adapter::admit_candidate(
+        compiled.emitted.package().bytes(),
+        model_documents,
+        read_limits,
+    )
+    .map_err(|_| super::RunCause::AnalyzeFault)?;
     if deadline_ms.is_some_and(|limit| deadline_reached(limit, started.elapsed())) {
         return Ok(None);
     }
@@ -178,11 +183,7 @@ enum IncompleteCause {
     GridExhausted(Rational),
 }
 
-enum FinalModeCandidate {
-    NotApplicable,
-    Rejected,
-    Validated,
-}
+use adapter::FinalModeCandidateValidation as FinalModeCandidate;
 
 #[derive(Clone, Copy)]
 enum SearchStop {
@@ -449,126 +450,34 @@ fn provider_validates_final_mode_candidate(
         },
     )
     .map_err(|_| super::RunCause::AnalyzeFault)?;
-    admit_compiled_candidate(&compiled, model_documents, spine.imports)?;
-    let graph = compiled.checked.package().graph();
-    let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
-        return Ok(FinalModeCandidate::NotApplicable);
-    };
-    let Some((expected_mode, equal)) = adapter::goal_mode(goal) else {
-        return Ok(FinalModeCandidate::NotApplicable);
-    };
-    let Some(expected_name) = authored_model
-        .modes
-        .get(expected_mode)
-        .map(|mode| mode.name.name.as_str())
-    else {
-        return Ok(FinalModeCandidate::NotApplicable);
-    };
-    let Some(initial) = model.initial.first() else {
-        return Ok(FinalModeCandidate::NotApplicable);
-    };
-    if model.initial.len() != 1 {
-        return Ok(FinalModeCandidate::NotApplicable);
-    }
-    let mut mode = initial.mode;
-    let mut dwells = Vec::with_capacity(schedule.len());
-    let mut target_modes = Vec::with_capacity(schedule.len());
-    for step in schedule {
-        let Some(source_mode) = model.modes.get(mode.get()) else {
-            return Ok(FinalModeCandidate::NotApplicable);
-        };
-        if source_mode.transitions.len() != 1 {
-            return Ok(FinalModeCandidate::NotApplicable);
+    adapter::validate_final_mode_candidate(
+        compiled.checked.package().graph(),
+        compiled.emitted.package().bytes(),
+        model_documents,
+        spine.imports,
+        synthesis,
+        authored_model,
+        schedule,
+        goal,
+        claim,
+        &settle.engines,
+        settle.cancel,
+        remaining_deadline_ms(deadline_ms, started.elapsed()),
+    )
+    .map_err(|failure| match failure {
+        adapter::HybridCandidateValidationFailure::Admission(_) => super::RunCause::AnalyzeFault,
+        adapter::HybridCandidateValidationFailure::InvalidTrace { code, pointer } => {
+            super::RunCause::SynthesisRequest {
+                last_stage: None,
+                reason: format!("{code}: {pointer}"),
+                path: pointer,
+                code: fsl_foundation::Code::InvalidRuntimeInput,
+                cause: "invalid-result",
+            }
         }
-        let transition_index = 0;
-        let transition = &source_mode.transitions[transition_index];
-        dwells.push(step.dwell.clone());
-        target_modes.push(transition.target);
-        mode = transition.target;
-    }
-    let Some(terminal) = model.modes.get(mode.get()) else {
-        return Ok(FinalModeCandidate::NotApplicable);
-    };
-    if (terminal.name.as_str() == expected_name) != equal {
-        return Ok(FinalModeCandidate::NotApplicable);
-    }
-    let Some(claim_node) = graph
-        .hybrid_claim_sites()
-        .iter()
-        .find(|site| site.name == claim)
-        .map(|site| site.identity.clone())
-    else {
-        return Ok(FinalModeCandidate::NotApplicable);
-    };
-    let Ok(wire) = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
-        compiled.emitted.package().bytes(),
-    ) else {
-        return Ok(FinalModeCandidate::NotApplicable);
-    };
-    let checked_schedule = fsl_replay::HybridPlanSchedule {
-        dwells,
-        target_modes,
-    };
-    let provider_request = fsl_replay::HybridPlanSolveRequest {
-        graph,
-        wire: &wire,
-        model,
-        synthesis: &claim_node,
-        schedule: &checked_schedule,
-        goal_mode: mode,
-        budget: fsl_replay::SolverBudget::default(),
-        options: std::collections::BTreeMap::new(),
-        deadline_ms: remaining_deadline_ms(deadline_ms, started.elapsed()),
-    };
-    let Some(answer) = settle
-        .engines
-        .solve_hybrid_plan(&provider_request, settle.cancel)
-    else {
-        return Ok(FinalModeCandidate::Rejected);
-    };
-    if let Err(trace_error) = answer.check_trace_bounds() {
-        return Err(super::RunCause::SynthesisRequest {
-            last_stage: None,
-            reason: format!("{}: {}", trace_error.code.as_str(), trace_error.pointer),
-            path: trace_error.pointer,
-            code: fsl_foundation::Code::InvalidRuntimeInput,
-            cause: "invalid-result",
-        });
-    }
-    let certificate_check = answer.check_exact_certificate(&provider_request);
-    drop(provider_request);
-    Ok(
-        if answer.verdict == fsl_replay::HybridPlanVerdict::Validated && certificate_check.is_ok() {
-            FinalModeCandidate::Validated
-        } else {
-            FinalModeCandidate::Rejected
-        },
-    )
+    })
 }
 
-#[implements("FSpec-FR-819-AC-1")]
-fn admit_compiled_candidate(
-    compiled: &crate::package_inputs::EmittedPackageInputs,
-    model_documents: &fsl_semantics::model::intake::ModelPackageInput,
-    read_limits: fsl_package::V2ReadLimits,
-) -> super::Result<()> {
-    let evidence =
-        fsl_package::checked_package_evidence(model_documents, &std::collections::BTreeMap::new())
-            .map_err(|_| super::RunCause::AnalyzeFault)?;
-    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    let mut budget = read_limits.native_join_budget();
-    let _admitted = fsl_package::admit_checked_package_with_catalog(
-        compiled.emitted.package().bytes(),
-        &evidence,
-        &definition_catalog,
-        read_limits,
-        &mut budget,
-    )
-    .map_err(|_| super::RunCause::AnalyzeFault)?;
-    Ok(())
-}
-
-#[implements("FSpec-FR-819-AC-3")]
 #[implements("FR-1010-AC-3", "FR-1011-AC-1", "FR-1021-AC-1")]
 fn incomplete_result(input: IncompleteResultInput<'_>) -> super::RunResult {
     let IncompleteResultInput {
