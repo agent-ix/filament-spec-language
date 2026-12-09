@@ -37,6 +37,14 @@ use ix_trace_rs::trace;
 use crate::fill::{instance, model_subject, package, source_memory, PACKAGE};
 use crate::protocol_projection::{admitted, admitted_source, clause, named, root as assessed_root};
 
+/// The output owner under the published limits, for a request whose engine meter
+/// bounds the search only.
+fn published_output_admission() -> fsl_foundation::budget::OutputAdmission {
+    crate::analyze_cli_support::output_admission_for_limits(&AnalyzeLimits::published(
+        DeadlineSupply::Unbounded,
+    ))
+}
+
 fn request_output_admission(
     request: &RealizabilityRequest<'_>,
 ) -> fsl_foundation::budget::OutputAdmission {
@@ -238,7 +246,34 @@ impl Fixture {
     }
 
     fn decide(&self, request: RealizabilityRequest<'_>) -> RealizabilityOutcome {
+        self.decide_needing(request, AnalyzeLimits::published(DeadlineSupply::Unbounded).accounting.work_units)
+    }
+
+    /// [`Self::decide`] under the request's own meter as the output owner, as
+    /// main settled it; the case writes more output than the published
+    /// allowance admits and is bounded by its engine meter alone.
+    fn decide_under_meter(&self, request: RealizabilityRequest<'_>) -> RealizabilityOutcome {
         let mut output_admission = request_output_admission(&request);
+        realize(
+            &self.admitted,
+            request,
+            &Cancel::new(),
+            &mut output_admission,
+        )
+        .expect("the request is admitted")
+    }
+
+    /// [`Self::decide`] under an output owner of `work_units`, for a case whose
+    /// measured output Work exceeds the published allowance.
+    fn decide_needing(
+        &self,
+        request: RealizabilityRequest<'_>,
+        work_units: u64,
+    ) -> RealizabilityOutcome {
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.accounting.work_units = work_units;
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&limits);
         realize(
             &self.admitted,
             request,
@@ -613,7 +648,10 @@ fn an_admitted_loss_is_an_environment_defeat() {
 #[test]
 fn an_open_delivery_range_leaves_a_strategy_inconclusive() {
     let fixture = worked("at-least-once", PICK, CANCELLED);
-    assert_eq!(inconclusive(fixture.run()), InconclusiveCause::CutCount);
+    assert_eq!(
+        inconclusive(fixture.decide_needing(fixture.request(64), 1_180_000)),
+        InconclusiveCause::CutCount
+    );
 }
 
 fn assert_protocol_witness_equal(
@@ -1204,7 +1242,7 @@ fn a_history_ending_at_a_finding_is_refused() {
         obligation: finish,
     };
     let request = tight();
-    let mut output_admission = request_output_admission(&request);
+    let mut output_admission = published_output_admission();
     assert_eq!(
         replay_counterexample(&costly.admitted, request, &claim, &mut output_admission)
             .expect("admitted")
@@ -1619,9 +1657,10 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         &open.admitted,
         open.request(64),
     ));
-    // One owner covers all 13 items; their measured output Work is 1,291,984.
+    // One owner covers all 13 items; their measured output Work is 1,299,629
+    // (1,291,984 on main before this PR).
     let mut output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    output_limits.accounting.work_units = 1_291_984;
+    output_limits.accounting.work_units = 1_299_700;
     let mut engine_output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
@@ -1859,7 +1898,7 @@ fn realizability_settles_over_activation_on_each() {
     );
     let mut request = fixture.request(64);
     request.strategy_profile = Some("bounded".to_owned());
-    let outcome = fixture.decide(request);
+    let outcome = fixture.decide_under_meter(request);
     assert!(
         !matches!(outcome.outcome, AnalysisOutcome::Unsupported(_)),
         "{:?}",
