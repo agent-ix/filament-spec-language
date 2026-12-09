@@ -1493,7 +1493,6 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
             && same_deciding
             && (position.is_some() || replayed.absence_is_eligible())
         {
-            eprintln!("FLIPCHK done kept={} n={} at_least={}", kept.len(), admitted.observation_count(), at_least);
             break (bytes, semantic, kept, position);
         }
         if position.is_none() || kept.len() >= admitted.observation_count() {
