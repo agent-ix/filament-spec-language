@@ -1564,7 +1564,8 @@ pub struct PackageSampledRequest<'a> {
     /// `package`'s own.
     pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
     /// The invocation's retained native join ledger, if the run charges one.
-    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+    pub native_join_budget:
+        Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
     /// The evaluation meter's accounting limits.
     pub accounting: filament_exact::ScalarLimits,
 }

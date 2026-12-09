@@ -57,8 +57,6 @@ unicode-ident = "1.0.24"
 unicode-normalization = "0.1.25"
 
 [dev-dependencies]
-# TC-565 exercises the semantic IR schema's closed population-object boundary.
-agent-ix-semantic-ir = { workspace = true }
 # Tests run S1 directly (FR-091-AC-20). Shipped code reaches S1 only through
 # `fsl_forms::cst`: layer 3 has no layer-1 dependency (ADR-011 §6.1).
 fsl-cst = { path = "../fsl-cst" }

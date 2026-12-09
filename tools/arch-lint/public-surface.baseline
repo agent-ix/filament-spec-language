@@ -41796,7 +41796,6 @@ baseline	fsl-replay	function	model_check::replay::native_wire::replay_model_wire
 origin	fsl-replay	function	model_check::replay::native_wire::replay_protocol_wire
 baseline	fsl-replay	function	model_check::replay::native_wire::replay_protocol_wire
 origin	fsl-replay	function	model_check::replay::native_wire::with_native_protocol_prefix
-baseline	fsl-replay	function	model_check::replay::native_wire::with_native_protocol_prefix
 origin	fsl-replay	function	model_check::replay::replay_model_trace
 baseline	fsl-replay	function	model_check::replay::replay_model_trace
 origin	fsl-replay	function	model_check::replay::replay_protocol_trace
@@ -52319,7 +52318,6 @@ baseline	fsl-replay	reexport	model_check::replay::replay_protocol_wire
 origin	fsl-replay	reexport	model_check::replay::replay_task_product_counterexample
 baseline	fsl-replay	reexport	model_check::replay::replay_task_product_counterexample
 origin	fsl-replay	reexport	model_check::replay::with_native_protocol_prefix
-baseline	fsl-replay	reexport	model_check::replay::with_native_protocol_prefix
 origin	fsl-replay	reexport	model_check::smt_query::Refusal
 baseline	fsl-replay	reexport	model_check::smt_query::Refusal
 origin	fsl-replay	reexport	model_check::smt_query::SmtEncodingLimits
@@ -54575,7 +54573,6 @@ baseline	fsl-replay	reexport	task_transition_wire
 origin	fsl-replay	reexport	value_parity_obligation
 baseline	fsl-replay	reexport	value_parity_obligation
 origin	fsl-replay	reexport	with_native_protocol_prefix
-baseline	fsl-replay	reexport	with_native_protocol_prefix
 origin	fsl-replay	reexport	witness::ClaimedChange
 baseline	fsl-replay	reexport	witness::ClaimedChange
 origin	fsl-replay	reexport	witness::DerivationRefusal

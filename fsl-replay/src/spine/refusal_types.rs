@@ -30,7 +30,7 @@ impl std::fmt::Debug for LocatedAssemblyRefusal {
 
 impl LocatedAssemblyRefusal {
     /// Pairs every assembly error with the location selected for it.
-    pub fn new(
+    pub(crate) fn new(
         refusal: AssemblyRefusal,
         mut locate: impl FnMut(&AssemblyError) -> Option<SourceRegion>,
     ) -> Self {
@@ -48,12 +48,14 @@ impl LocatedAssemblyRefusal {
     }
 
     /// Iterates over assembly errors, in source order.
-    pub fn errors(&self) -> impl ExactSizeIterator<Item = &AssemblyError> {
+    pub(crate) fn errors(&self) -> impl ExactSizeIterator<Item = &AssemblyError> {
         self.pairs.iter().map(PairedItem::first)
     }
 
     /// Iterates over the paired error and region values.
-    pub fn iter(&self) -> core::slice::Iter<'_, PairedItem<AssemblyError, Option<SourceRegion>>> {
+    pub(crate) fn iter(
+        &self,
+    ) -> core::slice::Iter<'_, PairedItem<AssemblyError, Option<SourceRegion>>> {
         self.pairs.iter()
     }
 

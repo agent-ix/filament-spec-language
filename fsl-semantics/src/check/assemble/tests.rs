@@ -89,7 +89,7 @@ fn assemble(declarations: &str) -> (String, Result<PackageDeclarations, Assembly
 fn errors(declarations: &str) -> (String, Vec<AssemblyError>) {
     let (text, assembled) = assemble(declarations);
     match assembled {
-        Err(refusal) => (text, refusal.into_errors().into_vec()),
+        Err(refusal) => (text, refusal.into_errors().into_iter().collect()),
         Ok(_) => panic!("{declarations}: the assembler refuses"),
     }
 }

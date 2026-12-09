@@ -35,7 +35,10 @@ fn a_compile_output_member_writes_the_package_file() {
     let directory = tempfile::tempdir().unwrap();
     let path = request(
         directory.path(),
-        "tests/fixtures/spine-compile.native",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/spine-compile.native"
+        ),
         json!({"package": "spine.package.json"}),
     );
     // One compile: a second run over the same request refuses (AC-2).
@@ -59,7 +62,10 @@ fn a_compile_output_member_refuses_and_writes_nothing() {
     std::fs::write(&existing, b"keep").unwrap();
     let path = request(
         directory.path(),
-        "tests/fixtures/spine-compile.native",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/spine-compile.native"
+        ),
         json!({"package": "spine.package.json"}),
     );
     let (exit, value) = refusal(&path);
@@ -76,7 +82,10 @@ fn a_compile_output_member_refuses_and_writes_nothing() {
         let directory = tempfile::tempdir().unwrap();
         let path = request(
             directory.path(),
-            "tests/fixtures/spine-compile.native",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tests/fixtures/spine-compile.native"
+            ),
             output,
         );
         let (exit, value) = refusal(&path);
@@ -90,7 +99,10 @@ fn a_compile_output_member_refuses_and_writes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let path = request(
         directory.path(),
-        "tests/fixtures/spine-compile.native",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/spine-compile.native"
+        ),
         json!({"package": "missing/spine.package.json"}),
     );
     let (exit, value) = refusal(&path);
@@ -107,7 +119,10 @@ fn a_compile_output_member_refuses_and_writes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let path = request(
         directory.path(),
-        "tests/fixtures/spine-compile.native",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/spine-compile.native"
+        ),
         json!({"package": "spine.package.json"}),
     );
     std::fs::write(directory.path().join("program.native"), b"not a program").unwrap();
@@ -139,7 +154,10 @@ fn the_override_entry_writes_the_same_package_file() {
     let directory = tempfile::tempdir().unwrap();
     let member = request(
         directory.path(),
-        "tests/fixtures/spine-compile.native",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/spine-compile.native"
+        ),
         json!({"package": "spine.package.json"}),
     );
     let package =
@@ -150,7 +168,10 @@ fn the_override_entry_writes_the_same_package_file() {
     let bare = tempfile::tempdir().unwrap();
     let path = request(
         bare.path(),
-        "tests/fixtures/spine-compile.native",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/spine-compile.native"
+        ),
         json!({"package": "unused"}),
     );
     let mut document: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -175,7 +196,10 @@ fn the_override_entry_writes_the_same_package_file() {
     let twice = tempfile::tempdir().unwrap();
     let path = request(
         twice.path(),
-        "tests/fixtures/spine-compile.native",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/spine-compile.native"
+        ),
         json!({"package": "spine.package.json"}),
     );
     let cli = twice.path().join("cli.package.json");
@@ -207,7 +231,14 @@ fn the_override_entry_writes_the_same_package_file() {
 #[trace("TC-2297", "FR-810-AC-5")]
 fn output_and_handoff_are_independent_writes() {
     let both = |directory: &Path, output: Value| {
-        let path = request(directory, "tests/fixtures/spine-compile.native", output);
+        let path = request(
+            directory,
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tests/fixtures/spine-compile.native"
+            ),
+            output,
+        );
         let mut document: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         document["request"]["handoff"] = json!({"directory": "handoff", "package_name": "spine",
             "native_join": {"work_units": 1_000_000, "storage": 1_000_000}});

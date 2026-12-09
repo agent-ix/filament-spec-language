@@ -28,4 +28,4 @@ driver test in the filament-driver repository.
 - Step 3: no record read, no event, every clause cancelled at step `"0"`, exit 22; the missing clause refuses as FR-644-AC-4.
 - Step 4: the summary is the last stdout line within one second, exit 22; the cancelled outcomes carry cause `requested`, exit 22.
 
-Test: `tests/it/run_wire.rs` (steps 1 to 3); filament-driver (step 4).
+Test: `fsl-command/tests/it/run_wire.rs` (steps 1 to 3); filament-driver (step 4).

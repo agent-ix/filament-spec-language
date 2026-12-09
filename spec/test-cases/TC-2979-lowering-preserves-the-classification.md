@@ -28,4 +28,4 @@ reverse lowering. Scope: FR-931-AC-8.
 - Step 3: `unsupported`, exit 21, no `classification`.
 - Step 4: the faithful lowering carries `{"correspondence": "mltl.closed-trace/v1", "fragment": "bounded-future"}`, exit 0; the replaced one carries no `classification` and a `classification-loss` `classification_fault` naming `C`, the native classification and `{"correspondence": "mltl.origin-complete-history/v1", "fragment": "bounded-future"}`, exit 30.
 
-Test: `tests/it/mltl_differential.rs` `lowering_preserves_the_classification`.
+Test: `fsl-command/tests/it/mltl_differential.rs` `lowering_preserves_the_classification`.

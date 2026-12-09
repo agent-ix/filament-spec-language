@@ -1,107 +1,97 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared helpers for the root integration-test binary.
 
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 pub mod canonical_reference;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 pub mod cargo_artifacts;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 #[path = "../../examples/config-version/spine_corpus.rs"]
 pub mod config_version_spine;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 pub mod front_end;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 pub mod lift_document;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 pub(crate) mod plan_model;
-#[path = "../../fsl-semantics/tests/support/abstraction.rs"]
-pub(crate) mod probabilistic_model;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 #[path = "refinement_cas.rs"]
 pub mod refinement_cas;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 pub(crate) mod replay_source_documents;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 pub mod route_result;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 pub mod spine_model;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 pub mod workspace;
 
-pub(crate) fn replay_model_packages(
-    wire: &fsl_replay::ReplayRequestWire,
-) -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-        .expect("fixture domain-package documents admit")
-}
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
+#[path = "replay_model.rs"]
+mod replay_model;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
+pub(crate) use replay_model::{
+    replay_model_graph, replay_model_graph_from_package, replay_model_packages, replay_model_trace,
+    replay_model_trace_with_temporal_selections, replay_with_model_input,
+};
 
-pub(crate) fn replay_with_model_input(
-    wire: fsl_replay::ReplayRequestWire,
-    limits: fsl_replay::ReplayLimits,
-) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
-    let packages = replay_model_packages(&wire);
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: u64::MAX,
-        },
-    );
-    fsl_replay::replay(fsl_replay::ReplayJob::new(
-        wire,
-        &packages,
-        limits,
-        &mut output_owner,
-    ))
-}
-
-pub(crate) fn replay_model_trace(
-    wire: fsl_replay::ReplayRequestWire,
-    subject: &fsl_replay::ModelTraceSubject,
-    envelope: &fsl_replay::WitnessEnvelope<fsl_replay::TemporalCounterexample>,
-    _letters: &dyn fsl_eval::model_subject::ModelLetters,
-    limits: fsl_replay::ReplayLimits,
-) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
-    let packages = replay_model_packages(&wire);
-    fsl_replay::replay_model_trace(
-        wire,
-        &packages,
-        subject,
-        envelope,
-        None,
-        limits,
-        &filament_exact::Cancel::new(),
-    )
-}
-
-pub(crate) fn replay_model_trace_with_temporal_selections(
-    wire: fsl_replay::ReplayRequestWire,
-    subject: &fsl_replay::ModelTraceSubject,
-    envelope: &fsl_replay::WitnessEnvelope<fsl_replay::TemporalCounterexample>,
-    _letters: &dyn fsl_eval::model_subject::ModelLetters,
-    selections: &[fsl_package::TemporalClockSelection],
-    limits: fsl_replay::ReplayLimits,
-) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
-    let packages = replay_model_packages(&wire);
-    fsl_replay::replay_model_trace_with_temporal_selections(
-        wire,
-        &packages,
-        subject,
-        envelope,
-        None,
-        selections,
-        limits,
-        &filament_exact::Cancel::new(),
-    )
-}
-
-pub(crate) fn replay_model_graph(
-    wire: fsl_replay::ReplayRequestWire,
-    subject: &fsl_replay::ModelTraceSubject,
-    limits: fsl_replay::ReplayLimits,
-) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
-    let packages = replay_model_packages(&wire);
-    fsl_replay::replay_model_graph(wire, &packages, subject, limits)
-}
-
-pub(crate) fn replay_model_graph_from_package(
-    wire: fsl_replay::ReplayRequestWire,
-    supply: fsl_replay::HandoffSupply<'_>,
-    subject: &fsl_replay::ModelTraceSubject,
-    limits: fsl_replay::ReplayLimits,
-) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
-    let packages = replay_model_packages(&wire);
-    fsl_replay::replay_model_graph_from_package(wire, &packages, supply, subject, limits)
-}
-
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 #[cfg(feature = "checked-handoff")]
 pub(crate) fn observation_producer() -> filament_observation::AdmittedStaticBundle {
     fsl_eval::temporal::evidence::producer_bundle()
@@ -110,13 +100,27 @@ pub(crate) fn observation_producer() -> filament_observation::AdmittedStaticBund
         .expect("caller admits producer")
 }
 
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 #[path = "admitted_charge.rs"]
 mod admitted_charge;
+#[allow(
+    unused_imports,
+    reason = "only some root binaries use the charge points"
+)]
 pub(crate) use admitted_charge::admitted_charge_points;
 
 /// A checked-package document's JSON in its resolved form: every FR-322
 /// operand slot a node holds replaced by the graph index its row names, so a
 /// node's ids are comparable across nodes and edits keep their meaning.
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 #[cfg(feature = "checked-handoff")]
 pub(crate) fn resolved_package(bytes: &[u8]) -> serde_json::Value {
     let mut wire: serde_json::Value = serde_json::from_slice(bytes).expect("a package document");
@@ -127,6 +131,11 @@ pub(crate) fn resolved_package(bytes: &[u8]) -> serde_json::Value {
 
 /// The bytes of a document edited in resolved form, with operand slots and
 /// rows written for its nodes.
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 #[cfg(feature = "checked-handoff")]
 pub(crate) fn slotted_package_bytes(wire: &serde_json::Value) -> Vec<u8> {
     let mut wire = wire.clone();

@@ -41,6 +41,8 @@ pub mod string_edge;
 pub mod read_errors;
 /// Typed production errors source guard.
 pub mod string_errors;
+/// Integration test binary size limit and root test module reasons.
+pub mod test_binary_size;
 /// Workspace requirement-citation integrity check.
 pub mod trace_ids;
 /// Shipped Rust source scanner used by workspace architecture guards.

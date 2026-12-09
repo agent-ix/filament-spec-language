@@ -250,6 +250,7 @@ const CLASSES: Classes = Classes {
         "spine/filament_fences.rs",
         "spine/refinement.rs",
         "spine/refusal_owned.rs",
+        "spine/refusal_types.rs",
         "spine/relationships.rs",
         "spine/request.rs",
         "spine.rs",
@@ -266,6 +267,7 @@ const CLASSES: Classes = Classes {
         "witness/derivation.rs",
         "witness_entry_name.rs",
         "witness/frame.rs",
+        "test_support.rs",
         "witness.rs",
         "witness/state_clause.rs",
         "witness/value.rs",
@@ -292,6 +294,7 @@ const CLASSES: Classes = Classes {
         "tools/fsl-hybrid-test-provider",
         "filament-spec-language",
         "fsl-model-intake",
+        "fsl-qualification",
     ],
     tool_crates: &[
         "xtask",

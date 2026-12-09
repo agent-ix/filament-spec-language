@@ -12,7 +12,7 @@ use ix_trace_rs::trace;
 #[test]
 fn shared_classification_preserves_occurrence_keys_and_detects_changed_public_facts() {
     let directory = tempfile::tempdir().expect("fixture directory");
-    let original = include_str!("../../examples/config-version/model.semantic-ir.json");
+    let original = include_str!("../../../examples/config-version/model.semantic-ir.json");
     let auxiliary = original.replace("example/config-version", "example/auxiliary");
     let model = directory.path().join("config.json");
     let other_model = directory.path().join("auxiliary.json");

@@ -18,7 +18,7 @@ Scope: FR-650-AC-1.
 
 Write FR-650's identity fixture and run, through `command`'s `run`, one native-run/1 `call` per row of FR-650's identity-fixture table.
 
-Tag the tests `#[trace("TC-1700", "FR-650-AC-1")]`; they live in `tests/it/run_values.rs`.
+Tag the tests `#[trace("TC-1700", "FR-650-AC-1")]`; they live in `fsl-command/tests/it/run_values.rs`.
 
 ## Expected Results
 

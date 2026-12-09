@@ -277,6 +277,26 @@ impl ParserContext {
         parse_source(&self.0, source, limits)
     }
 
+    /// Parse a complete source with the standard parser limits.
+    #[implements("NFR-141-AC-10")]
+    pub fn parse_with_defaults(
+        &self,
+        identity: SourceIdentity,
+        path: impl Into<String>,
+        bytes: &[u8],
+    ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
+        self.parse(identity, path, bytes, fsl_cst::SyntaxLimits::default())
+    }
+
+    /// Parse an already-labelled source with the standard parser limits.
+    #[implements("NFR-141-AC-10")]
+    pub fn parse_source_with_defaults(
+        &self,
+        source: Source,
+    ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
+        self.parse_source(source, fsl_cst::SyntaxLimits::default())
+    }
+
     /// [`crate::parse_type_text`] with these tables and the default limits.
     #[implements("NFR-141-AC-10")]
     pub fn parse_type_text(&self, text: &str) -> Result<TypeForm, ClauseTextRefusal> {
@@ -314,6 +334,20 @@ pub fn parse_source(
 pub mod diagnostic {
     use super::{CompleteCause, CompleteCode, CompleteDiagnostic};
     use fsl_foundation::{Phase, Source, SourceIdentity, Span, SyntaxLimit};
+
+    /// Read exact source bytes under the standard source-byte bound.
+    pub fn read_source_with_defaults(
+        identity: SourceIdentity,
+        path: impl Into<String>,
+        bytes: &[u8],
+    ) -> Result<Source, Box<CompleteDiagnostic>> {
+        read_source(
+            identity,
+            path,
+            bytes,
+            fsl_cst::SyntaxLimits::default().source_bytes,
+        )
+    }
 
     /// Read exact source bytes under the supplied source-byte bound.
     pub fn read_source(

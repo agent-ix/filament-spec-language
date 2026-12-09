@@ -642,52 +642,25 @@ fn an_identity_conversion_in_an_equality_operand_checks() {
     check(&document, body).expect("an identity conversion checks");
 }
 
-/// A non-Boolean `symmetric` refuses as a malformed declaration, and another
-/// extra population member is still refused.
+/// A non-Boolean `symmetric` refuses as a malformed declaration.
 #[trace("TC-565")]
 #[test]
-fn a_malformed_marker_and_another_extra_member_refuse() {
-    for (member, value) in [("symmetric", json!("yes")), ("unknown", json!(true))] {
-        let mut envelope: serde_json::Value =
-            serde_json::from_slice(&document()).expect("valid JSON");
-        envelope["populations"][0][member] = value;
-        if member == "unknown" {
-            // The upstream semantic-IR schema rejects unknown members before
-            // this FSL reader is given a ModelPackageDocument.
-            let bundle = json!({ "ir": envelope });
-            let bundle = agent_ix_semantic_ir::json::parse(
-                &serde_json::to_string(&bundle).expect("serialize schema input"),
-            )
-            .expect("the input bundle is JSON");
-            let diagnostics = agent_ix_semantic_ir::schema::decide(&bundle);
-            let refusal = diagnostics
-                .iter()
-                .find(|diagnostic| {
-                    diagnostic.pointer == "/ir/populations/0"
-                        && diagnostic.message == "the member unknown is not one this schema admits"
-                })
-                .expect("the semantic IR schema refuses an unknown population member");
-            assert_eq!(refusal.code, agent_ix_semantic_ir::schema::SCHEMA_VIOLATION);
-            continue;
-        }
-        let bytes = serde_json::to_vec(&envelope).expect("valid JSON");
-        let package =
-            ModelPackageDocument::from_value(serde_json::from_slice(&bytes).expect("fixture JSON"));
-        let refusals =
-            read_records(PACKAGE_IDENTITY, &package).expect_err(&format!("{member} refuses"));
-        let [refusal] = &refusals[..] else {
-            panic!("{member}: one refusal, not {refusals:?}");
-        };
-        assert_eq!(refusal.cause.as_str(), "malformed-declaration", "{member}");
-        if member == "symmetric" {
-            let ModelRefusalCause::IntakeMalformedDeclaration { member: at, .. } = &refusal.cause
-            else {
-                panic!("{member}: an intake malformed declaration, not {refusal:?}");
-            };
-            assert_eq!(
-                at.segments().last(),
-                Some(&MemberSegment::Name("symmetric".to_owned()))
-            );
-        }
-    }
+fn a_malformed_marker_refuses() {
+    let mut envelope: serde_json::Value = serde_json::from_slice(&document()).expect("valid JSON");
+    envelope["populations"][0]["symmetric"] = json!("yes");
+    let bytes = serde_json::to_vec(&envelope).expect("valid JSON");
+    let package =
+        ModelPackageDocument::from_value(serde_json::from_slice(&bytes).expect("fixture JSON"));
+    let refusals = read_records(PACKAGE_IDENTITY, &package).expect_err("symmetric refuses");
+    let [refusal] = &refusals[..] else {
+        panic!("one refusal, not {refusals:?}");
+    };
+    assert_eq!(refusal.cause.as_str(), "malformed-declaration");
+    let ModelRefusalCause::IntakeMalformedDeclaration { member: at, .. } = &refusal.cause else {
+        panic!("an intake malformed declaration, not {refusal:?}");
+    };
+    assert_eq!(
+        at.segments().last(),
+        Some(&MemberSegment::Name("symmetric".to_owned()))
+    );
 }

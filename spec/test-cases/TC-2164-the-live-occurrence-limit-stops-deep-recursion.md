@@ -16,7 +16,7 @@ Scope: NFR-130-AC-3.
 
 ## Test Procedure
 
-Run `d` of NFR-130-AC-1 with `n = 1000000` through `command::run` with `call.accounting.work_units` 100000000000, once under the default live-occurrence limit and once with `call.evaluation.live_occurrences` 4000000. Test: `tests/it/spine_run.rs` `native_run_live_occurrence_limit_stops_deep_recursion`.
+Run `d` of NFR-130-AC-1 with `n = 1000000` through `command::run` with `call.accounting.work_units` 100000000000, once under the default live-occurrence limit and once with `call.evaluation.live_occurrences` 4000000. Test: `fsl-command/tests/it/spine_run.rs` `native_run_live_occurrence_limit_stops_deep_recursion`.
 
 Tag the tests `#[trace("TC-2164", "NFR-130-AC-3")]`.
 

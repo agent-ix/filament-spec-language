@@ -79,14 +79,7 @@ const DEFAULT_COMMANDS: &[&[&str]] = &[
         "--test",
         "it_timed",
     ],
-    &[
-        "test",
-        "--locked",
-        "-p",
-        "fsl-analyze",
-        "--test",
-        "it_zone",
-    ],
+    &["test", "--locked", "-p", "fsl-analyze", "--test", "it_zone"],
     &[
         "test",
         "--locked",
@@ -892,6 +885,43 @@ fn aggregate_reaches_default_then_all_features_without_changing_recipe_order() {
                     ],
                 ]
             )
+    );
+}
+
+#[test]
+#[trace("TC-915", "NFR-013-AC-3")]
+fn the_root_feature_lane_compiles_every_root_test_binary() {
+    let recipe = Recipe::new();
+    assert_eq!(
+        recipe.run(&["check-root-features"], Some("caller target"), &[]),
+        expected(
+            "caller target",
+            &[
+                &[
+                    "check",
+                    "--locked",
+                    "-p",
+                    "filament-spec-language",
+                    "--lib",
+                    "--features",
+                    "population-fixtures"
+                ],
+                &[
+                    "check",
+                    "--locked",
+                    "-p",
+                    "filament-spec-language",
+                    "--features",
+                    "checked-handoff",
+                    "--test",
+                    "it",
+                    "--test",
+                    "it_request",
+                    "--test",
+                    "it_handoff"
+                ],
+            ]
+        )
     );
 }
 

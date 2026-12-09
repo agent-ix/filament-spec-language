@@ -10,7 +10,7 @@ pub type RegionResolver<'a> = dyn Fn(&Location) -> Option<SourceRegion> + 'a;
 /// Forces the node it names to fail in place of being written, in graph order
 /// (FR-105-AC-6): the proof that node emission is all-or-nothing.
 #[cfg(any(test, feature = "test-support"))]
-pub type NodeFault<'a> = dyn Fn(&CheckedNodeId) -> Option<EmitRefusal> + 'a;
+pub(crate) type NodeFault<'a> = dyn Fn(&CheckedNodeId) -> Option<EmitRefusal> + 'a;
 
 /// What one [`emit`] of a checked package asks for (FR-322). The purpose `P`
 /// fixes what the emission returns.

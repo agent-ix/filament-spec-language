@@ -18,7 +18,7 @@ Scope: FR-652-AC-2.
 
 Run each malformed selection FR-652-AC-2 lists.
 
-Tag the tests `#[trace("TC-1715", "FR-652-AC-2")]`; they live in `tests/it/run_items.rs`.
+Tag the tests `#[trace("TC-1715", "FR-652-AC-2")]`; they live in `fsl-command/tests/it/run_items.rs`.
 
 ## Expected Results
 

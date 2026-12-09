@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-064's consumer edge rules: the strict JSON object and its checks.
-use fsl_string_edge::{scan, AllowListEntry, EdgeRules, Error};
+use fsl_string_edge::{scan, EdgeRules, Error};
 use ix_trace_rs::trace;
 
 use crate::{request, Tree, CLEAN};
@@ -15,17 +15,11 @@ fn the_documented_rules_object_parses() {
         r#"{"allow_list": [{"file": "src/display.rs", "item": "display", "reason": "Display-only comparison of supplied text"}]}"#,
     )
     .expect("rules parse");
-    assert_eq!(
-        rules,
-        EdgeRules {
-            allow_list: vec![AllowListEntry::new(
-                "src/display.rs".to_owned(),
-                "display".to_owned(),
-                "Display-only comparison of supplied text".to_owned(),
-            )
-            .expect("non-empty reason")]
-        }
-    );
+    let expected = EdgeRules::from_json(
+        r#"{"allow_list": [{"file": "src/display.rs", "item": "display", "reason": "Display-only comparison of supplied text"}]}"#,
+    )
+    .expect("expected rules parse");
+    assert_eq!(rules, expected);
     assert_eq!(
         EdgeRules::from_json(r#"{"allow_list": []}"#).expect("empty list"),
         EdgeRules::default()
@@ -93,15 +87,6 @@ fn malformed_rules_are_typed_errors() {
 #[test]
 fn an_empty_reason_is_a_rule_error() {
     for reason in ["", "  \t"] {
-        assert!(
-            matches!(AllowListEntry::new(
-                "src/lib.rs".to_owned(),
-                "f".to_owned(),
-                reason.to_owned(),
-            ), Err(Error::RuleReasonEmpty { file, item })
-                if file == "src/lib.rs" && item == "f"),
-            "{reason:?}"
-        );
         let text = format!(
             r#"{{"allow_list": [{{"file": "src/lib.rs", "item": "f", "reason": {}}}]}}"#,
             serde_json::to_string(reason).expect("JSON string")
@@ -123,12 +108,11 @@ fn an_entry_path_outside_the_base_is_a_rule_error() {
     tree.write("src/lib.rs", CLEAN);
     for file in ["../other.rs", "src/../../other.rs", "/etc/passwd", ".", ""] {
         let mut request = request(tree.path(), &["src"]);
-        request.rules = EdgeRules {
-            allow_list: vec![
-                AllowListEntry::new(file.to_owned(), "f".to_owned(), "r".to_owned())
-                    .expect("non-empty reason"),
-            ],
-        };
+        request.rules = EdgeRules::from_json(&format!(
+            r#"{{"allow_list":[{{"file":{},"item":"f","reason":"r"}}]}}"#,
+            serde_json::to_string(file).expect("JSON path")
+        ))
+        .expect("valid rule object");
         assert!(
             matches!(scan(&request), Err(Error::RulePathOutsideBase { file: named }) if named == file),
             "{file:?}"

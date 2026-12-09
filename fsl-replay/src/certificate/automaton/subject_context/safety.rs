@@ -43,7 +43,9 @@ impl Safety {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub(crate) fn deadlock_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
+    pub(crate) fn deadlock_freedom_with_limits(
+        identity: IdentityLimits,
+    ) -> Result<Self, KeyRefusal> {
         Self::new_with_limits(
             SafetyItem::DeadlockFreedom,
             &context::deadlock_freedom(),
@@ -221,7 +223,10 @@ impl Safety {
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-338-AC-5")]
     #[implements("FR-259-AC-7")]
-    pub(crate) fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, SafetyState), KeyRefusal> {
+    pub(crate) fn admit(
+        &self,
+        octets: &[u8],
+    ) -> Result<(AutomatonStateKey, SafetyState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
         })

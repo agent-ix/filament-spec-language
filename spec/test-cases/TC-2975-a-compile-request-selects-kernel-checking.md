@@ -21,7 +21,7 @@ refusals. Scope: FR-952-AC-5.
 3. Compile with `"check_mode"` `"Kernel"`, `1` and `null`.
 4. Replay at `r`'s `10 mod x` record over the Kernel handoff.
 
-Test: `tests/it/compile_package_output.rs`.
+Test: `fsl-command/tests/it/compile_package_output.rs`.
 
 ## Expected Results
 

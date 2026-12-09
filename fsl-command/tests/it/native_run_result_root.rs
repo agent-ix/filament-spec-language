@@ -69,7 +69,7 @@ fn tc_1340_root_api_round_trips_both_variants() {
 
 /// A decisive-witness `/2` reader input. Its structural node identifiers are
 /// opaque to this boundary; admission does not rederive compiler node keys.
-const DECISIVE: &str = include_str!("../fixtures/native-run-result-decisive.json");
+const DECISIVE: &str = include_str!("../../../tests/fixtures/native-run-result-decisive.json");
 
 fn refusal(value: &Value) -> NativeRunReadError {
     match read(&bytes(value)) {

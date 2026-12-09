@@ -36,4 +36,4 @@ success only at `finish`), the `through` assertion and its refusals, and the
 - Step 6: `Never` settles at step 3; `Below` settles `incomplete` naming `monitor.retained_identities` at step 4 with its state dropped and keeps that report at step 5; `Never` keeps its report.
 - Step 7: the `through` record gives an `Ack` event with `settled` `true`, category `violation`; the `finite` `through` record and `{"end": "closed"}` each give a `refusal` event naming `through` and `end`.
 
-Test: `fsl-analyze/tests/it/monitor_incremental.rs` and `tests/it/run_wire.rs`.
+Test: `fsl-analyze/tests/it/monitor_incremental.rs` and `fsl-command/tests/it/run_wire.rs`.

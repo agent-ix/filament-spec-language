@@ -25,12 +25,11 @@ use filament_checked::node::{
     Arithmetic, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, IntegerDivisionOperator,
     NodeKind, OrderedKind, RecordField, RecordSlot, Visit,
 };
-use filament_contract_model::{
-    CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
-    OperationModeKind,
-};
 #[cfg(test)]
 use filament_contract_model::CheckedBodyLocationOrigin;
+use filament_contract_model::{
+    CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, OperationModeKind,
+};
 use filament_exact::{
     admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, ScalarLimits, TextPayload,
     Timestamp, Uuid, Value, ValueType,

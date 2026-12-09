@@ -16,7 +16,7 @@ Scope: FR-286-AC-19.
 
 ## Test Procedure
 
-Build the `execute` document of a run whose unit S3 refuses `ill_typed` and the `parse` document of FR-763-AC-2's unit, and read every diagnostic's `details`. Test: `tests/it/outcome_diagnostic_details.rs` `source_and_compile_diagnostics_carry_null_details`.
+Build the `execute` document of a run whose unit S3 refuses `ill_typed` and the `parse` document of FR-763-AC-2's unit, and read every diagnostic's `details`. Test: `fsl-command/tests/it/outcome_diagnostic_details.rs` `source_and_compile_diagnostics_carry_null_details`.
 
 Tag the tests `#[trace("TC-2379", "FR-286-AC-19")]`.
 

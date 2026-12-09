@@ -16,7 +16,7 @@ Scope: FR-650-AC-9.
 
 ## Test Procedure
 
-Call `same` over the healthy current snapshot with the population reference to `child`, pass the completed value back, then call it with a hex-string universe and with an extra member in `object_type`. Test: `tests/it/run_value_spellings.rs` `a_reference_result_spells_structural_identities`.
+Call `same` over the healthy current snapshot with the population reference to `child`, pass the completed value back, then call it with a hex-string universe and with an extra member in `object_type`. Test: `fsl-command/tests/it/run_value_spellings.rs` `a_reference_result_spells_structural_identities`.
 
 Tag the tests `#[trace("TC-2370", "FR-650-AC-9")]`.
 

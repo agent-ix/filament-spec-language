@@ -16,7 +16,7 @@ Scope: FR-650-AC-15.
 
 ## Test Procedure
 
-Call `sameIdentity` with a foreign universe; run an `items` request whose `call` selection names an observation key as `snapshot`. Test: `tests/it/run_value_spellings.rs` `a_foreign_universe_refuses_and_call_selection_snapshot`.
+Call `sameIdentity` with a foreign universe; run an `items` request whose `call` selection names an observation key as `snapshot`. Test: `fsl-command/tests/it/run_value_spellings.rs` `a_foreign_universe_refuses_and_call_selection_snapshot`.
 
 Tag the tests `#[trace("TC-2376", "FR-650-AC-15")]`.
 

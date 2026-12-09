@@ -16,7 +16,7 @@ Scope: FR-640-AC-9.
 
 ## Test Procedure
 
-Compile a program and a library unit whose clause writes clock `plant-ms`, with and without the `plant-ms` member. Test: `tests/it/clock_derivation.rs` `library_units_share_the_request_clocks`.
+Compile a program and a library unit whose clause writes clock `plant-ms`, with and without the `plant-ms` member. Test: `fsl-command/tests/it/clock_derivation.rs` `library_units_share_the_request_clocks`.
 
 Tag the tests `#[trace("TC-2183", "FR-640-AC-9")]`.
 

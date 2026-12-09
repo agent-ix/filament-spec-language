@@ -1,0 +1,117 @@
+# Every test module of the root crate's integration test binaries, with the reason it is
+# in the root crate and not in the crate that owns the behaviour (QSL-4402, NFR-145).
+# Format: binary::module<TAB>category: reason
+# Categories: root-surface, repo-wide, cross-crate, dev-cycle, feature-gated.
+# A module that moves to its owning crate leaves this list; a new root module needs a line.
+it::abstraction_relation_inert	cross-crate: drives fsl-cst, fsl-package, fsl-route, fsl-replay, fsl-eval, fsl-semantics; no single owning crate and others
+it::architecture_fixture_spine	cross-crate: drives fsl-package, fsl-replay, fsl-semantics, fsl-foundation, fsl-model_intake; no single owning crate
+it::bare_equality	cross-crate: helper for the one checked-handoff test in package_run_route; loads the TC-1070 fixture with its one fixture test
+it::checked_clause_kind_unique	dev-cycle: needs xtask, which depends on the owning crate
+it::checked_package_state_core	cross-crate: drives fsl-cst, fsl-replay, fsl-eval, fsl-semantics, fsl-forms, fsl-foundation; no single owning crate and others
+it::clock_reach	cross-crate: drives fsl-semantics, fsl-foundation; no single owning crate
+it::complete_cst	root-surface: tests the root crate (`filament_spec_language`) itself
+it::complete_editor	root-surface: tests the root crate (`filament_spec_language`) itself
+it::config_version_spine	cross-crate: drives fsl-command, fsl-package, fsl-replay, fsl-semantics, fsl-foundation, fsl-model_intake; no single owning crate
+it::diagnostic_golden	cross-crate: drives fsl-command, fsl-cst, fsl-package, fsl-replay, fsl-semantics, fsl-foundation; no single owning crate and others
+it::dimension_node_v2	cross-crate: drives fsl-replay, fsl-semantics, fsl-foundation; no single owning crate
+it::dispatch_emission	cross-crate: drives fsl-replay, fsl-semantics, fsl-foundation, fsl-model_intake; no single owning crate
+it::division_law_editor	root-surface: tests the root crate (`filament_spec_language`) itself
+it::doc_snippets	cross-crate: drives fsl-command, fsl-cst, fsl-replay, fsl-foundation; no single owning crate
+it::effect_boundary	repo-wide: scans repository sources, manifests or docs, not one crate
+it::emit_readback_agreement	cross-crate: drives fsl-cst, fsl-replay, fsl-semantics, fsl-foundation, fsl-model_intake; no single owning crate
+it::error_producer_inputs	root-surface: tests the root crate (`filament_spec_language`) itself
+it::evaluate_reads_no_display_strings	repo-wide: scans repository sources, manifests or docs, not one crate
+it::evaluator_admission	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::evaluator_corpus	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::evaluator_differential	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::evaluator_provider_contract	repo-wide: scans repository sources, manifests or docs, not one crate
+it::evidence_ledger_file	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::exact_decimals	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::extension_forms	cross-crate: drives fsl-package, fsl-replay, fsl-semantics, fsl-forms, fsl-foundation; no single owning crate
+it::extension_s1_parse	root-surface: tests the root crate (`filament_spec_language`) itself
+it::family_outcome_layering	dev-cycle: needs xtask, which depends on the owning crate
+it::first_rule_readme	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::formatter_identity	cross-crate: drives fsl-cst, fsl-package, fsl-replay, fsl-semantics, fsl-forms, fsl-foundation; no single owning crate and others
+it::forms_package_contracts	cross-crate: drives fsl-cst, fsl-package, fsl-route, fsl-eval, fsl-semantics, fsl-forms; no single owning crate and others
+it::forms_refusal_cause	cross-crate: drives fsl-cst, fsl-replay, fsl-semantics, fsl-forms, fsl-foundation; no single owning crate
+it::half_open_watermark	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::hybrid_class_recursion	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::layer_crate_reexports	dev-cycle: needs xtask, which depends on the owning crate
+it::lifecycle_boundaries	cross-crate: drives fsl-replay, fsl-foundation, fsl-model_intake; no single owning crate
+it::limit_name_patterns	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::lowering_intake_boundaries	cross-crate: drives fsl-cst, fsl-replay, fsl-semantics, fsl-foundation; no single owning crate
+it::modulo_claim_bounds	cross-crate: drives fsl-cst, fsl-route, fsl-replay, fsl-eval, fsl-semantics, fsl-forms; no single owning crate and others
+it::name_resolution_confinement	dev-cycle: needs xtask, which depends on the owning crate
+it::native_boundaries	root-surface: tests the root crate (`filament_spec_language`) itself
+it::no_binary	dev-cycle: needs xtask, which depends on the owning crate
+it::observation_model_header	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::one_world_guard	repo-wide: scans repository sources, manifests or docs, not one crate
+it::package_model_native	cross-crate: drives fsl-command, fsl-package, fsl-replay, fsl-eval, fsl-semantics, fsl-foundation; no single owning crate
+it::package_run_route	cross-crate: drives fsl-command; no single owning crate
+it::parse_operation	cross-crate: drives fsl-cst, fsl-replay, fsl-foundation; no single owning crate
+it::port_role_identity	cross-crate: drives fsl-package, fsl-replay, fsl-foundation, fsl-model_intake; no single owning crate
+it::producer_unit_identity	cross-crate: drives fsl-replay, fsl-semantics, fsl-foundation; no single owning crate
+it::record_sample_counterexample	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::refinement_source_routes	cross-crate: drives fsl-command, fsl-analyze, fsl-foundation; no single owning crate
+it::replay_library_clocks	cross-crate: drives fsl-cst, fsl-package, fsl-replay, fsl-semantics, fsl-foundation; no single owning crate
+it::replay_multi_source	cross-crate: drives fsl-cst, fsl-package, fsl-replay, fsl-semantics, fsl-foundation, fsl-model_intake; no single owning crate
+it::replay_refinement_internals	cross-crate: drives fsl-cst, fsl-replay, fsl-semantics, fsl-foundation, fsl-model_intake; no single owning crate
+it::retained_criteria_matrix	repo-wide: scans repository sources, manifests or docs, not one crate
+it::retired_mapped_extraction	root-surface: tests the root crate (`filament_spec_language`) itself
+it::retired_native_runtime	root-surface: tests the root crate (`filament_spec_language`) itself
+it::scale_and_runtime_measurements	dev-cycle: needs fsl-bench, which depends on the owning crate
+it::seam5_retired	dev-cycle: needs xtask, which depends on the owning crate
+it::source_corpus	cross-crate: drives fsl-command, fsl-package, fsl-route, fsl-replay, fsl-eval, fsl-analyze; no single owning crate and others
+it::spine_deletion_boundaries	root-surface: tests the root crate (`filament_spec_language`) itself
+it::spine_retained_criteria	cross-crate: drives fsl-cst, fsl-replay, fsl-semantics, fsl-foundation, fsl-model_intake; no single owning crate
+it::standard_pin	dev-cycle: needs xtask, which depends on the owning crate
+it::string_edge_marker	repo-wide: scans repository sources, manifests or docs, not one crate
+it::temporal_negotiation	cross-crate: drives fsl-cst, fsl-route, fsl-replay, fsl-eval, fsl-semantics, fsl-forms; no single owning crate and others
+it::temporal_selection_members	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::temporal_uncertain_late	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it::temporal_v1_retired	root-surface: tests the root crate (`filament_spec_language`) itself
+it::text_enum_identity	cross-crate: drives fsl-cst, fsl-semantics, fsl-foundation; no single owning crate
+it::timed_clock_unit	cross-crate: drives fsl-cst, fsl-semantics, fsl-forms, fsl-foundation, fsl-model_intake; no single owning crate
+it::union_nodes	cross-crate: drives fsl-cst, fsl-route, fsl-replay, fsl-semantics, fsl-forms, fsl-foundation; no single owning crate
+it::value_parity_profile_selections	cross-crate: drives fsl-cst, fsl-replay, fsl-foundation, fsl-model_intake; no single owning crate
+it_handoff::bare_equality	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::bare_package	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::bare_recovery_binder	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::checked_handoff	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::checked_handoff_healthy	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::checked_handoff_realizability	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::checked_views	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::checker_value_boundaries	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::mapping_support	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::model_type_unit_roots	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::probability_source_routes	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::protocol_saga_route	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::protocol_source_routes	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::selected_object_closure	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::source_object_emission	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::support	cross-crate: the probabilistic fixture only the handoff modules use, with its one fixture test
+it_handoff::temporal_package_route	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::temporal_package_route_formula	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_handoff::temporal_result_evidence	feature-gated: needs the root crate's `checked-handoff` feature, which no owning crate declares
+it_request::call_replay_context_items	cross-crate: drives fsl-cst, fsl-route, fsl-replay, fsl-eval, fsl-semantics, fsl-forms; no single owning crate and others
+it_request::call_requirements_items	cross-crate: drives fsl-cst, fsl-package, fsl-route, fsl-replay, fsl-eval, fsl-semantics; no single owning crate and others
+it_request::composition_planner	cross-crate: drives fsl-cst, fsl-package, fsl-route, fsl-replay, fsl-eval, fsl-semantics; no single owning crate and others
+it_request::export_deep_nesting	dev-cycle: shares the plan_export_surface fixtures, which call fsl-bench, which depends on fsl-command
+it_request::export_rulings	root-surface: tests the root crate (`filament_spec_language`) itself
+it_request::export_state_lowering	dev-cycle: shares the plan_export_surface fixtures, which call fsl-bench, which depends on fsl-command
+it_request::export_surface	dev-cycle: shares the plan_export_surface fixtures, which call fsl-bench, which depends on fsl-command
+it_request::export_temporal_lowering	dev-cycle: shares the plan_export_surface fixtures, which call fsl-bench, which depends on fsl-command
+it_request::fairness_item_path	cross-crate: drives fsl-cst, fsl-route, fsl-eval, fsl-semantics, fsl-forms, fsl-foundation; no single owning crate and others
+it_request::float_member_literals	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here
+it_request::guarantee_planner	cross-crate: drives fsl-package, fsl-route, fsl-replay, fsl-semantics, fsl-foundation; no single owning crate
+it_request::hybrid_request_items	cross-crate: drives fsl-cst, fsl-route, fsl-replay, fsl-eval, fsl-semantics, fsl-forms; no single owning crate and others
+it_request::mbt_result_record	dev-cycle: uses the request_surface_s1_16 fixtures, which need xtask, which depends on fsl-command
+it_request::plan_export_surface	dev-cycle: needs fsl-bench, which depends on the owning crate
+it_request::planner_result_v1	cross-crate: drives fsl-replay, fsl-eval, fsl-foundation; no single owning crate
+it_request::request_builder	cross-crate: drives fsl-cst, fsl-package, fsl-route, fsl-replay, fsl-eval, fsl-semantics; no single owning crate and others
+it_request::request_surface_s1	cross-crate: drives fsl-command, fsl-cst, fsl-route, fsl-replay, fsl-semantics, fsl-foundation; no single owning crate
+it_request::request_surface_s1_16	dev-cycle: needs xtask, which depends on the owning crate
+it_request::requirement_item_proof_bounds	cross-crate: drives fsl-route, fsl-semantics, fsl-foundation; no single owning crate
+it_request::synthesis_request	dev-cycle: needs fsl-qualification, which depends on the owning crate
+it_request::synthesis_verify_check	cross-crate: drives fsl-cst, fsl-eval, fsl-semantics, fsl-forms, fsl-foundation, fsl-model_intake; no single owning crate
+it_request::unbounded_declarations	cross-crate: drives fsl-cst, fsl-package, fsl-route, fsl-semantics, fsl-forms, fsl-foundation; no single owning crate and others

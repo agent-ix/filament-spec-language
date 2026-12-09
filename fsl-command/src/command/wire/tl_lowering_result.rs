@@ -305,7 +305,7 @@ impl From<TlLoweringRecord> for Wire {
 
 /// A lowering record whose members do not fit its disposition.
 #[derive(Debug, thiserror::Error)]
-pub enum TlRecordShapeError {
+pub(crate) enum TlRecordShapeError {
     /// A supported lowering carries no `dimensions` or `classified`.
     #[error("a supported lowering carries no `dimensions` or `classified`")]
     SupportedCarries,

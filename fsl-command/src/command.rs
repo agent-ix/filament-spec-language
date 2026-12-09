@@ -3142,11 +3142,11 @@ pub enum ExportSelection {
 
 /// A caller-selected execution backend and the implementations supplied to it.
 #[derive(Clone, Copy)]
-pub struct RunExecution<'a> {
+pub(crate) struct RunExecution<'a> {
     /// Backend selected for the checked call.
-    pub backend: fsl_replay::ExecutionBackendChoice,
+    pub(crate) backend: fsl_replay::ExecutionBackendChoice,
     /// Implementations available to the selected backend.
-    pub implementations: &'a fsl_eval::execution::SuppliedBackends<'a>,
+    pub(crate) implementations: &'a fsl_eval::execution::SuppliedBackends<'a>,
 }
 
 /// One `native-run/1` job: the request file, what the caller supplies beside
