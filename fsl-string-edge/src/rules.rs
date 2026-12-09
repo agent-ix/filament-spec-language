@@ -3,7 +3,8 @@
 //! value or as the strict JSON object the command reads.
 use std::path::{Component, Path};
 
-use serde::Deserialize;
+use ix_trace_rs::implements;
+use serde::{Deserialize, Deserializer};
 
 use crate::error::{Error, Result};
 
@@ -11,12 +12,11 @@ use crate::error::{Error, Result};
 /// (FR-064's own rule: a debug-only consistency check, a logged message, a
 /// diagnostic payload or a test assertion -- never a branch-gating
 /// comparison).
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AllowListEntry {
     /// The source file the allow-listed occurrence is in, relative to the
     /// base directory.
-    pub file: String,
+    file: String,
     /// The enclosing item's name (PR #262 review, finding F8). An earlier
     /// version of this struct keyed on `(file, line)`, the exact brittleness
     /// `xtask::seam_probe::SeamLocation`'s own doc already fixed: a line
@@ -26,9 +26,48 @@ pub struct AllowListEntry {
     /// item's name (stable against all of that) matches `SeamLocation`
     /// exactly. The trade-off is coarser than a line number: an entry admits
     /// every occurrence in the same item, not one specific comparison.
-    pub item: String,
+    item: String,
     /// Why this occurrence is not a dispatch decision. Never empty.
-    pub reason: String,
+    reason: String,
+}
+
+impl AllowListEntry {
+    /// Creates an entry, rejecting an empty or whitespace-only reason.
+    #[implements("FR-064-AC-9")]
+    pub fn new(file: String, item: String, reason: String) -> Result<Self> {
+        if reason.trim().is_empty() {
+            return Err(Error::RuleReasonEmpty { file, item });
+        }
+        Ok(Self { file, item, reason })
+    }
+
+    /// Returns the source file path.
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+    /// Returns the enclosing item's name.
+    pub fn item(&self) -> &str {
+        &self.item
+    }
+    /// Returns the non-empty reason.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireEntry {
+    file: String,
+    item: String,
+    reason: String,
+}
+
+impl<'de> Deserialize<'de> for AllowListEntry {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let entry = WireEntry::deserialize(deserializer)?;
+        Self::new(entry.file, entry.item, entry.reason).map_err(serde::de::Error::custom)
+    }
 }
 
 /// The edge rules a scan applies.
@@ -46,7 +85,20 @@ impl EdgeRules {
     /// malformed JSON is [`Error::RulesMalformed`]; paths and reasons are
     /// checked when the rules are applied to a base directory.
     pub fn from_json(text: &str) -> Result<Self> {
-        serde_json::from_str(text).map_err(|source| Error::RulesMalformed { source })
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct RulesWire {
+            allow_list: Vec<WireEntry>,
+        }
+
+        let wire: RulesWire =
+            serde_json::from_str(text).map_err(|source| Error::RulesMalformed { source })?;
+        let allow_list = wire
+            .allow_list
+            .into_iter()
+            .map(|entry| AllowListEntry::new(entry.file, entry.item, entry.reason))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self { allow_list })
     }
 }
 
@@ -64,18 +116,12 @@ pub(crate) fn validated_keys(
         .allow_list
         .iter()
         .map(|entry| {
-            if entry.reason.trim().is_empty() {
-                return Err(Error::RuleReasonEmpty {
-                    file: entry.file.clone(),
-                    item: entry.item.clone(),
-                });
-            }
-            let file = relative_to_base(base, given_base, &entry.file).ok_or_else(|| {
+            let file = relative_to_base(base, given_base, entry.file()).ok_or_else(|| {
                 Error::RulePathOutsideBase {
-                    file: entry.file.clone(),
+                    file: entry.file().to_owned(),
                 }
             })?;
-            Ok((file, entry.item.clone()))
+            Ok((file, entry.item().to_owned()))
         })
         .collect()
 }

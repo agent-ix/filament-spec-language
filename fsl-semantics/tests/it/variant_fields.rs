@@ -670,7 +670,7 @@ fn a_variant_case_through_another_units_alias_refuses_missing_name() {
         .unwrap_or_else(|refusals| panic!("b's own alias checks: {refusals:?}"));
     let codes: Vec<String> = match units("Config::Tier::Gold") {
         Err(refusal) => refusal
-            .errors
+            .errors()
             .iter()
             .map(|error| error.cause.catalog_code().to_string())
             .collect(),
@@ -1278,9 +1278,9 @@ fn an_unknown_variant_type_name_in_a_type_position_refuses_at_the_assembler() {
         .expect_err("the unit refuses at the assembler")
     };
     let refusal = source_error("function f using v(t: Config::Nope): Boolean pure { true }");
-    assert_eq!(refusal.errors.len(), 1, "{refusal:?}");
+    assert_eq!(refusal.errors().len(), 1, "{refusal:?}");
     assert_eq!(
-        refusal.errors[0].cause.catalog_code().to_string(),
+        refusal.errors()[0].cause.catalog_code().to_string(),
         "missing_declaration/missing-name"
     );
 }

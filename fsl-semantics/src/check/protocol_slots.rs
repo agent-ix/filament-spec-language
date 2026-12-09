@@ -2287,7 +2287,8 @@ fn partition(
             .filter_map(|index| choice.cases.get(index))
             .map(|case| case.name.name.clone())
             .collect(),
-        failed,
+        failed: fsl_foundation::NonEmptyVec::try_from_vec(failed)
+            .expect("failed contains a missing or duplicate arm"),
         span: Span {
             start: choice.span.start,
             end: choice.owner.span.end,

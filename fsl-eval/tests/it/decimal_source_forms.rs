@@ -1230,8 +1230,8 @@ fn a_unit_declarations_scale_is_limited_by_the_assembly_setting() {
     ) else {
         panic!("scale 5000 is above the assembly bound");
     };
-    let [error] = refusal.errors.as_slice() else {
-        panic!("one error, not {:?}", refusal.errors);
+    let [error] = refusal.errors() else {
+        panic!("one error, not {:?}", refusal.errors());
     };
     let AssemblyCause::DecimalScaleLimit(limit) = &error.cause else {
         panic!("a decimal-scale limit, not {:?}", error.cause);
