@@ -418,10 +418,10 @@ impl CheckedTimedModel {
             owner: None,
         };
         let (kind, model_ref, operation, period, period_type) = match &source.source {
-            fsl_semantics::check::TimeSourceKind::Dense => {
+            filament_checked::model::temporal::TimeSourceKind::Dense => {
                 (CheckedTimeSourceKind::Dense, None, None, None, None)
             }
-            fsl_semantics::check::TimeSourceKind::Tick { period, .. } => (
+            filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } => (
                 CheckedTimeSourceKind::Tick,
                 Some(model.clone()),
                 Some(checked_id(source.tick_operation_anchor.as_ref()?)),

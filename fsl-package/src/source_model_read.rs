@@ -13,6 +13,7 @@
 //! package holds the source facts the package route's probabilistic model
 //! reads.
 
+use filament_checked::model::domain_package::OperationEffect;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
@@ -27,7 +28,7 @@ use fsl_semantics::check::{
     package_of_source_rows, source_identity, source_type_node_key, SourceRowField, SourceRowObject,
     SourceRowOperation, SourceRowParameter,
 };
-use fsl_semantics::model::domain_package::{DomainPackage, OperationEffect, ValueTypeRef};
+use fsl_semantics::model::domain_package::{DomainPackage, ValueTypeRef};
 use ix_trace_rs::implements;
 
 use crate::checked_v2::wire_graph;

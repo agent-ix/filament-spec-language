@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact probability claims and predicates read from admitted package nodes.
 
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
@@ -15,10 +16,7 @@ use filament_semantic_value::fairness::{
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
-use fsl_semantics::check::{
-    Bound, CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode,
-    PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler, UnaryTemporal,
-};
+use fsl_semantics::check::{Bound, CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler};
 use std::collections::BTreeMap;
 
 use crate::bare_slot::BareSelectionFailure;

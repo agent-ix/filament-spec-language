@@ -26,7 +26,7 @@ use filament_semantic_value::fairness::{
 use ix_trace_rs::implements;
 
 type ClauseProtocolFairness = (
-    Vec<(fsl_semantics::check::CheckedProtocolFairness, fsl_foundation::Span)>,
+    Vec<(filament_checked::model::protocol::CheckedProtocolFairness, fsl_foundation::Span)>,
     Vec<fsl_semantics::check::PackageFairnessMember>,
 );
 
@@ -590,9 +590,8 @@ impl<'p> BarePackage<'p> {
         span: fsl_foundation::Span,
         work: &mut W,
     ) -> Result<ClauseProtocolFairness, W::Error> {
-        use fsl_semantics::check::{
-            CheckedProtocolFairness, CheckedProtocolTarget, PackageFairnessMember,
-        };
+        use filament_checked::model::protocol::{CheckedProtocolFairness, CheckedProtocolTarget};
+        use fsl_semantics::check::PackageFairnessMember;
 
         let malformed = || BareClauseRefusal::from(fault("fairness-member-is-admitted"));
         let CheckedTerm::Application { arguments, .. } = term else {
@@ -1450,7 +1449,7 @@ pub struct BareStateClauseDeclaration {
     /// for an invariant or constraint.
     pub operation: Option<BareFrameOperation>,
     /// The observation the clause's kind reads (FR-104).
-    pub observation: fsl_semantics::model::clause_observation::Observation,
+    pub observation: filament_checked::model::observation::Observation,
     /// Whether the clause is an `invariant` (and no `constraint`).
     pub invariant: bool,
 }
@@ -1469,7 +1468,7 @@ impl BarePackage<'_> {
         &self,
     ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
         use filament_contract_model::{CheckedOperationMember, StateClauseKind};
-        use fsl_semantics::model::clause_observation::Observation;
+        use filament_checked::model::observation::Observation;
         let package = self.package();
         let (_supply, identities) = self.witness()?;
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
@@ -1620,7 +1619,7 @@ fn anchor_member<'t>(term: &'t CheckedTerm, name: &str) -> Option<&'t CheckedTer
 /// of the source-checked evaluators": the invariant, precondition and
 /// postcondition bodies from the admitted checked nodes).
 pub struct BareStateClause {
-    observation: fsl_semantics::model::clause_observation::Observation,
+    observation: filament_checked::model::observation::Observation,
     parameters: Vec<(String, usize)>,
     owner_index: usize,
     binders: Vec<NodeKey>,
@@ -1631,7 +1630,7 @@ impl BareStateClause {
     /// The observation the clause's reads take (FR-104): `current` for an
     /// invariant or constraint, `pre` for a precondition, `post` for a
     /// postcondition.
-    pub fn observation(&self) -> fsl_semantics::model::clause_observation::Observation {
+    pub fn observation(&self) -> filament_checked::model::observation::Observation {
         self.observation
     }
 
@@ -1719,7 +1718,7 @@ impl<'p> BarePackage<'p> {
         mut validate: impl FnMut(&ReaderProtocolProjection, &NodeKey) -> Result<(), SlotFailure>,
     ) -> Result<BareStateClause, SlotFailure> {
         use filament_contract_model::StateClauseKind;
-        use fsl_semantics::model::clause_observation::Observation;
+        use filament_checked::model::observation::Observation;
 
         let package = self.package();
         let mut found = None;
@@ -1866,7 +1865,7 @@ impl<'p> BarePackage<'p> {
         name: &str,
     ) -> Result<BareStateClause, BareSelectionFailure> {
         use filament_contract_model::{CheckedOperationMember, StateClauseKind};
-        use fsl_semantics::model::clause_observation::Observation;
+        use filament_checked::model::observation::Observation;
         let package = self.package();
         let (_supply, identities) = self.witness()?;
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
@@ -2659,7 +2658,8 @@ impl<'p> BarePackage<'p> {
             ..
         } = resolution;
         use filament_checked::model::temporal::BinaryTemporal;
-        use fsl_semantics::check::{PackageFormulaNode, UnaryTemporal};
+        use fsl_semantics::check::PackageFormulaNode;
+        use filament_checked::model::temporal::UnaryTemporal;
         let package = self.package();
         work.text(row.name.as_ref())?;
         let name = row.name.as_ref().to_owned();

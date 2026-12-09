@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940's package normal form, without source expressions or recursive walks.
 
+use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
 use super::{malformed, pending, Nodes, FORMULA_VISITS};
 use crate::BareClauseRefusal;
 use filament_contract_model::{CheckedNodeId, CheckedTerm};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::{CopyGenerator, CopyGroup, PackageFormulaNode, PackageHyperQuantifier};
+use fsl_semantics::check::{PackageFormulaNode, PackageHyperQuantifier};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

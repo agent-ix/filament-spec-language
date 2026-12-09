@@ -6,6 +6,8 @@ mod projection;
 
 pub use projection::BareHyperTerm;
 
+use filament_checked::model::temporal::UnaryTemporal;
+use filament_checked::model::hyper::{AtomSlot, StepRead};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -16,10 +18,7 @@ use filament_contract_model::{
     CheckedSemanticNodeV2, CheckedTerm,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::{
-    AtomSlot, PackageAlignSkip, PackageFormulaNode, PackageHyperForm, PackageHyperParameter,
-    PackageHyperQuantifier, PackageMatchConjunct, StepRead, UnaryTemporal,
-};
+use fsl_semantics::check::{PackageAlignSkip, PackageFormulaNode, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct};
 use ix_trace_rs::implements;
 
 use super::{FormulaOperation, FORMULA_VISITS};
@@ -608,7 +607,7 @@ impl BarePackage<'_> {
                 .object_declaration_key(context)
                 .ok_or_else(|| pending(&node.node_id, "hyper-alignment-operation"))?;
             align_skip.push(PackageAlignSkip {
-                operation: fsl_semantics::check::OperationKey {
+                operation: filament_checked::model::operation::OperationKey {
                     declaring,
                     operation: filament_exact::Identifier::new(operation)
                         .map_err(|_| malformed(claim))?,
