@@ -635,7 +635,11 @@ impl TemporalValuation {
             .map(|(_, body)| body.root())
             .collect::<Vec<_>>();
         for index in node.aggregates().keys() {
-            if let Some(parts) = node.aggregates().get(index).map(|aggregate| aggregate.read()) {
+            if let Some(parts) = node
+                .aggregates()
+                .get(index)
+                .map(|aggregate| aggregate.read())
+            {
                 roots.extend(
                     [parts.value, parts.filter, parts.predicate]
                         .into_iter()
@@ -1867,10 +1871,11 @@ impl RunBinding {
     ) -> Box<Self> {
         let claim = match selection {
             ClauseRunSelection::Clause(selection)
-            | ClauseRunSelection::ClauseWithPath { selection, .. } => package
-                .graph()
-                .state_clause(&selection.name)
-                .map(|clause| OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())),
+            | ClauseRunSelection::ClauseWithPath { selection, .. } => {
+                package.graph().state_clause(&selection.name).map(|clause| {
+                    OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())
+                })
+            }
             ClauseRunSelection::Temporal { name, .. }
             | ClauseRunSelection::SampledTemporal { name, .. } => temporal_claim(package, name),
             ClauseRunSelection::Function { .. }

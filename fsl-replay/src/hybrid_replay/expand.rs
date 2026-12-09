@@ -1125,11 +1125,12 @@ impl<'g> Expander<'g> {
                             _ => argument,
                         })
                         .collect::<Vec<_>>();
-                    let result =
-                        result_kind(signature.result()).ok_or(ExpansionGap::UnsupportedBodyForm {
+                    let result = result_kind(signature.result()).ok_or(
+                        ExpansionGap::UnsupportedBodyForm {
                             function,
                             node: state.body().id().index(),
-                        })?;
+                        },
+                    )?;
                     if self.is_recursive(function.get()) {
                         let measured = signature
                             .parameters()

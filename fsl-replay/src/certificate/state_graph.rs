@@ -44,14 +44,14 @@
 use ix_trace_rs::implements;
 use std::collections::VecDeque;
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances, PredicateReading, TerminalClass,
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, StateKeySet, TransitionSystem};
-use fsl_semantics::check::{PredicateRole};
-use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use fsl_semantics::check::PredicateRole;
 
 use crate::certificate::check::{
     admit, expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,
@@ -208,7 +208,9 @@ enum Carried {
 impl Carried {
     fn of(form: &StateGraphForm) -> Self {
         match form.view() {
-            StateGraphFormView::Possible { .. } | StateGraphFormView::AlwaysPossible { .. } => Self::Ranks,
+            StateGraphFormView::Possible { .. } | StateGraphFormView::AlwaysPossible { .. } => {
+                Self::Ranks
+            }
             StateGraphFormView::UniquePath { .. } => Self::Counts,
         }
     }

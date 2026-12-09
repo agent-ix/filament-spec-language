@@ -4,6 +4,7 @@
 use crate::model_check::hyper_replay::matcher::{has_existential_match, has_universal_match};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::CopyGroup;
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::{Cancel, ScalarLimits};
@@ -19,7 +20,6 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{CheckedHyperLetters, ModelEvaluator, ModelSystem};
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, SymmetryGroup, TransitionSystem};
 use fsl_foundation::budget::OutputAdmissionFailure;
-use filament_checked::model::hyper::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 mod relation;
@@ -524,7 +524,8 @@ fn complete_hyper_scope(
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
         let slot = clause
-            .identity().aliases()
+            .identity()
+            .aliases()
             .iter()
             .position(|alias| alias.as_str() == parameter.alias())
             .ok_or(ProductClosureRefusal::Input("parameter-alias"))?;
@@ -633,14 +634,16 @@ fn check(
             at: CertificateLocus::CertificateMember(super::CertificateMember::Components),
         }));
     }
-    if clause.form() != Some(certificate.form) || request.subjects.len() != clause.identity().aliases().len()
+    if clause.form() != Some(certificate.form)
+        || request.subjects.len() != clause.identity().aliases().len()
     {
         return Err(ProductClosureRefusal::Input("clause-or-subjects"));
     }
     let systems = alias_systems(request)?;
     let slot = |alias: &str| {
         clause
-            .identity().aliases()
+            .identity()
+            .aliases()
             .iter()
             .position(|known| known.as_str() == alias)
             .ok_or(ProductClosureRefusal::Input("model-alias"))
@@ -707,23 +710,21 @@ fn check(
     let evaluator_copy = fsl_eval::hyper::fairness_preserving_copy_group(evaluator_clause);
     if let Some(copy) = copy {
         let generators_match = copy.generators().len() == evaluator_copy.generators().len()
-            && copy.generators().iter().zip(evaluator_copy.generators()).all(
-                |(source, evaluator)| {
+            && copy
+                .generators()
+                .iter()
+                .zip(evaluator_copy.generators())
+                .all(|(source, evaluator)| {
                     source.first() == evaluator.first()
                         && source.second() == evaluator.second()
                         && source.atoms() == evaluator.atoms()
-                },
-            );
+                });
         if copy.classes() != evaluator_copy.classes() || !generators_match {
             return Err(ProductClosureRefusal::Input("copy-group"));
         }
     }
     let group = copy.map(|_| fsl_eval::hyper::copy_symmetry(&evaluator_copy));
-    let variables: Vec<&str> = clause
-        .quantifiers()
-        .iter()
-        .map(|q| q.variable())
-        .collect();
+    let variables: Vec<&str> = clause.quantifiers().iter().map(|q| q.variable()).collect();
     let mut product = Product::build(ProductBuild {
         clause,
         evaluator_clause,
@@ -1075,7 +1076,8 @@ fn product_stop(
                         .get(component)
                         .ok_or(ProductClosureRefusal::Recompute("halt-component"))?;
                     let slot = clause
-                        .identity().aliases()
+                        .identity()
+                        .aliases()
                         .iter()
                         .position(|alias| alias == quantifier.model_alias())
                         .ok_or(ProductClosureRefusal::Recompute("halt-alias"))?;

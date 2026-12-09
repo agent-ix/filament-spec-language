@@ -74,11 +74,11 @@ use fsl_eval::temporal::{
 };
 use std::collections::BTreeSet;
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
-use filament_checked::model::hyper::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
@@ -573,7 +573,9 @@ fn shape(
     counterexample: &HyperCounterexample,
 ) -> Result<(), ReplayRefusal> {
     let traced = match counterexample.kind {
-        HyperCounterexampleKind::WitnessExhausted { .. } => fsl_semantics::source::hyper_universals(replay.clause),
+        HyperCounterexampleKind::WitnessExhausted { .. } => {
+            fsl_semantics::source::hyper_universals(replay.clause)
+        }
         _ => replay.clause.quantifiers().len(),
     };
     about_clause(replay, counterexample, traced)?;
@@ -1801,14 +1803,15 @@ fn projected(
         return Ok(no_value());
     };
     for joint in 1..=projected {
-        let labels: Vec<StepLabel<'_>> = (0..fsl_semantics::source::hyper_universals(replay.clause))
-            .map(|component| {
-                match &counterexample.traces[component].steps[visible[component][joint - 1]] {
-                    HyperStep::Model(step) => StepLabel::Operation(&step.transition),
-                    HyperStep::TerminalStutter => StepLabel::Stutter,
-                }
-            })
-            .collect();
+        let labels: Vec<StepLabel<'_>> =
+            (0..fsl_semantics::source::hyper_universals(replay.clause))
+                .map(|component| {
+                    match &counterexample.traces[component].steps[visible[component][joint - 1]] {
+                        HyperStep::Model(step) => StepLabel::Operation(&step.transition),
+                        HyperStep::TerminalStutter => StepLabel::Stutter,
+                    }
+                })
+                .collect();
         let reading = if !fsl_semantics::source::has_universal_match(replay.clause) {
             Some(MatchReading::Holds)
         } else {

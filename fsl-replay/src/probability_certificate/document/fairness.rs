@@ -229,10 +229,7 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     if claim.fairness.is_empty()
         || !matches!(claim.scheduler, ProbScheduler::Every)
-        || !super::super::bounded_monitor::BoundedMonitor::supports(
-            &formula.formula(),
-            profile,
-        )
+        || !super::super::bounded_monitor::BoundedMonitor::supports(&formula.formula(), profile)
         || !matches!(
             formula
                 .formula()

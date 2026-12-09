@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::Meter;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -14,7 +15,6 @@ use fsl_eval::smt::{
     encode_hyper_script, HyperScriptRequest, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
     SmtQueryKind,
 };
-use filament_checked::model::hyper::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use crate::model_check::subject_identity::SubjectIdentity;
@@ -223,7 +223,8 @@ fn check_instance(
     };
     for (index, parameter) in clause.parameters().iter().enumerate() {
         let slot = clause
-            .identity().aliases()
+            .identity()
+            .aliases()
             .iter()
             .position(|alias| *alias == parameter.alias())
             .ok_or_else(|| SmtEncodingRefusal::fault("a parameter names an alias of the clause"))?;

@@ -41,15 +41,17 @@ pub(crate) fn over_for_run(
             name: clause.clause().name().to_owned(),
         });
     };
-    let facts = crate::source_facts::temporal_clause_facts(package.graph(), node).ok_or_else(|| {
-        ClauseRootRefusal::Undeclared {
-            name: clause.clause().name().to_owned(),
-        }
-    })?;
+    let facts =
+        crate::source_facts::temporal_clause_facts(package.graph(), node).ok_or_else(|| {
+            ClauseRootRefusal::Undeclared {
+                name: clause.clause().name().to_owned(),
+            }
+        })?;
     if has_reference_literal(package.graph(), node) {
         return Ok((
             Some(node.over().clone()),
-            facts.capture_parameters()
+            facts
+                .capture_parameters()
                 .iter()
                 .cloned()
                 .map(Some)
@@ -77,7 +79,8 @@ pub(crate) fn over_for_run(
                 })?;
             return Ok((
                 identity.over().cloned(),
-                facts.capture_parameters()
+                facts
+                    .capture_parameters()
                     .iter()
                     .cloned()
                     .map(Some)
@@ -162,18 +165,24 @@ fn has_reference_literal(
             .get(&atom.index())
             .map(|(body, slots)| (body.root(), *slots))
             .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
-            || node.aggregates().get(&atom.index()).map(|aggregate| aggregate.read()).is_some_and(|conditions| {
-                [conditions.value, conditions.filter, conditions.predicate]
-                    .into_iter()
-                    .flatten()
-                    .chain([conditions.threshold])
-                    .any(|(root, _)| node_has_reference_literal(graph, root))
-            })
+            || node
+                .aggregates()
+                .get(&atom.index())
+                .map(|aggregate| aggregate.read())
+                .is_some_and(|conditions| {
+                    [conditions.value, conditions.filter, conditions.predicate]
+                        .into_iter()
+                        .flatten()
+                        .chain([conditions.threshold])
+                        .any(|(root, _)| node_has_reference_literal(graph, root))
+                })
     }) || node
         .guard()
         .is_some_and(|(root, _)| node_has_reference_literal(graph, root.root()))
         || (0..clause.captures().len()).any(|index| {
-            node.captures().get(index).map(|(body, slots)| (body.root(), *slots))
+            node.captures()
+                .get(index)
+                .map(|(body, slots)| (body.root(), *slots))
                 .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
         })
 }

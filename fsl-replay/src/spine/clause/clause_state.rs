@@ -2624,12 +2624,8 @@ impl<'a> ClauseState<'a> {
             state.stream = match stream_text {
                 "null" => None,
                 carried => Some(
-                    ClauseStream::from_state(
-                        &clause.clause(),
-                        carried.as_bytes(),
-                        &mut meter,
-                    )
-                    .ok_or_else(mismatch)?,
+                    ClauseStream::from_state(&clause.clause(), carried.as_bytes(), &mut meter)
+                        .ok_or_else(mismatch)?,
                 ),
             };
             if let Some(stream) = state.stream.as_mut() {
@@ -2682,12 +2678,9 @@ impl<'a> ClauseState<'a> {
                 state.evaluated = Some((state.seen.len(), None));
                 return Ok(state);
             }
-            let mut stream = ClauseStream::from_state(
-                &clause.clause(),
-                stream_text.as_bytes(),
-                &mut meter,
-            )
-            .ok_or_else(mismatch)?;
+            let mut stream =
+                ClauseStream::from_state(&clause.clause(), stream_text.as_bytes(), &mut meter)
+                    .ok_or_else(mismatch)?;
             if let Some(index) = object["stop"].as_u64() {
                 let position = state
                     .seen

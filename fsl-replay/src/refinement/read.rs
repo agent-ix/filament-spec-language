@@ -10,7 +10,10 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{AbstractSide, AbstractStepClass, CheckedRefinement, CheckedRow, FieldRow, HistoryRow, ObjectRow, PopulationRow, StepClass, StepRow, StepTarget};
+use fsl_semantics::check::{
+    AbstractSide, AbstractStepClass, CheckedRefinement, CheckedRow, FieldRow, HistoryRow,
+    ObjectRow, PopulationRow, StepClass, StepRow, StepTarget,
+};
 use ix_trace_rs::implements;
 
 pub(crate) mod sealed {

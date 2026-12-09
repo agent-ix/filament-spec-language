@@ -3975,8 +3975,8 @@ pub(super) fn decisive_over(
     }
     let (condition, _) = node
         .conditions()
-            .get(&source_atom.index())
-            .map(|(body, slots)| (body.root(), *slots))
+        .get(&source_atom.index())
+        .map(|(body, slots)| (body.root(), *slots))
         .ok_or_else(|| fault("decisive-atom-has-a-condition"))?;
     let stop = crate::witness::decisive_stop(condition, &evaluation)
         .map_err(|internal| Box::new(ClauseDisposition::EvaluateFault(internal)))?;
@@ -4048,22 +4048,17 @@ fn with_counterexample(
 pub(super) fn step_interval(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
 ) -> Option<filament_semantic_value::bound::TemporalInterval> {
-    clause
-        .formula()
-        .nodes()
-        .iter()
-        .find_map(|node| match node {
-            filament_checked::model::temporal::FormulaNode::Unary { interval, .. }
-            | filament_checked::model::temporal::FormulaNode::Binary { interval, .. } => {
-                match interval {
-                    Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
-                        Some(*interval)
-                    }
-                    _ => None,
-                }
+    clause.formula().nodes().iter().find_map(|node| match node {
+        filament_checked::model::temporal::FormulaNode::Unary { interval, .. }
+        | filament_checked::model::temporal::FormulaNode::Binary { interval, .. } => match interval
+        {
+            Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
+                Some(*interval)
             }
             _ => None,
-        })
+        },
+        _ => None,
+    })
 }
 
 /// FR-330 Outputs: the observed-arm counterexample (FSpec FR-364) of a
@@ -4182,9 +4177,7 @@ fn atom_classes(
             }
             let key = node.formula_nodes().get(index);
             key.and_then(|key| {
-                (0..index).find(|earlier| {
-                    node.formula_nodes().get(*earlier) == Some(key)
-                })
+                (0..index).find(|earlier| node.formula_nodes().get(*earlier) == Some(key))
             })
             .unwrap_or(index)
         })
@@ -4206,7 +4199,8 @@ pub(super) fn clause_source_ref(
 fn guard_location(
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> Option<filament_semantic_value::location::ExpressionLocation> {
-    node.guard().map(|(guard, _)| guard.root().location().clone())
+    node.guard()
+        .map(|(guard, _)| guard.root().location().clone())
 }
 
 /// The spine's own form of the evaluator's result report (FR-100-AC-8).

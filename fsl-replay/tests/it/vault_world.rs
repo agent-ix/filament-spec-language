@@ -19,6 +19,7 @@ fn fixture_node(fill: u8) -> NodeKey {
 }
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::ScalarLimits;
 use filament_semantic_value::checking::CheckingLimits;
@@ -28,7 +29,6 @@ use fsl_foundation::bound::ProofBound;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{check_clauses, check_hyper_clauses, CheckedHyper, PackageDeclarations};
-use filament_checked::model::hyper::CheckedHyperClause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};

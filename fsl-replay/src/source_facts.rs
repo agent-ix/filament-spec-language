@@ -27,10 +27,9 @@ pub(crate) fn hyper_clause_facts<'g>(
     graph: &'g CheckedGraph,
     clause: &CheckedHyperClause,
 ) -> Option<&'g HyperClauseFacts> {
-    let index = graph
-        .hyper_clauses()
-        .iter()
-        .position(|candidate| candidate.name() == clause.name() && candidate.occurrence() == clause.occurrence())?;
+    let index = graph.hyper_clauses().iter().position(|candidate| {
+        candidate.name() == clause.name() && candidate.occurrence() == clause.occurrence()
+    })?;
     graph.hyper_clause_facts().get(index)
 }
 

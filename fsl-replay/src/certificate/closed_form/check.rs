@@ -86,7 +86,9 @@ pub fn check_closed_form(
     let checked_claim = model
         .claims()
         .iter()
-        .find(|candidate| fsl_semantics::source::schedule_claim_occurrence(candidate).as_ref() == Some(claim))
+        .find(|candidate| {
+            fsl_semantics::source::schedule_claim_occurrence(candidate).as_ref() == Some(claim)
+        })
         .ok_or(CertificateRefusal::ClaimRootUnresolved)?;
     let source_set = model
         .task_set_of(checked_claim)
@@ -104,16 +106,26 @@ pub fn check_closed_form(
     )
     .map_err(CertificateRefusal::TaskSet)?;
     let claim = match checked_claim.claim() {
-        filament_checked::model::task::ScheduleClaim::Schedulable(policy) => ScheduleClaim::Schedulable(match policy {
-            filament_checked::model::task::SchedulingPolicy::FixedPriority => crate::SchedulingPolicy::FixedPriority,
-            filament_checked::model::task::SchedulingPolicy::Edf => crate::SchedulingPolicy::Edf,
-            filament_checked::model::task::SchedulingPolicy::Amc => crate::SchedulingPolicy::Amc,
-        }),
-        filament_checked::model::task::ScheduleClaim::Response { task, bound } => ScheduleClaim::Response {
-            task: Identifier::new(task)
-                .map_err(|_| CertificateRefusal::InvalidIdentifier(task.clone()))?,
-            bound: bound.clone(),
-        },
+        filament_checked::model::task::ScheduleClaim::Schedulable(policy) => {
+            ScheduleClaim::Schedulable(match policy {
+                filament_checked::model::task::SchedulingPolicy::FixedPriority => {
+                    crate::SchedulingPolicy::FixedPriority
+                }
+                filament_checked::model::task::SchedulingPolicy::Edf => {
+                    crate::SchedulingPolicy::Edf
+                }
+                filament_checked::model::task::SchedulingPolicy::Amc => {
+                    crate::SchedulingPolicy::Amc
+                }
+            })
+        }
+        filament_checked::model::task::ScheduleClaim::Response { task, bound } => {
+            ScheduleClaim::Response {
+                task: Identifier::new(task)
+                    .map_err(|_| CertificateRefusal::InvalidIdentifier(task.clone()))?,
+                bound: bound.clone(),
+            }
+        }
     };
     let subject = ScheduleSubject::new(task_set, claim).map_err(CertificateRefusal::TaskSet)?;
     Ok(crate::recompute(&subject, &result.outcome, cancel))
@@ -138,7 +150,9 @@ fn convert_task(task: &filament_checked::model::task::Task) -> Result<Task, Cert
         },
         deadline: task.deadline().clone(),
         wcet: match task.wcet() {
-            filament_checked::model::task::Wcet::Single(budget) => crate::Wcet::Single(budget.clone()),
+            filament_checked::model::task::Wcet::Single(budget) => {
+                crate::Wcet::Single(budget.clone())
+            }
             filament_checked::model::task::Wcet::Dual { lo, hi } => crate::Wcet::Dual {
                 lo: lo.clone(),
                 hi: hi.clone(),

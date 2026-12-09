@@ -94,12 +94,12 @@ impl Atoms<'_, '_> {
         instance: usize,
         copy: &StateCopy,
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
-        let (condition, _): (CheckedNode<'_>, usize) =
-            self.node
-                .conditions()
-                .get(&atom.index())
-                .map(|(body, slots)| (body.root(), *slots))
-                .ok_or(super::admission::fault("an atom with no condition"))?;
+        let (condition, _): (CheckedNode<'_>, usize) = self
+            .node
+            .conditions()
+            .get(&atom.index())
+            .map(|(body, slots)| (body.root(), *slots))
+            .ok_or(super::admission::fault("an atom with no condition"))?;
         let views = Views::of(StateRef::Copy(copy.clone()));
         Reader::new(
             self.layout,
