@@ -560,7 +560,9 @@ fn settle_tlc(context: SettleContext<'_>) -> Result<RunResult> {
                 String::from_utf8_lossy(&stdout),
                 String::from_utf8_lossy(&stderr)
             );
-            if report.contains("Error:") || super::tlc_distinct_states(&report).is_none() {
+            if report.contains("Error:")
+                || fsl_export::tools::tlc_distinct_states(&report).is_none()
+            {
                 Ok(result::failed(
                     member,
                     assembled,

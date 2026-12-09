@@ -13,6 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod observer;
+pub use observer::{observe_tlc, tlc_distinct_states};
+
 /// One optional observer executable family.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Tool {

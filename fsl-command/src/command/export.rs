@@ -441,133 +441,6 @@ fn unsupported_observer(request: &Request, observer: &str, output: Option<&Path>
     }
 }
 
-/// Run TLC as an optional observer of a successfully mapped TLA+ module.
-/// Absence is data (`tool-not-found`), not an FSL result or an error.
-#[implements("FR-1018-AC-2")]
-fn tlc_observer(text: &str, obligations: &[String]) -> Value {
-    let Some(module_line) = text.lines().next() else {
-        return json!({"outcome": "tool-error", "reason": "the mapped module is empty"});
-    };
-    let Some(module) = module_line
-        .strip_prefix("---- MODULE ")
-        .and_then(|line| line.strip_suffix(" ----"))
-        .filter(|name| {
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        })
-    else {
-        return json!({"outcome": "tool-error", "reason": "the mapped module has no safe module name"});
-    };
-    let host = fsl_export::tools::HostTools::from_env();
-    let probed = match fsl_export::tools::probe(fsl_export::tools::Tool::Tlc, &host) {
-        Ok(probed) => probed,
-        Err(unavailable) => {
-            let outcome = if unavailable.missing {
-                "tool-not-found"
-            } else {
-                "tool-unavailable"
-            };
-            return json!({"outcome": outcome, "tool": unavailable.tool, "reason": unavailable.reason});
-        }
-    };
-    let Ok(sandbox) = fsl_export::tools::Sandbox::new() else {
-        return json!({"outcome": "tool-error", "reason": "could not create an observer sandbox"});
-    };
-    let module_path = sandbox.path().join(format!("{module}.tla"));
-    let config_path = sandbox.path().join(format!("{module}.cfg"));
-    let invariants = obligations
-        .iter()
-        .map(|name| format!("INVARIANT {}", fsl_export::mangle("c_", name)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let config = if invariants.is_empty() {
-        "SPECIFICATION Spec\n".to_owned()
-    } else {
-        format!("SPECIFICATION Spec\n{invariants}\n")
-    };
-    if std::fs::write(&module_path, text).is_err() || std::fs::write(&config_path, config).is_err()
-    {
-        return json!({"outcome": "tool-error", "reason": "could not write the TLC inputs"});
-    }
-    let args = [
-        std::ffi::OsString::from("-workers"),
-        std::ffi::OsString::from("1"),
-        std::ffi::OsString::from("-config"),
-        config_path.file_name().unwrap_or_default().to_os_string(),
-        module_path.file_name().unwrap_or_default().to_os_string(),
-    ];
-    let output = fsl_export::tools::run(
-        &probed,
-        &args,
-        &sandbox,
-        fsl_export::tools::RunBounds {
-            wall: std::time::Duration::from_secs(120),
-            rss_bytes: 2 * 1024 * 1024 * 1024,
-            output_bytes: 4 * 1024 * 1024,
-        },
-    );
-    let (code, stdout, stderr) = match output {
-        fsl_export::tools::RunEnd::Exited {
-            code,
-            stdout,
-            stderr,
-        } => (code, stdout, stderr),
-        fsl_export::tools::RunEnd::WallExceeded => {
-            return json!({"outcome": "tool-error", "reason": "TLC wall-time limit exceeded"});
-        }
-        fsl_export::tools::RunEnd::MemoryExceeded => {
-            return json!({"outcome": "tool-error", "reason": "TLC RSS limit exceeded"});
-        }
-        fsl_export::tools::RunEnd::OutputExceeded => {
-            return json!({"outcome": "tool-error", "reason": "TLC output limit exceeded"});
-        }
-    };
-    let stdout = String::from_utf8_lossy(&stdout);
-    let stderr = String::from_utf8_lossy(&stderr);
-    let report = format!("{stdout}\n{stderr}");
-    let states = tlc_distinct_states(&report);
-    let invariant_violation = report.lines().any(|line| {
-        let line = line.trim();
-        (line.starts_with("Error: Invariant ") || line.starts_with("Error: The invariant "))
-            && line.ends_with(" is violated.")
-    });
-    if invariant_violation {
-        if let Some(states) = states {
-            return json!({"outcome": "completed", "reachable_states": states, "verdict": "violated",
-                "tool_version": probed.version});
-        }
-        return json!({"outcome": "tool-error", "reason": report.trim()});
-    }
-    if code == Some(0) && !report.contains("Error:") {
-        if let Some(states) = states {
-            json!({"outcome": "completed", "reachable_states": states, "verdict": "holds",
-                "tool_version": probed.version})
-        } else {
-            json!({"outcome": "tool-error", "reason": "TLC output has no recognized state-count summary"})
-        }
-    } else {
-        json!({"outcome": "tool-error", "reason": report.trim()})
-    }
-}
-
-/// Parse TLC's standard generated/distinct state summary, retaining support
-/// for the older line spelling used by the test runner.
-#[implements("FR-1018-AC-2")]
-fn tlc_distinct_states(report: &str) -> Option<u64> {
-    report.lines().find_map(|line| {
-        let line = line.trim();
-        if let Some((_, suffix)) = line.split_once(" states generated, ") {
-            if let Some((count, _)) = suffix.split_once(" distinct states found") {
-                return count.trim().parse().ok();
-            }
-        }
-        line.split_once("Distinct states:")
-            .and_then(|(_, count)| count.trim().parse().ok())
-    })
-}
-
 /// The path the outcome's `output` member names: the member's spelling, else
 /// the caller's path.
 fn output_name(request: &Request, output: Option<&Path>) -> Option<String> {
@@ -953,7 +826,7 @@ fn finish(
     if category == Category::Success {
         if let (Some("tlc"), Mapped::Assembled { text, .. }) = (request.observer.as_deref(), mapped)
         {
-            export["observer"] = tlc_observer(text, &request.obligations);
+            export["observer"] = fsl_export::tools::observe_tlc(text, &request.obligations);
         }
     }
     if let Some(named) = output_name(request, output) {
