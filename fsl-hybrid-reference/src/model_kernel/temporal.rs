@@ -5,12 +5,12 @@
 //! temporal AST is needed: each raw formula node folds its operands' cells,
 //! including separate endpoint cells so open windows retain their meaning.
 
-use ix_trace_rs::implements;
 use super::interval;
 use super::resources::{Resources, Stop};
 use filament_exact::{Integer, Rational};
 use fsl_replay::HybridTri;
 use fsl_semantics::check::{HybridFormula, HybridInterval, LogicOp};
+use ix_trace_rs::implements;
 
 #[derive(Clone)]
 pub(super) struct Cell {

@@ -10,10 +10,10 @@
 
 use std::fmt;
 
-use crate::identity::QualifiedName;
 use crate::witness::FrameOperation;
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::QualifiedName;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -296,8 +296,15 @@ impl fmt::Display for ReplayTarget {
                 name,
                 owner: Some(owner),
                 ..
-            } => write!(f, "{} `{name}` of `{owner}`", self.member()),
-            Self::Declaration { name, .. } => write!(f, "{} `{name}`", self.member()),
+            } => write!(
+                f,
+                "{} `{}` of `{owner}`",
+                self.member(),
+                name.render_dotted()
+            ),
+            Self::Declaration { name, .. } => {
+                write!(f, "{} `{}`", self.member(), name.render_dotted())
+            }
             Self::FrameOperation(operation) => write!(f, "{} `{operation}`", self.member()),
             Self::ModelSubject(target) => write!(f, "model subject `{}`", target.model_root()),
         }
@@ -406,7 +413,7 @@ impl ReplayTargetMembers {
         self.function
             .iter()
             .chain(self.state_clause.iter())
-            .map(|name| name.to_string().len())
+            .map(|name| name.render_dotted().len())
             .sum::<usize>()
             + self
                 .function_owner

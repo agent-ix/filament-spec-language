@@ -3,7 +3,7 @@
 
 use filament_canonical::{Encode, Limits};
 use filament_exact::Value;
-use fsl_eval::simulation::protocol::{Disposition, Status};
+use fsl_eval::simulation::protocol::{ProtocolThreadDisposition, Status};
 use fsl_eval::simulation::TransitionSystem;
 
 use super::*;
@@ -117,7 +117,7 @@ fn recording_view_borrows_real_folded_registration_activation_and_captures() {
     let threads: Vec<_> = registration.live_compensation_threads().collect();
     assert_eq!(threads.len(), 1);
     assert_eq!(threads[0].path().instance, instance);
-    assert_eq!(threads[0].disposition(), Disposition::Running);
+    assert_eq!(threads[0].disposition(), ProtocolThreadDisposition::Running);
     assert_eq!(threads[0].attempt_count(), 0);
     assert!(threads[0].attempt_record().is_none());
     assert_eq!(

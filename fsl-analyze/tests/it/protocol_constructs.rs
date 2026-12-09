@@ -10,7 +10,7 @@ use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind, ThreadPath, WaitCause,
 };
-use fsl_eval::simulation::{Limits, SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{ExplorationLimits, SubjectSystem, TransitionSystem};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -344,7 +344,7 @@ fn unknown_delivery_loop_stops_at_the_fr126_state_limit() {
     let unit = contracts("self.v = 0") + &protocol("Pipeline", &members, run, "d");
     let case = Case::new(&unit, &[0]);
     let limits = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 64,
             max_transitions: 4096,
         },

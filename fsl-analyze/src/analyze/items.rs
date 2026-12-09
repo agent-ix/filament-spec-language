@@ -1387,12 +1387,12 @@ fn derived_limit(limits: &DerivedLimits, limit: DerivedLimit, default: u64) -> u
 
 /// EN-1's explored-graph limits under a derived item's caller settings:
 /// `max_states` and `max_transitions`, each over EN-1's default when unset.
-fn derived_graph_limits(limits: &DerivedLimits) -> fsl_eval::simulation::Limits {
+fn derived_graph_limits(limits: &DerivedLimits) -> fsl_eval::simulation::ExplorationLimits {
     let defaults = ModelCheckLimits::default().limits;
     let widen = |value: usize| u64::try_from(value).unwrap_or(u64::MAX);
     let narrow = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
     let limit = |limit, default| narrow(derived_limit(limits, limit, widen(default)));
-    fsl_eval::simulation::Limits {
+    fsl_eval::simulation::ExplorationLimits {
         max_states: limit(DerivedLimit::MaxStates, defaults.max_states),
         max_transitions: limit(DerivedLimit::MaxTransitions, defaults.max_transitions),
     }

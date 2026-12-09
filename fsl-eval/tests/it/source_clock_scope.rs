@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clock_reference::identity::{

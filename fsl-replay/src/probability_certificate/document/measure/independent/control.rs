@@ -2,7 +2,6 @@
 //! Read-position semantics owned by the finite-horizon certificate checker.
 
 use super::{arithmetic, completed, tick, zero};
-use ix_trace_rs::implements;
 use filament_exact::{
     Identifier, Integer, Meter, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
     Value,
@@ -11,6 +10,7 @@ use fsl_eval::probabilistic::{
     Accumulator, Amount, DeadlinePhase, FormulaState, MeasureError, MeasurePhase, MeasurePlan,
     MonitorState,
 };
+use ix_trace_rs::implements;
 
 #[implements("FR-196-AC-7", "FR-196-AC-11")]
 pub(in crate::probability_certificate) fn is_decided(control: MonitorState) -> bool {

@@ -19,7 +19,7 @@ use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::value::ClauseSetOutcome;
 
 /// How one clause evaluation decided.
-pub enum Verdict {
+pub enum ClauseEvaluationVerdict {
     /// The evaluated clause returned Boolean true.
     True,
     /// The evaluated clause returned Boolean false.
@@ -36,31 +36,37 @@ pub enum Verdict {
 pub fn verdict(
     outcome: FamilyOutcome<Value>,
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
-) -> Verdict {
+) -> ClauseEvaluationVerdict {
     match outcome {
         FamilyOutcome::Evaluated(kernel) => match kernel {
-            Outcome::Completed(Value::Boolean(true)) => Verdict::True,
-            Outcome::Completed(Value::Boolean(false)) => Verdict::False,
-            Outcome::Completed(_) => Verdict::Undecided(ClauseOutcome::NotBoolean),
+            Outcome::Completed(Value::Boolean(true)) => ClauseEvaluationVerdict::True,
+            Outcome::Completed(Value::Boolean(false)) => ClauseEvaluationVerdict::False,
+            Outcome::Completed(_) => ClauseEvaluationVerdict::Undecided(ClauseOutcome::NotBoolean),
             Outcome::Undefined(undefined) => {
-                Verdict::Undecided(ClauseOutcome::KernelUndefined(undefined))
+                ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelUndefined(undefined))
             }
-            Outcome::Refused(refusal) => Verdict::Undecided(ClauseOutcome::KernelRefused(refusal)),
+            Outcome::Refused(refusal) => {
+                ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelRefused(refusal))
+            }
             Outcome::Incomplete(incomplete) => {
-                Verdict::Undecided(ClauseOutcome::Incomplete(incomplete))
+                ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete))
             }
         },
-        FamilyOutcome::FamilyEvaluated(family) => Verdict::Undecided(match family {
-            FamilyResult::Refused(cause) => ClauseOutcome::family_refusal(cause.as_ref(), location),
-            FamilyResult::Undefined(cause) => {
-                ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
-            }
-            FamilyResult::Incomplete(cause) => {
-                ClauseOutcome::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
-            }
-        }),
+        FamilyOutcome::FamilyEvaluated(family) => {
+            ClauseEvaluationVerdict::Undecided(match family {
+                FamilyResult::Refused(cause) => {
+                    ClauseOutcome::family_refusal(cause.as_ref(), location)
+                }
+                FamilyResult::Undefined(cause) => {
+                    ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
+                }
+                FamilyResult::Incomplete(cause) => {
+                    ClauseOutcome::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
+                }
+            })
+        }
         #[cfg(seam_probe)]
-        FamilyOutcome::__SeamProbe => Verdict::Undecided(ClauseOutcome::NotBoolean),
+        FamilyOutcome::__SeamProbe => ClauseEvaluationVerdict::Undecided(ClauseOutcome::NotBoolean),
     }
 }
 
@@ -135,18 +141,20 @@ fn evaluate_invariants(
     let mut findings = Vec::new();
     visit_invariants(walk, alone, selected, |clause, reference, reading| {
         match reading {
-            Verdict::True => {}
-            Verdict::False => findings.push(ModelFinding::InvariantViolated {
+            ClauseEvaluationVerdict::True => {}
+            ClauseEvaluationVerdict::False => findings.push(ModelFinding::InvariantViolated {
                 clause: clause.name.clone(),
                 self_object: reference.clone(),
                 anchor: walk.state.required_anchor()?.clone(),
             }),
-            Verdict::Undecided(evaluation) => findings.push(ModelFinding::InvariantUndetermined {
-                clause: clause.name.clone(),
-                self_object: reference.clone(),
-                anchor: walk.state.required_anchor()?.clone(),
-                evaluation: std::sync::Arc::new(evaluation),
-            }),
+            ClauseEvaluationVerdict::Undecided(evaluation) => {
+                findings.push(ModelFinding::InvariantUndetermined {
+                    clause: clause.name.clone(),
+                    self_object: reference.clone(),
+                    anchor: walk.state.required_anchor()?.clone(),
+                    evaluation: std::sync::Arc::new(evaluation),
+                })
+            }
         }
         Ok(())
     })?;
@@ -165,7 +173,7 @@ fn evaluate_invariants(
 pub(super) fn invariant_values(
     walk: &Walk<'_, '_>,
     selected: Option<&str>,
-) -> Result<Vec<(ObjectReference, Verdict)>, ExpansionStop> {
+) -> Result<Vec<(ObjectReference, ClauseEvaluationVerdict)>, ExpansionStop> {
     let mut values = Vec::new();
     visit_invariants(walk, true, selected, |_, reference, reading| {
         values.push((reference.clone(), reading));
@@ -179,7 +187,11 @@ fn visit_invariants(
     walk: &Walk<'_, '_>,
     alone: bool,
     selected: Option<&str>,
-    mut visit: impl FnMut(&ClauseInfo, &ObjectReference, Verdict) -> Result<(), ExpansionStop>,
+    mut visit: impl FnMut(
+        &ClauseInfo,
+        &ObjectReference,
+        ClauseEvaluationVerdict,
+    ) -> Result<(), ExpansionStop>,
 ) -> Result<(), ExpansionStop> {
     let system = walk.system;
     let order = reference_order(&walk.rows);
@@ -207,7 +219,7 @@ fn visit_invariants(
                     visit(
                         clause,
                         reference,
-                        Verdict::Undecided(ClauseOutcome::Stopped(BROKEN)),
+                        ClauseEvaluationVerdict::Undecided(ClauseOutcome::Stopped(BROKEN)),
                     )?;
                     continue;
                 }
@@ -226,7 +238,7 @@ fn visit_invariants(
                 evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
             );
-            if let Verdict::Undecided(outcome) = &verdict {
+            if let ClauseEvaluationVerdict::Undecided(outcome) = &verdict {
                 if let Some(stop) = outcome.allocation_stop() {
                     return Err(stop);
                 }
@@ -432,18 +444,18 @@ pub(super) fn operation_conjunction<
         .map_err(|_| stop(BROKEN))?;
         let name = || format!("{:?} {:?}", clause.operation(), clause.member());
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
-            Verdict::True => {}
-            Verdict::False => {
+            ClauseEvaluationVerdict::True => {}
+            ClauseEvaluationVerdict::False => {
                 if !matches!(combined, Conjunction::False(_)) {
                     combined = Conjunction::False(name());
                 }
             }
-            Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
+            ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
                 return Err(exhausted(ExpansionLimit::EvaluationMeter(
                     incomplete.limit_kind,
                 )));
             }
-            Verdict::Undecided(outcome) => {
+            ClauseEvaluationVerdict::Undecided(outcome) => {
                 if let Some(stop) = outcome.allocation_stop() {
                     return Err(stop);
                 }
@@ -546,7 +558,7 @@ pub(super) fn conjunction(
         ClauseSetOutcome::Undecided => {
             let mut undecided = Vec::new();
             for entry in evaluation.results {
-                if let Verdict::Undecided(outcome) = verdict(
+                if let ClauseEvaluationVerdict::Undecided(outcome) = verdict(
                     entry.evaluation.evaluation.outcome,
                     entry.evaluation.evaluation.location.as_ref(),
                 ) {

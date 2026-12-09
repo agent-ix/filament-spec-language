@@ -13,7 +13,8 @@ use filament_exact::{
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::loss::ValueLoss;
 use filament_specification::{QualificationVector, TestCase, QUALIFICATION_VECTORS};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AssemblyCause, PackageDeclarations, TopologyRetained};
 use fsl_semantics::model::object_environment::ObjectEnvironment;

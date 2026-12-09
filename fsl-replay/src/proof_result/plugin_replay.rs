@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use super::{InconclusiveCause, TerminalRecord, TerminalValue};
 use crate::execute::{process_provider_obligation, BoundEntries, IdentityEncodeError};
-use crate::identity::{DeclaredDomain, DefinitionSourceRef, QualifiedName};
+use crate::identity::{DeclaredDomain, DefinitionSourceRef};
 use crate::limits::CallerLimits;
 use crate::outcome::OutcomeDiagnostic;
 use crate::request::{
@@ -31,6 +31,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::source::{Source, SourceLabel};
+use fsl_foundation::QualifiedName;
 use fsl_foundation::{BackendId, Code, RequestIndex, SettingLimits};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;

@@ -13,7 +13,7 @@ use crate::hyper::{
     MatchIncomplete, MatchPart, MatchReading, ParameterBinding, StepLabel, StepMatch,
 };
 use crate::simulation::model::ModelEvaluator;
-use crate::simulation::model::{verdict, ClauseOutcome, Verdict};
+use crate::simulation::model::{verdict, ClauseEvaluationVerdict, ClauseOutcome};
 
 /// The `match` conjuncts of one checked hyper clause, evaluated over the
 /// labels of a joint step.
@@ -90,9 +90,9 @@ impl<'s> CheckedStepMatch<'s> {
                     }
                 };
             match verdict(evaluation.outcome, evaluation.location.as_ref()) {
-                Verdict::True => {}
-                Verdict::False => return Ok(MatchReading::Fails),
-                Verdict::Undecided(outcome) => {
+                ClauseEvaluationVerdict::True => {}
+                ClauseEvaluationVerdict::False => return Ok(MatchReading::Fails),
+                ClauseEvaluationVerdict::Undecided(outcome) => {
                     if let Some(cause) = outcome.undefined_cause() {
                         return Ok(MatchReading::Undefined { conjunct, cause });
                     }

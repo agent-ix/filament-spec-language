@@ -5,7 +5,8 @@
 
 use filament_semantic_value::catalog::Category;
 use fsl_replay::{
-    EvaluatedValue, InputArmResult, InputSettlement, ScalarLimits, Verdict, WitnessCheck,
+    EvaluatedValue, InputArmResult, InputSettlement, ReplayResultVerdict, ScalarLimits,
+    WitnessCheck,
 };
 use ix_trace_rs::trace;
 
@@ -31,8 +32,8 @@ fn charges() -> ScalarLimits {
 #[trace("TC-190", "FR-072-AC-2")]
 #[test]
 fn category_success_and_violation_are_usable_through_the_facade() {
-    let success = Verdict::from_category(Category::Success);
-    let violation = Verdict::from_category(Category::Violation);
+    let success = ReplayResultVerdict::from_category(Category::Success);
+    let violation = ReplayResultVerdict::from_category(Category::Violation);
     assert_eq!(success.category(), Category::Success);
     assert_eq!(violation.category(), Category::Violation);
     assert_ne!(success, violation);

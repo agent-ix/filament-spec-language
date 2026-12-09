@@ -230,9 +230,7 @@ fn the_checker_derives_the_producer_s_classes_and_constraints() {
         for transition in &transitions {
             let producer = member.class_of(transition).map(|class| match class {
                 ProtocolClass::Whole => ProtocolClassKey::Whole,
-                ProtocolClass::Application(transition) => {
-                    ProtocolClassKey::Application(transition)
-                }
+                ProtocolClass::Application(transition) => ProtocolClassKey::Application(transition),
                 ProtocolClass::Thread(thread) => ProtocolClassKey::Thread(thread),
             });
             classed += usize::from(producer.is_some());

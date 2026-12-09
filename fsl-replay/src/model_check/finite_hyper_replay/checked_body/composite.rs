@@ -2,8 +2,8 @@
 //! Checker-owned record/tuple construction and optional-field projection.
 
 use super::bare_cursor::World;
-use ix_trace_rs::implements;
 use fsl_eval::value::composite::{ConstructionSite, FieldRead};
+use ix_trace_rs::implements;
 
 use filament_checked::node::{RecordField, RecordSlot};
 use filament_exact::{CompositeValue, FieldValue, NodeKey, OptionValue, Value, ValueType};

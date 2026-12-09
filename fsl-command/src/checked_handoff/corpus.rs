@@ -6,21 +6,21 @@
 //! refusal.
 //!
 //! The mutations edit package bytes as JSON values; no verdict on a package is
-//! made here, only by the reader and [`super::Selection::check`].
+//! made here, only by the reader and [`super::CheckedHandoffSelection::check`].
 
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageEvidence};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use super::selection::SelectionAxis;
-use super::{Environment, Error, Selection, MUTATIONS_FORMAT, READ_LIMITS};
+use super::{CheckedHandoffSelection, Environment, Error, MUTATIONS_FORMAT, READ_LIMITS};
 
 /// The stage a case is refused at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stage {
     /// By `read_checked_package`.
     Reader,
-    /// Admitted by the reader, refused by [`Selection::check`].
+    /// Admitted by the reader, refused by [`CheckedHandoffSelection::check`].
     Selection,
 }
 
@@ -463,7 +463,7 @@ fn definition_identity(v: &Value) -> Option<Made> {
 
 /// Row 13: Contract IR registers one revision of each profile (`/v1`), so a
 /// changed revision is an unknown profile; `definition.revision` is compared by
-/// `Selection::check` but no admitted package can differ on it.
+/// `CheckedHandoffSelection::check` but no admitted package can differ on it.
 fn definition_revision(v: &Value) -> Option<Made> {
     profile_law(v, "v2", SelectionAxis::DefinitionRevision)
 }
@@ -849,7 +849,7 @@ mod erased {
 /// Build, verify and encode the cases that belong to `base`.
 pub(super) fn build(
     base: &[u8],
-    selection: &Selection,
+    selection: &CheckedHandoffSelection,
     evidence: &CheckedPackageEvidence,
     environment: &dyn Environment,
 ) -> Result<Cases, Error> {
@@ -860,7 +860,7 @@ pub(super) fn build(
 fn build_cases(
     cases: Vec<Case>,
     base: &[u8],
-    selection: &Selection,
+    selection: &CheckedHandoffSelection,
     evidence: &CheckedPackageEvidence,
     environment: &dyn Environment,
 ) -> Result<Cases, Error> {
@@ -933,7 +933,7 @@ fn verify(
     made: &Made,
     bytes: &[u8],
     base: &[u8],
-    selection: &Selection,
+    selection: &CheckedHandoffSelection,
     evidence: &CheckedPackageEvidence,
     environment: &dyn Environment,
 ) -> Result<(), Error> {
@@ -983,7 +983,7 @@ mod tests {
 
     use super::{build_cases, clone, ok, reader, Case, Made, EVENT};
     use crate::checked_handoff::{
-        Environment, Error, Selection, SelectionRefusal, SELECTION_FORMAT,
+        CheckedHandoffSelection, Environment, Error, SelectionRefusal, SELECTION_FORMAT,
     };
 
     /// A case whose mutation leaves the base bytes as they are.
@@ -1017,7 +1017,7 @@ mod tests {
 
         fn check(
             &self,
-            _selection: &Selection,
+            _selection: &CheckedHandoffSelection,
             _package: &CheckedPackageV2,
         ) -> Result<(), SelectionRefusal> {
             Ok(())
@@ -1028,7 +1028,7 @@ mod tests {
         }
     }
 
-    fn empty_selection() -> Selection {
+    fn empty_selection() -> CheckedHandoffSelection {
         let limits = json!({
             "bytes": 0, "nodes": 0, "edges": 0,
             "occurrences": 0, "diagnostics": 0, "work": 0,
@@ -1051,7 +1051,8 @@ mod tests {
             "clauses": [],
             "compensations": [],
         });
-        Selection::read(sidecar.to_string().as_bytes()).expect("a well-formed sidecar")
+        CheckedHandoffSelection::read(sidecar.to_string().as_bytes())
+            .expect("a well-formed sidecar")
     }
 
     /// FR-518-AC-5: a case whose bytes equal the base is a `CaseMismatch`

@@ -20,7 +20,8 @@ use fsl_eval::execution::{
     CallLimits, EntryKind, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits,
     PrepareMeter, PreparedEntries,
 };
-use fsl_eval::value::{admit_arguments, QualifiedName};
+use fsl_eval::value::admit_arguments;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
@@ -54,7 +55,7 @@ struct Compiled {
 /// A callable entry borrows the value that holds its code:
 ///
 /// ```compile_fail,E0505
-/// use fsl_eval::value::QualifiedName;
+/// use fsl_foundation::QualifiedName;
 /// use fsl_jit::PreparedJit;
 /// fn held(prepared: PreparedJit<'_>, name: &QualifiedName) {
 ///     let entry = prepared.entry(name).expect("an entry");
@@ -66,7 +67,7 @@ struct Compiled {
 /// The control uses the entry within the borrow:
 ///
 /// ```
-/// use fsl_eval::value::QualifiedName;
+/// use fsl_foundation::QualifiedName;
 /// use fsl_jit::PreparedJit;
 /// fn within(prepared: PreparedJit<'_>, name: &QualifiedName) {
 ///     let entry = prepared.entry(name).expect("an entry");
@@ -217,7 +218,7 @@ impl Jit {
                 if !seen.insert((selection.kind() == EntryKind::Clause, name.clone())) {
                     continue;
                 }
-                let name_string = name.to_string();
+                let name_string = name.render_double_colon();
                 if selection.kind() == EntryKind::Clause {
                     // The interpreter refuses an unknown clause at the call;
                     // so does this backend.
@@ -290,7 +291,7 @@ impl Jit {
         for (name, index, entry) in translated {
             let (Some(function), Some(callable)) = (
                 graph.function_state(index),
-                graph.callable(&name.to_string()),
+                graph.callable(&name.render_double_colon()),
             ) else {
                 return Err(fault("jit-callable-vanished"));
             };
@@ -310,7 +311,7 @@ impl Jit {
             );
         }
         for (name, entry) in translated_clauses {
-            let Some(clause) = graph.state_clause(&name.to_string()) else {
+            let Some(clause) = graph.state_clause(&name.render_double_colon()) else {
                 return Err(fault("jit-clause-vanished"));
             };
             compiled_clauses.insert(
@@ -453,12 +454,12 @@ impl PreparedEntries for PreparedJit<'_> {
             return Err(CallFailure::Unsupported(reason.clone()));
         }
         let Some(compiled) = self.compiled_clauses.get(clause) else {
-            return Err(InputRefusal::UnknownClause(clause.to_string()).into());
+            return Err(InputRefusal::UnknownClause(clause.render_double_colon()).into());
         };
         let graph = self.package.graph();
         let checked_clause = graph
-            .state_clause(&clause.to_string())
-            .ok_or_else(|| InputRefusal::UnknownClause(clause.to_string()))?;
+            .state_clause(&clause.render_double_colon())
+            .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
         if input.clause != checked_clause.identity() {
             return Err(InputRefusal::ObservationsMismatch.into());
         }
@@ -651,14 +652,14 @@ impl<'p> PreparedJit<'p> {
         }
         let graph = self.package.graph();
         let callable = graph
-            .callable(&function.to_string())
-            .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()))?;
+            .callable(&function.render_double_colon())
+            .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
         // A function the caller did not select at `prepare` has no generated
         // code, and this backend never runs what it did not translate
         // (FR-296): it is a caller condition, refused as an unknown entry of
         // this prepared value, not a backend fault.
         let Some(compiled) = self.compiled.get(function) else {
-            return Err(InputRefusal::UnknownFunction(function.to_string()).into());
+            return Err(InputRefusal::UnknownFunction(function.render_double_colon()).into());
         };
         admit_arguments(
             callable.parameters,

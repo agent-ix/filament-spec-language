@@ -143,7 +143,7 @@ fn entries(evaluation: &ClauseSetEvaluation) -> Vec<(String, Option<bool>)> {
                 FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => Some(*value),
                 _ => None,
             };
-            (entry.name.to_string(), completed)
+            (entry.name.render_double_colon(), completed)
         })
         .collect()
 }
@@ -247,7 +247,10 @@ fn a_set_stops_at_an_incomplete_clause_and_an_empty_set_is_true() {
 
     let exhausted = evaluate(&unit, &set, 0).unwrap();
     assert_eq!(exhausted.results.len(), 1);
-    assert_eq!(exhausted.results[0].name.to_string(), "UpdateAllowed");
+    assert_eq!(
+        exhausted.results[0].name.render_double_colon(),
+        "UpdateAllowed"
+    );
     // The denied charge is `resource_exhausted`/`insufficient-next-charge`:
     // the first work-units charge against a zero budget.
     let FamilyOutcome::Evaluated(Outcome::Incomplete(denied)) =

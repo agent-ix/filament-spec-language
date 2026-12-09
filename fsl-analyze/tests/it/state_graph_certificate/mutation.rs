@@ -4,7 +4,7 @@
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fsl_certificate_mutation::{
-    check_typed_with_adapter, AllowedMutation, MutationId, MutationKind, Verdict,
+    check_typed_with_adapter, AllowedMutation, MutationCheckVerdict, MutationId, MutationKind,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_replay::StateGraphCertificate;
@@ -97,9 +97,9 @@ fn explicit_state_graph_certificate_uses_a_typed_adapter() {
                 ),
                 TemporalCertificateCheck::Accepted
             ) {
-                Verdict::Accepted
+                MutationCheckVerdict::Accepted
             } else {
-                Verdict::Rejected
+                MutationCheckVerdict::Rejected
             }
         },
     )

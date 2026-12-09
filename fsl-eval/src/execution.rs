@@ -117,7 +117,8 @@ use fsl_semantics::model::observation::AdmittedObservations;
 use fsl_semantics::source::CheckedExpression;
 use ix_trace_rs::implements;
 
-use crate::value::{CheckedPackageEvaluation, QualifiedName};
+use crate::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 
 pub mod coverage;
 

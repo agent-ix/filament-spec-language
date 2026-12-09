@@ -13,8 +13,8 @@ use filament_contract_model::{
     ProtocolForm, TemporalForm,
 };
 use fsl_command::checked_handoff::{
-    compile, evidence, write, write_with, CheckedHandoffRequest, Corpus, Environment, Error,
-    ErrorCode, Inventory, InventoryReadError, InventoryRow, RealEnvironment, Selection,
+    compile, evidence, write, write_with, CheckedHandoffRequest, CheckedHandoffSelection, Corpus,
+    Environment, Error, ErrorCode, Inventory, InventoryReadError, InventoryRow, RealEnvironment,
     SelectionAxis, SelectionRefusal,
 };
 use fsl_command::emit_checked_v2::{self, ClockSelection, Request};

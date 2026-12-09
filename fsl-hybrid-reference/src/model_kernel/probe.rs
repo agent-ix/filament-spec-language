@@ -211,7 +211,15 @@ fn can_fire(
 }
 
 /// All non-claim rules, in their original refusal and charged-read order.
-#[implements("FSpec-FR-652-AC-5", "FSpec-FR-652-AC-10", "FSpec-FR-652-AC-11", "FSpec-FR-652-AC-12", "FSpec-FR-652-AC-13", "FSpec-FR-652-AC-19", "FSpec-FR-652-AC-22")]
+#[implements(
+    "FSpec-FR-652-AC-5",
+    "FSpec-FR-652-AC-10",
+    "FSpec-FR-652-AC-11",
+    "FSpec-FR-652-AC-12",
+    "FSpec-FR-652-AC-13",
+    "FSpec-FR-652-AC-19",
+    "FSpec-FR-652-AC-22"
+)]
 fn prefix(
     reader: &mut Reader<'_, '_>,
     steps: &[HybridCertificateStep],

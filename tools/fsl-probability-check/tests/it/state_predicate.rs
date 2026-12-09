@@ -223,7 +223,7 @@ fn missed_state_predicate_bounds_retain_independently_replayed_native_refutation
         assert!(document.is_none());
         // `request` requires the retained native token and independently
         // replays its complete claim, binding and semantic paths.
-        let fsl_analyze::analyze::Settlement::Terminal(terminal) = settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) = settlement else {
             panic!("native state-event refutation must settle a terminal record");
         };
         assert!(matches!(

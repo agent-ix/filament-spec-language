@@ -442,7 +442,7 @@ fn package_state_graph_value(
         .expect("the package analysis retains its state-graph record")
         .record;
     let value = match record.settlement {
-        fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal.into_value(),
+        fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) => terminal.into_value(),
         other => panic!("the package claim has a terminal outcome: {other:?}"),
     };
     (value, package_run, state_graph_record)

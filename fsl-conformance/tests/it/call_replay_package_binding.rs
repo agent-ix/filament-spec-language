@@ -60,10 +60,8 @@ fn run(source: &str) -> fsl_replay::RunWithReplayContext {
         authority: "test".to_owned(),
         identity: "selected-observation".to_owned(),
     };
-    let source_documents = crate::replay_source_documents::function_source_documents(
-        &source_invocation,
-        &observation,
-    );
+    let source_documents =
+        crate::replay_source_documents::function_source_documents(&source_invocation, &observation);
     run_with_replay_context(
         SourceIdentity::new("agent-ix", "fr404:fixture"),
         "fixture".to_owned(),

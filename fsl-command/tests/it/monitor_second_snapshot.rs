@@ -304,8 +304,14 @@ fn sample_batch(values: &[u8]) -> Vec<Value> {
 fn a_sample_admission_refusal_event_sits_at_its_own_position() {
     let events = sample_batch(&[2, 99]);
     let refusal = events.iter().find(|e| e["category"] == "refusal").unwrap();
-    assert_eq!((&refusal["record"], &refusal["position"]), (&json!(1), &json!(1)));
+    assert_eq!(
+        (&refusal["record"], &refusal["position"]),
+        (&json!(1), &json!(1))
+    );
     let events = sample_batch(&[99, 2]);
     let refusal = events.iter().find(|e| e["category"] == "refusal").unwrap();
-    assert_eq!((&refusal["record"], &refusal["position"]), (&json!(0), &json!(0)));
+    assert_eq!(
+        (&refusal["record"], &refusal["position"]),
+        (&json!(0), &json!(0))
+    );
 }
