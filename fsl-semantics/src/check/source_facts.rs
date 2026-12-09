@@ -235,7 +235,7 @@ impl BodyBuilder {
 /// and the lowering of one unit read and write the same facts.
 /// A clone of a scope shares its unit's accumulator.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct SourceFactsCell(std::sync::Arc<std::sync::Mutex<SourceFacts>>);
+pub struct SourceFactsCell(std::sync::Arc<std::sync::Mutex<SourceFacts>>);
 
 impl SourceFactsCell {
     fn with<R>(&self, read: impl FnOnce(&mut SourceFacts) -> R) -> R {
@@ -276,7 +276,7 @@ impl SourceFactsCell {
     }
 
     /// The alias the source wrote as an aggregate's type argument.
-    pub(crate) fn type_argument(
+    pub fn type_argument(
         &self,
         node: filament_checked::CheckedNode<'_>,
     ) -> Option<TypeArgumentAlias> {

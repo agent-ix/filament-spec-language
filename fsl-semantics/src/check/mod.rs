@@ -306,7 +306,7 @@ pub mod test_support {
 
 pub(crate) mod node_walk;
 mod settings;
-mod source_facts;
+pub(crate) mod source_facts;
 mod source_model;
 pub use source_model::{
     package_of_source_rows, source_identity, source_type_node_key, SourceRowField, SourceRowObject,
@@ -5511,6 +5511,13 @@ impl FslCheckedGraph {
     /// to the evaluator.
     pub fn scope(&self) -> &Scope {
         &self.scope
+    }
+
+    /// The read-only node facts typing attached to this unit's checked
+    /// bodies (FR-400): the surface-spelling data a checked node does not
+    /// carry itself, such as an aggregate's written type argument alias.
+    pub fn source_facts(&self) -> &source_facts::SourceFactsCell {
+        &self.scope.facts
     }
 
     /// The bounded, source-free scope projection consumed by evaluators.
