@@ -22,7 +22,6 @@ filament-checked = { workspace = true }
 # Requests and deadlock rows carry structural node keys.
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
-serde = { workspace = true }
 thiserror = "2.0.20"
 
 [dev-dependencies]
