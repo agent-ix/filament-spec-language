@@ -188,9 +188,10 @@ fn write_probability_proof_document_in_scope(
     Ok(bytes)
 }
 
+test_support_public!(pub(super),
 /// Actual stages of the cyclic MDP checker, for default-off test observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CyclicMdpProbabilityPhase {
+enum CyclicMdpProbabilityPhase {
     /// Complete original model admission without evaluating the query predicate.
     OriginalAdmission,
     /// Initial reachable graph stopped at the first true predicate.
@@ -213,7 +214,7 @@ pub enum CyclicMdpProbabilityPhase {
     Components,
     /// Certificate graph with the violating union not expanded.
     CertificateGraph,
-}
+});
 
 struct Context<'a, 'control> {
     limits: ProbabilityDocumentLimits,

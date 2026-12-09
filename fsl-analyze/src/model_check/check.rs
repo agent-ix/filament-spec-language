@@ -1889,10 +1889,11 @@ pub fn check_protocol_with_cycle_reads(
     .and_then(|output| output)
 }
 
+test_support_public!(pub(crate),
 /// Settle a protocol outcome while its exact admitted native system is alive.
 /// An implementation performs all work that borrows the system before returning;
 /// the output cannot retain this check's local subject borrow.
-pub trait ProtocolFinalizer {
+trait ProtocolFinalizer {
     /// The settlement owned after this one original native check.
     type Output;
 
@@ -1939,14 +1940,16 @@ pub trait ProtocolFinalizer {
         system: ProtocolSystem<'_, M>,
     ) -> Self::Output;
 }
+);
 
+test_support_public!(pub(super),
 /// Run the original protocol check under its original published verdict
 /// allowance, preserving its admitted system through the one-shot finalizer.
 /// Ordinary checking immediately shares this same budget and dispatch policy.
 /// The test-support export exposes this native lifetime seam, not an evaluator
 /// or a diagnostic completion callback.
 #[implements("FR-226-AC-13", "FR-225-AC-4")]
-pub fn check_protocol_finalizing_published<F: ProtocolFinalizer>(
+fn check_protocol_finalizing_published<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     cancel: &Cancel,
@@ -1965,6 +1968,7 @@ pub fn check_protocol_finalizing_published<F: ProtocolFinalizer>(
         finalizer,
     )
 }
+);
 
 struct OutcomeOnly;
 

@@ -105,6 +105,7 @@ impl Base {
     }
 }
 
+test_support_public!(pub(super),
 /// The producer's exact proof document of `claim` for `certificate`'s
 /// values: the first eligible profile in FR-201's order, every attempt
 /// charged to one meter and storage ledger.
@@ -115,7 +116,7 @@ impl Base {
 /// the key owner's, accounting or expansion refusal; an undefined or
 /// refused predicate; or the cancellation cause.
 #[implements("FR-203-AC-29")]
-pub fn probability_proof_document(
+fn probability_proof_document(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     item: &ObligationIdentity,
@@ -127,6 +128,7 @@ pub fn probability_proof_document(
     let mut cx = Cx::new(limits, cancel, work);
     probability_proof_document_with_infinite_values(system, claim, item, certificate, &[], &mut cx)
 }
+);
 
 /// Build a proof document while recording positive-infinite reward states
 /// using the checked marker defined by FSpec FR-412.
@@ -149,6 +151,7 @@ pub(super) fn probability_proof_document_with_infinite_values(
     .map(Base::assemble)
 }
 
+test_support_public!(pub(super),
 /// The producer's cyclic MDP document of `claim` alone: an unwindowed
 /// `eventually`, `until` or `always` claim, or a finite expected reward,
 /// with no profile tried before it (FR-201 "cyclic MDP").
@@ -157,7 +160,7 @@ pub(super) fn probability_proof_document_with_infinite_values(
 /// `Unsupported` for another form, and as [`probability_proof_document`].
 #[implements("FR-201-AC-39", "FR-201-AC-42")]
 #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
-pub fn cyclic_mdp_proof_document(
+fn cyclic_mdp_proof_document(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     item: &ObligationIdentity,
@@ -186,6 +189,7 @@ pub fn cyclic_mdp_proof_document(
         .assemble()
     })
 }
+);
 
 pub(super) fn proof_base(
     system: &ModelSystem<'_>,

@@ -16,8 +16,9 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::implements;
 
+test_support_public!(pub(super),
 /// The admitted subject of a long-run claim.
-pub struct LongRunSubject<'a> {
+struct LongRunSubject<'a> {
     /// The legacy single-binding test projection. Production uses all bindings.
     #[cfg(feature = "test-support")]
     pub binding: Option<ClaimBinding>,
@@ -32,7 +33,9 @@ pub struct LongRunSubject<'a> {
     /// The claim's fairness set, ascending by its records' canonical octets.
     pub fairness: Vec<fsl_replay::FairnessRecord>,
 }
+);
 
+test_support_public!(pub(super),
 /// Read `claim`'s long-run subject in `system`.
 ///
 /// # Errors
@@ -42,7 +45,7 @@ pub struct LongRunSubject<'a> {
 /// scheduler); the binding's or workload's refusal; the fairness records'
 /// or reward unit's refusal; or the cancellation cause.
 #[implements("FR-201-AC-48")]
-pub fn long_run_subject<'a>(
+fn long_run_subject<'a>(
     system: &ModelSystem<'a>,
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
@@ -103,3 +106,4 @@ pub fn long_run_subject<'a>(
         fairness,
     })
 }
+);

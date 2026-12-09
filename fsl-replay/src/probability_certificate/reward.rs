@@ -12,9 +12,10 @@ pub(super) enum RewardProfile {
     CyclicMdp,
 }
 
+test_support_public!(pub(super),
 /// Actual independently checked cyclic reward stages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RewardProbabilityPhase {
+enum RewardProbabilityPhase {
     /// Checked reward identity and unit resolution.
     Unit,
     /// Full original-subject admission.
@@ -35,7 +36,7 @@ pub enum RewardProbabilityPhase {
     Progress,
     /// Exact reward Bellman arithmetic.
     Arithmetic,
-}
+});
 
 pub(super) struct RewardControl<'a> {
     cancel: &'a Cancel,
