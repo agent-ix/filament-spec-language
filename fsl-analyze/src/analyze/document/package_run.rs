@@ -49,7 +49,7 @@ use super::super::package_hyper::PackageHyperSubject;
 use super::super::refinement_item::PackageRefinementSubject;
 use super::super::request::ProtocolBinding;
 use super::super::{
-    AnalyzeItem, AnalyzeLimits, ClaimItem, ClauseItemRefusal, ClauseExplorationLimits, Engines, ItemForm,
+    AnalyzeItem, AnalyzeLimits, ClaimItem, ClauseItemRefusal, ClauseLimits, Engines, ItemForm,
     ItemOptions, NegotiatedItem, PackageClauseSubject, PackageDeadlockSubject,
     PackageInvariantSubject, PackageItemInputs, PackageStateGraphSubject, SubjectBinding,
 };
@@ -2702,10 +2702,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 source_observation: self.source_observation.cloned(),
             },
             claim,
-            ClauseExplorationLimits {
+            ClauseLimits {
                 limits: form.limits.limits,
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,
+                ..ClauseLimits::default()
             },
         )
         .map_err(|refusal| match refusal {
@@ -5300,7 +5301,7 @@ fn package_non_atomic_access(
             &input.input(),
             binding,
             limits,
-            super::super::clause_item::DEFAULT_MAX_CANDIDATES,
+            fsl_eval::simulation::DEFAULT_CLAUSE_MAX_CANDIDATES,
             &protocol,
             &over,
         )

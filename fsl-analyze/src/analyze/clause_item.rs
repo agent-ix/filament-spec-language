@@ -27,6 +27,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{PackageProtocolProgram, ProtocolTransition};
 use fsl_eval::simulation::ExplorationLimits;
+pub use fsl_eval::simulation::ClauseLimits;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
@@ -57,12 +58,6 @@ use crate::model_check::{manifest as en1, ModelCheckRequest, ProtocolCheckReques
 /// envelope's payload (FR-128).
 pub const CLAUSE_TRANSCRIPT: &str = "<<<assertion|model_check|clause|>>>";
 
-/// The default ceiling on the successor candidates one expansion enumerates:
-/// the bound the crate's own EN-1 fixtures run under. `analyze` admission
-/// itself is unbounded because it expands nothing; a run that expands states
-/// takes a finite default, and a caller with a larger subject raises it.
-pub(super) const DEFAULT_MAX_CANDIDATES: u64 = 1_000_000;
-
 /// A negotiated temporal form already carries its effective item profile.
 /// Caller settings supply the identity allowance only when that form is absent.
 #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
@@ -84,27 +79,6 @@ fn owned_model<'a>(
 ) -> Result<ModelSystem<'a>, fsl_semantics::model::observation::AdmissionFailure> {
     ModelSystem::new(simulation)
         .map(|system| system.with_identity_limits(effective_identity_limits(temporal, limits)))
-}
-
-/// The budgets of one authored-clause run.
-#[derive(Clone, Copy, Debug)]
-pub struct ClauseExplorationLimits {
-    /// FR-101's `max_states` and `max_transitions`.
-    pub limits: ExplorationLimits,
-    /// The search horizon `k`; `None` sets none.
-    pub max_depth: Option<usize>,
-    /// The most successor candidates one expansion enumerates.
-    pub max_candidates: u64,
-}
-
-impl Default for ClauseExplorationLimits {
-    fn default() -> Self {
-        Self {
-            limits: ExplorationLimits::default(),
-            max_depth: None,
-            max_candidates: DEFAULT_MAX_CANDIDATES,
-        }
-    }
 }
 
 /// Why no clause item was made.
@@ -168,7 +142,7 @@ pub struct ClauseSubject<'a> {
     limits: AnalyzeLimits,
     provision: &'a super::SourceProvision,
     node: &'a TemporalClauseNode,
-    run: ClauseExplorationLimits,
+    run: ClauseLimits,
     proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
     temporal: Option<super::TemporalItem>,
     /// The run's clock selections of the declarations over a model subject,
@@ -193,7 +167,7 @@ impl<'a> ClauseSubject<'a> {
         limits: AnalyzeLimits,
         provision: &'a super::SourceProvision,
         key: &OccurrenceKey,
-        run: ClauseExplorationLimits,
+        run: ClauseLimits,
     ) -> Result<Self, ClauseItemRefusal> {
         Self::from_provision(analysis, binding, limits, provision, key, run, Vec::new())
     }
@@ -206,7 +180,7 @@ impl<'a> ClauseSubject<'a> {
         limits: AnalyzeLimits,
         provision: &'a super::SourceProvision,
         key: &OccurrenceKey,
-        run: ClauseExplorationLimits,
+        run: ClauseLimits,
         proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
     ) -> Result<Self, ClauseItemRefusal> {
         let (package, input) = (analysis.package, &analysis.model);
@@ -1189,7 +1163,7 @@ pub struct PackageClauseSubject<'a> {
     occurrence: OccurrenceKey,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
-    run: ClauseExplorationLimits,
+    run: ClauseLimits,
     proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
     temporal: Option<super::TemporalItem>,
     package_bytes: &'a [u8],
@@ -1218,7 +1192,7 @@ impl<'a> PackageClauseSubject<'a> {
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
         claim: &OccurrenceKey,
-        run: ClauseExplorationLimits,
+        run: ClauseLimits,
     ) -> Result<Self, ClauseItemRefusal> {
         Self::new_with_invocation(
             super::PackageItemInputs {
@@ -1241,7 +1215,7 @@ impl<'a> PackageClauseSubject<'a> {
     pub fn new_with_invocation(
         inputs: super::PackageItemInputs<'a>,
         claim: &OccurrenceKey,
-        run: ClauseExplorationLimits,
+        run: ClauseLimits,
     ) -> Result<Self, ClauseItemRefusal> {
         let super::PackageItemInputs {
             input: package,

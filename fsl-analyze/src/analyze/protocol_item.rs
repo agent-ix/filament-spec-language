@@ -204,7 +204,7 @@ pub(super) fn has_non_atomic_access(
         &ModelCheckInput::source(package),
         binding,
         limits,
-        super::clause_item::DEFAULT_MAX_CANDIDATES,
+        fsl_eval::simulation::DEFAULT_CLAUSE_MAX_CANDIDATES,
     )) else {
         return false;
     };

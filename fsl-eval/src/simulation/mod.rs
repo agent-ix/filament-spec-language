@@ -28,6 +28,8 @@ mod footprint;
 mod frontier;
 mod key;
 pub use key::{IdentityMap, IdentitySet, StateKeyMap, StateKeySet};
+mod limits;
+pub use limits::{ClauseLimits, DEFAULT_CLAUSE_MAX_CANDIDATES};
 pub mod model;
 mod not_simulated;
 mod order;

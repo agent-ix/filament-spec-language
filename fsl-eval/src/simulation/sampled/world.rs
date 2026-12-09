@@ -305,7 +305,11 @@ impl World {
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
+            fsl_forms::parse_clause_text(
+                &qsl3309_parser_context,
+                text,
+                fsl_cst::SyntaxLimits::default(),
+            )
         })
         .expect("the kept operation clauses parse");
         let mut declarations = PackageDeclarations::assemble(
