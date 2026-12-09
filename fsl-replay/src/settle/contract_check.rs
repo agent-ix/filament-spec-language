@@ -9,7 +9,7 @@ use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord}
 use fsl_eval::simulation::ExpansionLimit;
 
 /// Settle one operation-contract outcome as its FR-331 terminal record.
-pub fn settle_contract_outcome(
+pub(super) fn settle_contract_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
     outcome: ContractOutcome,
@@ -79,7 +79,7 @@ pub fn settle_contract_outcome(
 }
 
 /// Settle a contract form that the engine does not support.
-pub fn settle_contract_unsupported(
+pub(super) fn settle_contract_unsupported(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
     form: ContractForm,
@@ -93,7 +93,7 @@ pub fn settle_contract_unsupported(
 }
 
 /// Settle a contract form whose counterexample crosses model boundaries.
-pub fn settle_contract_cross_model_state(
+pub(super) fn settle_contract_cross_model_state(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
     form: ContractForm,

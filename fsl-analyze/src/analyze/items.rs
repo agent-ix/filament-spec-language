@@ -39,9 +39,7 @@ use ix_trace_rs::implements;
 use filament_exact::{Cancel, ObjectReference, ValueType};
 
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
-use crate::analyze::settlement::zone_check::{
-    settle_timed_refinement, settle_zone_check, ZoneItem,
-};
+use crate::analyze::settlement::zone_check::{settle_timed_refinement, settle_zone_check, ZoneItem};
 use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,

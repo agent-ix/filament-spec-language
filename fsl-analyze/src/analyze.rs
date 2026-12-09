@@ -33,6 +33,7 @@
 //! with the cancellation cause kept.
 
 pub(crate) mod accounting;
+test_support_public!(pub(crate), mod settlement;);
 mod clause_item;
 pub(crate) const DEFAULT_CLAUSE_MAX_CANDIDATES: u64 = clause_item::DEFAULT_MAX_CANDIDATES;
 mod derived_item;
@@ -7207,6 +7208,5 @@ mod host_allocation_tests {
     }
 }
 
-test_support_public!(pub(crate), mod settlement;);
 #[cfg(test)]
 mod terminal_storage_tests;

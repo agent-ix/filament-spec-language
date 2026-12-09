@@ -35,7 +35,11 @@ pub(crate) const ZONE_CERTIFIED: &str = "zone-certified";
 /// writer's disposition of an item it routed to no engine, or EN-6's
 /// outcome.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum ZoneItem<'o, S> {
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(unreachable_pub, reason = "the parent modules are private without test-support")
+)]
+pub enum ZoneItem<'o, S> {
     /// V-8: the request writer disposed the item `Unsupported`, and it ran
     /// on no engine.
     Unsupported(&'o UnsupportedItem),
@@ -46,7 +50,11 @@ pub(crate) enum ZoneItem<'o, S> {
 /// One EN-6 item's terminal record (FR-235 Outputs).
 #[derive(Debug)]
 #[non_exhaustive]
-pub(crate) struct ZoneCheckRecord {
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(unreachable_pub, reason = "the parent modules are private without test-support")
+)]
+pub struct ZoneCheckRecord {
     /// The terminal value.
     pub value: TerminalValue,
     /// Its FSpec FR-360 label.
@@ -167,8 +175,12 @@ impl ZoneCheckRecord {
 ///   and a reduction EN-6 does not apply is `UnsupportedReduction`;
 /// - FR-160: a symmetry-reduced `Holds` is `Proved{Reduced, Uncertified}`,
 ///   and `SymmetryBroken` is `Inconclusive`.
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(unreachable_pub, reason = "the parent modules are private without test-support")
+)]
 #[implements("FSpec-FR-331-AC-87")]
-pub(crate) fn settle_zone_check<S>(
+pub fn settle_zone_check<S>(
     item: ZoneItem<'_, S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -446,8 +458,12 @@ fn certified<O>(
 /// (ADR-020 CT-4); a `Violated` one is `refuted` only through `replay` of its
 /// lasso; an `Unsupported` one is V-8 with its cause (ADR-020 AX-5); and
 /// otherwise it takes the safety half's rows.
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(unreachable_pub, reason = "the parent modules are private without test-support")
+)]
 #[implements("FSpec-FR-331-AC-87")]
-pub(crate) fn settle_timed_refinement<S>(
+pub fn settle_timed_refinement<S>(
     outcome: &TimedRefinementOutcome<S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,

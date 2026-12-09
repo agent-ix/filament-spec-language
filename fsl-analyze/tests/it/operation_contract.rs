@@ -24,7 +24,7 @@ use fsl_replay::contract_check::{
     ContractSelection, ReadDocument,
 };
 use fsl_replay::{
-    Certification, IncompleteCause, InconclusiveCause, ModelCheckLimit, OccurrenceKey, ProofBasis,
+    Certification, IncompleteCause, ModelCheckLimit, OccurrenceKey, ProofBasis,
     ReportedInconclusiveCause, TerminalValue, UnavailabilityCause,
 };
 use fsl_semantics::check::{Capability, DeclarationFamily};
@@ -1055,10 +1055,9 @@ fn a_reader_with_no_implementation_engine_refuses_a_bound_counterexample() {
         &replay_request(&checked, target.claim()),
         &bound,
     )
-    .unwrap()
-    .inconclusive_cause();
+    .unwrap();
     assert!(
-        matches!(refused, Some(InconclusiveCause::ReplayRefused(_))),
+        matches!(refused, ReadDocument::ReplayRefused),
         "{refused:?}"
     );
     let unbound = fsl_replay::contract_check::read_contract_counterexample_document(
@@ -1067,7 +1066,10 @@ fn a_reader_with_no_implementation_engine_refuses_a_bound_counterexample() {
     )
     .unwrap();
     assert!(matches!(unbound, ReadDocument::Reproduced(_)));
-    assert!(unbound.inconclusive_cause().is_none(), "it settles refuted");
+    assert!(
+        matches!(unbound, ReadDocument::Reproduced(_)),
+        "it settles refuted"
+    );
 }
 
 // ---- simulation: ADR-020 §8's `CasRefinesCounter` ----

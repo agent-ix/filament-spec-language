@@ -2899,7 +2899,7 @@ impl TerminalRecord {
 
     /// FSpec FR-483: a `refuted` record whose violating assignment the
     /// native replay reproduced. The token is the only evidence accepted.
-    pub fn refuted_by_assignment(
+    pub(crate) fn refuted_by_assignment(
         request_index: RequestIndex,
         backend: BackendId,
         _reproduced: &crate::value_check::ReproducedViolation,
@@ -2942,7 +2942,7 @@ impl TerminalRecord {
 
     /// FSpec FR-483: a `refuted` record whose `contract-counterexample` the
     /// native replay reproduced. The token is the only evidence accepted.
-    pub fn refuted_by_contract(
+    pub(crate) fn refuted_by_contract(
         request_index: RequestIndex,
         backend: BackendId,
         _reproduced: &crate::contract_check::ReproducedContractViolation,

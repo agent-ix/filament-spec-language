@@ -47,7 +47,7 @@ fn capture(
         super::super::accounting::reached(&mut accounting, zone.limit_reached)?;
     }
     if let Some(terminal) = terminal {
-        record_fingerprint_collision(&mut accounting, terminal.value())?;
+        record_fingerprint_collision(&mut accounting, terminal)?;
         let warning_bytes = terminal.warning_copy_bytes();
         if warning_bytes != 0 {
             let work = u64::try_from(warning_bytes)
@@ -99,13 +99,13 @@ pub(crate) fn exploration_method(value: &TerminalValue) -> AccountingMethod {
 #[implements("FR-621-AC-37")]
 pub(crate) fn record_fingerprint_collision(
     accounting: &mut ItemAccounting,
-    value: &TerminalValue,
+    terminal: &fsl_replay::TerminalRecord,
 ) -> Result<(), AccountingError> {
     if let TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::FingerprintCollisionBound {
         fingerprint_bits,
         fingerprint_seed,
         fingerprint_key_inputs,
-    }) = value
+    }) = terminal.value()
     {
         if accounting.fingerprint().is_none() {
             accounting.set_fingerprint(
@@ -122,13 +122,13 @@ pub(crate) fn record_fingerprint_collision(
 #[implements("FR-621-AC-37")]
 pub(crate) fn set_fingerprint_collision(
     accounting: &mut ItemAccounting,
-    value: &TerminalValue,
+    hyper: &fsl_replay::HyperRecord,
 ) -> Result<(), AccountingError> {
     if let TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::FingerprintCollisionBound {
         fingerprint_bits,
         fingerprint_seed,
         fingerprint_key_inputs,
-    }) = value
+    }) = hyper.value.native_value()
     {
         accounting.set_fingerprint(*fingerprint_bits, fingerprint_seed, *fingerprint_key_inputs)?;
     }
@@ -151,7 +151,7 @@ pub(crate) fn hyper_parameters(
         exploration_method(&hyper.value)
     };
     accounting.set_method(method, hyper.depth)?;
-    set_fingerprint_collision(accounting, hyper.value.native_value())?;
+    set_fingerprint_collision(accounting, hyper)?;
     for used in &hyper.limits {
         match used.limit {
             fsl_replay::ModelCheckLimit::MaxWitnessSet

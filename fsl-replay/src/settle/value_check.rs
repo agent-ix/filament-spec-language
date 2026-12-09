@@ -10,7 +10,7 @@ use crate::{
 use filament_semantic_value::catalog::Category;
 
 /// Settle one value-validity engine outcome as its FR-331 terminal record.
-pub fn settle_value_outcome(
+pub(super) fn settle_value_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
     outcome: ValueOutcome,
@@ -98,7 +98,7 @@ pub fn settle_value_outcome(
 }
 
 /// Settle a value-validity form the engine does not support.
-pub fn settle_value_unsupported(
+pub(super) fn settle_value_unsupported(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
     form: ClaimForm,
