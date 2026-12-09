@@ -85,6 +85,7 @@ fn sibling_loop_items_follow_tree_order_after_freedom_items() {
         occurrence: &occurrence,
         subject: &"P",
         protocol,
+        facts: crate::claims::protocol_facts(checked.graph(), protocol),
         models: &[],
         non_atomic_access: false,
     };
@@ -192,6 +193,7 @@ fn loop_items_for_request_count(body: &str, request_count: usize) -> Vec<&'stati
         occurrence: &occurrence,
         subject: &"P",
         protocol,
+        facts: crate::claims::protocol_facts(checked.graph(), protocol),
         models: &[],
         non_atomic_access: false,
     };
@@ -272,6 +274,7 @@ fn analyze_case_items(
             occurrence: &occurrence,
             subject: &subject.protocol,
             protocol,
+            facts: crate::claims::protocol_facts(case.checked.graph(), protocol),
             models: &models,
             non_atomic_access: false,
         }],
@@ -295,14 +298,13 @@ fn analyze_case_items(
         };
         let occurrence = derived.occurrence().clone();
         let case_ref = case;
-        let variant = &protocol
+        let variant = protocol
             .slots()
             .repeats()
             .iter()
             .find(|candidate| candidate.node() == repeat)
             .expect("repeat")
             .loop_proof()
-            .as_ref()
             .expect("loop proof")
             .variant();
         let item = ProtocolItem {

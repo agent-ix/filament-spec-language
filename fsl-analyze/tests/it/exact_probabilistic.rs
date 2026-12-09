@@ -487,7 +487,10 @@ fn exact_probabilistic_requirement_records_keep_occurrence_and_evidence() {
     let occurrence = claim.facts().occurrence().expect("the package claim occurrence");
     let boolean = crate::fixture_ids::node_key([99]);
     let record = RequirementRecord::model_claim(
-        claim.requirements(occurrence.node().clone()),
+        fsl_semantics::check::probabilistic_claim_requirements(
+            claim.claim(),
+            occurrence.node().clone(),
+        ),
         boolean.clone(),
     );
     let requirements = record.requirements();
@@ -4431,7 +4434,7 @@ fn statistical_evidence_is_refused_for_a_claim_only_exact_evidence_decides() {
     ] {
         assert_eq!(
             verdict(name).is_err(),
-            process.claim(name).exact_only(),
+            fsl_semantics::check::claim_exact_only(process.claim(name).claim()),
             "{name}"
         );
     }
@@ -4825,7 +4828,6 @@ fn exact_reachability_accepts_all_product_initial_roots() {
     let claim = world.claim("Upper");
     let over = claim
         .over()
-        .as_ref()
         .expect("the upper claim binds over objects");
     let instances = system
         .claim_instances(&over.1)
@@ -4931,7 +4933,7 @@ fn exact_expected_reward_checks_every_product_initial_root() {
     .expect("the exact expected-reward document remains independently readable");
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let claim = world.claim("Upper");
-    let over = claim.over().as_ref().expect("the claim binds over objects");
+    let over = claim.over().expect("the claim binds over objects");
     let filament_exact::ValueType::Reference(object) = &over.1 else {
         panic!("the binding names an object type");
     };
@@ -5025,7 +5027,7 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
     .expect("the mixed-root document remains independently readable");
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let claim = world.claim("Lower");
-    let over = claim.over().as_ref().expect("the claim binds over an object");
+    let over = claim.over().expect("the claim binds over an object");
     let instance = system
         .claim_instances(&over.1)
         .expect("the binding is admitted");

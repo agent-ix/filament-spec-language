@@ -375,14 +375,16 @@ pub(crate) fn tcb_01_event_position_selection(
         })
         .collect();
     for protocol in graph.protocols() {
-        for awaited in &protocol.awaits() {
-            if awaited.profile != Some(TemporalProfile::EventPositionFalseExtension) {
+        for (at, awaited) in protocol.awaits().iter().enumerate() {
+            if awaited.profile() != Some(TemporalProfile::EventPositionFalseExtension) {
                 continue;
             }
-            assert_eq!(awaited.clock, "model-steps");
+            assert_eq!(awaited.clock(), "model-steps");
             selections.push(TemporalClockSelection::new(
                 graph.source().clone(),
-                awaited.span,
+                crate::claims::protocol_facts(graph, protocol)
+                    .await_span(at)
+                    .expect("the await's span"),
                 ClockConfiguration::EventPosition {
                     sequence_authority: "order-events".into(),
                 },

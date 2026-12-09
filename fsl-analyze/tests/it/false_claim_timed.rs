@@ -37,12 +37,7 @@ fn product_request<'a>(world: &'a World, claim: &str) -> ProductRequest<'a> {
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
-        claim: world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(claim)
-            .expect("the claim checks"),
+        claim: crate::claims::claim_ref(world.package.graph(), claim),
         limits: ExactProbLimits::default(),
     }
 }

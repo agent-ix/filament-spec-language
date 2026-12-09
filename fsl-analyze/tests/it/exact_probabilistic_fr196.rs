@@ -280,7 +280,7 @@ fn model_system<'a>(
     let request = world.request(claim_name, ModelCheckLimits::default());
     let claim = world.claim(claim_name);
     let system = ModelSystem::new(request.subject.simulation).expect("the checked model admits");
-    (system, claim.claim())
+    (system, claim)
 }
 
 /// FR-196-AC-16's workload half of TC-3060: the independently specified

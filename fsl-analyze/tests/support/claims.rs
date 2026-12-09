@@ -27,3 +27,20 @@ pub fn claim_ref<'g>(graph: &'g CheckedGraph, name: &str) -> ClaimRef<'g> {
         .find(|claim| claim.name() == name)
         .unwrap_or_else(|| panic!("the graph has a claim named {name}"))
 }
+
+/// The facts `graph` keeps beside `protocol`.
+///
+/// # Panics
+///
+/// When `protocol` is not a protocol of `graph`.
+pub fn protocol_facts<'g>(
+    graph: &'g CheckedGraph,
+    protocol: &filament_checked::model::protocol::CheckedProtocol,
+) -> &'g fsl_semantics::source::ProtocolFacts {
+    let index = graph
+        .protocols()
+        .iter()
+        .position(|candidate| candidate.name() == protocol.name())
+        .expect("the protocol is a protocol of the graph");
+    &graph.protocol_facts()[index]
+}

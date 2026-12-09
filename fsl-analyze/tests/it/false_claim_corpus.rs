@@ -463,7 +463,7 @@ fn reference_interprets_checked_random_support_probability_and_reward() {
         &[Value::Integer(Integer::zero())],
         &state,
         &state,
-        reward.expression(),
+        reward.body().root(),
     )
     .expect("the reference evaluates the checked integer reward");
     let half = filament_exact::Rational::new(Integer::one(), Integer::from(2_i64)).unwrap();

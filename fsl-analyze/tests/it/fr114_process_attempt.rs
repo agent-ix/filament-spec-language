@@ -163,7 +163,7 @@ fn a_process_attempt_binds_the_process_anchor_frame_and_contract() {
     let [protocol] = graph.protocols() else {
         panic!("one protocol: {:?}", graph.protocols());
     };
-    let [attempt] = protocol.attempts().as_slice() else {
+    let [attempt] = protocol.attempts() else {
         panic!("one attempt: {:?}", protocol.attempts());
     };
     let clauses = graph.state_clauses();
@@ -179,7 +179,7 @@ fn a_process_attempt_binds_the_process_anchor_frame_and_contract() {
         .expect("the postcondition Q is checked");
     assert_eq!(attempt.contracts(), [q.identity().clone()]);
     assert_eq!(attempt.operation().declaration().name(), "go");
-    assert_eq!(*attempt.operation().declaring(), attempt.receiver());
+    assert_eq!(attempt.operation().declaring(), attempt.receiver());
     let attempt_receiver = attempt.receiver().clone();
     let attempt_anchor = attempt.anchor().clone();
     let attempt_frame = attempt.frame().clone();

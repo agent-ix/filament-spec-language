@@ -210,7 +210,7 @@ fn offered_for(
         .collect::<Vec<_>>();
     edit(&mut named);
     named.sort_by(|a, b| a.0.cmp(&b.0));
-    let base = reidentified_base(&document(found), world.claim(name).claim());
+    let base = reidentified_base(&document(found), world.claim(name));
     let item = base.identity.clone();
     let values = named
         .iter()

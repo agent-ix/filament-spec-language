@@ -377,8 +377,13 @@ fn a_mixed_package_routes_each_record_by_its_own_subject() {
             .iter()
             .find(|refinement| refinement.name() == name)
             .unwrap_or_else(|| panic!("the refinement {name}"));
+        let index = graph
+            .refinements()
+            .iter()
+            .position(|candidate| candidate.name() == refinement.name())
+            .expect("the refinement is in the graph");
         route(
-            refinement
+            graph.refinement_facts()[index]
                 .requirement_occurrence()
                 .expect("the refinement has a record"),
         )
