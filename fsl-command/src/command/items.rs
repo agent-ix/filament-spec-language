@@ -233,7 +233,7 @@ pub(super) fn run_bytes(
             let key = value
                 .get(member)
                 .and_then(Value::as_str)
-                .ok_or_else(|| refused(member, "expected a string member"))?;
+                .expect("validated member");
             let file = observations
                 .get(key)
                 .and_then(Value::as_str)
@@ -350,7 +350,7 @@ pub(super) fn run_bytes(
         let single_body = single
             .get_mut("request")
             .and_then(Value::as_object_mut)
-            .ok_or_else(|| refused("request", "expected an object"))?;
+            .expect("request object was checked");
         if kind == "call" {
             let mut call = value
                 .as_object()
