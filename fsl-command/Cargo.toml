@@ -49,12 +49,6 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 sha2 = "0.10.9"
 thiserror = "2.0.20"
-# ADR-011, FR-931: the temporal correspondence stage is this crate's
-# only; no other FSL crate names the TL crates. The evaluator and bridge
-# share the same public syntax and evaluator types.
-tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
-tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
-
 fsl-model-intake = { path = "../fsl-model-intake" }
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = "0.14.11"
@@ -66,6 +60,10 @@ rustix = { version = "1.1.6", features = ["fs"] }
 fsl-inspect = { path = "../fsl-inspect", features = ["filament-extraction"] }
 filament-specification = { workspace = true }
 filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "82b3b86fadc2416247b67ec1e08382de82d032fa" }
+# These crates are used by the temporal-owner integration fixture only; the
+# production lowering adapter lives in fsl-analyze.
+tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
+tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
 base64 = "0.22"
 # QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
 allocation-counter = "0.8.1"

@@ -10,7 +10,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 /// The record of a lowering as its wire value.
-fn json_of(record: &fsl_command::command::TlLoweringRecord) -> Value {
+fn json_of(record: &fsl_analyze::tl_lowering_result::TlLoweringRecord) -> Value {
     serde_json::to_value(record).expect("a lowering record writes")
 }
 
@@ -365,14 +365,14 @@ fn a_wrong_lowered_profile_is_a_classification_loss() {
     );
     // FR-931-AC-20: the classification-loss record is written as the document
     // and strictly read back as the same record.
-    let document = fsl_command::command::TlLoweringDocument {
+    let document = fsl_analyze::tl_lowering_result::TlLoweringDocument {
         format: fsl_replay::spine::Label::new(),
         tl_lowering: lost.record,
     };
     let value = serde_json::to_value(&document).expect("the document writes");
-    let read = crate::support::route_result::read_back::<fsl_command::command::TlLoweringDocument>(
+    let read = crate::support::route_result::read_back::<fsl_analyze::tl_lowering_result::TlLoweringDocument>(
         &value,
-        fsl_command::command::read_tl_lowering_result,
+        fsl_analyze::tl_lowering_result::read_tl_lowering_result,
     );
     assert_eq!(read, document);
 }

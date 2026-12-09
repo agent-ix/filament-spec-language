@@ -70,9 +70,9 @@ pub use request_shape::{request_example, RequestExampleError};
 pub use tl::{record as tl_record, AtomMapping, TlLoweringError, TlRecord};
 pub use wire::{
     model_based_test_result, read_model_based_test_result, read_refinement_transfer_result,
-    read_tl_lowering_result, refinement_transfer_result, tl_lowering_result,
+    refinement_transfer_result,
     ModelBasedTestDocument, ModelBasedTestResultRecord, RefinementTransferDocument,
-    RefinementTransferRecord, TlLoweringDocument, TlLoweringRecord,
+    RefinementTransferRecord,
 };
 
 use crate::formal_source::FormalSource;

@@ -58,6 +58,9 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.10.9"
 smallvec = "1.16.0"
+# ADR-043: temporal lowering adapters and their trace evaluator.
+tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
+tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
 
 # `Por::visible` and `Por::candidate_seeded_by` let a test read the visibility
 # and the candidate that `Por::ample` decides on. Only the dev-dependency on

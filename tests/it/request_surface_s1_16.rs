@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 /// The record of a lowering as its wire value.
-fn json_of(record: &fsl_command::command::TlLoweringRecord) -> Value {
+fn json_of(record: &fsl_analyze::tl_lowering_result::TlLoweringRecord) -> Value {
     serde_json::to_value(record).expect("a lowering record writes")
 }
 
@@ -1872,8 +1872,8 @@ fn a_tl_lowering_request_selects_its_correspondence() {
 #[trace("TC-2601", "FR-931-AC-20")]
 fn a_tl_lowering_result_is_written_and_strictly_read() {
     use crate::support::route_result::{assert_route_refusals, canonical, read_back};
-    use fsl_command::command::tl_lowering_result::{Classification, Dimension, Fragment};
-    use fsl_command::command::{read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord};
+    use fsl_analyze::tl_lowering_result::{Classification, Dimension, Fragment};
+    use fsl_analyze::tl_lowering_result::{read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord};
     use fsl_replay::spine::{NativeRunLimits, NativeRunReadError};
 
     let unit = low(EVENT_POSITION, LOW_BODY);
@@ -1962,7 +1962,7 @@ fn a_tl_lowering_result_is_written_and_strictly_read() {
 #[trace("TC-2601", "FR-931-AC-20")]
 fn a_cross_evaluation_result_is_written_and_strictly_read() {
     use crate::support::route_result::read_back;
-    use fsl_command::command::{read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord};
+    use fsl_analyze::tl_lowering_result::{read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord};
 
     let (code, value) = cross_from(&bump_low(), &["a", "b"], true, 2);
     assert_eq!(code, 0, "{value}");
@@ -3062,7 +3062,8 @@ fn a_malformed_tl_lowering_member_is_refused() {
     // as a command error.
     let refused_details = |member: Value, details: Value| {
         use crate::support::route_result::canonical;
-        use fsl_command::command::{read_tl_lowering_result, RouteResult};
+        use fsl_analyze::tl_lowering_result::read_tl_lowering_result;
+        use fsl_command::command::RouteResult;
         use fsl_replay::spine::NativeRunLimits;
 
         let (code, refused) = lower(member);

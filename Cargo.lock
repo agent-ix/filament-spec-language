@@ -1246,6 +1246,8 @@ dependencies = [
  "smallvec",
  "tempfile",
  "thiserror",
+ "tl-mltl",
+ "tl-syntax",
  "toml",
 ]
 
