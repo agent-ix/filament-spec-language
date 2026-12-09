@@ -104,31 +104,19 @@ fn read_request(member: &Json, checked: &CheckedSynthesis) -> Result<PlanRequest
     Ok(request)
 }
 
-/// The plan lengths of the declaration's domain: a bounded range of
-/// non-negative integers, which S3 has checked.
+/// Ask the analyze adapter to convert the checked domain to plan lengths.
 fn lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, RunCause> {
-    let ValueType::Int(domain) = checked.domain() else {
-        return Err(refusal(
-            "/request/synthesis/declaration",
-            "invalid-value",
-            "the plan lengths are not a finite integer range",
-        ));
-    };
-    let bound = |value: &Integer| {
-        value.to_u64().ok_or_else(|| {
-            refusal(
-                "/request/synthesis/declaration",
-                "invalid-value",
-                "the plan lengths exceed 64 bits",
-            )
-        })
-    };
-    PlanLengths::new(bound(domain.lower())?, bound(domain.upper())?).ok_or_else(|| {
-        refusal(
-            "/request/synthesis/declaration",
-            "invalid-value",
-            "the plan lengths are empty",
-        )
+    fsl_analyze::plan_adapter::plan_lengths(checked).map_err(|error| {
+        let reason = match error {
+            fsl_analyze::plan_adapter::PlanLengthsError::NonIntegerDomain => {
+                "the plan lengths are not a finite integer range"
+            }
+            fsl_analyze::plan_adapter::PlanLengthsError::OutOfRange => {
+                "the plan lengths exceed 64 bits"
+            }
+            fsl_analyze::plan_adapter::PlanLengthsError::Empty => "the plan lengths are empty",
+        };
+        refusal("/request/synthesis/declaration", "invalid-value", reason)
     })
 }
 

@@ -113,6 +113,34 @@ pub enum PlanObjectiveError {
     MissingTimeSource,
 }
 
+/// Why the checked synthesis domain cannot be used as a plan-length range.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlanLengthsError {
+    /// The checked domain is not a finite integer range.
+    NonIntegerDomain,
+    /// One endpoint does not fit in the plan search's 64-bit length type.
+    OutOfRange,
+    /// The checked range has no admissible lengths.
+    Empty,
+}
+
+/// Convert the checked synthesis domain to the search's bounded length range.
+#[implements("FR-1012-AC-12")]
+pub fn plan_lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, PlanLengthsError> {
+    let ValueType::Int(domain) = checked.domain() else {
+        return Err(PlanLengthsError::NonIntegerDomain);
+    };
+    let lower = domain
+        .lower()
+        .to_u64()
+        .ok_or(PlanLengthsError::OutOfRange)?;
+    let upper = domain
+        .upper()
+        .to_u64()
+        .ok_or(PlanLengthsError::OutOfRange)?;
+    PlanLengths::new(lower, upper).ok_or(PlanLengthsError::Empty)
+}
+
 /// Derive the output form of a checked synthesis objective.
 #[implements(
     "FSpec-FR-802-AC-3",
