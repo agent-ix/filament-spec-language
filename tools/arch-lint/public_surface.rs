@@ -48,6 +48,22 @@ pub fn check_with_baseline(
     origin_fingerprint: u64,
     active_fingerprint: u64,
 ) -> Result<(String, bool), String> {
+    with_source_index(workspace_root, || {
+        check_with_baseline_indexed(
+            workspace_root,
+            baseline,
+            origin_fingerprint,
+            active_fingerprint,
+        )
+    })
+}
+
+fn check_with_baseline_indexed(
+    workspace_root: &Path,
+    baseline: &str,
+    origin_fingerprint: u64,
+    active_fingerprint: u64,
+) -> Result<(String, bool), String> {
     let observed = unused_public_items(workspace_root)?;
     let baseline = parse_baseline(baseline)?;
     check_fingerprints(&baseline.text, origin_fingerprint, active_fingerprint)?;
@@ -87,6 +103,10 @@ pub fn check_with_baseline(
 /// Create the initial baseline for the current unused public items.
 #[implements("FR-060-AC-11")]
 pub fn baseline_snapshot(workspace_root: &Path) -> Result<BaselineSnapshot, String> {
+    with_source_index(workspace_root, || baseline_snapshot_indexed(workspace_root))
+}
+
+fn baseline_snapshot_indexed(workspace_root: &Path) -> Result<BaselineSnapshot, String> {
     let observed = unused_public_items(workspace_root)?;
     let mut contents = String::from(
         "# Initial public items with no caller outside their crate.\n\
@@ -111,6 +131,17 @@ pub fn baseline_snapshot(workspace_root: &Path) -> Result<BaselineSnapshot, Stri
         active_fingerprint,
         contents,
     })
+}
+
+fn with_source_index<T>(
+    workspace_root: &Path,
+    operation: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let root = absolute_root(workspace_root)?;
+    if crate::workspace::shared_paths_under(&root).is_some() {
+        return operation();
+    }
+    crate::workspace::with_shared_walk(&root, |_| operation()).map_err(|error| error.to_string())?
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
