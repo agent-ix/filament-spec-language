@@ -47,13 +47,13 @@ fn history_updates_select_their_own_pre_and_post_observations() {
         let pre = world.observe(&world.state(0, 2, [before, 0]));
         let post = world.observe(&world.state(0, 2, [after, 0]));
         for (history, expected) in histories.iter().zip([before, after]) {
-            let [update] = history.updates.as_slice() else {
+            let [update] = history.updates() else {
                 panic!("one real update per history field");
             };
             let mut meter = Meter::new(UNLIMITED);
             let evaluation = fsl_eval::value::evaluate_history_update(
                 &world.package,
-                &update.expression.evaluator_view(),
+                &update.expression(),
                 (&pre, &post),
                 vec![
                     Value::Reference(world.reference("Slot", "s0")),
@@ -70,7 +70,7 @@ fn history_updates_select_their_own_pre_and_post_observations() {
                     evaluation.outcome
                 );
             };
-            assert_eq!(actual, Integer::from(expected), "history {}", history.field);
+            assert_eq!(actual, Integer::from(expected), "history {}", history.field());
             assert!(!meter.charge_log_truncated());
             assert!(meter
                 .admitted_charges()
@@ -91,7 +91,7 @@ fn history_reads_use_the_observed_history_value_and_refuse_a_missing_field() {
     let [_, cell] = world.refinement().objects() else {
         panic!("the real Queue and Cell mappings");
     };
-    let [field] = cell.fields.as_slice() else {
+    let [field] = cell.fields() else {
         panic!("one mapped Cell field");
     };
     let state = world.state(0, 2, [0, 1]);
@@ -104,7 +104,7 @@ fn history_reads_use_the_observed_history_value_and_refuse_a_missing_field() {
         let mut meter = Meter::new(UNLIMITED);
         let evaluation = evaluate_refinement_row(
             &world.package,
-            &field.expression.evaluator_view(),
+            &field.expression(),
             &environment,
             vec![Value::Reference(receiver.clone())],
             &mut meter,
@@ -127,7 +127,7 @@ fn history_reads_use_the_observed_history_value_and_refuse_a_missing_field() {
     let mut meter = Meter::new(UNLIMITED);
     let missing = evaluate_refinement_row(
         &world.package,
-        &field.expression.evaluator_view(),
+        &field.expression(),
         &world.observe(&state),
         vec![Value::Reference(receiver)],
         &mut meter,

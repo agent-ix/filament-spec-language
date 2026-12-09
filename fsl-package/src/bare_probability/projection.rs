@@ -7,7 +7,7 @@ use crate::protocol_view::{group_member, text};
 use crate::BarePackage;
 use filament_checked::construct;
 use filament_checked::model::probabilistic::{
-    Bound, BoundedMeasure, CheckedPredicate, Event, FractionMeasure, ProbForm, ReachTarget,
+    Bound, BoundedMeasure, CheckedPredicate, Event, ProbForm, ReachTarget,
     Weighting,
 };
 use filament_checked::model::temporal::TemporalProfile;

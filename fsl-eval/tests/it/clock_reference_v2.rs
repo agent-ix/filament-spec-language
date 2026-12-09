@@ -670,11 +670,11 @@ fn capture(
     let binder = keys
         .binders()
         .iter()
-        .find(|binder| binder.name == "call")
+        .find(|binder| binder.name() == "call")
         .expect("owner binder");
     let supply = ProtocolSupply {
         binders: vec![(
-            binder.node.clone(),
+            binder.node().clone(),
             ProtocolSuppliedValue {
                 value: SuppliedValue::Value(Value::Reference(owner(environment, name))),
                 references: vec![ProtocolReferenceOccurrence {
@@ -689,7 +689,7 @@ fn capture(
         observation: Some(&observation),
     };
     let slot = ProtocolSlot {
-        node: keys.clause().clone().expect("protocol root"),
+        node: keys.clause().cloned().expect("protocol root"),
         member: "captures".to_owned(),
         index: Some(index),
     };
@@ -850,7 +850,7 @@ fn assert_supplied_clock_data(
     };
     assert!(record.record.path.is_empty());
     if complete {
-        assert_eq!(record.locus, CallAdmissionLocus::Binder(binder.clone()));
+        assert_eq!(record.locus, CallAdmissionLocus::Binder(binder.to_owned()));
     } else {
         assert_eq!(record.locus, CallAdmissionLocus::Population(population));
     }
@@ -905,11 +905,11 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
     let binder = &keys
         .binders()
         .iter()
-        .find(|binder| binder.name == "chosen")
+        .find(|binder| binder.name() == "chosen")
         .expect("Clock DATA binder")
-        .node;
+        .node();
     let slot = ProtocolSlot {
-        node: keys.clause().clone().expect("protocol"),
+        node: keys.clause().cloned().expect("protocol"),
         member: "captures".to_owned(),
         index: Some(4),
     };
@@ -1027,12 +1027,12 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
     let binder = keys
         .binders()
         .iter()
-        .find(|binder| binder.name == "chosen")
+        .find(|binder| binder.name() == "chosen")
         .expect("Clock DATA binder")
-        .node
+        .node()
         .clone();
     let slot = ProtocolSlot {
-        node: keys.clause().clone().expect("protocol root"),
+        node: keys.clause().cloned().expect("protocol root"),
         member: "captures".to_owned(),
         index: Some(4),
     };
@@ -1050,7 +1050,7 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
     ] {
         let supply = ProtocolSupply {
             binders: vec![(
-                binder.clone(),
+                binder.to_owned(),
                 ProtocolSuppliedValue {
                     value: SuppliedValue::Value(Value::ClockReference(forged.clone())),
                     references: Vec::new(),
@@ -1071,7 +1071,7 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
             record.record.catalog,
             CatalogCode::new("dangling_reference", "absent-target-in-complete-population")
         );
-        assert_eq!(record.locus, CallAdmissionLocus::Binder(binder.clone()));
+        assert_eq!(record.locus, CallAdmissionLocus::Binder(binder.to_owned()));
     }
 }
 
@@ -1617,11 +1617,11 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
     let binder = &keys
         .binders()
         .iter()
-        .find(|binder| binder.name == "chosen")
+        .find(|binder| binder.name() == "chosen")
         .expect("Clock DATA binder")
-        .node;
+        .node();
     let slot = ProtocolSlot {
-        node: keys.clause().clone().expect("protocol root"),
+        node: keys.clause().cloned().expect("protocol root"),
         member: "captures".to_owned(),
         index: Some(4),
     };
@@ -1659,7 +1659,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
             .clone();
         let supply = ProtocolSupply {
             binders: vec![(
-                binder.clone(),
+                (**binder).clone(),
                 ProtocolSuppliedValue {
                     value: SuppliedValue::Value(Value::ClockReference(hostile.clone())),
                     references: vec![ProtocolReferenceOccurrence {
@@ -1688,7 +1688,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
                 kernel: None
             }
         );
-        assert_eq!(record.locus, CallAdmissionLocus::Binder(binder.clone()));
+        assert_eq!(record.locus, CallAdmissionLocus::Binder((**binder).clone()));
     }
 }
 
@@ -2388,18 +2388,18 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
         let expression = &queue
             .fields()
             .iter()
-            .find(|row| row.field == field)
+            .find(|row| *row.field() == field)
             .unwrap_or_else(|| {
                 panic!(
                     "aggregate row {name} not found among {:?}",
                     queue
                         .fields()
                         .iter()
-                        .map(|row| &row.field)
+                        .map(|row| row.field())
                         .collect::<Vec<_>>()
                 )
             })
-            .expression;
+            .expression();
         let environment = model
             .observation(
                 state,
@@ -2412,7 +2412,7 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
             .environment;
         evaluate_refinement_row(
             &package,
-            &expression.evaluator_view(),
+            expression,
             &environment,
             vec![Value::Reference(receiver.clone())],
             &mut Meter::new(LIMITS),

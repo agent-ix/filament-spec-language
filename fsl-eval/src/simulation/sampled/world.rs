@@ -419,7 +419,7 @@ impl World {
     pub(crate) fn workload(&self, name: &str) -> &Workload {
         self.package
             .graph()
-            .evaluator_probabilistic_model()
+            .probabilistic_model()
             .workload(name)
             .expect("the workload is declared")
     }

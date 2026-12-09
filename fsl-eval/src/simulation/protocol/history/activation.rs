@@ -154,7 +154,7 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
             .graph()
             .protocol("Concurrent")
             .expect("original protocol");
-        let body = &protocol.obligations.captures[0].initializer;
+        let body = &protocol.obligations().captures()[0].initializer();
         let evaluation = package
             .evaluate_protocol_slot(
                 body,
