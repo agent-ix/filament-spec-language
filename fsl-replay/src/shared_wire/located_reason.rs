@@ -34,6 +34,9 @@ impl LocatedReason {
 #[cfg(test)]
 mod tests {
     use super::LocatedReason;
+    use crate::spine::NativeRunResultError;
+    use crate::statistical::StatisticalVerdictReadError;
+    use crate::OutcomeReadError;
     use ix_trace_rs::trace;
 
     /// The ledger and request readers rendered `{member}: {reason}`.
@@ -44,5 +47,43 @@ mod tests {
             LocatedReason::new("entries.binding.clause", "a clause is required").to_string(),
             "entries.binding.clause: a clause is required"
         );
+    }
+
+    #[test]
+    #[trace("FR-502-AC-7")]
+    fn a_ledger_that_has_no_document_form_keeps_its_prefix() {
+        let error = NativeRunResultError::Ledger(LocatedReason::new(
+            "entries.binding.clause",
+            "has no text spelling",
+        ));
+        assert_eq!(
+            error.to_string(),
+            "cannot write the progress ledger: entries.binding.clause: has no text spelling"
+        );
+    }
+
+    #[test]
+    #[trace("FR-621-AC-38")]
+    fn an_outcome_schema_violation_renders_pointer_then_message() {
+        let error = OutcomeReadError::Schema(LocatedReason::new(
+            "/items/0/accounting",
+            "accounting names an unknown dependency graph",
+        ));
+        assert_eq!(
+            error.to_string(),
+            "outcome schema violation at /items/0/accounting: accounting names an unknown dependency graph"
+        );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-410-AC-12")]
+    fn a_statistical_schema_violation_renders_pointer_then_message_and_names_its_wire_path() {
+        let error =
+            StatisticalVerdictReadError::Schema(LocatedReason::new("/decision", "no spelling"));
+        assert_eq!(
+            error.to_string(),
+            "FR-410 schema violation at /decision: no spelling"
+        );
+        assert_eq!(error.wire_path(), "/decision");
     }
 }
