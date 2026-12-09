@@ -5,6 +5,7 @@
 pub mod evidence;
 mod lower;
 mod map;
+pub mod outcome;
 pub mod tools;
 
 /// The selected output-mapping target.

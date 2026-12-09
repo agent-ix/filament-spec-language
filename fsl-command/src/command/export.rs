@@ -14,7 +14,7 @@ use super::{
 };
 use filament_semantic_value::catalog::Category;
 use fsl_export::evidence::{Assembled, InitialSnapshot, ReplayDerivation};
-use fsl_export::{Disposition, MapSelection, Mapped, Record, Target, Unlowered};
+use fsl_export::{Disposition, MapSelection, Mapped, Target, Unlowered};
 use fsl_replay::{OutcomeDocument, OutcomeStage};
 use ix_trace_rs::implements;
 use request::Request;
@@ -910,17 +910,29 @@ fn finish(
             unlowered,
             work,
             regions_written,
-        } => assembled(
-            &mut export,
-            request,
-            program,
-            records,
-            (text, name_map),
-            unlowered.as_ref(),
-            work.saturating_add(*regions_written),
-        )?,
+        } => {
+            let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
+            fsl_export::outcome::assembled(
+                &mut export,
+                &fsl_export::outcome::OutcomeMetadata {
+                    target: request.target,
+                    floor: request.floor,
+                    limits: request.limits.effective(),
+                    source_identity: &program.identity,
+                    source_version: &program.version,
+                    generator_identity: &application.name,
+                    generator_version: &application.version,
+                },
+                records,
+                text,
+                name_map,
+                unlowered.as_ref(),
+                work.saturating_add(*regions_written),
+            )
+            .map_err(producer_error)?
+        }
         Mapped::Incomplete { setting, bound } => {
-            incomplete(&mut export, setting, *bound);
+            fsl_export::outcome::incomplete(&mut export, setting, *bound);
             Category::Incomplete
         }
     };
@@ -974,106 +986,6 @@ fn finish(
         requirements: None,
         sources: crate::Sources::default(),
     }))
-}
-
-/// A denied charge: the limit reached (FSpec FR-817 `limit-reached`), and no
-/// records, text or package.
-fn incomplete(export: &mut Value, setting: &str, bound: u64) {
-    export["status"] = json!("incomplete");
-    export["cause"] = json!({
-        "type": "limit-reached",
-        "limit": setting.strip_prefix("export.").unwrap_or(setting),
-        "value": bound,
-        "setting": setting,
-    });
-    export["records"] = json!([]);
-}
-
-/// Fill `export` for an assembled mapping. The stop order is admission,
-/// classification, the floor, then the text (FR-1015): below the floor the
-/// request is `refused` with no package and no text; a representable
-/// obligation this build does not lower is `unimplemented_capability` (the
-/// classification stops at its node, before the floor); a text over
-/// `export.output_bytes` is `incomplete`.
-fn assembled(
-    export: &mut Value,
-    request: &Request,
-    program: &Program,
-    records: &[Record],
-    (text, name_map): (&str, &[Value]),
-    unlowered: Option<&Unlowered>,
-    work: u64,
-) -> Result<Category> {
-    let effective = request.limits.effective();
-    if let Some(unlowered) = unlowered {
-        if unlowered.fault {
-            return Err(RunCause::ExportMapper {
-                construct: unlowered.construct.clone(),
-                reason: format!(
-                    "obligation `{}` is representable in {} and the mapper broke its own invariant{}",
-                    unlowered.obligation,
-                    request.target.profile(),
-                    if unlowered.detail.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {}", unlowered.detail)
-                    }
-                ),
-            });
-        }
-        let family = request.target.family();
-        export["status"] = json!("refused");
-        export["refusal"] = json!({
-            "code": "unimplemented_capability",
-            "cause": "unimplemented-meaning",
-            "capability": format!("export:{family}:{}", unlowered.construct),
-            "target": family,
-            "construct": unlowered.construct,
-            "node": unlowered.node,
-            "locus": unlowered.locus,
-        });
-        return Ok(Category::Unsupported);
-    }
-    export["records"] = json!(records.iter().map(Record::value).collect::<Vec<_>>());
-    let failing: Vec<Value> = records
-        .iter()
-        .filter(|record| record.fails(request.floor))
-        .map(Record::value)
-        .collect();
-    if !failing.is_empty() {
-        export["status"] = json!("refused");
-        export["refusal"] = json!({
-            "code": "unsupported_projection",
-            "cause": "below-fidelity-floor",
-            "failing": failing,
-        });
-        return Ok(Category::Unsupported);
-    }
-    if work > effective.work_units {
-        incomplete(export, "export.work_units", effective.work_units);
-        return Ok(Category::Incomplete);
-    }
-    if u64::try_from(text.len()).map_or(true, |length| length > effective.output_bytes) {
-        incomplete(export, "export.output_bytes", effective.output_bytes);
-        return Ok(Category::Incomplete);
-    }
-    let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
-    export["status"] = json!("assembled");
-    export["package"] = json!({
-        "source_package": {"identity": program.identity, "version": program.version},
-        "target_profile": request.target.profile(),
-        "generator": {"identity": application.name, "version": application.version},
-        "limits": {
-            "export.output_bytes": effective.output_bytes,
-            "export.nodes": effective.nodes,
-            "export.work_units": effective.work_units,
-        },
-    });
-    export["module"] = json!(fsl_export::module_name(&program.identity));
-    export["target_text"] = json!(text);
-    export["name_map"] = json!(name_map);
-    export["observer"] = Value::Null;
-    Ok(Category::Success)
 }
 
 /// The cause of an admission refusal of the compiled package: the refusal's
