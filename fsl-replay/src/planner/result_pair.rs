@@ -385,7 +385,10 @@ fn validate_outcome_payload(outcome: &str, member: &str, payload: &Value) -> boo
         "request_index": 0,
         "result": outcome,
     });
-    let _previous = entry.insert(member.to_owned(), payload.clone());
+    let Some(object) = entry.as_object_mut() else {
+        return false;
+    };
+    let _previous = object.insert(member.to_owned(), payload.clone());
     read_result_entry(&entry, 0, EntryOrigin::FirstParty).is_ok()
 }
 
