@@ -66,7 +66,13 @@ fn absent_conclusions(entry: &Value, context: &str) {
 }
 
 #[test]
-#[trace("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-20", "FSpec-FR-737-AC-8")]
+#[trace(
+    "FR-990-AC-16",
+    "FR-990-AC-17",
+    "FR-990-AC-20",
+    "FR-895-AC-58",
+    "FSpec-FR-737-AC-8"
+)]
 fn source_and_package_lifecycle_refusals_publish_original_rows_and_document_diagnostics() {
     with_fixture_routes(|route, ws, system, budget, cancel, definition| {
         let original = authored_checkpoint(
@@ -97,12 +103,30 @@ fn source_and_package_lifecycle_refusals_publish_original_rows_and_document_diag
                 identity: "original-caller-root".into(),
             },
         );
-        for (case, pointer) in [
-            ("horizon", "/lifecycle/horizon/observations"),
-            ("post-state", "/lifecycle/prefix/4/post_state"),
+        // A member name that RFC 6901 escapes, so the refusal pointer through
+        // three object members is longer than any other string token of the
+        // recording.
+        let long_key = "a/b~".repeat(750);
+        let long_pointer = format!(
+            "/lifecycle/prefix/4/{}",
+            long_key.replace('~', "~0").replace('/', "~1")
+        );
+        for (case, pointer, cause) in [
+            (
+                "horizon",
+                "/lifecycle/horizon/observations",
+                "invalid-value",
+            ),
+            (
+                "post-state",
+                "/lifecycle/prefix/4/post_state",
+                "invalid-value",
+            ),
+            ("step-member", long_pointer.as_str(), "unknown-member"),
         ] {
             let mut recording = original.clone();
             match case {
+                "step-member" => recording["lifecycle"]["prefix"][4][&long_key] = json!(1),
                 "horizon" => recording["lifecycle"]["horizon"]["observations"] = json!(5),
                 "post-state" => {
                     recording["lifecycle"]["prefix"][4]["post_state"] =
@@ -138,7 +162,7 @@ fn source_and_package_lifecycle_refusals_publish_original_rows_and_document_diag
                 "invalid_runtime_input",
                 "{route}/{case}"
             );
-            assert_eq!(refused.cause(), "invalid-value", "{route}/{case}");
+            assert_eq!(refused.cause(), cause, "{route}/{case}");
             assert!(native.instance_recovery().is_none(), "{route}/{case}");
             let expected_rows = public_rows(&assessment);
             let compensation = expected_rows
@@ -217,10 +241,7 @@ fn source_and_package_lifecycle_refusals_publish_original_rows_and_document_diag
                 diagnostic["code"], "invalid_runtime_input",
                 "{route}/{case}: {item}"
             );
-            assert_eq!(
-                diagnostic["cause"], "invalid-value",
-                "{route}/{case}: {item}"
-            );
+            assert_eq!(diagnostic["cause"], cause, "{route}/{case}: {item}");
             assert_eq!(
                 diagnostic["detail"]["pointer"], pointer,
                 "{route}/{case}: {item}"
