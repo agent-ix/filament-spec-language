@@ -485,7 +485,7 @@ pub mod test_support {
         }
     }
 
-    impl crate::emit::EmitProbe for EmissionProbe<'_> {
+    impl EmitProbe for EmissionProbe<'_> {
         fn repeated_operand_rewrite(&self) -> bool {
             self.repeated_operand_rewrite
         }
@@ -495,7 +495,7 @@ pub mod test_support {
         fn repeated_compile_index_rewrites(&self) -> bool {
             self.repeated_compile_index_rewrites
         }
-        fn event(&mut self, event: crate::emit::EmitProbeEvent<'_>) {
+        fn event(&mut self, event: EmitProbeEvent<'_>) {
             (self.observer)(event);
         }
     }
