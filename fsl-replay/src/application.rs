@@ -7,6 +7,8 @@ use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use filament_checked::model::expression::CheckedExpression;
+use filament_checked::CheckedNode;
 use filament_eval::{
     Admission, BodyFactory, CallFailure, Evaluation, Progress, Registry, Session, SessionLimits,
     Signature,
@@ -20,8 +22,6 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::PackageClosure;
 use fsl_package::{CheckedPackage, EmittedPackage};
-use fsl_semantics::check::CheckedExpression;
-use filament_checked::CheckedNode;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;

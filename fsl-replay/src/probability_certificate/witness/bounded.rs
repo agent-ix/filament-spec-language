@@ -38,8 +38,8 @@ pub(super) fn replay(
                 .formula()
                 .nodes()
                 .get(formula.formula().root().index()),
-            Some(fsl_semantics::check::FormulaNode::Unary {
-                operator: fsl_semantics::check::UnaryTemporal::Eventually,
+            Some(filament_checked::model::temporal::FormulaNode::Unary {
+                operator: filament_checked::model::temporal::UnaryTemporal::Eventually,
                 interval: None,
                 ..
             })

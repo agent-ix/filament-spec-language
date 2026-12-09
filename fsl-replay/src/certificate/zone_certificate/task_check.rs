@@ -39,6 +39,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use filament_checked::model::task::CheckedScheduleClaim;
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
@@ -46,7 +47,6 @@ use fsl_eval::simulation::model::{
     TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskTemplate, TimedSystem,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_semantics::check::CheckedScheduleClaim;
 use ix_trace_rs::implements;
 
 use super::super::task_product::{

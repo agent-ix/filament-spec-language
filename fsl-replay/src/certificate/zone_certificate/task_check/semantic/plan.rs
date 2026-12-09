@@ -6,18 +6,18 @@ use ix_trace_rs::implements;
 use super::funding::{self, Checked, Funding};
 
 use filament_checked::model::task::{Arrival, Criticality, Task, Wcet};
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use fsl_eval::simulation::model::{
     TaskProductModeSwitch, TaskProductPlan, TaskProductPlanRefusal, TaskProductRelease,
     TaskProductTask, TimedSystem,
 };
-use fsl_semantics::source::TimeSourceKind;
 
 /// Resolve the authored claim and its model/package-qualified declarations.
 #[implements("FR-249-AC-7")]
 pub(in super::super) fn select<'a>(
     timed: &TimedSystem<'_, 'a>,
-    authored: &fsl_semantics::check::CheckedScheduleClaim,
+    authored: &filament_checked::model::task::CheckedScheduleClaim,
     funding: &dyn Funding,
 ) -> Checked<TaskProductPlan<'a>> {
     funding::spend(funding, 1)?;

@@ -10,17 +10,17 @@
 //! definedness condition of every atom it reads and of every guard a step
 //! reads.
 
+use filament_checked::model::observation::Observation;
+use filament_checked::node::NodeId;
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
 };
+use filament_checked::CheckedNode;
 use filament_exact::{Integer, OrderingOperator, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids};
-use fsl_semantics::model::clause_observation::Observation;
-use filament_checked::CheckedNode;
-use filament_checked::node::NodeId;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::fmt;

@@ -3,11 +3,11 @@
 //! boundary. The checked package is the authority for both the query form
 //! and its result representation.
 
+use filament_checked::node::NodeId;
 use filament_checked::node::{NodeKind, Visit};
+use filament_checked::CheckedNode;
 use filament_exact::{NodeKey, ValueType};
 use fsl_package::CheckedPackage;
-use filament_checked::CheckedNode;
-use filament_checked::node::NodeId;
 
 /// The typed proof-transfer outcome for a selected checked clause.
 #[derive(Clone, Debug, Eq, PartialEq)]

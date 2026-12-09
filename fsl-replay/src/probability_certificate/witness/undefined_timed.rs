@@ -896,8 +896,8 @@ fn source_claim_undecided(
                     cancel,
                 )?;
                 Ok(match operator {
-                    fsl_semantics::check::UnaryTemporal::Eventually => !holds,
-                    fsl_semantics::check::UnaryTemporal::Always => holds,
+                    filament_checked::model::temporal::UnaryTemporal::Eventually => !holds,
+                    filament_checked::model::temporal::UnaryTemporal::Always => holds,
                     _ => false,
                 })
             }
@@ -993,9 +993,11 @@ fn initial_monitor(
         serde_json::json!([
             "deadline",
             match operator {
-                TimedOperator::Unary(fsl_semantics::check::UnaryTemporal::Eventually) =>
-                    "eventually",
-                TimedOperator::Unary(fsl_semantics::check::UnaryTemporal::Always) => "always",
+                TimedOperator::Unary(
+                    filament_checked::model::temporal::UnaryTemporal::Eventually,
+                ) => "eventually",
+                TimedOperator::Unary(filament_checked::model::temporal::UnaryTemporal::Always) =>
+                    "always",
                 TimedOperator::Until => "until",
                 _ => "unsupported",
             },
@@ -1006,7 +1008,7 @@ fn initial_monitor(
 
 #[derive(Clone, Copy)]
 enum TimedOperator {
-    Unary(fsl_semantics::check::UnaryTemporal),
+    Unary(filament_checked::model::temporal::UnaryTemporal),
     Until,
 }
 
@@ -1039,16 +1041,16 @@ fn timed_formula<'a>(
         return Err(ProbabilityWitnessError::Refused);
     };
     match formula.formula().nodes().get(root.index()) {
-        Some(fsl_semantics::check::FormulaNode::Unary {
+        Some(filament_checked::model::temporal::FormulaNode::Unary {
             operator:
-                operator @ (fsl_semantics::check::UnaryTemporal::Eventually
-                | fsl_semantics::check::UnaryTemporal::Always),
+                operator @ (filament_checked::model::temporal::UnaryTemporal::Eventually
+                | filament_checked::model::temporal::UnaryTemporal::Always),
             interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
             operand,
         }) if atom == operand
             && matches!(
                 formula.formula().nodes().get(operand.index()),
-                Some(fsl_semantics::check::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
             ) =>
         {
             let predicate = formula
@@ -1061,7 +1063,7 @@ fn timed_formula<'a>(
                 interval,
             )))
         }
-        Some(fsl_semantics::check::FormulaNode::Binary {
+        Some(filament_checked::model::temporal::FormulaNode::Binary {
             operator: filament_checked::model::temporal::BinaryTemporal::Until,
             interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
             left,
@@ -1069,11 +1071,11 @@ fn timed_formula<'a>(
         }) if (atom == left || atom == right)
             && matches!(
                 formula.formula().nodes().get(left.index()),
-                Some(fsl_semantics::check::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
             )
             && matches!(
                 formula.formula().nodes().get(right.index()),
-                Some(fsl_semantics::check::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
             ) =>
         {
             let from = formula
@@ -1116,11 +1118,11 @@ fn formula_timed_interval(claim: &CheckedProbabilisticClaim) -> Option<&TimedInt
     };
     let root = formula.formula().root();
     match formula.formula().nodes().get(root.index())? {
-        fsl_semantics::check::FormulaNode::Unary {
+        filament_checked::model::temporal::FormulaNode::Unary {
             interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
             ..
         }
-        | fsl_semantics::check::FormulaNode::Binary {
+        | filament_checked::model::temporal::FormulaNode::Binary {
             interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
             ..
         } => Some(interval),

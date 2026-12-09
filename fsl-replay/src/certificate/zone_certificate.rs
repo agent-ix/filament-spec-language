@@ -97,6 +97,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use filament_checked::model::state_graph::StateGraphForm;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
@@ -117,7 +118,7 @@ use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, EmitRefusal, EmittedPackage};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
-use fsl_semantics::check::{CheckedRefinement, CheckedStateGraphClaim, StateGraphForm};
+use fsl_semantics::check::{CheckedRefinement, CheckedStateGraphClaim};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
@@ -635,7 +636,7 @@ pub enum CertifiedItem<'a> {
     /// FSpec FR-418's schedulability claim, decided on the task product.
     Schedulability {
         /// The checked claim.
-        claim: &'a fsl_semantics::check::CheckedScheduleClaim,
+        claim: &'a filament_checked::model::task::CheckedScheduleClaim,
     },
 }
 
@@ -1050,16 +1051,16 @@ fn package_state_graph_identity(
         return ItemIdentity::Other;
     };
     let same_predicate =
-        |left: &fsl_semantics::check::CheckedStatePredicate,
-         right: &fsl_semantics::check::CheckedStatePredicate| {
+        |left: &filament_checked::model::state_graph::CheckedStatePredicate,
+         right: &filament_checked::model::state_graph::CheckedStatePredicate| {
             match (left, right) {
                 (
-                    fsl_semantics::check::CheckedStatePredicate::ConstantTrue,
-                    fsl_semantics::check::CheckedStatePredicate::ConstantTrue,
+                    filament_checked::model::state_graph::CheckedStatePredicate::ConstantTrue,
+                    filament_checked::model::state_graph::CheckedStatePredicate::ConstantTrue,
                 ) => true,
                 (
-                    fsl_semantics::check::CheckedStatePredicate::Package(left),
-                    fsl_semantics::check::CheckedStatePredicate::Package(right),
+                    filament_checked::model::state_graph::CheckedStatePredicate::Package(left),
+                    filament_checked::model::state_graph::CheckedStatePredicate::Package(right),
                 ) => left == right,
                 _ => false,
             }
@@ -4401,7 +4402,7 @@ impl<O> Checker<'_, '_, O> {
 
     fn predicate_values(
         &self,
-        predicate: &fsl_semantics::check::CheckedStatePredicate,
+        predicate: &filament_checked::model::state_graph::CheckedStatePredicate,
         role: fsl_semantics::check::PredicateRole,
         over: Option<&filament_exact::ObjectReference>,
     ) -> Step<Vec<bool>, O> {

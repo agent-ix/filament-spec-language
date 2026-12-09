@@ -6,9 +6,12 @@ pub(crate) mod explore;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::timed::CheckedClockConstraint;
+use filament_checked::model::timed::CheckedClockWritten;
+use filament_checked::model::timed::ClockPlaceStep;
 use filament_exact::Rational;
 use fsl_eval::simulation::model::TimedSystem;
-use fsl_semantics::check::{ClockConstraint, ConvexPart, PlaceStep, Written};
+use fsl_semantics::check::ConvexPart;
 use ix_trace_rs::implements;
 
 /// Every atomic clock constraint the checked timed model compares with: each
@@ -16,7 +19,9 @@ use ix_trace_rs::implements;
 /// parts"), and each time invariant's bounds. This is the checker's walk,
 /// independent of each producer's traversal (ADR-026 CF-6).
 #[implements("FR-245-AC-2")]
-pub(crate) fn clock_constraints<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a ClockConstraint> {
+pub(crate) fn clock_constraints<'a>(
+    timed: &'a TimedSystem<'_, '_>,
+) -> Vec<&'a CheckedClockConstraint> {
     clock_constraints_with_budget(timed, &mut |_, _| Ok::<(), std::convert::Infallible>(()))
         .unwrap_or_else(|never| match never {})
 }
@@ -26,7 +31,7 @@ pub(crate) fn clock_constraints<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a C
 pub(crate) fn clock_constraints_with_budget<'a, E>(
     timed: &'a TimedSystem<'_, '_>,
     admit: &mut impl FnMut(usize, usize) -> Result<(), E>,
-) -> Result<Vec<&'a ClockConstraint>, E> {
+) -> Result<Vec<&'a CheckedClockConstraint>, E> {
     let model = timed.model();
     let mut parts: Vec<&ConvexPart> = Vec::new();
     for guard in model.guards() {
@@ -47,7 +52,7 @@ pub(crate) fn clock_constraints_with_budget<'a, E>(
             1,
             part.clocks()
                 .len()
-                .saturating_mul(std::mem::size_of::<&ClockConstraint>()),
+                .saturating_mul(std::mem::size_of::<&CheckedClockConstraint>()),
         )?;
         found.extend(part.clocks());
         for family in part.families() {
@@ -67,7 +72,7 @@ pub(crate) fn clock_constraints_with_budget<'a, E>(
             invariant
                 .bounds()
                 .len()
-                .saturating_mul(std::mem::size_of::<&ClockConstraint>()),
+                .saturating_mul(std::mem::size_of::<&CheckedClockConstraint>()),
         )?;
         found.extend(invariant.bounds());
     }

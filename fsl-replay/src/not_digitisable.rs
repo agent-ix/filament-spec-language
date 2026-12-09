@@ -5,9 +5,10 @@
 //! `detail` of an `invalid_runtime_input`/`invalid-value` diagnostic and on
 //! no other.
 
+use filament_checked::model::state_graph::StateGraphForm;
 use fsl_foundation::diagnostic::CatalogCode;
 use fsl_foundation::Span;
-use fsl_semantics::check::{CheckedStateGraphClaim, StateGraphForm};
+use fsl_semantics::check::CheckedStateGraphClaim;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 

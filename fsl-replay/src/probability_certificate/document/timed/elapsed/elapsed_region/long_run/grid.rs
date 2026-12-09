@@ -49,11 +49,9 @@ pub(super) fn reconstruct(
     if let Some(parts) = predicate.clock_parts() {
         for part in parts {
             budget.work(1)?;
-            budget.retain(
-                part.clocks()
-                    .len()
-                    .saturating_mul(std::mem::size_of::<&fsl_semantics::check::ClockConstraint>()),
-            )?;
+            budget.retain(part.clocks().len().saturating_mul(std::mem::size_of::<
+                &filament_checked::model::timed::CheckedClockConstraint,
+            >()))?;
             compared.extend(part.clocks());
         }
     }

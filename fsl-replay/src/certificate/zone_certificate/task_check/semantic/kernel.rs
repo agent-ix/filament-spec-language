@@ -60,7 +60,7 @@ pub(super) fn zero() -> Rational {
 #[implements("FR-249-AC-17")]
 pub(in super::super) fn source_maxima(
     source: &TimedSystem<'_, '_>,
-    compared: &[&fsl_semantics::source::ClockConstraint],
+    compared: &[&filament_checked::model::timed::CheckedClockConstraint],
     funding: &dyn Funding,
 ) -> Checked<Vec<Rational>> {
     let mut maxima = funding::filled(funding, source.model().clocks().len(), zero())?;

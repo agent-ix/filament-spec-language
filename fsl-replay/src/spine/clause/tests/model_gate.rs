@@ -9,10 +9,11 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::spine::{CompileRefusal, SuppliedLibrary};
+use filament_checked::model::operation::OperationKey;
 use fsl_semantics::check::{
     AbstractionKey, AbstractionRefusal, AssemblyCause, AssemblyError, AuthoredBinding, CheckCause,
-    FrameBinding, MalformedEntry, ModelFamily, ObjectBinding, OperationKey, OwnerKind,
-    PopulationBinding, ProfileCause, RustField, RustPath, RustReceiver,
+    FrameBinding, MalformedEntry, ModelFamily, ObjectBinding, OwnerKind, PopulationBinding,
+    ProfileCause, RustField, RustPath, RustReceiver,
 };
 use fsl_semantics::value::{
     always_roles, DefinitionRole, HeaderLayer, LayerForm, ModelRole, TemporalRole,

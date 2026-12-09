@@ -12,13 +12,13 @@ use super::context::{
 };
 use filament_canonical::{Node, NodeRef};
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::CapturedLane;
 pub(super) use fsl_eval::automaton::{SafetyItem, SafetyState};
-use fsl_semantics::source::TemporalClauseNode;
 use ix_trace_rs::implements;
 use serde_json::Value as Enc;
 
@@ -375,7 +375,7 @@ pub(crate) fn is_safety_translated(clause: &CheckedTemporalClause) -> bool {
     safety_shape(clause).is_some()
 }
 
-pub(crate) fn is_safety_translated_from_source(node: &TemporalClauseNode) -> bool {
+pub(crate) fn is_safety_translated_from_source(node: &CheckedTemporalClauseNode) -> bool {
     let clause = node.clause().evaluator_view();
     safety_shape_with_property_form(&clause, fsl_semantics::source::temporal_property_form(node))
         .is_some()
@@ -543,7 +543,7 @@ impl SafetyKeys {
     /// property-form classification remains authoritative.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
     pub(crate) fn clause_from_source(
-        node: &TemporalClauseNode,
+        node: &CheckedTemporalClauseNode,
         context: &StateContext,
         subject: SubjectKind,
     ) -> Result<Self, TranslationRefusal> {
