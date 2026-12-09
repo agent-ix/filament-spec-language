@@ -359,7 +359,8 @@ fn default_clock_selections(checked: &CheckedUnit) -> Vec<fsl_package::TemporalC
     graph
         .temporal_clauses()
         .iter()
-        .filter_map(|node| {
+        .zip(graph.temporal_clause_facts())
+        .filter_map(|(node, facts)| {
             let clause = node.clause();
             let clock = match clause.profile() {
                 TemporalProfile::EventPositionFalseExtension => {
@@ -390,7 +391,7 @@ fn default_clock_selections(checked: &CheckedUnit) -> Vec<fsl_package::TemporalC
             };
             Some(fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
-                clause.span(),
+                facts.span(),
                 clock,
             ))
         })

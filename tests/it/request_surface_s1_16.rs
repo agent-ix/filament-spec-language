@@ -4909,7 +4909,7 @@ fn package_window_adapter_controls(
         key.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
     );
-    let (source_clause, clause) = model
+    let (source_clause, _facts) = model
         .temporal_run_clause_with_source(&claim, limits.checking.nodes())
         .unwrap();
     let source_identity = SourceIdentity::new("agent-ix", "test:s1-16:unit.native");
@@ -5000,7 +5000,7 @@ fn package_window_adapter_controls(
         scope: replay::ProgressClosure::Closed,
         execution: replay::ProgressClosure::Closed,
     };
-    let parameters = if clause.profile().identity() == EVENT_POSITION {
+    let parameters = if source_clause.profile().identity() == EVENT_POSITION {
         fsl_package::ClockConfiguration::EventPosition {
             sequence_authority: "pulse-sequence".into(),
         }
@@ -5010,11 +5010,11 @@ fn package_window_adapter_controls(
         }
     };
     let binding = replay::TraceBinding {
-        profile: clause.profile().identity().to_owned(),
+        profile: source_clause.profile().identity().to_owned(),
         clock_name: "sensor".to_owned(),
         parameters,
     };
-    let trace = if clause.profile().identity() == EVENT_POSITION {
+    let trace = if source_clause.profile().identity() == EVENT_POSITION {
         replay::TraceInput::Progressed {
             trace: positions.to_vec(),
             progress,

@@ -992,8 +992,8 @@ fn duplicate_real_model_selections_produce_duplicate_selection() {
 #[test]
 #[trace("FSpec-FR-046-AC-3")]
 fn real_invocations_distinguish_recorded_delta_from_frame_permission() {
+    use filament_checked::model::domain_package::OperationEffect;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
-    use fsl_semantics::model::domain_package::OperationEffect;
     use fsl_semantics::model::population::{
         admit_invocation, AdmissionMeter, AdmissionOutcome, InvocationContext, InvocationDelta,
         PopulationAdmissionLimits, PopulationDocument, PopulationMember,
@@ -1887,8 +1887,8 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     assert_eq!(
         *mismatch,
         fsl_replay::ClauseIdentityMismatch::Node {
-            envelope: stale_node,
-            recompiled: current_node
+            envelope: stale_node.clone(),
+            recompiled: current_node.clone()
         }
     );
     assert!(DOCUMENTATION.contains("| stale_dependency |"));

@@ -147,16 +147,16 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
         .graph()
         .protocols()
         .iter()
-        .find(|protocol| protocol.name == "Plumbing")
+        .find(|protocol| protocol.name() == "Plumbing")
         .expect("Plumbing is checked");
     let checked_port = |name: &str| {
         plumbing
-            .roles
+            .roles()
             .iter()
-            .find(|role| role.name == name)
+            .find(|role| role.name() == name)
             .unwrap_or_else(|| panic!("checked role {name}"))
-            .model_member
-            .clone()
+            .model_member()
+            .cloned()
     };
     let port = |artifact: &str| filament_checked::key::DeclarationKey {
         package: PACKAGE.to_owned(),

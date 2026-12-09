@@ -275,7 +275,7 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
         .graph()
         .state_clause("ParentOrder")
         .expect("the population-ranging clause");
-    let population_item = OccurrenceKey::new(clause.identity(), clause.claim().clone());
+    let population_item = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let population_export = export_bindings(&package, std::slice::from_ref(&population_item));
     let [Err(ExportRefusal::Unbound { elements, .. })] = population_export.as_slice() else {
         panic!("the population-reading item refuses with its unbound element");

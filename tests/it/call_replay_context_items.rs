@@ -109,7 +109,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
     let callable = graph.callable("q").expect("declared");
     let parameter = graph
         .semantic_graph()
-        .node(callable.identity)
+        .node(callable.identity().clone())
         .and_then(|node| node.function_parameters())
         .expect("a function node")[0]
         .clone();

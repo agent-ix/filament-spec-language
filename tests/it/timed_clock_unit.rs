@@ -109,13 +109,15 @@ fn interval_key(text: &str, clock_unit: &str) -> TimedIntervalKey {
     .expect("the unit assembles")
     .with_clock_configurations(&clocks);
     let clauses = check_clauses(&package);
-    let [Ok(clause)] = clauses.as_slice() else {
+    let [Ok((clause, facts))] = clauses.as_slice() else {
         panic!("one checked clause: {clauses:?}");
     };
-    let keys: Vec<TimedIntervalKey> = clause
+    let keys: Vec<TimedIntervalKey> = facts
         .operators()
         .iter()
-        .filter_map(|operator| clause.timed_interval_key(operator.node))
+        .filter_map(|operator| {
+            fsl_semantics::check::timed_interval_key(clause, facts, operator.node)
+        })
         .collect();
     let [key] = keys.as_slice() else {
         panic!("one timed interval: {keys:?}");
