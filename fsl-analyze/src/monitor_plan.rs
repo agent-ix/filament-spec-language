@@ -92,15 +92,15 @@ impl<'a> Ticks<'a> {
     /// uncertainty 0, rate 1 and reading gap 1.
     fn of(
         package: &'a CheckedPackage,
-        clause: &CheckedTemporalClause,
+        (clause, facts): (&CheckedTemporalClause, &fsl_semantics::source::TemporalClauseFacts),
         target: &MonitorTarget,
     ) -> Result<Self, MonitorPlanRefusal> {
-        if let Some(binding) = clause.time_binding() {
+        if let Some(binding) = facts.time_binding() {
             let source_scale = package
                 .graph()
-                .time_unit_scale(&binding.unit)
+                .time_unit_scale(binding.unit())
                 .map_err(|_| MonitorPlanRefusal::InvalidTimeUnit {
-                    unit: binding.unit.clone(),
+                    unit: binding.unit().to_owned(),
                 })?;
             let target_scale = package.graph().time_unit_scale(&target.unit).map_err(|_| {
                 MonitorPlanRefusal::InvalidTimeUnit {
@@ -223,13 +223,14 @@ pub fn produce(
         return Err(MonitorPlanRefusal::InvalidBufferInputs);
     }
 
-    let node = package
+    let (node, facts) = package
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|node| node.clause() == clause)
+        .zip(package.graph().temporal_clause_facts())
+        .find(|(node, _)| node.clause() == clause)
         .ok_or(MonitorPlanRefusal::ClauseNotInPackage)?;
-    let ticks = Ticks::of(package, clause, target)?;
+    let ticks = Ticks::of(package, (clause, facts), target)?;
     let rate_limit = match &ticks {
         Ticks::Time { target_scale, .. } => target
             .max_event_rate
@@ -258,7 +259,7 @@ pub fn produce(
     let mut intervals = Vec::new();
     let mut buffers = Vec::new();
     let mut tick_bounds = std::collections::BTreeMap::new();
-    for operator in clause.operators() {
+    for operator in facts.operators() {
         let Some(bound) = ticks.bound(operator)? else {
             continue;
         };
@@ -299,18 +300,19 @@ pub fn produce(
         if matches!(formula_node, FormulaNode::Holds) {
             let id = filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
             let (body, slots) = node
-                .condition(id)
+                .conditions()
+                .get(&id.index())
                 .ok_or(MonitorPlanRefusal::MissingAtomBody { index })?;
             atoms.push(MonitorAtom::new(
                 AtomId::new(index),
-                body.body().clone(),
-                slots,
+                body.clone(),
+                *slots,
             ));
         }
     }
     let guard = node
         .guard()
-        .map(|(body, slots)| (body.body().clone(), slots));
+        .map(|(body, slots)| (body.clone(), slots));
     let helpers = call_closure(
         package,
         atoms
@@ -341,13 +343,13 @@ pub fn produce(
     )
     .with_exact_positions(exact_positions)
     .with_step_reads(
-        if node.step_reads().message.is_empty()
-            && node.step_reads().delivery.is_empty()
-            && node.step_reads().effect.is_empty()
         {
-            fsl_eval::simulation::protocol::StepReads::Unread
-        } else {
-            fsl_eval::simulation::protocol::StepReads::Source(node.step_reads())
+            let reads = fsl_semantics::source::clause_step_reads(node);
+            if reads.message.is_empty() && reads.delivery.is_empty() && reads.effect.is_empty() {
+                fsl_eval::simulation::protocol::StepReads::Unread
+            } else {
+                fsl_eval::simulation::protocol::StepReads::Source(reads)
+            }
         },
     );
     plan.root_premises()

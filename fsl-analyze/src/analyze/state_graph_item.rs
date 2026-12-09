@@ -180,6 +180,17 @@ struct Run<'r, 'a> {
 pub type AlterEvidence = fn(&mut GraphEvidence);
 
 impl<'a> Run<'_, 'a> {
+    /// The span of the claim's declaration, which only the source route's
+    /// graph keeps: the package route rebuilds the claim without its facts.
+    fn claim_span(&self) -> Option<fsl_foundation::Span> {
+        match &self.source {
+            Source::Checked { package, .. } => {
+                crate::source_facts::state_graph_claim_span(package.graph(), self.claim)
+            }
+            Source::Bytes { .. } => None,
+        }
+    }
+
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
             input: self.input.clone(),
@@ -449,7 +460,7 @@ fn run_digital(
     // the integer-clock reading does not visit.
     match digitisation_decline(DigitalItem::StateGraph(
         read.claim,
-        crate::source_facts::state_graph_claim_span(package.graph(), read.claim),
+        read.claim_span(),
     )) {
         Ok(None) => {}
         Ok(Some(declined)) => {
