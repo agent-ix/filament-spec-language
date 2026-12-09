@@ -5,8 +5,8 @@
 //! abstract side (ADR-027 PR-2) reads the same row the model case does. The
 //! observation is computed on demand and stored nowhere.
 
-use super::{StepRowDraft, StepTargetDraft};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::refinement::{CheckedStepRow, CheckedStepTarget};
 
 /// The abstract step a label names (FR-214 "Behavior": the label carries its
 /// node or its operation).
@@ -53,9 +53,9 @@ pub enum RowObservation {
 }
 
 /// The observation of `row`, from its target.
-pub fn observation(row: &StepRowDraft) -> RowObservation {
-    match &row.target {
-        StepTargetDraft::Abstract {
+pub fn observation(row: &CheckedStepRow) -> RowObservation {
+    match row.target() {
+        CheckedStepTarget::Abstract {
             operation,
             arguments,
             binds_result,
@@ -67,7 +67,7 @@ pub fn observation(row: &StepRowDraft) -> RowObservation {
                 binds_result: *binds_result,
             },
         },
-        StepTargetDraft::Node {
+        CheckedStepTarget::Node {
             protocol,
             node,
             arguments,
@@ -81,8 +81,8 @@ pub fn observation(row: &StepRowDraft) -> RowObservation {
                 binds_result: false,
             },
         },
-        StepTargetDraft::Stutter => RowObservation::Internal,
-        StepTargetDraft::Any => RowObservation::Either,
+        CheckedStepTarget::Stutter => RowObservation::Internal,
+        CheckedStepTarget::Any => RowObservation::Either,
     }
 }
 

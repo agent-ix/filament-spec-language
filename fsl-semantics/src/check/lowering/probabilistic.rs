@@ -1199,8 +1199,7 @@ mod stack_safe_tests {
     use super::*;
     use crate::check::family::fixtures::{empty_scope, root_location};
     use crate::check::probabilistic::{
-        ModelSubjectRef, OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
-        ProbScheduler,
+        OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
     };
     use crate::check::timed_model::ClockConstraintDraft;
     use crate::check::{AdmittedModel, OccurrenceKey};
@@ -1213,6 +1212,7 @@ mod stack_safe_tests {
     use crate::small_stack::on_small_stack;
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
+    use filament_checked::model::probabilistic::{ModelSubjectRef, ProbScheduler};
     use filament_checked::model::timed::ClockId;
     use filament_exact::{Meter, Origin, Role};
     use filament_semantic_value::selection::DefinitionRef;

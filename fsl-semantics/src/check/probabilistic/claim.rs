@@ -180,6 +180,14 @@ impl Drop for PredicateDraft {
 #[derive(Debug)]
 enum PredicateBody {
     Source(CheckedBody),
+    /// An admitted package predicate: its owning claim and node. Built by
+    /// the lowering tests alone; a package claim is published as a provider
+    /// record without passing through the checker.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Package {
+        claim: OccurrenceKey,
+        node: NodeKey,
+    },
     /// A clock-reading predicate, read only through its clock parts.
     Clocked,
 }
@@ -199,27 +207,77 @@ impl PredicateDraft {
         }
     }
 
+    /// A package predicate over the admitted `node` of the claim `claim`, for
+    /// tests of the lowering of a claim predicate.
+    #[cfg(test)]
+    pub(crate) fn of_package(claim: OccurrenceKey, node: NodeKey, slots: usize) -> Self {
+        Self {
+            body: PredicateBody::Package { claim, node },
+            slots,
+            slot_names: Vec::new(),
+            normal_form: None,
+            clock: None,
+        }
+    }
+
+    /// The clock-reading predicate whose convex parts are `parts`, each a
+    /// data predicate over the claim's `over` parameter (`None` for `true`)
+    /// and atomic clock constraints over the `over` object's clocks, for
+    /// tests of the lowering and of the debug output of a claim predicate.
+    #[cfg(test)]
+    pub(crate) fn clocked(
+        slots: usize,
+        parts: Vec<(
+            Option<PredicateDraft>,
+            Vec<filament_checked::model::timed::CheckedClockConstraint>,
+        )>,
+    ) -> Self {
+        Self {
+            body: PredicateBody::Clocked,
+            slots,
+            slot_names: Vec::new(),
+            normal_form: None,
+            clock: Some(
+                parts
+                    .into_iter()
+                    .map(|(data, clocks)| ClockPartDraft {
+                        data: data.map(Box::new),
+                        clocks: clocks
+                            .into_iter()
+                            .map(|constraint| {
+                                (
+                                    constraint,
+                                    crate::check::TimedSite::Source(Span { start: 0, end: 0 }),
+                                )
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
     /// The source-checked Boolean body, absent for an admitted package predicate.
     pub(crate) fn body(&self) -> Option<CheckedNode<'_>> {
         match &self.body {
             PredicateBody::Source(body) => Some(body.root()),
-            PredicateBody::Clocked => None,
+            PredicateBody::Package { .. } | PredicateBody::Clocked => None,
         }
     }
 
     /// The admitted node of a package predicate, absent for a source body.
     pub(crate) fn package_node(&self) -> Option<&NodeKey> {
         match &self.body {
-            PredicateBody::Source(_) => None,
-            PredicateBody::Clocked => None,
+            PredicateBody::Package { node, .. } => Some(node),
+            PredicateBody::Source(_) | PredicateBody::Clocked => None,
         }
     }
 
     /// The admitted occurrence that owns a package predicate.
     pub(crate) fn package_claim(&self) -> Option<&OccurrenceKey> {
         match &self.body {
-            PredicateBody::Source(_) => None,
-            PredicateBody::Clocked => None,
+            PredicateBody::Package { claim, .. } => Some(claim),
+            PredicateBody::Source(_) | PredicateBody::Clocked => None,
         }
     }
 
@@ -687,6 +745,74 @@ pub enum PackageProbabilityClaimBody {
 }
 
 impl ClaimDraft {
+    /// A claim over admitted package nodes, for tests of the lowering of a
+    /// claim: only the node-based forms of the package body are built.
+    #[cfg(test)]
+    pub(crate) fn of_package_claim(form: PackageProbabilityClaimForm) -> Self {
+        let PackageProbabilityClaimForm {
+            occurrence,
+            name,
+            span,
+            declaration_index,
+            subject,
+            profile,
+            scheduler,
+            fairness,
+            fairness_declaring,
+            over,
+            over_node,
+            time_unit,
+            activation: _,
+            confidence,
+            form,
+        } = form;
+        let form = match form {
+            PackageProbabilityClaimBody::MeanTime {
+                until,
+                slots,
+                bound,
+            } => ProbFormDraft::MeanTime {
+                bound,
+                until: PredicateDraft::of_package(occurrence.clone(), until, slots),
+            },
+            PackageProbabilityClaimBody::Eventually {
+                predicate,
+                slots,
+                bound,
+            } => ProbFormDraft::Reach {
+                bound,
+                target: ReachDraft::Eventually(PredicateDraft::of_package(
+                    occurrence.clone(),
+                    predicate,
+                    slots,
+                )),
+            },
+            other => panic!("a node-based package body: {other:?}"),
+        };
+        Self {
+            name,
+            span,
+            subject,
+            profile,
+            scheduler,
+            fairness,
+            fairness_declaring,
+            activation: ActivationDraft::Origin,
+            form,
+            confidence,
+            over: over.map(|(name, object)| OverBinding {
+                name,
+                value_type: ValueType::Reference(object),
+                node: over_node,
+            }),
+            normal_form: None,
+            declared: declaration_index,
+            content: None,
+            occurrence: Some(occurrence),
+            time_unit,
+            statement: None,
+        }
+    }
     /// The location of the whole claim declaration: its `claim`
     /// occurrence's site.
     pub(crate) fn declaration_location(&self) -> Location {

@@ -18,9 +18,8 @@ use ix_trace_rs::trace;
 use fsl_foundation::Span;
 
 use crate::check::{
-    observation, AbstractSide, CheckCause, CheckedMemoryStepKind, CheckedProtocolStepKind,
-    CheckedStepClass, FslCheckedGraph, LabelStep, PackageDeclarations, RefinementCatalogNode,
-    RefinementCause, RefinementDraft, RefinementFairnessOrigin, RefinementRefusal,
+    observation, AbstractSide, CheckCause, FslCheckedGraph, LabelStep, PackageDeclarations,
+    RefinementCatalogNode, RefinementCause, RefinementFairnessOrigin, RefinementRefusal,
     RefinementThreadTarget, RowClass, RowObservation, SemanticCheckRefusal, StepLabel,
     UnsupportedFeature,
 };
@@ -35,6 +34,9 @@ use crate::model::normalize::{normalize, NormalizeOutcome};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
+use filament_checked::model::refinement::{
+    CheckedMemoryStepKind, CheckedProtocolStepKind, CheckedRefinement, CheckedStepClass,
+};
 
 #[allow(dead_code)]
 mod fixture {
@@ -335,7 +337,7 @@ fn unit(protocol: &str, rows: &str) -> String {
 #[trace("TC-542", "FR-137-AC-3")]
 #[test]
 fn protocol_refinement_fairness_includes_default_scheduler_members() {
-    let check_scheduler_set = |refinement: &RefinementDraft| {
+    let check_scheduler_set = |refinement: Refinement<'_>| {
         let fairness = refinement.concrete_fairness();
         let scheduler: Vec<_> = fairness
             .iter()
@@ -430,11 +432,59 @@ fn protocol_refinement_fairness_includes_default_scheduler_members() {
     assert!(only_refinement(&graph).concrete_fairness().is_empty());
 }
 
-fn only_refinement(graph: &FslCheckedGraph) -> &RefinementDraft {
-    let [refinement] = graph.refinements() else {
+/// A checked refinement with the facts beside it.
+#[derive(Clone, Copy)]
+struct Refinement<'g> {
+    record: &'g CheckedRefinement,
+    facts: &'g crate::check::source_facts::RefinementFacts,
+}
+
+impl std::ops::Deref for Refinement<'_> {
+    type Target = CheckedRefinement;
+
+    fn deref(&self) -> &CheckedRefinement {
+        self.record
+    }
+}
+
+impl<'g> Refinement<'g> {
+    fn steps(&self) -> &'g [filament_checked::model::refinement::CheckedStepRow] {
+        self.record.steps()
+    }
+
+    fn concrete_protocol(&self) -> Option<&'g filament_exact::NodeKey> {
+        self.record.concrete_protocol()
+    }
+
+    fn abstract_side(&self) -> &'g AbstractSide {
+        self.facts.abstract_side()
+    }
+
+    fn abstract_internal(&self) -> &'g [crate::check::AbstractStepClass] {
+        self.facts.abstract_internal()
+    }
+
+    fn concrete_fairness(&self) -> &'g [crate::check::RefinementFairness] {
+        self.facts.concrete_fairness()
+    }
+
+    fn class_catalog(&self) -> Option<&'g crate::check::RefinementClassCatalog> {
+        self.facts.class_catalog()
+    }
+
+    fn step_simulations(&self) -> &'g [crate::check::StepSimulationEntry] {
+        self.facts.step_simulations()
+    }
+}
+
+fn only_refinement(graph: &FslCheckedGraph) -> Refinement<'_> {
+    let [record] = graph.refinements() else {
         panic!("one refinement: {:?}", graph.refinements());
     };
-    refinement
+    Refinement {
+        record,
+        facts: &graph.refinement_facts()[0],
+    }
 }
 
 fn assert_missing_row(cause: &RefinementCause, class: RowClass, name: &str) {
@@ -459,7 +509,8 @@ fn text_of(text: &str, span: Span) -> &str {
 fn a_protocol_refinement_has_one_row_per_step_class() {
     let graph = checks(&unit(&fill(""), ROWS));
     let refinement = only_refinement(&graph);
-    let classes: Vec<&CheckedStepClass> = refinement.steps().iter().map(|row| &row.class).collect();
+    let classes: Vec<&CheckedStepClass> =
+        refinement.steps().iter().map(|row| row.class()).collect();
     let node = |name: &str| {
         let protocol = graph.protocol("Fill").expect("the checked Fill");
         protocol
@@ -661,7 +712,7 @@ fn an_attempt_node_row_takes_precedence_over_its_operation_row() {
     let attempt = refinement
         .steps()
         .iter()
-        .find(|row| matches!(row.class, CheckedStepClass::AttemptNode(_)))
+        .find(|row| matches!(row.class(), CheckedStepClass::AttemptNode(_)))
         .expect("the node row of A");
     assert_eq!(observation(attempt), RowObservation::Either);
     assert_eq!(refinement.steps().len(), 7);
@@ -1010,7 +1061,8 @@ fn without(rows: &str, row: &str) -> String {
 fn a_template_a_trigger_and_event_nodes_need_their_own_rows() {
     let graph = checks(&unit(REFUNDS, REFUND_ROWS));
     let refinement = only_refinement(&graph);
-    let classes: Vec<&CheckedStepClass> = refinement.steps().iter().map(|row| &row.class).collect();
+    let classes: Vec<&CheckedStepClass> =
+        refinement.steps().iter().map(|row| row.class()).collect();
     for class in [
         CheckedStepClass::CompensationEnd("Refund".to_owned()),
         CheckedStepClass::CompensationFail("Refund".to_owned()),
@@ -1101,7 +1153,7 @@ fn a_cattempt_is_covered_by_its_operations_row_or_its_templates() {
     let classes: Vec<&CheckedStepClass> = only_refinement(&graph)
         .steps()
         .iter()
-        .map(|row| &row.class)
+        .map(|row| row.class())
         .collect();
     assert!(classes.contains(&&CheckedStepClass::CompensationAttempt("Refund".to_owned())));
     assert!(classes
@@ -1345,7 +1397,7 @@ fn assert_one_class_per_compensation_outcome(graph: &FslCheckedGraph) {
     let classes: Vec<&CheckedStepClass> = only_refinement(graph)
         .steps()
         .iter()
-        .map(|row| &row.class)
+        .map(|row| row.class())
         .collect();
     let refund = || "Refund".to_owned();
     for class in [
@@ -1576,7 +1628,7 @@ fn a_weak_memory_model_needs_a_row_for_each_internal_step() {
     assert!(only_refinement(&graph)
         .steps()
         .iter()
-        .any(|row| row.class == CheckedStepClass::MemoryStep(CheckedMemoryStepKind::Flush)));
+        .any(|row| *row.class() == CheckedStepClass::MemoryStep(CheckedMemoryStepKind::Flush)));
     let found = refused(&unit(&tso, ROWS));
     assert_missing_row(only(&found).refinement(), RowClass::Memory, "memory flush");
 
@@ -1623,7 +1675,7 @@ fn a_weak_memory_model_needs_a_row_for_each_internal_step() {
     let flushes = only_refinement(&graph)
         .steps()
         .iter()
-        .filter(|row| row.class == CheckedStepClass::MemoryStep(CheckedMemoryStepKind::Flush))
+        .filter(|row| *row.class() == CheckedStepClass::MemoryStep(CheckedMemoryStepKind::Flush))
         .count();
     assert_eq!(flushes, 1);
 }
@@ -1652,7 +1704,9 @@ fn a_parallel_needs_one_memory_drain_row_under_every_source_default_model() {
         let drains = only_refinement(&graph)
             .steps()
             .iter()
-            .filter(|row| row.class == CheckedStepClass::MemoryStep(CheckedMemoryStepKind::Drain))
+            .filter(|row| {
+                *row.class() == CheckedStepClass::MemoryStep(CheckedMemoryStepKind::Drain)
+            })
             .count();
         assert_eq!(drains, 1, "{memory}");
 
@@ -1710,7 +1764,7 @@ fn a_parallel_needs_one_memory_drain_row_under_every_source_default_model() {
     let drains = only_refinement(&graph)
         .steps()
         .iter()
-        .filter(|row| row.class == CheckedStepClass::MemoryStep(CheckedMemoryStepKind::Drain))
+        .filter(|row| *row.class() == CheckedStepClass::MemoryStep(CheckedMemoryStepKind::Drain))
         .count();
     assert_eq!(drains, 1);
     let found = refused(&unit(&two, &without(&two_rows, drain)));
@@ -1796,8 +1850,8 @@ fn a_send_and_a_receive_need_node_rows() {
     let kinds: Vec<CheckedProtocolStepKind> = only_refinement(&graph)
         .steps()
         .iter()
-        .filter_map(|row| match row.class {
-            CheckedStepClass::ProtocolNode { kind, .. } => Some(kind),
+        .filter_map(|row| match row.class() {
+            CheckedStepClass::ProtocolNode { kind, .. } => Some(*kind),
             _ => None,
         })
         .collect();
@@ -1841,8 +1895,8 @@ fn an_await_needs_a_timeout_row_and_its_matched_event_a_row() {
     let kinds: Vec<CheckedProtocolStepKind> = only_refinement(&graph)
         .steps()
         .iter()
-        .filter_map(|row| match row.class {
-            CheckedStepClass::ProtocolNode { kind, .. } => Some(kind),
+        .filter_map(|row| match row.class() {
+            CheckedStepClass::ProtocolNode { kind, .. } => Some(*kind),
             _ => None,
         })
         .collect();
@@ -2140,7 +2194,7 @@ fn an_application_on_an_attempt_or_template_row_is_typed_over_its_operation() {
     let attempt = only_refinement(&graph)
         .steps()
         .iter()
-        .find(|row| matches!(row.class, CheckedStepClass::AttemptNode(_)))
+        .find(|row| matches!(row.class(), CheckedStepClass::AttemptNode(_)))
         .expect("the row of A");
     assert!(matches!(
         observation(attempt),
@@ -2167,7 +2221,7 @@ fn an_application_on_an_attempt_or_template_row_is_typed_over_its_operation() {
     let template = only_refinement(&graph)
         .steps()
         .iter()
-        .find(|row| matches!(row.class, CheckedStepClass::CompensationAttempt(_)))
+        .find(|row| matches!(row.class(), CheckedStepClass::CompensationAttempt(_)))
         .expect("the row of Refund");
     assert!(matches!(
         observation(template),
