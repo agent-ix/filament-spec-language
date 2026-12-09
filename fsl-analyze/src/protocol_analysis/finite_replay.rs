@@ -391,7 +391,7 @@ enum RequiredClause<'a> {
 }
 
 impl RequiredClause<'_> {
-    fn clause(&self) -> filament_checked::model::temporal::CheckedTemporalClause {
+    fn clause(&self) -> &filament_checked::model::temporal::CheckedTemporalClause {
         match self {
             Self::Source(node) => node.clause(),
             Self::Package { clause, .. } => clause,

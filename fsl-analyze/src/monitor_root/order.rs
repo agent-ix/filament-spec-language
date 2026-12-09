@@ -193,7 +193,7 @@ fn select_time_source<'a, Policy: Selection>(
     let mut selected = None;
     for clause in graph.temporal_clauses() {
         policy.work(1)?;
-        if !policy.node(&clause.identity(), subject.clause_node())?
+        if !policy.node(clause.identity(), subject.clause_node())?
             || !policy.text(
                 clause.claim().role().as_str(),
                 subject.occurrence().origin().role().as_str(),
@@ -208,14 +208,13 @@ fn select_time_source<'a, Policy: Selection>(
         }
     }
     let clause = selected.ok_or_else(|| refuse(ModelStepOrderRefusalCode::MissingClause))?;
-    let binding = clause
-        .clause()
-        .time_binding()
+    let binding = crate::source_facts::temporal_clause_facts(graph, clause)
+        .and_then(|facts| facts.time_binding())
         .ok_or_else(|| refuse(ModelStepOrderRefusalCode::MissingModelTime))?;
     let mut model = None;
     for candidate in graph.timed_models() {
         policy.work(1)?;
-        if policy.text(candidate.model(), &binding.model)? {
+        if policy.text(candidate.model(), &binding.model())? {
             model = Some(candidate);
             break;
         }
@@ -226,8 +225,8 @@ fn select_time_source<'a, Policy: Selection>(
         policy.work(1)?;
         if policy.text(&source.model, model.model())?
             && policy.node(&source.model_node, model.model_node())?
-            && policy.kind(&source.source, &binding.source)?
-            && policy.text(&source.unit, &binding.unit)?
+            && policy.kind(&source.source, &binding.source())?
+            && policy.text(&source.unit, &binding.unit())?
         {
             if selected.is_some() {
                 return Err(refuse(ModelStepOrderRefusalCode::MissingTimeSource).into());

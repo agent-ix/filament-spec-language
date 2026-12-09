@@ -554,7 +554,7 @@ fn observed_fields(
             budget.step()?;
             let range = timed.model().clock_parameters().iter().find(|range| {
                 range.position() == *position
-                    && range.operation().declaring() == declaring
+                    && range.operation().declaring() == &declaring
                     && range.operation().declaration().name() == name
             });
             match range {

@@ -392,7 +392,7 @@ impl ProtocolOrderKeys {
                     .graph()
                     .temporal_clauses()
                     .get(requirement.temporal)
-                    .map(|clause| (index, clause.identity()))
+                    .map(|clause| (index, clause.identity().clone()))
                     .ok_or_else(missing_key)
             })
             .collect::<Result<_, _>>()?;

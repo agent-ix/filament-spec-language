@@ -167,20 +167,6 @@ use super::graph::{
 use super::reduce;
 use crate::analyze::EngineBounds;
 
-fn source_copy_group(copy: &CopyGroup) -> filament_checked::model::hyper::CopyGroup {
-    filament_checked::model::hyper::CopyGroup {
-        classes: copy.classes().to_vec(),
-        generators: copy
-            .generators()
-            .iter()
-            .map(|generator| filament_checked::model::hyper::CopyGenerator {
-                first: generator.first(),
-                second: generator.second(),
-                atoms: generator.atoms().to_vec(),
-            })
-            .collect(),
-    }
-}
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_route::reductions::Reductions;
 use lift::{through, Lifted};
@@ -1207,7 +1193,7 @@ impl<'a> Run<'_, 'a> {
                     members: &members,
                     edges: &edges,
                     automaton: &run.product.automaton(),
-                    reduction: run.reduced.then(|| source_copy_group(&self.copy)),
+                    reduction: run.reduced.then(|| self.copy.clone()),
                     cancel: self.cancel,
                 })
                 .map_err(|_| fault("hyper-product-certificate"))

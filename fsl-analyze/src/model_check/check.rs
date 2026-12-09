@@ -1033,7 +1033,7 @@ pub(super) fn refuse_capture_read(
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Ok(());
     };
-    let declared: Vec<_> = clause.captures().collect();
+    let declared = clause.captures();
     // The first capture, in source order, that a condition reads and that the
     // route cannot key.
     let refused = letters.captured_reads().into_iter().find(|index| {
