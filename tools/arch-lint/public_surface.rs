@@ -65,17 +65,64 @@ fn check_with_baseline_indexed(
     origin_fingerprint: u64,
     active_fingerprint: u64,
 ) -> Result<(String, bool), String> {
-    let observed = unused_public_items(workspace_root)?;
+    let current = scan_public_surface(workspace_root)?;
+    let observed = current.unused;
     let baseline = parse_baseline(baseline)?;
     check_fingerprints(&baseline.text, origin_fingerprint, active_fingerprint)?;
     let mut report = format!("public-surface: {} unused public items\n", observed.len());
     let mut passed = true;
+    let mut replacements = BTreeSet::new();
     for key in baseline.active.difference(&baseline.origin) {
-        passed = false;
-        let _ = writeln!(
-            report,
-            "{key}: baseline entry is not in the frozen origin inventory"
-        );
+        match baseline.replacements.get(key) {
+            Some(origin) if baseline.origin.contains(origin) => {
+                if key.package != origin.package {
+                    passed = false;
+                    let _ = writeln!(
+                        report,
+                        "{key}: replacement origin row {origin} belongs to a different crate"
+                    );
+                }
+                if !replacements.insert(origin.clone()) {
+                    passed = false;
+                    let _ = writeln!(
+                        report,
+                        "{key}: origin row {origin} is replaced more than once"
+                    );
+                }
+                if current.items.contains(origin) {
+                    passed = false;
+                    let _ = writeln!(
+                        report,
+                        "{key}: replacement origin row {origin} still exists"
+                    );
+                }
+            }
+            _ => {
+                passed = false;
+                let _ = writeln!(report, "{key}: baseline entry is not in the frozen origin inventory or names an invalid replacement");
+            }
+        }
+    }
+    for package in baseline
+        .active
+        .iter()
+        .map(|key| &key.package)
+        .collect::<BTreeSet<_>>()
+    {
+        let active_count = baseline
+            .active
+            .iter()
+            .filter(|key| &key.package == package)
+            .count();
+        let origin_count = baseline
+            .origin
+            .iter()
+            .filter(|key| &key.package == package)
+            .count();
+        if active_count > origin_count {
+            passed = false;
+            let _ = writeln!(report, "{package}: active public-surface count {active_count} exceeds frozen origin count {origin_count}");
+        }
     }
     for (key, reason) in &observed {
         if baseline.active.contains(key) {
@@ -108,10 +155,11 @@ pub fn baseline_snapshot(workspace_root: &Path) -> Result<BaselineSnapshot, Stri
 }
 
 fn baseline_snapshot_indexed(workspace_root: &Path) -> Result<BaselineSnapshot, String> {
-    let observed = unused_public_items(workspace_root)?;
+    let observed = scan_public_surface(workspace_root)?.unused;
     let mut contents = String::from(
         "# Initial public items with no caller outside their crate.\n\
-         # format: section<TAB>package<TAB>kind<TAB>item-path\n",
+         # format: section<TAB>package<TAB>kind<TAB>item-path\n\
+         # replacement: baseline<TAB>package<TAB>kind<TAB>item-path<TAB>replaces<TAB>origin-package<TAB>origin-kind<TAB>origin-item-path\n",
     );
     for key in observed.keys() {
         for section in ["origin", "baseline"] {
@@ -195,8 +243,13 @@ struct Reference {
 type Unused = BTreeMap<ApiKey, &'static str>;
 type ItemIndex = BTreeMap<(String, String), Vec<ApiKey>>;
 
+struct PublicSurface {
+    unused: Unused,
+    items: BTreeSet<ApiKey>,
+}
+
 #[implements("FR-060-AC-11")]
-fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
+fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     let workspace_root = absolute_root(workspace_root)?;
     let packages = packages(&workspace_root)?;
     let mut items = BTreeMap::<ApiKey, ApiItem>::new();
@@ -306,7 +359,10 @@ fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
         !production_uses.contains(key)
             && !(items.get(key).is_some_and(|item| item.test_support) && test_uses.contains(key))
     });
-    Ok(unused)
+    Ok(PublicSurface {
+        unused,
+        items: items.into_keys().collect(),
+    })
 }
 
 fn absolute_root(path: &Path) -> Result<PathBuf, String> {
@@ -1570,11 +1626,13 @@ struct Baseline {
     text: String,
     origin: BTreeSet<ApiKey>,
     active: BTreeSet<ApiKey>,
+    replacements: BTreeMap<ApiKey, ApiKey>,
 }
 
 fn parse_baseline(text: &str) -> Result<Baseline, String> {
     let mut origin = BTreeSet::new();
     let mut active = BTreeSet::new();
+    let mut replacements = BTreeMap::new();
     for (line_number, line) in text.lines().enumerate() {
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
@@ -1584,9 +1642,6 @@ fn parse_baseline(text: &str) -> Result<Baseline, String> {
         let package = columns.next().filter(|value| !value.is_empty());
         let kind = columns.next().filter(|value| !value.is_empty());
         let path = columns.next().filter(|value| !value.is_empty());
-        if columns.next().is_some() {
-            return Err(invalid_baseline(line_number + 1));
-        }
         let (Some(package), Some(kind), Some(path)) = (package, kind, path) else {
             return Err(invalid_baseline(line_number + 1));
         };
@@ -1595,6 +1650,25 @@ fn parse_baseline(text: &str) -> Result<Baseline, String> {
             kind: kind.to_owned(),
             path: path.to_owned(),
         };
+        let replacement = match (section, columns.next()) {
+            ("baseline", Some("replaces")) => {
+                let (Some(package), Some(kind), Some(path)) =
+                    (columns.next(), columns.next(), columns.next())
+                else {
+                    return Err(invalid_baseline(line_number + 1));
+                };
+                Some(ApiKey {
+                    package: package.to_owned(),
+                    kind: kind.to_owned(),
+                    path: path.to_owned(),
+                })
+            }
+            (_, None) => None,
+            _ => return Err(invalid_baseline(line_number + 1)),
+        };
+        if columns.next().is_some() || (section == "origin" && replacement.is_some()) {
+            return Err(invalid_baseline(line_number + 1));
+        }
         let rows = match section {
             "origin" => &mut origin,
             "baseline" => &mut active,
@@ -1603,11 +1677,20 @@ fn parse_baseline(text: &str) -> Result<Baseline, String> {
         if !rows.insert(key.clone()) {
             return Err(invalid_baseline(line_number + 1));
         }
+        if let Some(origin) = replacement {
+            replacements.insert(key, origin);
+        }
+    }
+    if replacements.keys().any(|key| origin.contains(key)) {
+        return Err(
+            "public-surface: an origin baseline row cannot be marked as a replacement".into(),
+        );
     }
     Ok(Baseline {
         text: text.to_owned(),
         origin,
         active,
+        replacements,
     })
 }
 
@@ -1639,7 +1722,7 @@ fn fingerprint(text: &str, section: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_fingerprints, check_with_baseline, fingerprint, unused_public_items};
+    use super::{check_fingerprints, check_with_baseline, fingerprint, scan_public_surface};
     use ix_trace_rs::trace;
     use std::fs;
     use std::io::Write;
@@ -1671,7 +1754,9 @@ mod tests {
     #[test]
     fn used_items_are_accepted_and_unused_or_test_only_items_are_rejected() {
         let fixture = fixture();
-        let unused = unused_public_items(fixture.path()).expect("source scan");
+        let unused = scan_public_surface(fixture.path())
+            .expect("source scan")
+            .unused;
         let paths: Vec<_> = unused.keys().map(|key| key.path.as_str()).collect();
         assert!(paths.contains(&"Unused"));
         assert!(paths.contains(&"Service::dormant"));
@@ -1732,5 +1817,92 @@ mod tests {
         .expect("the workspace scan completes");
         assert!(!passed);
         assert!(report.contains("provider\tstruct\tUnused: new unused public item"));
+    }
+
+    fn replacement_baseline(fixture: &tempfile::TempDir, replacements: &[&str]) -> String {
+        let current = scan_public_surface(fixture.path()).expect("source scan");
+        let mut rows = String::from("origin\tprovider\tstruct\tUnused\n");
+        for key in current.unused.keys().filter(|key| {
+            !(key.package == "provider"
+                && key.kind == "struct"
+                && (key.path == "Unused" || replacements.contains(&key.path.as_str())))
+        }) {
+            rows.push_str(&format!("origin\t{key}\n"));
+            rows.push_str(&format!("baseline\t{key}\n"));
+        }
+        for path in replacements {
+            rows.push_str(&format!(
+                "baseline\tprovider\tstruct\t{path}\treplaces\tprovider\tstruct\tUnused\n"
+            ));
+        }
+        rows
+    }
+
+    fn replace_fixture_item(fixture: &tempfile::TempDir, keep_origin: bool) {
+        let source = fs::read_to_string(fixture.path().join("provider/src/lib.rs")).unwrap();
+        let source = if keep_origin {
+            source
+        } else {
+            source.replace("pub struct Unused;\n", "")
+        };
+        fs::write(
+            fixture.path().join("provider/src/lib.rs"),
+            format!("{source}\npub struct NewApi;\npub struct AnotherApi;\n"),
+        )
+        .unwrap();
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn baseline_accepts_one_for_one_replacement_of_removed_origin_item() {
+        let fixture = fixture();
+        replace_fixture_item(&fixture, false);
+        let baseline = replacement_baseline(&fixture, &["NewApi"]);
+        let (report, passed) = check_with_baseline(
+            fixture.path(),
+            &baseline,
+            fingerprint(&baseline, "origin"),
+            fingerprint(&baseline, "baseline"),
+        )
+        .expect("workspace scan completes");
+        assert!(passed, "{report}");
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn baseline_rejects_replacement_while_origin_item_still_exists() {
+        let fixture = fixture();
+        replace_fixture_item(&fixture, true);
+        let baseline = replacement_baseline(&fixture, &["NewApi"]);
+        let (report, passed) = check_with_baseline(
+            fixture.path(),
+            &baseline,
+            fingerprint(&baseline, "origin"),
+            fingerprint(&baseline, "baseline"),
+        )
+        .expect("workspace scan completes");
+        assert!(!passed);
+        assert!(report.contains("replacement origin row provider\tstruct\tUnused still exists"));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn baseline_rejects_using_one_origin_row_for_two_replacements() {
+        let fixture = fixture();
+        replace_fixture_item(&fixture, false);
+        let baseline = replacement_baseline(&fixture, &["NewApi", "AnotherApi"]);
+        let (report, passed) = check_with_baseline(
+            fixture.path(),
+            &baseline,
+            fingerprint(&baseline, "origin"),
+            fingerprint(&baseline, "baseline"),
+        )
+        .expect("workspace scan completes");
+        assert!(!passed);
+        assert!(report.contains("replaced more than once"));
+        assert!(
+            report.contains("active public-surface count")
+                && report.contains("exceeds frozen origin count")
+        );
     }
 }
