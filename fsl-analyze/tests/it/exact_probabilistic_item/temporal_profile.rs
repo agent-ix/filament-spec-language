@@ -91,7 +91,7 @@ fn bounded_nested_eventually_always_uses_the_literal_horizon_110() {
         routes.push(route.to_owned());
         let claim = claims
             .iter()
-            .find(|claim| claim.name == "Nested")
+            .find(|claim| claim.name() == "Nested")
             .expect("both routes retain the qualified nested formula");
         let item = claim_identity(claim).unwrap();
         let checked = subject.check_document(claims, &item, bytes, document_limits, &Cancel::new());

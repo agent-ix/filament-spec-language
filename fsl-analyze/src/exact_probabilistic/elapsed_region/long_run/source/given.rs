@@ -551,13 +551,8 @@ mod eligible_map_tests {
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
         let timed = TimedSystem::new(&system, "M").unwrap();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("native delay fraction")
         };
         let DelayDistribution::Discrete(rows) =
@@ -581,7 +576,7 @@ mod eligible_map_tests {
         );
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().as_ref().unwrap().value_type)
             .unwrap()
             .into_instances()
             .pop()

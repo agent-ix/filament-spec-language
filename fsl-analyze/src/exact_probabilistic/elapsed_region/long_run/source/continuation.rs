@@ -213,19 +213,14 @@ mod tests {
         let system = original
             .scoped_probability_worker(work.clone(), &cancel)
             .unwrap();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let mut limits = crate::exact_probabilistic::ExactProbLimits::default();
         limits.document.storage_bytes = 1 << 28;
         let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().as_ref().unwrap().value_type)
             .unwrap()
             .into_instances()
             .pop()

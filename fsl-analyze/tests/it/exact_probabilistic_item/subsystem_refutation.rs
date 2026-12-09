@@ -1576,7 +1576,7 @@ fn reidentified(
             })
             .collect::<Vec<_>>()
     });
-    let base = reidentified_base(&doc, world.claim(name));
+    let base = reidentified_base(&doc, world.claim.claim()(name));
     let mut offered = found.clone();
     offered.item = base.identity.clone();
     offered.subsystem = Some(Box::new(

@@ -59,7 +59,7 @@ use filament_checked::model::probabilistic::ProbForm;
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         panic!("the bounded event must remain a checked formula");
     };

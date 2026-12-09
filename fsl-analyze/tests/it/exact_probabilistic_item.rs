@@ -86,13 +86,13 @@ use filament_checked::model::probabilistic::ProbScheduler;
             })
             .unwrap_or_default()
     };
-    let bound = match &claim.form {
+    let bound = match &claim.form() {
         ProbForm::Reach { bound, .. }
         | ProbForm::Probability { bound, .. }
         | ProbForm::ExpectedReward { bound, .. } => bound,
         _ => panic!("no subsystem base for this form"),
     };
-    let optimization = match (&claim.scheduler, bound) {
+    let optimization = match (&claim.scheduler(), bound) {
         (ProbScheduler::Workload(_), _) => fsl_replay::ProbabilityObjective::Workload,
         (ProbScheduler::Every, Bound::AtLeast(_)) => fsl_replay::ProbabilityObjective::Minimum,
         (ProbScheduler::Every, Bound::AtMost(_)) => fsl_replay::ProbabilityObjective::Maximum,
@@ -1933,7 +1933,7 @@ use filament_checked::model::probabilistic::ProbForm;
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         panic!("bounded formula");
     };
@@ -2158,7 +2158,7 @@ use filament_checked::model::probabilistic::ProbForm;
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         panic!("bounded formula");
     };

@@ -437,12 +437,7 @@ fn check(
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim(claim)
-        .expect("the claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), claim);
     world.checker().check_document(
         world.package.graph().probabilistic_model().claims(),
         &fsl_analyze::analyze::claim_identity(claim).expect("an identity"),
@@ -668,12 +663,7 @@ fn seed_qsl_3445_the_digital_route_declines_with_the_adr_038_reason() {
     let world = seed_3445_world();
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Quantile")
-        .expect("the claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "Quantile");
     let conditions = route_conditions(&system, &timed, claim, &Cancel::new())
         .expect("the route conditions read without a native expansion stop")
         .expect("the claim's delays are not continuous");

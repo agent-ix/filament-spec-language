@@ -32,7 +32,7 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
     let subject = world.checker();
     let claim = world.claim("Likely");
     let over = claim
-        .over
+        .over()
         .as_ref()
         .expect("the claim has an over parameter");
     assert!(matches!(&over.value_type, ValueType::Reference(_)));
@@ -79,7 +79,7 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
         .expect("a bounded subject with no initial state admits before binding");
     let claim = world.claim("Likely");
     let over = claim
-        .over
+        .over()
         .as_ref()
         .expect("the claim has an over parameter");
     assert!(matches!(

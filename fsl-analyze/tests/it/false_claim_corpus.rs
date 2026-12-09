@@ -593,7 +593,7 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
     let reference_verdict = |name: &str| {
         fsl_definitional_reference::decide_bounded_probability_claim(
             graph,
-            world.claim(name),
+            world.claim.claim()(name),
             &chain,
             &states,
             0,
@@ -1240,7 +1240,7 @@ fn reference_refuses_a_bounded_claim_past_its_horizon_bound() {
     .expect("the checked support fixes each post-state");
     let refusal = fsl_definitional_reference::decide_bounded_probability_claim(
         graph,
-        world.claim("Far"),
+        world.claim.claim()("Far"),
         &chain,
         &states,
         0,

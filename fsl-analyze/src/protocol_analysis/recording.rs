@@ -8430,7 +8430,7 @@ use filament_checked::model::protocol::CheckedControlTree;
                 .max()
                 .unwrap_or(0)
         };
-        match control.kind.label() {
+        match control.kind().label() {
             "send" | "receive" | "event" | "attempt" | "effect" | "commit" => {
                 let name = qualified_name(protocol, control);
                 let instance = &document.observations[position].instance;
@@ -8443,13 +8443,13 @@ use filament_checked::model::protocol::CheckedControlTree;
                     })
                     .count()
             }
-            "sequence" => counts(&control.children),
+            "sequence" => counts(&control.children()),
             "choice" => choice_observations(protocol, document, position, control).len(),
             "parallel" => control
-                .children
+                .children()
                 .iter()
                 .filter_map(|branch| protocol.controls.control(*branch))
-                .map(|branch| counts(&branch.children))
+                .map(|branch| counts(&branch.children()))
                 .max()
                 .unwrap_or(0),
             _ => 0,
@@ -8463,7 +8463,7 @@ use filament_checked::model::protocol::CheckedControlTree;
         repeat: &CheckedControl,
         out: &mut Vec<Predecessor>,
     ) {
-        let Some(body) = repeat.children.first() else {
+        let Some(body) = repeat.children().first() else {
             return;
         };
         let iterations = iteration_count_recursive(protocol, document, position, *body);
@@ -8503,10 +8503,10 @@ use filament_checked::model::protocol::CheckedControlTree;
             None => Predecessor::Node(name),
             Some(occurrence) => Predecessor::Last(name, occurrence),
         };
-        match control.kind.label() {
+        match control.kind().label() {
             "send" | "receive" | "event" | "attempt" | "effect" | "commit" => out.push(step(name)),
             "sequence" => {
-                for child in &control.children {
+                for child in &control.children() {
                     collect_predecessors_recursive(
                         protocol, document, position, *child, occurrence, out,
                     );
@@ -8516,7 +8516,7 @@ use filament_checked::model::protocol::CheckedControlTree;
                 None => {
                     let mut taken = false;
                     for case in control
-                        .children
+                        .children()
                         .iter()
                         .filter_map(|child| protocol.controls.control(*child))
                     {
@@ -8524,7 +8524,7 @@ use filament_checked::model::protocol::CheckedControlTree;
                         if count(&case_name) > 0 {
                             taken = true;
                             out.push(Predecessor::Node(case_name));
-                            for child in &case.children {
+                            for child in &case.children() {
                                 collect_predecessors_recursive(
                                     protocol, document, position, *child, None, out,
                                 );
@@ -8547,12 +8547,12 @@ use filament_checked::model::protocol::CheckedControlTree;
                         .filter(|other| document.observations[**other].node == case_name)
                         .count();
                     let case = control
-                        .children
+                        .children()
                         .iter()
                         .filter_map(|child| protocol.controls.control(*child))
                         .find(|case| qualified_name(protocol, case) == case_name);
                     out.push(Predecessor::Last(case_name, times));
-                    for child in case.iter().flat_map(|case| &case.children) {
+                    for child in case.iter().flat_map(|case| &case.children()) {
                         collect_predecessors_recursive(
                             protocol,
                             document,
@@ -8577,7 +8577,7 @@ use filament_checked::model::protocol::CheckedControlTree;
             "repeat" => {
                 last_iteration_recursive(protocol, document, position, control, out);
                 let mut exhausted = Vec::new();
-                for child in control.children.iter().skip(1) {
+                for child in control.children().iter().skip(1) {
                     collect_predecessors_recursive(
                         protocol,
                         document,
@@ -8619,12 +8619,12 @@ use filament_checked::model::protocol::CheckedControlTree;
                 >= needed
         };
         control
-            .children
+            .children()
             .iter()
             .filter_map(|child| protocol.controls.control(*child))
             .map(|branch| {
                 let mut steps = Vec::new();
-                for child in &branch.children {
+                for child in &branch.children() {
                     collect_predecessors_recursive(
                         protocol, document, position, *child, occurrence, &mut steps,
                     );
@@ -8635,7 +8635,7 @@ use filament_checked::model::protocol::CheckedControlTree;
                     Predecessor::Undecided => false,
                 });
                 BranchSteps {
-                    label: branch.name.clone(),
+                    label: branch.name().clone(),
                     steps,
                     done,
                 }
@@ -8652,7 +8652,7 @@ use filament_checked::model::protocol::CheckedControlTree;
             return;
         };
         out.insert(qualified_name(protocol, control));
-        for child in &control.children {
+        for child in &control.children() {
             subtree_nodes_recursive(protocol, *child, out);
         }
     }
@@ -8670,7 +8670,7 @@ use filament_checked::model::protocol::CheckedControlTree;
         if current == target {
             return true;
         }
-        for child in &control.children {
+        for child in &control.children() {
             if control_path_recursive(protocol, *child, target, path) {
                 return true;
             }
@@ -8863,7 +8863,7 @@ use filament_checked::model::protocol::CheckedControlTree;
                     for _ in 0..rng.below(3) {
                         inner_children.push(child(rng, controls, budget));
                     }
-                    controls[at].children = inner_children
+                    controls[at].children() = inner_children
                         .into_iter()
                         .map(ProtocolNodeId::new)
                         .collect();
@@ -8877,7 +8877,7 @@ use filament_checked::model::protocol::CheckedControlTree;
             }
             _ => {}
         }
-        controls[node].children = children.into_iter().map(ProtocolNodeId::new).collect();
+        controls[node].children() = children.into_iter().map(ProtocolNodeId::new).collect();
         node
     }
 
@@ -8898,9 +8898,9 @@ use filament_checked::model::protocol::CheckedControlTree;
             let protocol = protocol(controls);
             let names: Vec<(&str, String)> = protocol
                 .controls
-                .controls
+                .controls()
                 .iter()
-                .filter_map(|control| match control.kind {
+                .filter_map(|control| match control.kind() {
                     ProtocolNodeKind::Event
                     | ProtocolNodeKind::Send
                     | ProtocolNodeKind::Attempt => {
@@ -8919,9 +8919,9 @@ use filament_checked::model::protocol::CheckedControlTree;
             let document = document(&observed);
             let mut nodes: Vec<ProtocolNodeId> = protocol
                 .controls
-                .controls
+                .controls()
                 .iter()
-                .map(|control| control.node)
+                .map(|control| control.node())
                 .collect();
             nodes.push(ProtocolNodeId::new(usize::MAX));
             let root = ProtocolNodeId::new(0);
@@ -8979,7 +8979,7 @@ use filament_checked::model::protocol::CheckedControlTree;
                     control_path_recursive(&protocol, root, *target, &mut recursive)
                 );
                 let ids = |path: &[&CheckedControl]| {
-                    path.iter().map(|control| control.node).collect::<Vec<_>>()
+                    path.iter().map(|control| control.node()).collect::<Vec<_>>()
                 };
                 assert_eq!(ids(&walked), ids(&recursive));
             }

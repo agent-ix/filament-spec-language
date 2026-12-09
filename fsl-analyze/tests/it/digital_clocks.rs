@@ -119,12 +119,7 @@ fn build_with_limits(
     claim: &str,
     limits: ExactProbLimits,
 ) -> Result<ProbBuild, ProductRefusal> {
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim(claim)
-        .expect("the claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), claim);
     build_product(
         ProductRequest {
             subject: ModelSubject {
@@ -1542,12 +1537,7 @@ fn free_delay_refusal_names_product_key_and_transition() {
          workload One on M { weight Call::send = 1; weight Call::spin = 1; }\n",
         &deadline_claim("Under", "under One", ">= 0.99", "eventually"),
     );
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Under")
-        .expect("the exact workload claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "Under");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1621,12 +1611,7 @@ fn free_delay_refusal_names_product_key_and_transition() {
 #[test]
 fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
     let world = one_workload("delay M::Call::send ~ exponential(1);\n");
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Under")
-        .expect("the exact workload claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "Under");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1734,7 +1719,7 @@ fn delay_weighting_and_elapsed_quantiles_check_over_retx() {
                 ..
             },
             ..
-        } if measure.weight == Some(Weighting::Delay)
+        } if measure.weight() == Some(Weighting::Delay)
     ));
 
     for name in ["ElapsedMillis", "ElapsedSeconds"] {
@@ -1951,7 +1936,7 @@ fn untimed_delay_names_missing_binding_and_duration_stays_a_reward() {
     );
     let duration_world = crate::prob_world::World::new(&duration);
     assert!(matches!(
-        &duration_world.claim("Duration").form,
+        &duration_world.claim("Duration").form(),
         ProbForm::LongRunFraction {
             weight: Some(Weighting::Reward(name)),
             ..
@@ -2116,12 +2101,7 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
         ),
         "{minimum:#?}"
     );
-    let selected = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Nested")
-        .expect("the claim checks");
+    let selected = crate::claims::claim_ref(world.package.graph(), "Nested");
     let identity = selected
         .occurrence()
         .expect("the claim has a package identity");
@@ -2439,12 +2419,7 @@ fn assert_forged_initial_values_rejected(
         .collect();
     assert!(!initial_rows.is_empty(), "the exact value has initial rows");
     let identity = claim_identity(
-        world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(claim)
-            .expect("the claim checks"),
+        crate::claims::claim_ref(world.package.graph(), claim),
     )
     .expect("an identity");
     for initial_row in initial_rows {
@@ -3341,12 +3316,7 @@ fn a_deep_window_residual_is_keyed_by_the_builder_on_a_small_stack() {
     let formula = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
     let world = retx(GUARD, true, "", &every_window("Deep", ">= 0.99", formula));
     let probe = |sorted: bool| {
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Deep")
-            .expect("the claim checks");
+        let claim = crate::claims::claim_ref(world.package.graph(), "Deep");
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(512 * 1024)

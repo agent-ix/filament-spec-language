@@ -176,12 +176,7 @@ fn exact_request_over_strict_guard_timed_rpc_is_decided_over_regions() {
         "profile ev = \"filament.temporal.timed/v1\";\n",
         &body,
     );
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("StrictExact")
-        .expect("the strict timed claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "StrictExact");
     let refusal = build_product(
         ProductRequest {
             subject: ModelSubject {
@@ -240,12 +235,7 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
         "profile timed = \"filament.temporal.timed/v1\";\n",
         &body,
     );
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("UndefinedTimed")
-        .expect("the timed undefined claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "UndefinedTimed");
     let request = ProductRequest {
         subject: ModelSubject {
             simulation: world.request(),
@@ -1122,12 +1112,7 @@ fn fair_deliver_keeps_the_24_over_25_minimum_and_records_weak_fairness() {
     let world = World::new(&prob_world::link(DELIVER));
     let ordinary = built(&world, "Deliver");
     let fair = built(&world, "DeliverFair");
-    let fair_claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("DeliverFair")
-        .expect("fair claim checks");
+    let fair_claim = crate::claims::claim_ref(world.package.graph(), "DeliverFair");
     let checked_fairness = fair_claim.fairness.clone();
     let result = fsl_analyze::exact_probabilistic::decide_fair_bounded_event(
         &fair,
@@ -2871,7 +2856,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
          { probability >= rational(2,5) [ eventually holds(w.g) ] }";
     let world = World::new(&prob_world::fair_bounds_w(CLAIMS));
     assert!(matches!(
-        world.claim("FairBound").form,
+        world.claim("FairBound").form(),
         filament_checked::model::probabilistic::ProbForm::Reach {
             target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
             ..
@@ -3494,7 +3479,7 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
         terminal.value(),
         fsl_replay::TerminalValue::Refuted
     ));
-    match &world.claim("StuckFair").form {
+    match &world.claim("StuckFair").form() {
         filament_checked::model::probabilistic::ProbForm::Reach {
             bound: filament_checked::model::probabilistic::Bound::AtLeast(value),
             target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
@@ -3715,7 +3700,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
             .value(),
         TerminalValue::Refuted
     ));
-    match &world.claim("DriftRefuted").form {
+    match &world.claim("DriftRefuted").form() {
         filament_checked::model::probabilistic::ProbForm::Reach {
             bound: filament_checked::model::probabilistic::Bound::AtLeast(value),
             target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
@@ -4839,7 +4824,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let claim = world.claim("Upper");
     let over = claim
-        .over
+        .over()
         .as_ref()
         .expect("the upper claim binds over objects");
     let instances = system
@@ -4946,7 +4931,7 @@ fn exact_expected_reward_checks_every_product_initial_root() {
     .expect("the exact expected-reward document remains independently readable");
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let claim = world.claim("Upper");
-    let over = claim.over.as_ref().expect("the claim binds over objects");
+    let over = claim.over().as_ref().expect("the claim binds over objects");
     let filament_exact::ValueType::Reference(object) = &over.value_type else {
         panic!("the binding names an object type");
     };
@@ -5040,7 +5025,7 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
     .expect("the mixed-root document remains independently readable");
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let claim = world.claim("Lower");
-    let over = claim.over.as_ref().expect("the claim binds over an object");
+    let over = claim.over().as_ref().expect("the claim binds over an object");
     let instance = system
         .claim_instances(&over.value_type)
         .expect("the binding is admitted");

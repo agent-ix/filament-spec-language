@@ -378,7 +378,7 @@ pub(crate) fn protocol_anchor(
     let node = package
         .graph()
         .protocol_node_keys(protocol)
-        .and_then(|keys| keys.clause.clone())
+        .and_then(|keys| keys.clause().clone())
         .unwrap_or_else(|| crate::fixture_ids::node_key("protocol-clause"));
     let occurrence = OccurrenceKey::new(node.clone(), Origin::new(Role::new("declaration"), 0));
     (node, occurrence)

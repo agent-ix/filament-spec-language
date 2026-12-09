@@ -1186,7 +1186,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
                         })
                         .collect(),
                     numeric_document.ranking.clone(),
-                    objective(&system, world.claim(name), payoff),
+                    objective(&system, world.claim.claim()(name), payoff),
                     false,
                 )
             };
@@ -1259,7 +1259,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
             Vec::new(),
             objective(
                 &system,
-                activated.claim("Q"),
+                activated.claim.claim()("Q"),
                 fsl_replay::MeasurePayoffKind::Satisfied,
             ),
             true,
@@ -2868,9 +2868,9 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
         .state_predicates_with_cancel(
             post,
             &[(
-                match &world.claim("Q").form {
+                match &world.claim("Q").form() {
                     filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. } => {
-                        &fraction.predicate
+                        &fraction.predicate()
                     }
                     _ => unreachable!(),
                 },
@@ -2942,9 +2942,9 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
             .state_predicates_with_cancel(
                 post,
                 &[(
-                    match &world.claim("Q").form {
+                    match &world.claim("Q").form() {
                         filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. } => {
-                            &fraction.predicate
+                            &fraction.predicate()
                         }
                         _ => unreachable!(),
                     },
@@ -3698,7 +3698,7 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let produced = objective(
         &system,
-        world.claim("Q"),
+        world.claim.claim()("Q"),
         fsl_replay::MeasurePayoffKind::Shifted,
     );
     let expected = fsl_replay::MeasureObjective {
@@ -3717,7 +3717,7 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
     // comparison either.
     let satisfied = objective(
         &system,
-        world.claim("Q"),
+        world.claim.claim()("Q"),
         fsl_replay::MeasurePayoffKind::Satisfied,
     );
     assert_eq!(
@@ -3726,7 +3726,7 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
     );
     let activated = objective(
         &system,
-        world.claim("Q"),
+        world.claim.claim()("Q"),
         fsl_replay::MeasurePayoffKind::Activated,
     );
     assert_eq!((activated.comparison, activated.threshold), (None, None));

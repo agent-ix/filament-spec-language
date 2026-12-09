@@ -283,14 +283,14 @@ mod tests {
         let bound = reference("m1");
         let context = monitor_context(claim, Some(&bound)).expect("a context");
         let parameter = claim
-            .over
+            .over()
             .as_ref()
             .and_then(|over| over.node())
             .expect("the over parameter node")
             .clone();
         let expected = StateContext {
             root: ContextRoot::Clause(claim.occurrence().expect("an occurrence").clone()),
-            profile: fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            profile: fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
                 .expect("a temporal profile"),
             activation: ContextActivation::Origin,
             binding: vec![ContextBinding::instance(parameter, "m1")],
@@ -342,7 +342,7 @@ mod tests {
                 panic!("expected a typed unsupported refusal");
             };
             assert_eq!(code, super::super::NOT_YET);
-            assert_eq!(detail["claim"], claim.name);
+            assert_eq!(detail["claim"], claim.name());
             assert_eq!(detail["form"], form);
             assert_eq!(detail["locus"], locus);
         }
@@ -379,7 +379,7 @@ mod tests {
             panic!("expected an unsupported translation refusal");
         };
         assert_eq!(code, super::super::NOT_YET);
-        assert_eq!(detail["claim"], claim.name);
+        assert_eq!(detail["claim"], claim.name());
         assert_eq!(detail["form"], "probability");
         assert_eq!(detail["locus"], locus);
     }

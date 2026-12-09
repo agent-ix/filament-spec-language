@@ -375,7 +375,7 @@ pub(crate) fn tcb_01_event_position_selection(
         })
         .collect();
     for protocol in graph.protocols() {
-        for awaited in &protocol.awaits {
+        for awaited in &protocol.awaits() {
             if awaited.profile != Some(TemporalProfile::EventPositionFalseExtension) {
                 continue;
             }
