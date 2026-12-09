@@ -15,6 +15,9 @@ use ix_trace_rs::implements;
 use crate::error::{Error, Result};
 
 mod driver;
+mod roots;
+
+use roots::{ANALYZE_IT_ROOTS, EVAL_IT_ROOTS, SEMANTICS_IT_ROOTS};
 
 const LARGE_EMIT_FILTER: &str =
     "emit::tests::protocol_locations::a_function_body_100000_deep_projects_on_a_small_stack";
@@ -23,39 +26,6 @@ const LARGE_FAMILIES_FILTER: &str =
 const EMIT_SKIP: [&str; 2] = [
     "100000",
     "every_nested_form_emits_in_the_stratified_grammar_at_2_and_1000_levels",
-];
-const EVAL_IT_ROOTS: &[(&str, &str)] = &[
-    ("it", "fsl-eval/tests/it/main.rs"),
-    ("it_qualification", "fsl-eval/tests/it/qualification.rs"),
-    ("it_temporal", "fsl-eval/tests/it/temporal.rs"),
-    ("it_model", "fsl-eval/tests/it/model.rs"),
-    ("it_protocol", "fsl-eval/tests/it/protocol.rs"),
-];
-const SEMANTICS_IT_ROOTS: &[(&str, &str)] = &[
-    ("it", "fsl-semantics/tests/it/main.rs"),
-    ("it_temporal", "fsl-semantics/tests/it/temporal.rs"),
-    ("it_model", "fsl-semantics/tests/it/model.rs"),
-    (
-        "it_model_dispatch",
-        "fsl-semantics/tests/it/model_dispatch.rs",
-    ),
-];
-const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
-    ("it", "fsl-analyze/tests/it/main.rs"),
-    (
-        "it_monitor_protocol",
-        "fsl-analyze/tests/it/monitor_protocol.rs",
-    ),
-    ("it_probabilistic", "fsl-analyze/tests/it/probabilistic.rs"),
-    (
-        "it_model_check",
-        "fsl-analyze/tests/it/model_check_binary.rs",
-    ),
-    ("it_refinement", "fsl-analyze/tests/it/refinement.rs"),
-    (
-        "it_refinement_cx1",
-        "fsl-analyze/tests/it_refinement_cx1.rs",
-    ),
 ];
 const USAGE: &str = "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] [--affected [--requirement-tests | --add-requirement-tests]] [--run --jobs N --owner <owner> --ticket <ticket> --class <class>] <changed-path>...";
 const BUILD_INPUT_PATHS: &[&str] = &[
