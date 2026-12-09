@@ -463,7 +463,8 @@ mod persisted_analyze {
             fsl_foundation::budget::OutputAdmissionFailure,
         > {
             Ok({
-                use fsl_analyze::value_check::{check_value_target, ValueOutcome};
+                use fsl_analyze::value_check::check_value_target;
+                use fsl_replay::outcome::engine::ValueOutcome;
                 self.0.fetch_add(1, Ordering::SeqCst);
                 request
                     .targets()
@@ -1777,7 +1778,12 @@ fn the_empty_engine_set_settles_an_infinite_trace_item_unsupported() {
         SOURCE.as_bytes(),
         &request(json!([{"claim": "WithinCapacity"}])),
     );
-    let outcome = analyze_under(&path, CommandRunLimits::default(), &empty_set(), &Cancel::new());
+    let outcome = analyze_under(
+        &path,
+        CommandRunLimits::default(),
+        &empty_set(),
+        &Cancel::new(),
+    );
     assert_eq!(outcome.exit, 21, "{}", outcome.document);
     assert_eq!(results(&outcome.document), ["unsupported"]);
     assert_eq!(
