@@ -50,7 +50,7 @@ fn usage() -> Error {
          arch-lint recursion-scan --fsl <path>\n\
          arch-lint crate-split <plan-file> --fsl <path> [--print-surface]\n\
          arch-lint size-ratchet --fsl <path>\n\
-         arch-lint test-binary-size --fsl <path> [--list]\n\
+         arch-lint test-binary-size --fsl <path> [--list | --files]\n\
          arch-lint panic-ratchet --fsl <path> [--snapshot]\n\
          arch-lint public-surface --fsl <path> [--snapshot]\n\
          arch-lint discarded-error-ratchet --fsl <path>\n\
@@ -506,8 +506,23 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
             let list = take_bool(&mut args, "--list");
+            let files = take_bool(&mut args, "--files");
             if !args.is_empty() {
                 return Err(usage());
+            }
+            if files {
+                let mut report = String::new();
+                for binary in arch_lint::test_binary_size::measure(&root)
+                    .map_err(|message| Error::new(Code::SizeRatchet, message))?
+                {
+                    for path in &binary.paths {
+                        report.push_str(&format!(
+                            "{}::{}\t{path}\n",
+                            binary.package, binary.target
+                        ));
+                    }
+                }
+                return Ok((report, true));
             }
             if list {
                 let mut report = String::new();

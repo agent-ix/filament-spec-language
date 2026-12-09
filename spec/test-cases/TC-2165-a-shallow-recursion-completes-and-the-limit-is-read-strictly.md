@@ -16,7 +16,7 @@ Scope: NFR-130-AC-4.
 
 ## Test Procedure
 
-Run `d` with `n = 1000` under default limits; with `call.evaluation.live_occurrences` 0; and with `call.evaluation` holding `live_occurrences` `-1`, `1.5`, `"x"` and an unknown member. Test: `tests/it/spine_run.rs` `native_run_live_occurrence_limit_defaults_and_refusals`.
+Run `d` with `n = 1000` under default limits; with `call.evaluation.live_occurrences` 0; and with `call.evaluation` holding `live_occurrences` `-1`, `1.5`, `"x"` and an unknown member. Test: `fsl-command/tests/it/spine_run.rs` `native_run_live_occurrence_limit_defaults_and_refusals`.
 
 Tag the tests `#[trace("TC-2165", "NFR-130-AC-4")]`.
 

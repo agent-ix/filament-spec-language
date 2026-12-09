@@ -48,6 +48,8 @@ pub struct Binary {
     /// Names of the modules declared directly in the crate root that hold a
     /// test, for the root package only.
     pub top_modules: Vec<String>,
+    /// Workspace-relative path of every distinct file in the module tree.
+    pub paths: Vec<String>,
     /// Whether the package is the workspace root package.
     pub in_root_package: bool,
 }
@@ -80,6 +82,12 @@ pub fn measure(workspace_root: &Path) -> Result<Vec<Binary>, String> {
                 root: display(&root, src),
                 lines: walked.lines,
                 files: walked.files,
+                paths: {
+                    let mut paths: Vec<String> =
+                        walked.paths.iter().map(|path| display(&root, path)).collect();
+                    paths.sort();
+                    paths
+                },
                 top_modules: if in_root_package {
                     modules_with_tests(&walked)?
                 } else {
@@ -188,6 +196,7 @@ fn check_reasons(binaries: &[Binary], reasons: &str) -> Vec<String> {
 struct Walked {
     lines: usize,
     files: usize,
+    paths: Vec<PathBuf>,
     sources: Vec<String>,
     /// The modules declared directly in the crate root, with their files.
     top_modules: Vec<(String, PathBuf, PathBuf)>,
@@ -204,6 +213,7 @@ fn walk_from(root_file: &Path, root_dir: &Path, collect_top: bool) -> Result<Wal
     let mut seen = BTreeSet::new();
     let mut lines = 0_usize;
     let mut sources = Vec::new();
+    let mut paths = Vec::new();
     let mut top_modules = Vec::new();
     let mut stack = vec![(root_file.to_path_buf(), root_dir.to_path_buf(), collect_top)];
     while let Some((file, child_dir, is_root)) = stack.pop() {
@@ -221,6 +231,7 @@ fn walk_from(root_file: &Path, root_dir: &Path, collect_top: bool) -> Result<Wal
         let mut declared = Vec::new();
         collect_mods(&parsed.items, &child_dir, &mut Vec::new(), &mut declared);
         sources.push(source);
+        paths.push(file.clone());
         for module in declared {
             let Some(target) = resolve(&file, &child_dir, &module)? else {
                 continue;
@@ -238,6 +249,7 @@ fn walk_from(root_file: &Path, root_dir: &Path, collect_top: bool) -> Result<Wal
     Ok(Walked {
         lines,
         files: seen.len(),
+        paths,
         sources,
         top_modules,
     })
@@ -261,18 +273,25 @@ fn modules_with_tests(walked: &Walked) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+#[derive(Clone)]
+enum Inline {
+    Name(String),
+    Path(String),
+}
+
 struct Declared {
     name: String,
     path_attr: Option<String>,
-    /// Inline module names between the file and the declaration.
-    inline: Vec<String>,
+    /// Inline modules between the file and the declaration: each is its name
+    /// or, when it carries `#[path]`, the directory that attribute names.
+    inline: Vec<Inline>,
     depth: usize,
 }
 
 fn collect_mods(
     items: &[syn::Item],
     dir: &Path,
-    inline: &mut Vec<String>,
+    inline: &mut Vec<Inline>,
     out: &mut Vec<Declared>,
 ) {
     for item in items {
@@ -281,14 +300,17 @@ fn collect_mods(
         };
         match &module.content {
             Some((_, nested)) => {
-                inline.push(module.ident.to_string());
+                inline.push(match path_attribute(&module.attrs) {
+                    Some(path) => Inline::Path(path),
+                    None => Inline::Name(module.ident.to_string()),
+                });
                 collect_mods(nested, dir, inline, out);
                 inline.pop();
             }
             None => out.push(Declared {
                 name: module.ident.to_string(),
                 path_attr: path_attribute(&module.attrs),
-                inline: inline.clone(),
+                inline: inline.iter().map(Inline::clone).collect(),
                 depth: inline.len(),
             }),
         }
@@ -324,8 +346,20 @@ struct Resolved {
 /// `mod.rs`, and `<dir>/<stem>` otherwise.
 fn resolve(file: &Path, dir: &Path, module: &Declared) -> Result<Option<Resolved>, String> {
     let mut base = dir.to_path_buf();
-    for name in &module.inline {
-        base.push(name);
+    for (index, segment) in module.inline.iter().enumerate() {
+        match segment {
+            Inline::Name(name) => base.push(name),
+            // A `#[path]` on an outermost inline module is relative to the
+            // directory of the file that holds it.
+            Inline::Path(path) => {
+                let anchor = if index == 0 {
+                    file.parent().unwrap_or(dir).to_path_buf()
+                } else {
+                    base
+                };
+                base = normalize(&anchor.join(path));
+            }
+        }
     }
     if let Some(attr) = &module.path_attr {
         // A `#[path]` outside an inline block is relative to the directory of

@@ -123,7 +123,9 @@ only lists tests; it does not execute them. For spec-only changes it prints
 `it_statistical`, `it_hyper`, `it_model_check`, `it_state_graph`, `it_timed`,
 `it_zone`, `it_protocol`, `it_refinement`, and `it_refinement_cx1` (the one heavy CX-1 refinement
 liveness test, isolated) Cargo targets; `fsl-bench` runs its `tests/it` tree as
-`property_generators`, with that target's required features. A normal
+`property_generators`, with that target's required features. The root crate's integration
+tests are the `it`, `it_request` and `it_handoff` targets (the last builds only with
+`checked-handoff`), and `fsl-command`'s are `it`, `it_run` and `it_export`. A normal
 `cargo test -p fsl-analyze` runs every target. An analyzer target-root change
 selects every module of the crate. A low-level library root or crate manifest
 change also selects its named downstream consumer controls.
@@ -182,10 +184,10 @@ none of them.
 | Changed paths | Local controls | Consumer controls |
 | --- | --- | --- |
 | `fsl-package/src/emit/**` | `fsl-package` lib `emit` tests, one thread, skip 100k tests and the 2/1000 nested-form stress test | Analyze engine filters `monitor_`, `timed_`, `hyper`, `probabilistic`; command `run_requirement_items`; selected package reader modules; TC-736 and other large controls run alone with timing enabled |
-| `fsl-package/src/**` outside `emit/**` | Touched library module | `fsl-eval` `checked_route_owner`; `fsl-replay` `emit_admit_agreement` and the TC-736 library control; analyzer `analyze_package_selection`; command `run_requirement_items`; probability-check `roundtrip`; root `run_items` |
+| `fsl-package/src/**` outside `emit/**` | Touched library module | `fsl-eval` `checked_route_owner`; `fsl-replay` `emit_admit_agreement` and the TC-736 library control; analyzer `analyze_package_selection`; command `run_requirement_items` and `run_items`; probability-check `roundtrip` |
 | `fsl-foundation/src/**` | Touched library module | Identity/source controls in `fsl-cst` `cst_identity`, `fsl-source` `quire_source`, `fsl-forms` `source_grammar_vectors`, `fsl-semantics` `identity_golden_vectors`, `fsl-package` `source_object_identity_rows_public`, `fsl-command` `check_source_identity`, `fsl-replay` `source_diagnostic_outcome` and root `layer_crate_reexports` |
 | `fsl-foundation/src/lib.rs`, `fsl-foundation/Cargo.toml` | Named top-level library modules | Same identity/source controls as `fsl-foundation/src/**` |
-| `fsl-source/src/**` | Touched library module | `fsl-replay` `source_diagnostic_outcome`, command `extraction_request_refusals` and root `formal_source` |
+| `fsl-source/src/**` | Touched library module | `fsl-replay` `source_diagnostic_outcome`, command `extraction_request_refusals` and `formal_source` |
 | `fsl-source/src/lib.rs`, `fsl-source/Cargo.toml` | Named top-level library modules | Same source controls as `fsl-source/src/**` |
 | `fsl-cst/src/**` | Touched library module | `fsl-forms` `source_grammar_vectors`, package `checked_ir_surface`, replay `compile_package_facade` and `compile_text_literals`, and `fsl-cst` `complete_cst` and `complete_grammar` |
 | `fsl-cst/src/lib.rs`, `fsl-cst/Cargo.toml` | Named top-level library modules | Same CST controls as `fsl-cst/src/**` |

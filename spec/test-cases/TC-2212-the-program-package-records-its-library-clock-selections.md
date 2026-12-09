@@ -33,7 +33,7 @@ Scope: FR-640-AC-10, FR-640-AC-16, FR-640-AC-17.
    emit the importer. Link one package over two importers of the library that
    linked it under different authorities.
 
-Test: `tests/it/clock_derivation.rs`
+Test: `fsl-command/tests/it/clock_derivation.rs`
 `the_program_package_records_its_library_clock_selections`, tagged
 `#[trace("TC-2212", "FR-640-AC-10", "FSpec-TC-1661", "FSpec-FR-322-AC-452")]`.
 Step 3: `fsl-package/tests/temporal_occurrences.rs`

@@ -18,7 +18,7 @@ Scope: FR-651-AC-6.
 
 Run FR-651-AC-6's unheld-population and empty-population selectors.
 
-Tag the tests `#[trace("TC-1713", "FR-651-AC-6")]`; they live in `tests/it/run_items.rs`.
+Tag the tests `#[trace("TC-1713", "FR-651-AC-6")]`; they live in `fsl-command/tests/it/run_items.rs`.
 
 ## Expected Results
 

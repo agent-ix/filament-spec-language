@@ -16,7 +16,7 @@ Scope: FR-650-AC-13.
 
 ## Test Procedure
 
-Call an identity function over a 60-level nested sequence type with its fully nested value; call `id_rec` with `y` `null`. Test: `tests/it/run_value_spellings.rs` `a_deep_value_round_trips_and_null_refuses`.
+Call an identity function over a 60-level nested sequence type with its fully nested value; call `id_rec` with `y` `null`. Test: `fsl-command/tests/it/run_value_spellings.rs` `a_deep_value_round_trips_and_null_refuses`.
 
 Tag the tests `#[trace("TC-2374", "FR-650-AC-13")]`.
 

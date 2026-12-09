@@ -18,7 +18,7 @@ Scope: FR-650-AC-2.
 
 Run `id_big` with `{"integer": "9223372036854775808"}`; then with each `value` `9223372036854775808`, `"7"`, `1.5`, `true`, `null` and `[1]`.
 
-Tag the tests `#[trace("TC-1701", "FR-650-AC-2")]`; they live in `tests/it/run_values.rs`.
+Tag the tests `#[trace("TC-1701", "FR-650-AC-2")]`; they live in `fsl-command/tests/it/run_values.rs`.
 
 ## Expected Results
 

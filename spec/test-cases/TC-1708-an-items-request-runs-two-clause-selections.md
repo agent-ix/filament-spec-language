@@ -18,7 +18,7 @@ Scope: FR-651-AC-1.
 
 Run FR-651-AC-1's `items` request with two `ParentOrder` selections.
 
-Tag the tests `#[trace("TC-1708", "FR-651-AC-1")]`; they live in `tests/it/run_items.rs`.
+Tag the tests `#[trace("TC-1708", "FR-651-AC-1")]`; they live in `fsl-command/tests/it/run_items.rs`.
 
 ## Expected Results
 

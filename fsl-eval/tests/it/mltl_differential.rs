@@ -6,9 +6,9 @@
 //!
 //! The reference below is written from FSpec FR-091 and FR-092 alone. The
 //! TL ecosystem's `tl-mltl` is held to the same definitions by FR-932's
-//! root-crate suite (`tests/it/mltl_differential.rs`), which reaches it only
-//! through `fsl-command`'s `tl_lowering`: fsl-eval names no TL crate, not even
-//! as a dev-dependency (ADR-011).
+//! `fsl-command` suite (`fsl-command/tests/it/mltl_differential.rs`), which
+//! reaches it only through `fsl-command`'s `tl_lowering`: fsl-eval names no TL
+//! crate, not even as a dev-dependency (ADR-011).
 
 use fsl_eval::temporal::{TemporalOutcome, TemporalTrace};
 use ix_trace_rs::trace;

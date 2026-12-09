@@ -20,6 +20,8 @@ pub(crate) mod negotiation;
 #[path = "../support/mod.rs"]
 pub(crate) mod support;
 
+#[path = "check_imports_root.rs"]
+mod check_imports;
 mod compile_command;
 mod compile_package_output;
 mod compound_quantity_types;
@@ -29,5 +31,3 @@ mod mapping_support_occurrences;
 mod quantity_negation_v2;
 mod quantity_power_v2;
 mod text_size_v2;
-#[path = "check_imports_root.rs"]
-mod check_imports;

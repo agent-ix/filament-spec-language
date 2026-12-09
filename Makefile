@@ -97,9 +97,12 @@ trace-ids:
 
 # QSL-4399: workspace function (300 lines) and Rust source-file (3,000 lines)
 # limits; current overages are recorded in the shrink-only baseline.
-# In CI_CHECKS and covered by the arch-lint size_ratchet test.
+# In CI_CHECKS and covered by the arch-lint size_ratchet test. The same lane
+# holds every integration test binary to 60,000 lines and gives each root test
+# module its reason (NFR-145, QSL-4402).
 function-size:
 	cargo run --package arch-lint -- size-ratchet --fsl .
+	cargo run --package arch-lint -- test-binary-size --fsl .
 
 # FR-270 (ADR-032 CK-1 to CK-5): fails when an execution, routing or replay
 # stage entry takes a pre-check representation, or a stage crate calls a

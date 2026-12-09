@@ -19,7 +19,7 @@ including the pre-origin regression cases. Scope: FR-932-AC-1 to FR-932-AC-3.
 2. Run each case through `tl_lowering` with `cross_evaluate.trace` set to that trace.
 3. Over `0, 0, 0`, evaluate `once[1,1] not p` and `historically[0,2] p` in all three, and in a reference that clips the past window at the origin.
 
-Test: `tests/it/mltl_differential.rs` `fsl_eval_the_reference_and_tl_mltl_agree`.
+Test: `fsl-command/tests/it/mltl_differential.rs` `fsl_eval_the_reference_and_tl_mltl_agree`.
 
 ## Expected Results
 

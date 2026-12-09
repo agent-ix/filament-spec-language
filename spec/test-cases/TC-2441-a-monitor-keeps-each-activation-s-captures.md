@@ -25,4 +25,4 @@ without evaluating it again. Scope: FR-860-AC-5, FR-860-AC-6.
 - Step 1: unsettled at records 0 to 2; settled `violation` at record 3 with settlement step `4`, trigger `decided`; each disposition equals the batch run over the prefix.
 - Step 2: equal reports, `violation` at position 0 after position 3; the capture is not evaluated again and is not counted in `retained()`.
 
-Test: `tests/it/temporal_capture_run.rs` (step 1) and `fsl-analyze/tests/it/monitor_incremental.rs` (step 2, with FR-820's `ClauseState`).
+Test: `fsl-command/tests/it/temporal_capture_run.rs` (step 1) and `fsl-analyze/tests/it/monitor_incremental.rs` (step 2, with FR-820's `ClauseState`).

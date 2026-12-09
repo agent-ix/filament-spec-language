@@ -30,4 +30,4 @@ file, and every refusal writes none. Scope: FR-810-AC-1 to FR-810-AC-5; AC-4 is 
 - Step 4: the file equals step 1's; `fsl run --output` is refused as an unknown option.
 - Step 5: both written, byte-equal; the inside-handoff path refuses `invalid-request` at stage `request` naming `output` and `handoff`, and writes neither.
 
-Test: `tests/it/compile_package_output.rs`.
+Test: `fsl-command/tests/it/compile_package_output.rs`.

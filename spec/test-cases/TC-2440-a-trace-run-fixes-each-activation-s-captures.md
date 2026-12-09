@@ -31,4 +31,4 @@ FR-860-AC-3, FR-860-AC-4.
 - Step 3: `holds`.
 - Step 4: `undefined` at position 0, `division-by-zero` at the capture initializer, exit 10; `holds`; `undefined` at position 1; a compile-stage refusal `undefined_expression`/`unproved-range` at the `count`, exit 20. No run exits 30.
 
-Test: `tests/it/temporal_capture_run.rs`.
+Test: `fsl-command/tests/it/temporal_capture_run.rs`.

@@ -18,7 +18,7 @@ Scope: FR-650-AC-5.
 
 Run TC-792's present lookup from a file request whose `call.snapshot` holds the object; pass the completed value to `same`.
 
-Tag the tests `#[trace("TC-1704", "FR-650-AC-5")]`; they live in `tests/it/run_values.rs`.
+Tag the tests `#[trace("TC-1704", "FR-650-AC-5")]`; they live in `fsl-command/tests/it/run_values.rs`.
 
 ## Expected Results
 
