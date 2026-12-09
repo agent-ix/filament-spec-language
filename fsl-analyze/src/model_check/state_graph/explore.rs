@@ -80,8 +80,8 @@ impl PorFreshnessLookup for SeenSet {
     }
 }
 
-/// Read each selected successor's current freshness before ample-set
-/// selection. This C3 preflight cannot admit or store candidates.
+/// Read every successor's current freshness before ample-set selection.
+/// This C3 preflight cannot admit or store candidates.
 fn por_c3_freshness_preflight<'a>(
     known: &mut impl PorFreshnessLookup,
     successors: impl IntoIterator<Item = (&'a ModelTransition, &'a [u8])>,
