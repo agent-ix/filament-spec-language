@@ -28,7 +28,7 @@ use ix_trace_rs::implements;
 use filament_exact::{Location, NodeKey, Origin};
 use filament_semantic_value::provenance::OccurrenceKey;
 
-use super::node_table::{scoped, DebugTable, DebugWith, NodeKeyDebug};
+use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, NodeKeyDebug};
 
 /// Why a provenance value could not be formed. Each condition a caller must
 /// tell apart is its own variant.
@@ -228,17 +228,6 @@ impl Ord for SourceRegion {
     }
 }
 
-/// The node is written through [`NodeKeyDebug`]: as its position in the
-/// enclosing [`scoped`] table, or as its complete identity on its own.
-impl DebugWith for OccurrenceKey {
-    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
-        f.debug_struct("OccurrenceKey")
-            .field("node", &NodeKeyDebug(self.node(), table))
-            .field("origin", self.origin())
-            .finish()
-    }
-}
-
 /// A checked location's admitted structural node and occurrence.
 pub fn occurrence_key(location: &Location) -> OccurrenceKey {
     OccurrenceKey::new(location.node().clone(), location.occurrence().clone())
@@ -281,8 +270,8 @@ impl DebugWith for PackageSourceMap {
                 let mut map = f.debug_map();
                 let mut nodes: Vec<_> = self.0.entries.iter().collect();
                 nodes.sort_unstable_by(|(left, _), (right, _)| {
-                    super::node_table::structural_hash(left)
-                        .cmp(&super::node_table::structural_hash(right))
+                    filament_semantic_value::node_table::structural_hash(left)
+                        .cmp(&filament_semantic_value::node_table::structural_hash(right))
                         .then_with(|| left.cmp(right))
                 });
                 for (_, occurrences) in nodes {
@@ -711,7 +700,7 @@ mod tests {
         struct Both<'a>(&'a PackageSourceMap, &'a PackageSourceMap);
         impl fmt::Debug for Both<'_> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                super::super::node_table::scoped(f, &(self.0, self.1))
+                filament_semantic_value::node_table::scoped(f, &(self.0, self.1))
             }
         }
         let text = alloc::format!("{:?}", Both(&first, &second));

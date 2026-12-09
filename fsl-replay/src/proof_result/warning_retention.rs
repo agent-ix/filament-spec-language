@@ -12,19 +12,22 @@ use super::{RecordedWarning, TerminalRecord, TerminalValue};
 #[cfg(test)]
 mod tests;
 
+/// A warning on an EN-1 terminal record's `warnings` (FSpec FR-331).
+pub type RecordWarning = fsl_foundation::diagnostic::LoadBufferingWarning<ModelTransition>;
+
 /// Native warnings before retention, or the same immutable admitted source.
 #[derive(Debug)]
 pub struct RecordWarnings(Storage);
 
 #[derive(Debug)]
 enum Storage {
-    Owned(Vec<crate::RecordWarning>),
+    Owned(Vec<RecordWarning>),
     Shared(RetainedWarningSource),
 }
 
 /// A handle to the original warning vector; cloning copies only the handle.
 #[derive(Clone, Debug)]
-pub struct RetainedWarningSource(Arc<Vec<crate::RecordWarning>>);
+pub struct RetainedWarningSource(Arc<Vec<RecordWarning>>);
 
 /// A checked borrowed wire view of one original load-buffering pair.
 #[derive(Clone, Debug)]
@@ -33,9 +36,9 @@ pub struct RetainedLoadBufferingWarning {
     index: usize,
 }
 
-impl From<Vec<crate::RecordWarning>> for RecordWarnings {
+impl From<Vec<RecordWarning>> for RecordWarnings {
     #[implements("FR-226-AC-6")]
-    fn from(warnings: Vec<crate::RecordWarning>) -> Self {
+    fn from(warnings: Vec<RecordWarning>) -> Self {
         Self(Storage::Owned(warnings))
     }
 }
@@ -47,7 +50,7 @@ impl Default for RecordWarnings {
 }
 
 impl std::ops::Deref for RecordWarnings {
-    type Target = [crate::RecordWarning];
+    type Target = [RecordWarning];
 
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     fn deref(&self) -> &Self::Target {
@@ -82,7 +85,7 @@ impl RecordWarnings {
     > {
         let additional = match &self.0 {
             Storage::Owned(warnings) if !warnings.is_empty() => {
-                super::retention::shared_storage_bytes::<Vec<crate::RecordWarning>>()
+                super::retention::shared_storage_bytes::<Vec<RecordWarning>>()
             }
             Storage::Owned(_) | Storage::Shared(_) => 0,
         };
@@ -114,7 +117,7 @@ impl RecordWarnings {
                 warnings
                     .into_iter()
                     .map(|warning| {
-                        let crate::RecordWarning::LoadBufferingShape { load, store } = warning;
+                        let RecordWarning::LoadBufferingShape { load, store } = warning;
                         RecordedWarning::LoadBufferingShape {
                             load: crate::shared_wire::TransitionIdentity::owned(load),
                             store: crate::shared_wire::TransitionIdentity::owned(store),
@@ -143,7 +146,7 @@ impl RetainedLoadBufferingWarning {
     /// Borrow the exact original pair; the private index is checked at creation.
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     pub(super) fn pair(&self) -> (&ModelTransition, &ModelTransition) {
-        let crate::RecordWarning::LoadBufferingShape { load, store } = self
+        let RecordWarning::LoadBufferingShape { load, store } = self
             .source
             .0
             .get(self.index)

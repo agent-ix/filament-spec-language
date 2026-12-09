@@ -1677,7 +1677,7 @@ mod tests {
                     value = serde_json::Value::Array(vec![value]);
                 }
                 let found = (each_count(&value), contains_each(&value));
-                fsl_foundation::walk::drop_children(&mut value, |value, pending| match value {
+                filament_walk::drop_children(&mut value, |value, pending| match value {
                     serde_json::Value::Array(items) => pending.append(items),
                     serde_json::Value::Object(members) => {
                         pending.extend(std::mem::take(members).into_iter().map(|(_, v)| v));

@@ -30,14 +30,14 @@ use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::HybridCounterexample;
 use crate::model_check::counterexample::ObservedTemporalKind;
 
+mod cause_codec;
 mod wire;
 use crate::identity::TracePosition;
+pub use cause_codec::{CauseCodecError, IncompleteProjectionNativeFailure};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::runtime_value_path_wire::{path_identity_count, path_output_work};
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
-pub use wire::CauseCodecError;
-pub use wire::IncompleteProjectionNativeFailure;
 pub(crate) use wire::{
     decode_state_value, encode_state_value, validate_state_element, DecisiveWire,
     ProtocolWitnessWire, RecordWire,

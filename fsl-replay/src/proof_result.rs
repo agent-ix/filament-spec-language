@@ -23,16 +23,13 @@ use crate::scalar::ScalarAgreement;
 use crate::statistical::{Decision, StatisticalVerdict};
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::Std001Code;
-use filament_exact::NodeKey;
-use filament_exact::{CancelCause, Integer, ObjectReference, Rational};
+use filament_exact::{CancelCause, Integer, NodeKey, ObjectReference, Rational};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use fsl_eval::simulation::{Permutation, SymmetryClass};
 use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::BackendId;
-use fsl_foundation::ReductionKind;
-use fsl_foundation::RequestIndex;
+use fsl_foundation::{BackendId, ReductionKind, RequestIndex};
 use fsl_semantics::check::HyperUnsupported;
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -49,6 +46,7 @@ pub(crate) use basis_wire::serialize_bounded_solver;
 mod graph_retention_tests;
 mod plugin;
 mod plugin_read;
+mod plugin_refusal;
 mod plugin_replay;
 mod read_proof_cap;
 #[cfg(test)]
@@ -57,23 +55,24 @@ mod retention;
 pub(crate) use read_proof_cap::RetainedProofView;
 pub(crate) use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
-mod warning_retention;
+pub(crate) mod warning_retention;
+pub(crate) use warning_retention::RecordWarning;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
 pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
     RecordedWarning, RecordedWarningView, SmtCrossCheckTool,
 };
-pub use plugin::{
-    read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
-    ValueFault,
-};
+pub use plugin::read_plugin_cause_kind;
 pub(crate) use plugin_read::{child, first_undefined, name_order};
 pub use plugin_read::{
     read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
     read_plugin_basis, read_plugin_certification, read_plugin_hybrid_counterexample,
     read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
     read_plugin_inconclusive_cause_over,
+};
+pub use plugin_refusal::{
+    FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal, ValueFault,
 };
 pub use plugin_replay::{PluginReplayContext, PluginReplayRefusal};
 pub use tool_failure::ToolFailure;

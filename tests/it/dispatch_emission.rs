@@ -260,7 +260,7 @@ fn assert_captured_decisions(
     captured: &[CapturedDecision],
 ) {
     let wire: Value = serde_json::from_slice(bytes).unwrap();
-    let wire_graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes)
+    let wire_graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)
         .expect("wire graph resolves structural identities");
     let rows = wire["checked_term_data"]["dispatch_tables"]
         .as_array()
@@ -663,10 +663,10 @@ fn dispatch_candidate_witness_substitution_refuses_at_candidate_locus() {
         captured, permuted_capture,
         "checked producer identities are stable"
     );
-    let original_graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(&bytes)
+    let original_graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(&bytes)
         .expect("original wire graph");
     let permuted_graph =
-        fsl_semantics::check::wire_id::WireGraph::of_package_bytes(&permuted_bytes)
+        fsl_semantics::check::wire_id::WireGraph::read_package_bytes(&permuted_bytes)
             .expect("permuted wire graph");
     let original_rows = serde_json::from_slice::<Value>(&bytes).unwrap()["checked_term_data"]
         ["dispatch_tables"]

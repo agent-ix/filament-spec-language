@@ -439,8 +439,8 @@ impl CatalogCoded for DuplicateMapKeyRefusal {
 }
 
 /// An FSL-owned invariant at its detecting producer (FR-090).
-fn invariant(identifier: &'static str) -> Halt {
-    Halt::Fault(InternalFault::new("S6a", identifier))
+fn invariant(identifier: impl Into<&'static str>) -> Halt {
+    Halt::Fault(InternalFault::new("S6a", identifier.into()))
 }
 
 fn unavailable_clock_origin(origins: &ReferenceOrigins) -> Halt {

@@ -31,10 +31,9 @@ use std::fmt::Write as _;
 
 use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId};
 use filament_exact::{Integer as ExactInteger, Rational};
+use filament_walk::drop_children;
 use fsl_eval::temporal::{operator_parts, temporal_leaves, TickBound, TickShape};
-use fsl_foundation::walk::{
-    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
-};
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use fsl_replay::{MonitorPlanRefusal, TimedMonitorPlan};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;

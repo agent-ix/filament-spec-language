@@ -148,12 +148,12 @@ pub(super) struct Failure {
 }
 
 impl Failure {
-    fn decode(pointer: impl Into<String>, message: impl Into<String>) -> Self {
+    fn decode(pointer: impl Into<String>, message: impl ToString) -> Self {
         Self {
             code: "qualification_input",
             cause: Some("corpus-decode"),
             pointer: pointer.into(),
-            message: message.into(),
+            message: message.to_string(),
         }
     }
 
@@ -836,7 +836,7 @@ fn run(
         Ok(emitted) => emitted.into_value(),
         Err(failure) => return front_end_failure(failure),
     };
-    let wire_graph = fsl_replay::WireGraph::of_package_bytes(emitted.package().bytes())
+    let wire_graph = fsl_replay::WireGraph::read_package_bytes(emitted.package().bytes())
         .map_err(|message| Failure::decode("/input/files", message))?;
     let mut objects = fsl_replay::ObjectEnvironment::new(Default::default());
     let mut snapshot = None;

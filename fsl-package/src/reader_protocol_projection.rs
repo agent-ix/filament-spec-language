@@ -3579,16 +3579,16 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .as_ref()
                 .is_some_and(|frame| frame.finished.contains_key(&ordinal));
             if !known {
-                if shared.is_none() {
-                    let copied = locals
-                        .copy(self.preparation)
-                        .map_err(|_| BuildError::Preparation)?;
-                    self.storage(256 + 8)?;
-                    shared = Some(std::rc::Rc::new(copied));
-                }
-                let locals = shared
-                    .as_ref()
-                    .expect("the same actual frame was retained above");
+                let locals = match &mut shared {
+                    Some(retained) => retained,
+                    empty => {
+                        let copied = locals
+                            .copy(self.preparation)
+                            .map_err(|_| BuildError::Preparation)?;
+                        self.storage(256 + 8)?;
+                        empty.insert(std::rc::Rc::new(copied))
+                    }
+                };
                 let target = self.copy_id(target)?;
                 self.work(1)?;
                 self.storage(8)?;

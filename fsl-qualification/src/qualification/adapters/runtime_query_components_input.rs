@@ -201,25 +201,33 @@ enum DependencyInput {
     Unavailable,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("unknown cutoff rule")]
+struct UnknownCutoffRule;
+
+#[derive(Debug, thiserror::Error)]
+#[error("unknown dependency state")]
+struct UnknownDependencyState;
+
 impl TryFrom<String> for CutoffRuleInput {
-    type Error = &'static str;
+    type Error = UnknownCutoffRule;
     #[implements("FR-1063-AC-1")]
     fn try_from(word: String) -> Result<Self, Self::Error> {
         match word.as_str() {
             "ingestion-time-at-or-before" => Ok(Self::IngestionTimeAtOrBefore),
-            _ => Err("unknown cutoff rule"),
+            _ => Err(UnknownCutoffRule),
         }
     }
 }
 
 impl TryFrom<String> for DependencyInput {
-    type Error = &'static str;
+    type Error = UnknownDependencyState;
     #[implements("FR-1063-AC-1")]
     fn try_from(word: String) -> Result<Self, Self::Error> {
         match word.as_str() {
             "available" => Ok(Self::Available),
             "unavailable" => Ok(Self::Unavailable),
-            _ => Err("unknown dependency state"),
+            _ => Err(UnknownDependencyState),
         }
     }
 }

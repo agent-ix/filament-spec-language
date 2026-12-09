@@ -614,7 +614,7 @@ impl Lowering<'_> {
                     unary_identity(*operator),
                     Some(
                         temporal_interval(interval.as_ref(), input.tick_intervals)
-                            .map_err(|invariant| stage_fault(&location, invariant))?,
+                            .map_err(|fault| stage_fault(&location, fault.invariant()))?,
                     ),
                     vec![operand(*only)?],
                 ),
@@ -627,7 +627,7 @@ impl Lowering<'_> {
                     binary_identity(*operator),
                     Some(
                         temporal_interval(interval.as_ref(), input.tick_intervals)
-                            .map_err(|invariant| stage_fault(&location, invariant))?,
+                            .map_err(|fault| stage_fault(&location, fault.invariant()))?,
                     ),
                     vec![operand(*left)?, operand(*right)?],
                 ),
@@ -908,6 +908,18 @@ pub(super) fn stage_fault(location: &Location, invariant: &'static str) -> Seman
     )
 }
 
+/// A timed interval in a clause of the finite-window profile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{}", self.invariant())]
+struct TickProfileTimedInterval;
+
+impl TickProfileTimedInterval {
+    /// The invariant the finite-window check broke.
+    const fn invariant(self) -> &'static str {
+        "finite-window-interval-is-a-tick-interval"
+    }
+}
+
 /// A checked operator's interval in the FR-370 wire form. A timed interval
 /// in a clause of the finite-window profile breaks an invariant of that
 /// profile's check (FR-326: only integral closed tick intervals) and is a
@@ -915,14 +927,14 @@ pub(super) fn stage_fault(location: &Location, invariant: &'static str) -> Seman
 fn temporal_interval(
     interval: Option<&CheckedInterval>,
     ticks: bool,
-) -> Result<Member, &'static str> {
+) -> Result<Member, TickProfileTimedInterval> {
     Ok(match interval {
         None => Member::TemporalInterval { interval: None },
         Some(CheckedInterval::Steps(interval)) => Member::TemporalInterval {
             interval: Some(*interval),
         },
         Some(CheckedInterval::Timed(_)) if ticks => {
-            return Err("finite-window-interval-is-a-tick-interval");
+            return Err(TickProfileTimedInterval);
         }
         Some(CheckedInterval::Timed(interval)) => timed_member(interval),
     })
@@ -977,7 +989,7 @@ mod tick_interval_tests {
         ] {
             assert_eq!(
                 temporal_interval(Some(&interval), true).err(),
-                Some("finite-window-interval-is-a-tick-interval")
+                Some(TickProfileTimedInterval)
             );
         }
         // The timed profile keeps its rational wire form.

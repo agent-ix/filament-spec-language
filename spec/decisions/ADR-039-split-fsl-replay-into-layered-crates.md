@@ -12,7 +12,7 @@ relationships:
 
 ## Status
 
-Proposed, 2026-12-04. Refines the layer-6 row of ADR-011 section
+Accepted, 2026-12-09 (QSL-4407). Proposed 2026-12-04. Refines the layer-6 row of ADR-011 section
 6.1: `fsl-replay` stays the one crate that consumers name, and its body moves
 into the crates below.
 
@@ -50,6 +50,30 @@ submodules of a result type (`proof_result::plugin*`, `witness::derivation`,
 `result::wire`, `outcome::accounting`) belong to settle and are mapped by path
 in `replay-split.toml`, so the type stays in the base crate and its behaviour
 goes up with no code change.
+
+### Settled cuts (QSL-4407)
+
+Accepted with these three cuts, taken from ADR-040 and ADR-043:
+
+1. The replay checker files of `model_check` (`replay`, `refinement_replay`,
+   `hyper_replay`, `finite_hyper_replay`, `graph_replay`, `race_replay`,
+   `graph_evidence_read`), all of `refinement`, and `contract_check` move
+   from the engine rank to the certificate rank, so each crate holds one
+   FR-1051 class. The B-11 service types they name in `execute`
+   (`PackageReadRefusal`, `recompile_with_temporal_selections`,
+   `ReplayRefusal`), `not_digitisable` and `protocol_analysis` move down with
+   them. Measured on the plan at acceptance: remapping the paths alone lowers
+   `items_upward` from 428 to 411 but raises `upward` from 116 to 127, so the
+   path rows in `replay-split.toml` change in the same pull request as the code
+   that moves those types down, not before it.
+2. The protocol engine's edge to the replay engine rank is cut: 
+   `protocol_analysis::arena` and the type modules it reads move to the base
+   crate, with `ReplayRefusal` (`execute.rs`) and `CauseCodecError`
+   (`result/cause_codec.rs`), which its error type wraps. The two sources are
+   `realize.rs` and `refinement_kernel/step_view.rs`; `engine-homes.toml`
+   records them as the only temporary edges until then.
+3. The certified item carries the emitted package, so that
+   `zone_certificate.rs` stops calling `emit_checked` (QSL-4442, QSL-4425).
 
 ### Criteria for placing a boundary
 

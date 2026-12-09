@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! `fsl-source`: the ADR-011 §6.1 layer **I3** crate (ADR-011 §7.3 X-4).
 //!
 //! ADR-011 §2.1 I3: verify Quire's reported extraction against the original document

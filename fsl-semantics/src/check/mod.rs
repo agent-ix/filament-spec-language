@@ -388,13 +388,13 @@ use filament_exact::Identifier;
 
 use crate::family::FamilyContract;
 use filament_exact::{Cancel, ValueType};
-use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
-use fsl_foundation::diagnostic::{Locus, StageFailure};
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     scoped, standalone, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, NodeMap,
     NodeValueMap, Seq, ValueMap, With,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
+use fsl_foundation::diagnostic::{Locus, StageFailure};
 use fsl_foundation::source::provenance::SourceRegion;
 
 pub use lowering::use_capture::{
@@ -750,7 +750,7 @@ pub use protocol_clause::{
 pub fn checked_protocol_node_id(
     node: ProtocolNodeId,
 ) -> filament_checked::model::protocol::ProtocolNodeId {
-    filament_checked::construct::protocol_node_id(node.0)
+    filament_checked::model::protocol::ProtocolNodeId::new(node.0)
 }
 
 pub use protocol_controls::{CheckedChannel, CheckedOrdering};
@@ -2222,16 +2222,6 @@ impl CheckedExpression {
     /// The checked expression's whole node arena.
     pub fn body(&self) -> &ir::CheckedBody {
         &self.root
-    }
-
-    /// Source-free expression projection used by evaluator consumers.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::expression::CheckedExpression {
-        filament_checked::construct::checked_expression(
-            self.parameters.clone(),
-            self.root.evaluator_view().clone(),
-            self.slots,
-        )
     }
 
     /// The evaluation slot count evaluation allocates.

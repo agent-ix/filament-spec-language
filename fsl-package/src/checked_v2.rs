@@ -19,11 +19,11 @@ use filament_contract_model::{
 };
 
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
+use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{
     Code, JsonPointer, LimitExceeded, Locus, RefusalRecord, StageFailure, Staged,
 };
-use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::{
     InvalidProvenance, PackageSourceMap, RawSourceRef, SourceRegion,
 };
@@ -69,12 +69,13 @@ pub use terminal::{
     read_terminal, read_terminals, resolve_terminals, PackageTerminal, PackageTerminalDeclaration,
     ReadTerminal, ReadTerminalDeclaration, TerminalResolveRefusal,
 };
+pub(crate) use timed_model::ClockPlaces;
 pub use timed_model::{
     CheckedClockConstraint, CheckedClockGuard, CheckedClockPlace, CheckedClockReset,
     CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier, CheckedResetTarget,
     CheckedTimeInvariant, CheckedTimeSource, CheckedTimeSourceKind, CheckedTimedModel,
     CheckedUrgency, ClockComparison, ClockPathStep, ResolvedClockPathStep, TimedLiteralTypes,
-    TimedNodeMetadata,
+    TimedModelError, TimedNodeMetadata,
 };
 
 /// A test's view of one [`read_checked_package_v2`] outcome, T-4's
@@ -998,7 +999,10 @@ pub(crate) fn read_checked_package_v2_at(
             let timed_models = match CheckedTimedModel::from_admitted(&package) {
                 Ok(models) => models,
                 Err(invariant) => {
-                    return refused(V2ReadRefusal::Fault(InternalFault::new("I2", invariant)));
+                    return refused(V2ReadRefusal::Fault(InternalFault::new(
+                        "I2",
+                        invariant.invariant(),
+                    )));
                 }
             };
             let model_correspondence = match model_correspondence::read(&package) {

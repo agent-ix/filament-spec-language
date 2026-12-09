@@ -100,7 +100,7 @@ impl Typer<'_> {
             NodeKind::StepRead {
                 field,
                 protocol: step.protocol,
-                node: filament_checked::construct::protocol_node_id(step.node.0),
+                node: filament_checked::model::protocol::ProtocolNodeId::new(step.node.0),
             },
             ValueType::Option(std::sync::Arc::new(identity)),
             location,

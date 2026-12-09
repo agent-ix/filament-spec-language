@@ -102,7 +102,7 @@ pub struct CheckedOperationClause {
     has_result: bool,
 }
 
-fsl_foundation::debug_with_struct!(CheckedOperationClause, "CheckedOperationClause" { operation: plain, declaring: plain, operation_name: plain, kind: plain, position: plain, artifact: plain, span: plain, origin: plain, member: plain, parameters: plain, body: plain, observations: plain, slots: plain, has_result: plain });
+filament_semantic_value::debug_with_struct!(CheckedOperationClause, "CheckedOperationClause" { operation: plain, declaring: plain, operation_name: plain, kind: plain, position: plain, artifact: plain, span: plain, origin: plain, member: plain, parameters: plain, body: plain, observations: plain, slots: plain, has_result: plain });
 
 impl CheckedOperationClause {
     pub(crate) fn new(declaration: &OperationClauseDeclaration, typed: TypedStateClause) -> Self {

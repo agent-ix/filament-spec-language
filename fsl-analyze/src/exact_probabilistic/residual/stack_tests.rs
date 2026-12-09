@@ -2,7 +2,7 @@
 //! The walks over [`Source`], [`Nnf`] and [`Residual`] against the recursive
 //! bodies they replaced, and on inputs 100,000 levels deep on a 512 KiB stack.
 
-use fsl_foundation::walk::drop_children;
+use filament_walk::drop_children;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::cell::RefCell;

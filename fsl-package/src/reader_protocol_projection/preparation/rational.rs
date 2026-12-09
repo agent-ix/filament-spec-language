@@ -161,12 +161,11 @@ pub(in crate::reader_protocol_projection) fn construct(
         Err(RationalReserveError::Reserve(IntegerReserveError::Allocation { requested })) => {
             Err(caller.fail(DiagnosticStop::Allocation { requested }.into()))
         }
-        Ok(_) if cancelled.is_some() => Err(caller.fail(
-            DiagnosticStop::Budget(BudgetStop::Cancelled(
-                cancelled.expect("the just-matched original source is present"),
-            ))
-            .into(),
-        )),
-        Ok(value) => Ok(Some(value)),
+        Ok(value) => match cancelled {
+            Some(source) => {
+                Err(caller.fail(DiagnosticStop::Budget(BudgetStop::Cancelled(source)).into()))
+            }
+            None => Ok(Some(value)),
+        },
     }
 }

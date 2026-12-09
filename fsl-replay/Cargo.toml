@@ -75,7 +75,7 @@ jsonschema = { version = "0.17.1", default-features = false, features = ["draft2
 # Expose this crate's shared fixture builder to integration-test targets.
 fsl-replay = { path = ".", features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0004f6e311f308066d0fe15ac20993b49df89418" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
 allocation-counter = "0.8.1"
 # QSL-2063: the shared property-test policy.
 fsl-bench = { path = "../fsl-bench", features = ["property-generators"] }
@@ -108,7 +108,6 @@ fsl-package = { path = "../fsl-package", features = ["test-support"] }
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-unreachable_pub = "deny"
 # FR-063: `xtask seam-probe` builds this crate under `--cfg seam_probe --cfg
 # seam_probe_downstream --cfg seam_probe_eval_downstream`, which reports its
 # own seam, and the root crate adds `--cfg seam_probe_replay_downstream`,

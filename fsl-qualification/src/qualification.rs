@@ -571,7 +571,7 @@ pub(crate) fn admit_bytes(
     schema: &jsonschema::JSONSchema,
     bytes: &[u8],
 ) -> std::result::Result<Deep, Refusal> {
-    let value = unique_json::read(bytes).map_err(Refusal::Unreadable)?;
+    let value = unique_json::read(bytes).map_err(|error| Refusal::Unreadable(error.to_string()))?;
     let document = filament_canonical::read(bytes, u64::try_from(bytes.len()).unwrap_or(u64::MAX))
         .map_err(|error| Refusal::Unreadable(format!("canonicalize: {error}")))?;
     let canonical =
@@ -2112,10 +2112,12 @@ mod tests {
     fn rejects_duplicate_object_members() {
         assert!(unique_json::read(br#"{"a":1,"a":2}"#)
             .unwrap_err()
+            .to_string()
             .contains("duplicate object key a"));
         assert!(
             unique_json::read(br#"{"contract_version":1,"contract\u005fversion":2}"#)
                 .unwrap_err()
+                .to_string()
                 .contains("duplicate object key contract_version")
         );
     }
@@ -2153,7 +2155,10 @@ mod tests {
                 duplicate.extend_from_slice(&b"]".repeat(depth));
                 let error = unique_json::read(&duplicate)
                     .expect_err("decoded duplicate names remain refused at depth");
-                assert!(error.contains("duplicate object key"), "{error}");
+                assert!(
+                    error.to_string().contains("duplicate object key"),
+                    "{error}"
+                );
             })
             .expect("spawn the bounded-stack JSON control")
             .join()

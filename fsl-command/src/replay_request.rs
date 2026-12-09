@@ -55,7 +55,7 @@ pub struct RequestDefect {
 }
 
 impl RequestDefect {
-    fn new(pointer: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(crate) fn new(pointer: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             pointer: pointer.into(),
             message: message.into(),
@@ -103,8 +103,8 @@ pub fn read<E: From<RequestDefect>>(
         .ok_or_else(|| RequestDefect::new("/package", "missing member"))?;
     let package = fsl_replay::ReplayPackage::read(raw_package.get().as_bytes(), input_bytes)
         .map_err(|error| RequestDefect::new("/package", error.to_string()))?;
-    let value =
-        crate::unique_json::read(request).map_err(|message| RequestDefect::new("", message))?;
+    let value = crate::unique_json::read(request)
+        .map_err(|error| RequestDefect::new("", error.to_string()))?;
     decode(&value, provide, package, documents)
 }
 

@@ -12,7 +12,8 @@
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{NodeKey, PathSegment, Rational, Value};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
 use super::claim::{BoundedMeasure, Event, ProbForm, Weighting};

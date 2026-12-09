@@ -14,7 +14,7 @@ use crate::hybrid_replay::{
     HybridCounterexample, HybridCounterexampleKind, HybridTrace, HybridWireRefusal,
     UndefinedPackage,
 };
-use crate::proof_result::plugin::PluginResultRefusal;
+use crate::proof_result::plugin_refusal::PluginResultRefusal;
 use crate::proof_result::InconclusiveCause;
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
@@ -36,13 +36,13 @@ pub(super) fn read_hybrid_counterexample(
     let Some(counterexample) = members.get("counterexample") else {
         return Err(PluginResultRefusal::MissingCounterexample {
             pointer: BASE.to_owned(),
-            cause: crate::proof_result::plugin::ValueFault::MissingMember,
+            cause: crate::proof_result::plugin_refusal::ValueFault::MissingMember,
         });
     };
     let Some(model) = model else {
         return Err(PluginResultRefusal::MissingCounterexample {
             pointer: child(BASE, "type"),
-            cause: crate::proof_result::plugin::ValueFault::InvalidValue,
+            cause: crate::proof_result::plugin_refusal::ValueFault::InvalidValue,
         });
     };
     let pointer = BASE.to_owned();
@@ -53,13 +53,13 @@ pub(super) fn read_hybrid_counterexample(
         Some(_) => {
             return Err(PluginResultRefusal::MissingCounterexample {
                 pointer: child(BASE, "type"),
-                cause: crate::proof_result::plugin::ValueFault::InvalidValue,
+                cause: crate::proof_result::plugin_refusal::ValueFault::InvalidValue,
             });
         }
         None => {
             return Err(PluginResultRefusal::MissingCounterexample {
                 pointer: child(BASE, "type"),
-                cause: crate::proof_result::plugin::ValueFault::WrongValueKind,
+                cause: crate::proof_result::plugin_refusal::ValueFault::WrongValueKind,
             });
         }
     }

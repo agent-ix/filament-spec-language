@@ -87,7 +87,7 @@ fn settle_reproduction(
     member: &Value,
     assembled: &Assembled,
     reproduction: std::result::Result<
-        std::result::Result<(), &'static str>,
+        std::result::Result<(), replay::ReplayMismatch>,
         fsl_eval::simulation::ExpansionStop,
     >,
     decoded: &tlc::Trace,
@@ -103,7 +103,7 @@ fn settle_reproduction(
                     location: None,
                 });
             }
-            "native state expansion was refused"
+            replay::ReplayMismatch::ExpansionRefused
         }
     };
     Ok(result::inconclusive(

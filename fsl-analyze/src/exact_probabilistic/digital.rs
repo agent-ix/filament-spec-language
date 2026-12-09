@@ -26,6 +26,7 @@ use filament_exact::{
     ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
+use filament_walk::drop_children;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
     same_rewards, Action, ClockValuation, GuardedStep, ModelKeyBudget, ModelKeyError,
@@ -33,7 +34,7 @@ use fsl_eval::simulation::model::{
     TimedState, TimedStop, TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_replay::{
     ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
     DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
@@ -3273,17 +3274,13 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-204-AC-45")]
     fn source_buffer<T>(&self, count: usize) -> Step<Vec<T>> {
         self.admit_source_buffer::<T>(count)?;
-        if self.caller_admission.is_none() {
+        let Some(caller) = self.caller_admission.as_ref() else {
             return Ok(Vec::with_capacity(count));
-        }
+        };
         let mut values = Vec::new();
         values.try_reserve_exact(count).map_err(|_| {
             let bytes = count.saturating_mul(std::mem::size_of::<T>());
-            let mut admission = self
-                .caller_admission
-                .as_ref()
-                .expect("the constructor caller admission is present")
-                .borrow_mut();
+            let mut admission = caller.borrow_mut();
             Self::admission_error(admission.refusal(ModelKeyError::Encoding(
                 fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
             )))
@@ -3329,16 +3326,12 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-204-AC-45")]
     fn copy_values(&self, values: &[Value]) -> Step<Vec<Value>> {
-        if self.caller_admission.is_none() {
+        let Some(caller) = self.caller_admission.as_ref() else {
             return Ok(values.to_vec());
-        }
+        };
         let mut output = self.source_buffer(values.len())?;
         for value in values {
-            let mut admission = self
-                .caller_admission
-                .as_ref()
-                .expect("the source caller admission is present")
-                .borrow_mut();
+            let mut admission = caller.borrow_mut();
             output.push(
                 self.system
                     .clone_value_with_budget(
@@ -3355,16 +3348,12 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-204-AC-45")]
     fn copy_rewards(&self, rewards: &[(Identifier, Value)]) -> Step<Vec<(Identifier, Value)>> {
-        if self.caller_admission.is_none() {
+        let Some(caller) = self.caller_admission.as_ref() else {
             return Ok(rewards.to_vec());
-        }
+        };
         let mut output = self.source_buffer(rewards.len())?;
         for (name, value) in rewards {
-            let mut admission = self
-                .caller_admission
-                .as_ref()
-                .expect("the source caller admission is present")
-                .borrow_mut();
+            let mut admission = caller.borrow_mut();
             admission
                 .work(
                     u64::try_from(name.as_str().len())

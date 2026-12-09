@@ -23,7 +23,7 @@ pub struct ExtensionTerm {
     clauses: Vec<ExtensionClauseTerm>,
 }
 
-fsl_foundation::debug_with_struct!(ExtensionTerm, "ExtensionTerm" { definition: plain, node_kind: plain, clauses: with });
+filament_semantic_value::debug_with_struct!(ExtensionTerm, "ExtensionTerm" { definition: plain, node_kind: plain, clauses: with });
 
 /// One clause: the clause's name and the node of its checked value.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -32,7 +32,7 @@ pub struct ExtensionClauseTerm {
     value: NodeRef,
 }
 
-fsl_foundation::debug_with_struct!(ExtensionClauseTerm, "ExtensionClauseTerm" { name: plain, value: with });
+filament_semantic_value::debug_with_struct!(ExtensionClauseTerm, "ExtensionClauseTerm" { name: plain, value: with });
 
 impl ExtensionClauseTerm {
     /// The clause `name` whose checked value is the node `value` names.
