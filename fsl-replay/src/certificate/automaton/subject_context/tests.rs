@@ -67,7 +67,7 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
         };
         vec![fsl_package::TemporalClockSelection::new(
             checked.source().reference().clone(),
-            node.clause().span(),
+            checked.package().graph().temporal_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
                 sequence_authority: "checker-context-events".into(),
             },
@@ -103,7 +103,7 @@ fn declaration(unit: &crate::spine::ComposedUnit) -> &CheckedTemporalClauseNode 
 fn context(node: &CheckedTemporalClauseNode) -> StateContext {
     context::clause_from_source(
         node,
-        OccurrenceKey::new(node.identity(), node.claim().clone()),
+        OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
         Vec::new(),
     )
 }
@@ -199,7 +199,7 @@ fn foreign_unicode_binding_dtos_keep_their_exact_instance_octets() {
     for instance in ["雪", "𝄞", "é", "e\u{301}"] {
         let mut foreign_context = context(node);
         foreign_context.binding = vec![ContextBinding {
-            parameter: node.over(),
+            parameter: node.over().clone(),
             value: fsl_eval::automaton::ContextBindingValue::Instance(instance.to_owned()),
         }];
         let foreign =

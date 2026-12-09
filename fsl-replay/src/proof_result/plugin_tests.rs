@@ -950,7 +950,7 @@ fn declaration(fixture: &Fixture, name: &str) -> (OccurrenceKey, NodeKey) {
     let callable = graph.callable(name).expect("declared");
     let parameter = &crate::execute::callable_parameter_keys(fixture.checked.package(), &callable)
         .expect("a function node")[0];
-    let node = callable.identity.clone();
+    let node = callable.identity().clone();
     (
         OccurrenceKey::new(node, Origin::new(Role::new("declaration"), 0)),
         parameter.clone(),

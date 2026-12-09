@@ -179,7 +179,7 @@ fn spine_expected(graph: &CheckedGraph) -> Expected {
     let parameters = graph
         .callable("f")
         .expect("the function")
-        .parameters
+        .parameters()
         .iter()
         .map(|(_, value_type)| match value_type {
             ValueType::Quantity(unit) => unit.clone(),

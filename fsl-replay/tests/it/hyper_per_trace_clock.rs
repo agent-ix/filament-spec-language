@@ -25,9 +25,9 @@ fn a_two_model_event_position_hyper_clause_emits_rows_per_trace() {
         .map(|quantifier| {
             let mut selection = TemporalClockSelection::new(
                 source.clone(),
-                clause.span(),
+                graph.hyper_clause_facts()[0].span(),
                 ClockConfiguration::EventPosition {
-                    sequence_authority: match quantifier.variable.as_str() {
+                    sequence_authority: match quantifier.variable() {
                         "s" => "test/vault",
                         "n" => "test/vault-other",
                         other => panic!("unexpected trace variable {other}"),
@@ -35,7 +35,7 @@ fn a_two_model_event_position_hyper_clause_emits_rows_per_trace() {
                     .into(),
                 },
             );
-            selection.trace = Some(quantifier.variable.as_str().into());
+            selection.trace = Some(quantifier.variable().into());
             selection
         })
         .collect();
@@ -48,7 +48,7 @@ fn a_two_model_event_position_hyper_clause_emits_rows_per_trace() {
     )
     .expect("the two-model hyper clause compiles");
     let occurrence = clause
-        .assembled_occurrence()
+        .occurrence()
         .expect("the clause is assembled");
     let rows = emitted.temporal_binding_rows();
     let s = rows

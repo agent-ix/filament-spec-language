@@ -535,7 +535,7 @@ impl World {
         let temporal_clause = check_clauses(&assembled)
             .into_iter()
             .next()
-            .map(|checked| checked.expect("the temporal clause checks"));
+            .map(|checked| checked.expect("the temporal clause checks").0);
         let graph = assembled
             .check(
                 mode,
@@ -548,7 +548,7 @@ impl World {
             .into_iter()
             .next()
         {
-            Some(Ok(CheckedHyper::Behaviours(clause))) => *clause,
+            Some(Ok(CheckedHyper::Behaviours(clause))) => clause.0,
             other => panic!("{declaration}: a checked hyper clause, not {other:?}"),
         };
         let mut snapshots = BTreeMap::new();
@@ -2366,7 +2366,7 @@ mod tp4 {
             .expect("the TP-1 clause is checked");
         let altered = original
             .clone()
-            .with_profile_after_s3(TemporalProfile::EventPositionFalseExtension);
+            .with_profile_after_s3(TemporalProfile::EventPositionFalseExtension); // gap: the provider record has no after-S3 mutator
         let rebuilt = fsl_eval::smt::encode_smt_query(
             &world.subject(),
             fsl_eval::smt::SmtItem::Clause(&altered),

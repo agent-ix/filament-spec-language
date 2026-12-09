@@ -45,7 +45,7 @@ fn parameter_type(compiled: &ComposedUnit) -> ValueType {
         .graph()
         .callable("u")
         .expect("`u` is declared")
-        .parameters[0]
+        .parameters()[0]
         .1
         .clone()
 }

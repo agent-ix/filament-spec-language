@@ -570,7 +570,7 @@ mod tests {
         let drag_body_call = graph
             .function_state(1)
             .expect("the drag function exists")
-            .body
+            .body()
             .id()
             .index();
         let div = || {

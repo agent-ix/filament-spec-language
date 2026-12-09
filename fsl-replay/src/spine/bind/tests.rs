@@ -245,7 +245,7 @@ fn parameter_node(unit: &Unit, function: &str, name: &str) -> NodeKey {
     let callable = package.graph().callable(function).expect("declared");
     let keys = callable_parameter_keys(package, &callable).expect("parameter nodes");
     let position = callable
-        .parameters
+        .parameters()
         .iter()
         .position(|(parameter, _)| parameter == name)
         .expect("declared parameter");
@@ -1010,7 +1010,7 @@ fn node_unit(
     );
     let graph = unit.checked.package().graph();
     let ValueType::Collection(declared) =
-        &graph.callable("shape").expect("declared").parameters[0].1
+        &graph.callable("shape").expect("declared").parameters()[0].1
     else {
         panic!("s is a collection");
     };

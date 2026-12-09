@@ -61,8 +61,8 @@ fn limits() -> ScalarLimits {
     }
 }
 
-fn clause(unit: &ComposedUnit) -> CheckedHyperClause {
-    unit.package.graph().hyper_clauses()[0]
+fn clause(unit: &ComposedUnit) -> &CheckedHyperClause {
+    &unit.package.graph().hyper_clauses()[0]
 }
 fn atom(clause: &CheckedHyperClause) -> FormulaNodeId {
     let index = clause

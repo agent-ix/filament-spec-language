@@ -3621,15 +3621,15 @@ fn record_declarations(package: &pkg::CheckedPackage) {
     use filament_semantic_value::provenance::OccurrenceKey;
     let graph = package.graph();
     for state in (0..).map_while(|index| graph.function_state(index)) {
-        if let Some(callable) = graph.callable(state.name) {
+        if let Some(callable) = graph.callable(state.name()) {
             let key = OccurrenceKey::new(
-                callable.identity.clone(),
+                callable.identity().clone(),
                 Origin::new(Role::new("declaration"), 0),
             );
             DECLARATIONS.with(|declarations| {
                 declarations
                     .borrow_mut()
-                    .insert(callable.identity.clone(), key);
+                    .insert(callable.identity().clone(), key);
             });
         }
     }

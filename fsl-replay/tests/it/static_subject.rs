@@ -471,6 +471,7 @@ fn temporal_requirement_reference_retains_owner_and_checked_target() {
             .find(|clause| clause.clause().name() == "Due")
             .expect("Due has a checked temporal target")
             .identity()
+            .clone()
     );
     assert!(matches!(
         &reference.site,
@@ -545,6 +546,7 @@ fn operation_contract_reference_retains_owner_site_and_checked_target() {
             .state_clause("Ready")
             .expect("Ready has a checked operation contract")
             .identity()
+            .clone()
     );
     assert!(matches!(
         &reference.site,

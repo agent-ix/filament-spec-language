@@ -1596,11 +1596,12 @@ fn observed_replay_request(
     )
     .expect("the temporal fixture compiles with its explicit clock selection");
     let package = compiled.checked.package();
-    let clause_node = package
+    let (clause_node, clause_facts) = package
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|node| node.clause().name() == name)
+        .zip(package.graph().temporal_clause_facts())
+        .find(|(node, _)| node.clause().name() == name)
         .expect("the fixture temporal clause exists");
     let node = clause_node.identity().clone();
     let occurrence = OccurrenceKey::new(node.clone(), clause_node.claim().clone());
@@ -1679,8 +1680,7 @@ fn observed_replay_request(
         loop_start,
         fairness: clause_node.clause().fairness().to_vec(),
         interval: match &kind {
-            crate::ObservedTemporalKind::Formula => clause_node
-                .clause()
+            crate::ObservedTemporalKind::Formula => clause_facts
                 .operators()
                 .iter()
                 .find_map(|operator| match operator.interval.as_ref() {

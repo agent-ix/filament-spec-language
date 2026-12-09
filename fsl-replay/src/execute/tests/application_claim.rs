@@ -62,7 +62,7 @@ fn declaration(compiled: &ComposedUnit, function: &str) -> OccurrenceKey {
         .graph()
         .callable(function)
         .expect("declared")
-        .identity;
+        .identity();
     OccurrenceKey::new(identity.clone(), Origin::new(Role::new("declaration"), 0))
 }
 

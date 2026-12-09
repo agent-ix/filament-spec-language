@@ -115,7 +115,7 @@ fn wire_and_item(
         .graph()
         .callable("probeFunction")
         .expect("the target function is checked")
-        .identity
+        .identity()
         .clone();
     let emitted = spine::package(&checked, limits.package, cancel)
         .expect("the checked package emits")
@@ -278,7 +278,7 @@ fn conflicting_identity_wire(
         .graph()
         .callable("probeFunction")
         .expect("the target is checked")
-        .identity
+        .identity()
         .clone();
     let emitted = spine::package(&checked, spine_limits.package, cancel)
         .expect("the checked package emits")
