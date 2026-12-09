@@ -232,17 +232,12 @@ pub use emit::write_operand_slots;
 #[cfg(feature = "std")]
 pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
-    declaration_less_function_id, emit_checked, emit_checked_for_analysis,
-    emit_checked_for_analysis_with_cancel, emit_checked_with_cancel,
-    emit_checked_with_protocol_results,
-    emit_checked_with_protocol_results_and_temporal_selections_and_cancel,
-    emit_checked_with_temporal_selections, emit_checked_with_temporal_selections_and_cancel,
-    emit_dependency_with_temporal_selections_and_cancel, emit_linked_dependency,
-    emit_monitor_plan_over, emit_package, emit_package_with_temporal_selections, emit_timed_models,
-    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind,
-    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Emission, EmitRefusal,
-    MonitorPlanWire, OmissionCause, OmittedNode, ProtocolEmission, ProtocolEmissionAggregate,
-    ProtocolEmissionResult, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
+    declaration_less_function_id, emit, emit_monitor_plan_over, emit_timed_models,
+    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind, Analysis,
+    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Dependency, Emission,
+    EmitPurpose, EmitRefusal, EmitRequest, Linked, MonitorPlanWire, OmissionCause, OmittedNode,
+    Package, ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults,
+    RegionResolver, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
     SelectedSourceRecordRow, SourceEmissionOperation, SourceObjectMemberFacts,
     SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef, TemporalClockSelection,
     TemporalRows, TimedOrderFault, UseEmissionBudget,
@@ -314,12 +309,7 @@ pub use filament_contract_model::{
 // `Cargo.toml`), so a dependent crate's own tests can reach it while it
 // compiles into no shipped build.
 #[cfg(all(feature = "std", feature = "test-support"))]
-pub use emit::{checked_node_id_of, emit_checked_with_fault, emit_checked_with_fault_for_fixture};
-#[cfg(all(feature = "std", any(test, feature = "test-support")))]
-pub use emit::{
-    emit_checked_with_probe,
-    emit_checked_with_protocol_results_and_temporal_selections_and_cancel_with_probe,
-};
+pub use emit::{checked_node_id_of, NodeFault};
 
 /// Test-only instrumentation for focused emitter regression tests.
 #[cfg(all(feature = "std", any(test, feature = "test-support")))]
@@ -442,15 +432,11 @@ pub mod test_support {
 /// ```
 ///
 /// ```compile_fail,E0432
-/// use fsl_package::emit_checked;
+/// use fsl_package::emit;
 /// ```
 ///
 /// ```compile_fail,E0432
-/// use fsl_package::emit_checked_with_cancel;
-/// ```
-///
-/// ```compile_fail,E0432
-/// use fsl_package::emit_package;
+/// use fsl_package::EmitRequest;
 /// ```
 ///
 /// ```compile_fail,E0432
@@ -571,10 +557,6 @@ mod package_admission;
 mod source_supply;
 #[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
-#[cfg(all(feature = "std", feature = "test-support"))]
-pub use emit::emit_checked_with_protocol_results_for_fixture;
-#[cfg(all(feature = "std", feature = "test-support"))]
-pub use emit::{emit_checked_for_fixture, emit_checked_with_temporal_selections_for_fixture};
 #[cfg(feature = "std")]
 pub use package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence,

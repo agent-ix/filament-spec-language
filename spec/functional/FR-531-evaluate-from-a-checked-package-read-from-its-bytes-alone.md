@@ -336,7 +336,7 @@ that setting, its configured bound and the first unpaid byte, with no
 partial package. The source occurrence attached to that refusal does not
 identify the wire member or source offset of the denied byte. Default-limit
 refusal alone does not qualify AC-41's explicit-limit positive case. Every
-S4 path that writes a package writes the carrier: `emit_checked` writes the
+S4 path that writes a package writes the carrier: `emit` writes the
 rows from the checked graph, and `emit_timed_models`, which re-encodes a base
 package with typed timed models, SHALL carry the base package's
 `checked_term_data` with every `NodeRef` it holds rewritten by the same

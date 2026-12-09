@@ -1301,7 +1301,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 });
             };
             let emitted = |package: &CheckedPackage| {
-                fsl_package::emit_checked(package, simulation.emit)
+                fsl_package::emit(package, &fsl_package::EmitRequest::new(simulation.emit))
                     .map(|emission| emission.package().clone())
                     .map_err(|refusal| ZoneCertificateRefusal::Package(Box::new(refusal)))
             };

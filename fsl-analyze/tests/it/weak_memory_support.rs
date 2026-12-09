@@ -32,9 +32,9 @@ use fsl_eval::simulation::Location;
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    replay_protocol_trace, settle_protocol_check, ModelCheckItem, ModelCheckLimits,
-    ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult, ModelTraceSubject,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, TemporalCounterexample,
+    settle_protocol_check, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord,
+    ModelTraceReplayResult, ModelTraceSubject, ProtocolTraceSubject, ReplayLimits, ReplayRefusal,
+    TemporalCounterexample,
 };
 use fsl_route::model_request::ModelRequest;
 

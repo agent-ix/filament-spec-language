@@ -415,7 +415,10 @@ fn every_saga_protocol_is_classified() {
             );
             continue;
         }
-        let compiled = command::compile_outcome(&write(directory.path(), &compile_request(stem)));
+        let compiled = command::compile(&fsl_command::command::CompileRequest::new(&write(
+            directory.path(),
+            &compile_request(stem),
+        )));
         match (row, compiled) {
             (Row::Refused { exit_code }, Err(error)) => {
                 if error.category().exit_code() != *exit_code {

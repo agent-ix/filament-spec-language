@@ -54,7 +54,7 @@ records the planner's rulings, and the tickets named below own each PORT.
 1. Gates. QSL-852 (FR-390 partial; see FR-500). QSL-1501 (filament-protocol reads a
    checked package; blocks QSL-840, QSL-838, QSL-858). QSL-1414 and
    QSL-1384/QSL-1446 (timed `/2` selection and authenticated temporal; the
-   producer `emit_checked_with_temporal_selections` exists, the
+   producer `emit` exists, the
    compensation-window clock of FR-050-AC-13/14 is untested). QSL-1510 (missing
    successor tags). The PORT tickets listed per family.
 2. QSL-838 and QSL-858 land together, in one change. `src/temporal` imports
@@ -114,7 +114,7 @@ them at its pinned revision.
 | Trigger-keyed instances, duplicate delivery, conflicting payload, capture faults, four-way trigger-scope disposition, `ProtocolLedger`, opaque trigger identity (FR-044-AC-1 to AC-7, AC-9; FR-052-AC-9 to AC-12; FR-053-AC-7 to AC-9; TC-122, TC-123, TC-125, TC-144, TC-149, TC-1277 to TC-1279) | FR-524 (instances, captures, dispositions), FR-526 (lineage); successor map FR-525; the existing `checked_temporal_successors.rs`, `checked_temporal_limits_v2.rs` and the TC-144/149 test exercise `src/temporal` itself and are not successors | PORT QSL-1503 |
 | FR-045 mapping classifier incl. AC-6 authenticated selection, operator reachability | FR-527 (reads the FR-337 node through FR-515's view) | KEEP public surface; PORT QSL-1504 (AC-1 to AC-6) |
 | Temporal work limits (`budget.rs`, NFR-008) | no spine test is tagged TC-124 or NFR-008-AC; the only TC-124 tests call `src/temporal` | PARTIAL: PORT QSL-1502 (FR-523); TC-124 is not a green successor |
-| `native/temporal_v2.rs`, `temporal_v3.rs` producers (FR-050) | emit side `emit_checked_with_temporal_selections` (`fsl-package/src/emit.rs:3413`), `tc134_*` (`fixture_w.rs:967,1071,1114`) | PARTIAL: owned by QSL-840; FR-050-AC-13/14 untested (QSL-1414, STD-644, IR-1262) |
+| `native/temporal_v2.rs`, `temporal_v3.rs` producers (FR-050) | emit side `emit` (`fsl-package/src/emit.rs:3413`), `tc134_*` (`fixture_w.rs:967,1071,1114`) | PARTIAL: owned by QSL-840; FR-050-AC-13/14 untested (QSL-1414, STD-644, IR-1262) |
 
 ## QSL-838 and QSL-840: `protocol_artifact`
 
@@ -154,7 +154,7 @@ no such variant and are retained. The composed AST holds 19 protocol types.
 | Composed proof discharge for a protocol (`correspondence.rs:226`, `proofs/engine/roots.rs`) | FR-040-AC-11, TC-119 row 11 | PORT QSL-1507 |
 | FR-048-AC-4 observed guards | FR-513-AC-12, TC-1308 row 22; legacy FR-218 | PARTIAL QSL-1507 until a passing tagged spine test exists |
 | FR-048-AC-9 independent compile/intake | FR-513-AC-13, TC-1308 row 23 (`tests/it/checked_handoff.rs::protocol_package_is_independently_admitted_and_identity_mutations_refuse`) | COVERED by the tagged spine successor |
-| FR-048-AC-8 authenticated timed `/2` | `emit_checked_with_temporal_selections` | PARTIAL (QSL-1414) |
+| FR-048-AC-8 authenticated timed `/2` | `emit` | PARTIAL (QSL-1414) |
 
 ## QSL-499: `src/native_model`
 

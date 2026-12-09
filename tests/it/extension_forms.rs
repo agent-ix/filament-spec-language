@@ -116,11 +116,13 @@ fn compile_parts(
     .into_value();
     let checked = check(
         &parsed,
-        "extension-forms".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "extension-forms".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(refusal)?
     .into_value();
@@ -490,11 +492,13 @@ fn compile_two_units(
     .into_value();
     fsl_replay::spine::check_units(
         &admitted,
-        "extension-forms".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "extension-forms".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .map_err(refusal)?;
     Ok(())
@@ -564,15 +568,17 @@ fn compile_with_library(library: &str) -> Result<(), Box<CompileRefusal>> {
     .into_value();
     fsl_replay::spine::check_with_profile_catalog(
         &parsed,
-        "extension-forms".to_owned(),
-        &models,
-        &dependencies,
         ProfileCatalogInput {
             catalog: &catalog,
             limits: CatalogLimits::default(),
         },
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "extension-forms".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .map(|_| ())
     .map_err(|failure| match failure {

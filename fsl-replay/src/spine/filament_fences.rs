@@ -278,11 +278,13 @@ pub fn check_fences(
                     };
                 let checked = super::check(
                     &parsed,
-                    identity.identity.clone(),
-                    &models,
-                    &DependencyInput::default(),
-                    limits.spine,
-                    cancel,
+                    crate::spine::UnitCheckOptions::new(
+                        identity.identity.clone(),
+                        &models,
+                        &DependencyInput::default(),
+                        limits.spine,
+                        cancel,
+                    ),
                 );
                 if let Ok(checked) = &checked {
                     add_work(&mut work, checked.work());

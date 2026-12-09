@@ -30,8 +30,8 @@ NFR-015-AC-4 to NFR-015-AC-7, NFR-015-AC-9 and NFR-015-AC-10.
    `export_bindings`, `BoundItem`, `ExportRefusal` and `UnboundElement`. In
    one compile-fail case per export, name each export in its "Behind `std`"
    column: `CheckedPackage::link_with`, `CheckedPackage::emitted_package_name`,
-   `Import`, `LinkRefusal`, `EmittedPackage`; `emit_checked`,
-   `emit_checked_with_cancel`, `emit_package`, `checked_node_id`,
+   `Import`, `LinkRefusal`, `EmittedPackage`; `emit`,
+   `EmitRequest`, `checked_node_id`,
    `checked_occurrence`, `Emission`, `EmitRefusal`, `OmissionCause`,
    `OmittedNode`; `read_import_view`, `supply_closure`, `clause_roots`,
    `resolve_clause_root`, `AdmittedPackages`, `ClauseRoot`,
@@ -43,11 +43,11 @@ NFR-015-AC-4 to NFR-015-AC-7, NFR-015-AC-9 and NFR-015-AC-10.
 6. Search the shipped source of each crate in NFR-015's per-crate table, with
    `#[cfg(feature = "std")]` items excluded, for `serde_json`, `HashMap` and
    `HashSet`.
-7. With default features, emit a package with `emit_checked`, call
+7. With default features, emit a package with `emit`, call
    `bind_abstraction` with valid bindings and read `emitted_package_name`.
-   Call `emit_checked` again, then `emit_package` with a region conversion
+   Call `emit` again, then `emit` with a region conversion
    that places the occurrences the unit does not locate.
-8. With default features, emit a package with no abstraction relation with `emit_checked`, call
+8. With default features, emit a package with no abstraction relation with `emit`, call
    `bind_abstraction_at` with valid bindings and one site, read
    `emitted_package_name`, then emit it again and read it. Emit a second
    package, call `bind_abstraction_at` with one binding whose key names a
@@ -66,9 +66,9 @@ NFR-015-AC-4 to NFR-015-AC-7, NFR-015-AC-9 and NFR-015-AC-10.
    `dependency_selections`.
 5. Both pass: the emitted bytes and `package_id` match the FR-322 vectors.
 6. No match.
-7. It is `None`. `emit_checked` refuses `UnlocatedOccurrence` for the
+7. It is `None`. `emit` refuses `UnlocatedOccurrence` for the
    generated occurrence, ordinal 0, of the population node the unsited
-   relation targets. The `emit_package` emission holds one relation node with
+   relation targets. The emission with caller-placed regions holds one relation node with
    one `declaration` occurrence.
 8. It is `None` after the binding; the second emission holds the relation
    node and its `declaration` occurrence, which the first lacks. The second

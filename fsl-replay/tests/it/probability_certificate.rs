@@ -434,11 +434,13 @@ fn source_package_node_count(unit: &str) -> usize {
         .into_value();
     let checked = spine::check(
         &parsed,
-        "source-probe".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "source-probe".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("the Link unit checks")
     .into_value();

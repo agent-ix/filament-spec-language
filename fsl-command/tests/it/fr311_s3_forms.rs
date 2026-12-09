@@ -94,7 +94,7 @@ fn assert_s2_builds(text: &str, declaration: &str, is_random: bool) {
 }
 
 fn assert_s3_refuses(path: &Path, random: bool) {
-    let error = command::compile_outcome(path)
+    let error = command::compile(&fsl_command::command::CompileRequest::new(path))
         .err()
         .expect("S3 refuses the invalid probabilistic declaration");
     let command::RunCause::Spine(failure) = &error.cause else {

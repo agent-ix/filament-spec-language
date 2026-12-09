@@ -134,7 +134,15 @@ where
         >,
 {
     let packages = packages_for_wire(&wire);
-    fsl_replay::replay_protocol_trace(wire, &packages, subject, envelope, reference_budget, limits)
+    fsl_replay::replay_protocol_trace_with_temporal_selections(
+        wire,
+        &packages,
+        subject,
+        envelope,
+        reference_budget,
+        &[],
+        limits,
+    )
 }
 
 pub(crate) fn replay_protocol_trace_with_temporal_selections<P>(

@@ -2404,11 +2404,13 @@ protocol Flow using p over (input: M::Widget) on origin {
             .into_value();
         let checked = check(
             &parsed,
-            "replay-clock".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "replay-clock".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the real source passes checking")
         .into_value();

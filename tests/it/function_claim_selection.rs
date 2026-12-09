@@ -64,9 +64,11 @@ fn assert_readable_native_result(output: &Output) {
 }
 
 fn monitor_item(directory: &Path) -> Value {
-    let result =
-        fsl_command::command::run(&directory.join("request.json"), &crate::negotiation::Fr290)
-            .expect("the function run returns its monitor outcome");
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &directory.join("request.json"),
+        &crate::negotiation::Fr290,
+    ))
+    .expect("the function run returns its monitor outcome");
     let outcome = result
         .outcome
         .expect("a function run has a monitor outcome");

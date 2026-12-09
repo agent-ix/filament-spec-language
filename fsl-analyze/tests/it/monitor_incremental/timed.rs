@@ -82,6 +82,7 @@ fn batch(
     )
     .unwrap();
     run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),

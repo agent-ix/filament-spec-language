@@ -49,7 +49,7 @@ fn request(directory: &Path, unit: &str) -> std::path::PathBuf {
 fn a_protocol_slot_refusal_renders_its_declared_subject_and_location() {
     let directory = tempfile::tempdir().unwrap();
     let path = request(directory.path(), UNIT);
-    let Err(error) = command::compile_outcome(&path) else {
+    let Err(error) = command::compile(&fsl_command::command::CompileRequest::new(&path)) else {
         panic!("the guard reads model state");
     };
     let command::RunCause::Spine(failure) = &error.cause else {
@@ -113,7 +113,7 @@ fn a_wrong_observation_refusal_renders_its_decision_and_read_location() {
         .replace("input.code <= 0", "not rx");
     let directory = tempfile::tempdir().unwrap();
     let path = request(directory.path(), &unit);
-    let Err(error) = command::compile_outcome(&path) else {
+    let Err(error) = command::compile(&fsl_command::command::CompileRequest::new(&path)) else {
         panic!("the decision reads an unlisted fact of another role");
     };
     let command::RunCause::Spine(failure) = &error.cause else {
@@ -155,7 +155,7 @@ fn an_undeclared_owner_refusal_renders_its_name_and_location() {
         .replace("input.code <= 0", "false");
     let directory = tempfile::tempdir().unwrap();
     let path = request(directory.path(), &unit);
-    let Err(error) = command::compile_outcome(&path) else {
+    let Err(error) = command::compile(&fsl_command::command::CompileRequest::new(&path)) else {
         panic!("the choice names no declared role");
     };
     let command::RunCause::Spine(failure) = &error.cause else {
@@ -232,7 +232,7 @@ fn an_inverted_delivery_interval_refuses_type_mismatch_at_the_interval() {
     let unit = delivery_unit("[4, 3]");
     let directory = tempfile::tempdir().unwrap();
     let path = request(directory.path(), &unit);
-    let Err(error) = command::compile_outcome(&path) else {
+    let Err(error) = command::compile(&fsl_command::command::CompileRequest::new(&path)) else {
         panic!("an inverted interval does not compile");
     };
     assert_eq!(error.category().exit_code(), 20, "{error:?}");
@@ -276,7 +276,7 @@ fn an_inverted_delivery_interval_refuses_type_mismatch_at_the_interval() {
 
     let directory = tempfile::tempdir().unwrap();
     let path = request(directory.path(), &delivery_unit("[3, 3]"));
-    if let Err(error) = command::compile_outcome(&path) {
+    if let Err(error) = command::compile(&fsl_command::command::CompileRequest::new(&path)) {
         panic!("a degenerate interval compiles: {:?}", error.cause);
     }
 }
@@ -313,7 +313,7 @@ const FILED_HANDOVER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 fn the_filed_handover_example_with_an_inverted_interval_refuses_type_mismatch() {
     let directory = tempfile::tempdir().unwrap();
     let path = request(directory.path(), FILED_HANDOVER);
-    let Err(error) = command::compile_outcome(&path) else {
+    let Err(error) = command::compile(&fsl_command::command::CompileRequest::new(&path)) else {
         panic!("an inverted interval does not compile");
     };
     assert_eq!(error.category().exit_code(), 20, "{error:?}");

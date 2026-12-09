@@ -1578,28 +1578,16 @@ held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
-item = "spine::clause::run_clause_observed"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::run_clause_with_source_map"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::run_clause_with_temporal_selections"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
 item = "spine::clause::run_clause"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::ClauseRun"
+class = "invert"
+held_by = ["#4555"]
+note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::run_program_batch"
@@ -1782,25 +1770,7 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::clause::temporal::run_package_sampled_authenticated_with_budget"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::temporal::run_package_sampled_authenticated"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
 item = "spine::clause::temporal::run_package_sampled"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::temporal::run_package_temporal_bounded"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
@@ -1810,6 +1780,12 @@ item = "spine::clause::temporal::run_package_temporal"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::temporal::TemporalBounds"
+class = "move-down"
+held_by = ["#4555"]
+note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::temporal::run_package_valuation"

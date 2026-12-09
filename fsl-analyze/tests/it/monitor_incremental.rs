@@ -146,15 +146,21 @@ fn world_source(source: &str) -> World {
     )
     .expect("the unit parses");
     let selections = selections(&cst);
-    let unit = spine::check_with_temporal_selections_and_execution_points(
-        &parsed,
-        "fixture".to_owned(),
-        &StateClauseExecutionPoints::new(),
-        &selections,
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+    let unit = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&StateClauseExecutionPoints::new()),
+        },
+        fsl_replay::spine::UnitCheckOptions {
+            temporal_selections: &selections,
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
+        },
     )
     .expect("the unit checks")
     .into_value();
@@ -247,6 +253,7 @@ impl World {
                 .collect(),
         );
         run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: self.unit.package(),
             packages: &self.packages,
             model_limits: ModelNormalizationLimits::default(),
@@ -276,6 +283,7 @@ impl World {
             .iter()
             .map(|name| {
                 let report = run_package_temporal(&PackageTemporalRequest {
+                    bounds: Default::default(),
                     package: self.unit.package(),
                     packages: &self.packages,
                     model_limits: ModelNormalizationLimits::default(),
@@ -595,6 +603,7 @@ fn a_regressing_stamp_is_refused_and_the_ledger_equals_the_batch_run() {
         }),
     };
     let request = PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),
@@ -640,6 +649,7 @@ fn a_regressing_stamp_is_refused_and_the_ledger_equals_the_batch_run() {
     // facts from the earlier G5 request that already listed stamp 7.
     let prior_partial_ledger = prior_partial_ledger.expect("the actual prior G5 ledger");
     let latest_batch = run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         trace: &latest,
         ledger: Some(&prior_partial_ledger),
         ..request
@@ -1846,6 +1856,7 @@ fn a_progressed_finish_returns_the_batch_report_under_the_latest_assertion() {
         binding: events_binding(),
     };
     let batch = run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),
@@ -1949,6 +1960,7 @@ fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
             .collect();
         let over = over();
         run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: &package,
             packages: &documents.packages,
             model_limits: ModelNormalizationLimits::default(),
@@ -2997,6 +3009,7 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             progressed_under(&[0, 1], progress(20))
         };
         let expected = run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: world.unit.package(),
             packages: &world.packages,
             model_limits: open.limits.model,
@@ -3216,6 +3229,7 @@ fn a_restored_mark_undoes_one_call() {
 /// state reads it.
 fn batch_over(world: &World, name: &str, trace: &TraceInput) -> ClauseRunReport {
     run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),
@@ -3427,6 +3441,7 @@ fn batch_from(
     ledger: Option<&spine::ProgressLedger>,
 ) -> ClauseRunReport {
     run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),
@@ -3788,6 +3803,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
     };
     let batch = |name: &str, upto: usize| {
         run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: &package,
             packages: &documents.packages,
             model_limits: ModelNormalizationLimits::default(),
@@ -3855,6 +3871,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
         steps.push(work(&advance.report.usage));
         if index % 40 == 0 || index + 1 == values.len() {
             let batch = run_package_temporal(&PackageTemporalRequest {
+                bounds: Default::default(),
                 package: &package,
                 packages: &documents.packages,
                 model_limits: ModelNormalizationLimits::default(),
@@ -3975,6 +3992,7 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
                 .assert_progress(&progress(index as u64), &cancel)
                 .expect("progresses");
             let batch = run_package_temporal(&PackageTemporalRequest {
+                bounds: Default::default(),
                 package: &package,
                 packages: &documents.packages,
                 model_limits: ModelNormalizationLimits::default(),
@@ -4286,6 +4304,7 @@ fn a_re_delivered_changed_sample_is_refused_in_batch_and_carried_evaluation() {
             binding: events_binding(),
         };
         run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: world.unit.package(),
             packages: &world.packages,
             model_limits: ModelNormalizationLimits::default(),
@@ -4516,25 +4535,25 @@ fn the_covered_positions_bound_counts_each_fingerprinted_sample() {
         _ => None,
     };
 
-    let batch = spine::run_package_temporal_bounded(
-        &PackageTemporalRequest {
-            package: world.unit.package(),
-            packages: &world.packages,
-            model_limits: ModelNormalizationLimits::default(),
-            snapshots: &DocumentProvision::new(),
-            observation_limits: ObservationLimits::default(),
-            accounting: UNLIMITED,
-            name: "Past",
-            trace: &progressed_levels(&[1, 2, 3], 2),
-            over: None,
-            ledger: Some(&held),
-            sources: &world.sources,
-            authentication: None,
-            cancel: &Cancel::new(),
+    let batch = spine::run_package_temporal(&PackageTemporalRequest {
+        package: world.unit.package(),
+        packages: &world.packages,
+        model_limits: ModelNormalizationLimits::default(),
+        snapshots: &DocumentProvision::new(),
+        observation_limits: ObservationLimits::default(),
+        accounting: UNLIMITED,
+        name: "Past",
+        trace: &progressed_levels(&[1, 2, 3], 2),
+        over: None,
+        ledger: Some(&held),
+        sources: &world.sources,
+        authentication: None,
+        bounds: spine::TemporalBounds {
+            covered_positions: 2,
+            ..Default::default()
         },
-        2,
-        fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-    );
+        cancel: &Cancel::new(),
+    });
     assert_eq!(
         limited(&batch),
         Some((2, "progress.covered_positions")),
@@ -5664,6 +5683,7 @@ fn qsl_2750_batch_over(world: &World, name: &str, trace: &TraceInput) -> ClauseR
     )
     .expect("the fixture's same temporal selections authenticate");
     run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),

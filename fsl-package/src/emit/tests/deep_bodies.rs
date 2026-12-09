@@ -410,9 +410,13 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                     )
                     .unwrap_or_else(|refusals| panic!("{label}: checks: {refusals:?}"));
                 let package = CheckedPackage::link(graph);
-                let emitted = crate::emit::emit_checked(
+                let emitted = crate::emit(
                     &package,
-                    crate::EmitLimits::new(if label == "sum" { 1 << 27 } else { 1 << 32 }),
+                    &crate::EmitRequest::new(crate::EmitLimits::new(if label == "sum" {
+                        1 << 27
+                    } else {
+                        1 << 32
+                    })),
                 );
                 if label == "sum" {
                     // Compact deltas remove the quadratic path payload. The
@@ -567,10 +571,9 @@ fn every_nested_form_emits_in_the_stratified_grammar_at_2_and_1000_levels() {
                     let package = CheckedPackage::link(graph);
                     // The forms are built in code, not read from a source
                     // unit, so every occurrence is placed at the fixture unit.
-                    let emission = crate::emit::emit_package(
+                    let emission = crate::emit(
                         &package,
-                        whole_unit,
-                        crate::EmitLimits::fixture(),
+                        &crate::EmitRequest::new(crate::EmitLimits::fixture()).regions(&whole_unit),
                     )
                     .unwrap_or_else(|refusal| panic!("{form:?} x{levels} emits: {refusal:?}"));
                     assert_emitted_bodies(&emission, &format!("{form:?} x{levels}"));
@@ -602,9 +605,11 @@ fn distinct_guards_shape(levels: usize) -> (usize, usize, usize, usize) {
                 )
                 .unwrap_or_else(|refusals| panic!("x{levels} checks: {refusals:?}"));
             let package = CheckedPackage::link(graph);
-            let emission =
-                crate::emit::emit_package(&package, whole_unit, crate::EmitLimits::fixture())
-                    .unwrap_or_else(|refusal| panic!("x{levels} emits: {refusal:?}"));
+            let emission = crate::emit(
+                &package,
+                &crate::EmitRequest::new(crate::EmitLimits::fixture()).regions(&whole_unit),
+            )
+            .unwrap_or_else(|refusal| panic!("x{levels} emits: {refusal:?}"));
             let (frames, guarded, records) = frame_shape(&emission);
             (frames, guarded, records, emission.package.bytes().len())
         })

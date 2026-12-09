@@ -12,7 +12,7 @@ use filament_contract_model::{
     NativeJoinBudget,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_package::{emit_checked, CheckedPackage, EmitLimits, EmitRefusal, ReadIdentityRows};
+use fsl_package::{emit, CheckedPackage, EmitLimits, EmitRefusal, ReadIdentityRows};
 use fsl_semantics::{
     check::{
         CheckCause, PackageDeclarations, ProbabilisticCause, ProbabilisticFeature,
@@ -75,8 +75,11 @@ fn check(body: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
 /// The wire JSON of `package`, after the strict read and the identity-row
 /// join have admitted it, with the identity file's JSON.
 fn emitted_and_joined(package: &CheckedPackage) -> (Value, Value) {
-    let emission = emit_checked(package, EmitLimits::new(10_000_000))
-        .unwrap_or_else(|refusal| panic!("the package emits: {refusal:?}"));
+    let emission = emit(
+        package,
+        &fsl_package::EmitRequest::new(EmitLimits::new(10_000_000)),
+    )
+    .unwrap_or_else(|refusal| panic!("the package emits: {refusal:?}"));
     let wire: Value = serde_json::from_slice(emission.package().bytes()).expect("wire JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -766,8 +769,11 @@ fn a_refusal_in_a_later_unit_is_located_in_that_unit() {
         filament_exact::Value::Float(_)
     ));
     assert!(random.node_key(package.graph().package_name()).is_none());
-    let refusal = emit_checked(&package, EmitLimits::new(10_000_000))
-        .expect_err("a Float64 random parameter has no probabilistic node encoding");
+    let refusal = emit(
+        &package,
+        &fsl_package::EmitRequest::new(EmitLimits::new(10_000_000)),
+    )
+    .expect_err("a Float64 random parameter has no probabilistic node encoding");
     let EmitRefusal::ProbabilisticModelNotEmitted {
         declaration,
         feature,

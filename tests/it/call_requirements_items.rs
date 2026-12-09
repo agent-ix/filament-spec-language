@@ -45,19 +45,25 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let result = run_with_requirements(&fsl_replay::RequirementsRun {
-        source: SourceIdentity::new("a", "u"),
-        package_name: "fixture".to_owned(),
-        path: "unit.native",
-        bytes: K.as_bytes(),
-        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
-        dependencies: &DependencyInput::default(),
-        limits: SpineLimits::default(),
-        call: &call,
-        objects: &ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
-    })
-    .expect("the call runs");
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let objects = ObjectEnvironment::default();
+    let cancel = Cancel::new();
+    let request = fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: SourceIdentity::new("a", "u"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: K.as_bytes(),
+        },
+        &packages,
+        &dependencies,
+        SpineLimits::default(),
+        &call,
+        &objects,
+        &cancel,
+    );
+    let (result, ()) = run_with_requirements(request, |_, _| ()).expect("the call runs");
     result
         .requirements()
         .members()
@@ -119,11 +125,13 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
     .into_value();
     fsl_replay::spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("the unit checks")
     .into_value()
@@ -167,9 +175,10 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         function f2 using v(x: Int[0, 9]): Boolean pure { g2(x + 1) and h2(x + 1) }\n\
         function sq using v(x: Int[0, 9]): Integer pure { (x + 1) * (x + 1) }\n";
     let checked = checked_unit(source);
-    let emitted = fsl_package::emit_checked_for_fixture(
+    let emitted = fsl_package::emit(
         checked.package(),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .expect("the unit emits");
     let empty_domains = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
@@ -1029,19 +1038,22 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        crate::TEST_PACKAGE_NAME.to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            crate::TEST_PACKAGE_NAME.to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("the checked package admits all query functions")
     .into_value();
 
-    let emitted = fsl_package::emit_checked_for_fixture(
+    let emitted = fsl_package::emit(
         checked.package(),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .expect("query package emits");
     let wire: serde_json::Value =
@@ -1191,11 +1203,13 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
         .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        crate::TEST_PACKAGE_NAME.to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            crate::TEST_PACKAGE_NAME.to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("nested query checks")
@@ -1345,11 +1359,13 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
         .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        crate::TEST_PACKAGE_NAME.to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            crate::TEST_PACKAGE_NAME.to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("query input functions check")

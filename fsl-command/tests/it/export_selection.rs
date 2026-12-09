@@ -3,20 +3,18 @@
 
 use std::path::Path;
 
-use fsl_command::command::{
-    export_with_limits_and_overrides, run_with_limits, ExportSelection, RequestOverrides, RunLimits,
-};
+use fsl_command::command::{run, ExportSelection, RequestOverrides, RunLimits};
 use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-fn run(path: &Path, selection: ExportSelection, limits: RunLimits) -> Value {
-    let (exit, document) = match export_with_limits_and_overrides(
-        path,
-        selection,
+fn exported(path: &Path, selection: ExportSelection, limits: RunLimits) -> Value {
+    let (exit, document) = match run(&fsl_command::command::RunRequest {
+        export: Some(selection),
         limits,
-        &RequestOverrides::default(),
-    ) {
+        overrides: RequestOverrides::default(),
+        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => (
             result.exit_code,
             serde_json::to_value(result.outcome.expect("selected export lifecycle outcome"))
@@ -64,7 +62,7 @@ fn wrong_or_missing_required_selection_refuses_before_source_io() {
             .unwrap()
             .extend(body.as_object().unwrap().clone());
         std::fs::write(&path, input.to_string()).unwrap();
-        let output = run(&path, selection, RunLimits::default());
+        let output = exported(&path, selection, RunLimits::default());
         assert_eq!(output["exit"], 20, "{output}");
         assert!(output["document"]["result"].is_null(), "{output}");
         assert!(output.to_string().contains(required), "{output}");
@@ -89,7 +87,7 @@ fn raw_admission_refuses_before_required_selection() {
     ] {
         let path = directory.path().join("request.json");
         std::fs::write(&path, bytes).unwrap();
-        let output = run(&path, ExportSelection::Ordinary, RunLimits::default());
+        let output = exported(&path, ExportSelection::Ordinary, RunLimits::default());
         assert_eq!(output["exit"], 20, "{output}");
         assert!(output["document"]["result"].is_null());
         assert!(output.to_string().contains(expected), "{output}");
@@ -105,7 +103,7 @@ fn a_regular_export_reaches_its_typed_obligation_record() {
     std::fs::write(&source, "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Ready using v(): Boolean pure { true }\n").unwrap();
     let path = directory.path().join("request.json");
     std::fs::write(&path, request(&source).to_string()).unwrap();
-    let output = run(&path, ExportSelection::Ordinary, RunLimits::default());
+    let output = exported(&path, ExportSelection::Ordinary, RunLimits::default());
     assert_eq!(output["exit"], 21, "{output}");
     assert_eq!(output["document"]["result"]["kind"], "exported", "{output}");
     assert!(output.to_string().contains("not-an-obligation"), "{output}");
@@ -121,7 +119,7 @@ fn deeply_nested_export_inputs_refuse_without_aborting() {
     const INPUT: &str = "FSL_DEEP_EXPORT_CHILD_INPUT";
     const OUTPUT: &str = "FSL_DEEP_EXPORT_CHILD_OUTPUT";
     if let Some(input) = std::env::var_os(INPUT) {
-        let result = run(
+        let result = exported(
             Path::new(&input),
             ExportSelection::Ordinary,
             RunLimits::default(),
@@ -221,9 +219,12 @@ fn deeply_nested_requests_refuse_at_every_entry_on_a_small_stack() {
             .stack_size(2 * 1024 * 1024)
             .spawn(move || {
                 let path = Path::new(&input);
-                let export = run(path, ExportSelection::Ordinary, RunLimits::default());
-                let error = run_with_limits(path, RunLimits::default(), &crate::negotiation::Fr290)
-                    .expect_err("run refuses");
+                let export = exported(path, ExportSelection::Ordinary, RunLimits::default());
+                let error = run(&fsl_command::command::RunRequest {
+                    limits: RunLimits::default(),
+                    ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+                })
+                .expect_err("run refuses");
                 let observed = json!({
                     "export": export,
                     "run": {"exit": error.category().exit_code(), "cause": error.cause.to_string()},
@@ -285,7 +286,7 @@ fn an_explicit_stdin_export_is_read_once_with_regular_file_parity() {
     const LIMIT: &str = "FSL_EXPORT_INTAKE_CHILD_LIMIT";
     if let Some(output) = std::env::var_os(CHILD) {
         let maximum = std::env::var(LIMIT).unwrap().parse().unwrap();
-        let result = run(
+        let result = exported(
             Path::new("/dev/stdin"),
             ExportSelection::Ordinary,
             RunLimits {
@@ -314,7 +315,7 @@ fn an_explicit_stdin_export_is_read_once_with_regular_file_parity() {
         let output_path = directory.path().join(format!("child-{index}.json"));
         let regular_path = directory.path().join(format!("request-{index}.json"));
         std::fs::write(&regular_path, &bytes).unwrap();
-        let regular = run(
+        let regular = exported(
             &regular_path,
             ExportSelection::Ordinary,
             RunLimits {

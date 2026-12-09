@@ -47,11 +47,13 @@ fn check(
         .into_value();
     spine::check(
         parsed,
-        "lifecycle-boundaries".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "lifecycle-boundaries".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            cancel,
+        ),
     )
     .map(|checked| checked.into_value())
 }

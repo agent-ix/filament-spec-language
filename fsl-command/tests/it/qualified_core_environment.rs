@@ -68,11 +68,13 @@ fn lifecycle_outcome() -> JsonValue {
         .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("the fixture checks")
     .into_value();
@@ -153,11 +155,13 @@ fn replay_outcome() -> JsonValue {
         .into_value();
     let checked = spine::check(
         &parsed,
-        "counterexample".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "counterexample".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("the counterexample fixture checks")
     .into_value();
@@ -214,12 +218,12 @@ fn replay_outcome() -> JsonValue {
             output_bytes: wire.accounting_limits.projection_bytes,
         },
     );
-    let replayed = fsl_replay::replay(
+    let replayed = fsl_replay::replay(fsl_replay::ReplayJob::new(
         wire,
         &ModelPackageInput::new(),
         ReplayLimits::default(),
         &mut output_owner,
-    )
+    ))
     .expect("the fixture counterexample replays");
     serde_json::from_str(
         &replayed

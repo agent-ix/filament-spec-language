@@ -602,11 +602,13 @@ mod tests {
             .into_value();
         let checked = spine::check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &fsl_replay::DependencyInput::default(),
-            limits,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &fsl_replay::DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )
         .unwrap_or_else(fail)
         .into_value();

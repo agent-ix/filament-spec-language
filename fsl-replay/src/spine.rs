@@ -7,7 +7,7 @@
 //! unit's `import`s against the dependency input (ADR-015 D-1, FR-099), the
 //! FR-091 assembler, S3 (`PackageDeclarations::check`), E4
 //! (`CheckedPackage::link_with`) and the v2 emitter
-//! (`fsl_package::emit_checked`). This module calls them and makes no
+//! (`fsl_package::emit`). This module calls them and makes no
 //! semantic decision. They are published as four typed operations,
 //! [`parse`], [`select`], [`check`] and [`package`], each over a
 //! caller-owned [`Cancel`](filament_exact::Cancel) handle (FR-275, FR-276,
@@ -94,25 +94,18 @@ mod subject;
 #[cfg(feature = "test-support")]
 pub use lifecycle::package_with_temporal_selections_and_probe;
 pub use lifecycle::{
-    admit_parsed_unit_list, check, check_units, check_units_with_integer_division,
-    check_units_with_refinement_internals, check_with_execution_points,
-    check_with_execution_points_and_refinement_internals,
-    check_with_execution_points_and_source_inputs, check_with_integer_division,
-    check_with_profile_catalog, check_with_profile_catalog_and_inputs,
-    check_with_refinement_internals, check_with_refinement_internals_and_integer_division,
-    check_with_temporal_selections_and_execution_points, core_vocabulary, extension_forms, package,
-    package_with_temporal_selections, parse, parse_selecting_extensions,
+    admit_parsed_unit_list, check, check_units, check_with_profile_catalog, core_vocabulary,
+    extension_forms, package, package_with_temporal_selections, parse, parse_selecting_extensions,
     parse_selecting_extensions_context, parse_with_context, parse_with_extensions,
     parse_with_extensions_context, preflight_unit_list, refusal_or_fault, select, select_units,
-    AdmittedModels, AdmittedUnitList, CheckedUnit, EmittedUnit, FrontEndFailure,
+    AdmittedModels, AdmittedUnitList, CheckSubject, CheckedUnit, EmittedUnit, FrontEndFailure,
     FrontEndFailurePayload, ObligationState, PackageLimits, ParseReport, ParseRequest,
     ParsedUnitSource, PendingObligation, ProfileCatalogInput, ProfileCheckFailure,
-    ProfileCheckInputs, ProtocolCheckSite, SourceInputs, TypeDeclaration, TypeReport,
-    TypeRequirement,
+    ProtocolCheckSite, TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
 };
 pub(crate) use lifecycle::{
-    check_for_continuation, check_units_with_options, parse_for_continuation, ContinuationInputs,
-    ExternalPackageBytes, UnitCheckOptions,
+    check_for_continuation, check_units_controlled, parse_for_continuation, CheckControls,
+    ExternalPackageBytes,
 };
 pub use protocol_structure::{
     arena_names, replay_protocol_analysis, ProtocolReplayRefusal, StructureError,
@@ -245,20 +238,18 @@ mod run_value;
 #[cfg(test)]
 pub(crate) use call::tests::bounded_record_fixture;
 pub use call::{
-    default_accounting, run, run_with_integer_division, run_with_profile_catalog,
-    run_with_profile_catalog_and_integer_division, Call, CallArgument, CallIncomplete, CallLocus,
-    CallOutcome, CallRefusal, CallSnapshot, CallValue, RunRefusal, WireArgument,
+    default_accounting, run, Call, CallArgument, CallIncomplete, CallLocus, CallOutcome,
+    CallRefusal, CallSnapshot, CallValue, RunRefusal, RunRequest, WireArgument,
     DEFAULT_LIVE_OCCURRENCES, DEFAULT_WORK_UNITS,
 };
 #[cfg(test)]
 pub(crate) use call::{run_compiled, CallSources};
-pub(crate) use call::{run_reading, run_reading_with_integer_division, CallEmissionPolicy};
+pub(crate) use call::{run_reading, run_reading_with_policy, CallEmissionPolicy};
 pub(crate) use identity_form::is_effective_form;
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
-    run_package, run_package_with_snapshot_views, run_package_with_sources,
-    run_package_with_sources_and_budget, DomainPackages, EvaluationUsage, PackageCallResult,
-    PackageSourceAttributionFailure,
+    run_package, DomainPackages, EvaluationUsage, PackageCallResult, PackageRun,
+    PackageSourceAttributionFailure, PackageViews,
 };
 pub(crate) use run_value::unit_bound_defect;
 pub use run_value::{
@@ -272,32 +263,30 @@ pub use clause::{
     incomplete_of, name_clause_atom, package_function_claim_refusal, package_function_claim_report,
     package_function_claim_snapshot_refusal, pending_report, profile_reads, read_evidence_ledger,
     read_ledger, render_clause_atom, run_bare_value_invariants, run_clause, run_clause_batch,
-    run_clause_observed, run_clause_with_source_map, run_clause_with_temporal_selections,
-    run_package_behaviours, run_package_sampled, run_package_sampled_authenticated,
-    run_package_sampled_authenticated_with_budget, run_package_snapshots, run_package_state_clause,
-    run_package_temporal, run_package_temporal_bounded, run_package_trace_subject,
-    run_package_valuation, run_program_batch, run_temporal_behaviours, run_temporal_valuation,
-    run_trace_subject_clause, run_value_invariants, sample_position, settle_correction,
-    settle_run_correction, temporal_batch_exit_code, temporal_batch_outcome, write_ledger,
-    AdmittedLate, AdmittedPosition, AdmittedValue, Advance, AuthenticatedTemporalSelection,
-    AuthenticationFailure, ClauseArgument, ClauseArgumentValue, ClauseDisposition, ClauseLimits,
-    ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal, ClauseRunBatchOutcome,
-    ClauseRunBatchRefusal, ClauseRunRefusal, ClauseRunReport, ClauseRunRequest, ClauseRunSelection,
-    ClauseRunSource, ClauseRunStage, ClauseRunUsage, ClauseState, ClauseTraceKind,
-    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
-    ConsequentObservationLimits, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
-    ContradictedDimension, CorrectionRecord, CorrectionRefusal, EvidenceLedgerFile,
-    EvidenceLedgerReadError, FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport,
-    FiniteWindowReportView, FiniteWindowSupport, IdentityEncodingRefusal, LateEntry, LateInputs,
-    LedgerBinding, LedgerReadError, NativeConstructionFailure, ObservedPosition, OperationName,
-    OverObject, PackageAtomAttributionFailure, PackageAuthentication, PackageBehaviours,
-    PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest,
-    PackageStateClauseRequest, PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage,
-    ProgramBatchCallOutcome, ProgramBatchItemResult, ProgramBatchOutcome, ProgramBatchRefusal,
-    ProgramBatchSelection, ProgramCompilationRequest, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
-    ProgressLimitReached, ProgressLowerBoundary, ProgressRefusal, ProgressValue,
-    RenderedClauseAtom, RunBinding, RunRelation, SharedFiniteWindowReport, TemporalAuthentication,
+    run_package_behaviours, run_package_sampled, run_package_snapshots, run_package_state_clause,
+    run_package_temporal, run_package_trace_subject, run_package_valuation, run_program_batch,
+    run_temporal_behaviours, run_temporal_valuation, run_trace_subject_clause,
+    run_value_invariants, sample_position, settle_correction, settle_run_correction,
+    temporal_batch_exit_code, temporal_batch_outcome, write_ledger, AdmittedLate, AdmittedPosition,
+    AdmittedValue, Advance, AuthenticatedTemporalSelection, AuthenticationFailure, ClauseArgument,
+    ClauseArgumentValue, ClauseDisposition, ClauseLimits, ClauseMark, ClauseOpen, ClauseProgress,
+    ClauseRefusal, ClauseRun, ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRefusal,
+    ClauseRunReport, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, ClauseRunStage,
+    ClauseRunUsage, ClauseState, ClauseTraceKind, ConsequentContext, ConsequentContextKind,
+    ConsequentContextRef, ConsequentEventRefusal, ConsequentObservationLimits,
+    ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState, ContradictedDimension,
+    CorrectionRecord, CorrectionRefusal, EvidenceLedgerFile, EvidenceLedgerReadError,
+    FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
+    FiniteWindowSupport, IdentityEncodingRefusal, LateEntry, LateInputs, LedgerBinding,
+    LedgerReadError, NativeConstructionFailure, ObservedPosition, OperationName, OverObject,
+    PackageAtomAttributionFailure, PackageAuthentication, PackageBehaviours, PackageSampledRequest,
+    PackageSelectionNotRead, PackageSnapshotRequest, PackageStateClauseRequest,
+    PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage, ProgramBatchCallOutcome,
+    ProgramBatchItemResult, ProgramBatchOutcome, ProgramBatchRefusal, ProgramBatchSelection,
+    ProgramCompilationRequest, ProgressAssertion, ProgressClosure, ProgressCompleteness,
+    ProgressContradiction, ProgressLedger, ProgressLedgerEntry, ProgressLimitReached,
+    ProgressLowerBoundary, ProgressRefusal, ProgressValue, RenderedClauseAtom, RunBinding,
+    RunRelation, SharedFiniteWindowReport, TemporalAuthentication, TemporalBounds,
     TemporalIndeterminateReason, TemporalPositionRefusal, TemporalTraceRefusal,
     TemporalUndefinedCause, TemporalValuation, TemporalVerdict, TemporalWindowRefusal,
     TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,

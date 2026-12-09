@@ -424,7 +424,7 @@ fn assert_strict_clock_route(
         EmitLimits::fixture(),
     )
     .unwrap_or_else(|refusal| {
-        let omissions = fsl_package::emit_checked(package, EmitLimits::fixture())
+        let omissions = fsl_package::emit(package, &fsl_package::EmitRequest::new(EmitLimits::fixture()))
             .map(|emission| format!("{:?}", emission.omitted()));
         panic!("strict admission of this source's real emission: {refusal:?}; omissions: {omissions:?}");
     });

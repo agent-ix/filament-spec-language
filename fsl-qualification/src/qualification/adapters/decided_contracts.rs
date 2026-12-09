@@ -694,11 +694,13 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
         .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
     let checked = fsl_replay::spine::check(
         parsed.value(),
-        "qualification".to_owned(),
-        admitted.value(),
-        &fsl_replay::spine::DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "qualification".to_owned(),
+            admitted.value(),
+            &fsl_replay::spine::DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?;
     let emitted = fsl_replay::spine::package(checked.value(), limits.package, &cancel)

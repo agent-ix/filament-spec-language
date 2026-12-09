@@ -676,13 +676,16 @@ fn try_root_bytes_with(
     edit_spec: impl Fn(&mut EntrySpec),
     tweak: impl Fn(String) -> String,
 ) -> Result<(Vec<u8>, filament_contract_model::CheckedPackageEvidence), fsl_package::EmitRefusal> {
-    use fsl_package::{emit_checked, emit_monitor_plan_over, MonitorPlanWire};
+    use fsl_package::{emit, emit_monitor_plan_over, MonitorPlanWire};
     let plan = premise_plan(formula, target);
     let mut spec = spec_from_plan(&plan).unwrap();
     edit_spec(&mut spec);
     let (package, _) = crate::monitor_plan::checked_clause_in(formula, &tweak(render(&spec)), true);
-    let emission =
-        emit_checked(&package, fsl_package::EmitLimits::fixture()).expect("the unit emits");
+    let emission = emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the unit emits");
     let name = fsl_semantics::library::LibraryName::new(emission.package().name()).unwrap();
     let domain = crate::units::Domain::config_version();
     let mut evidence = emission.evidence().clone();

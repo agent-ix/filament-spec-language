@@ -536,11 +536,13 @@ fn a_package_name_that_is_no_library_name_is_a_fault() {
     let dependencies = DependencyInput::new(vec![units()]).expect("a dependency input");
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("the unit checks")
     .into_value();

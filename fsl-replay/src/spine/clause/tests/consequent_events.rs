@@ -5,7 +5,7 @@
 
 use super::refinement::current_report;
 use super::*;
-use crate::spine::{run_clause_observed, ConsequentContextKind, ConsequentObservationLimits};
+use crate::spine::{run_clause, ConsequentContextKind, ConsequentObservationLimits};
 use crate::spine::{
     ClauseRunReport, ConsequentEventRefusal, ConsequentSourceEvent, ConsequentSourceEvents,
     ConsequentState,
@@ -435,8 +435,11 @@ fn run_observed(body: &str) -> ClauseRunReport {
     );
     let chain = &[("a", Some("b")), ("b", None)];
     let ordinary = run_clause(request_with_body(body, chain)).expect("ordinary report");
-    let report = run_clause_observed(request_with_body(body, chain), observation_limits())
-        .expect("observed report");
+    let report = run_clause(crate::spine::ClauseRun {
+        consequent_limits: Some(observation_limits()),
+        ..crate::spine::ClauseRun::from(request_with_body(body, chain))
+    })
+    .expect("observed report");
     assert_eq!(
         report.disposition.truth(),
         ordinary.disposition.truth(),
@@ -601,7 +604,11 @@ fn observed_calls_repeat_actual_function_body_contexts() {
         path: "clause-run.native".to_owned(),
         bytes: text.into_bytes(),
     };
-    let report = run_clause_observed(request, observation_limits()).expect("report");
+    let report = run_clause(crate::spine::ClauseRun {
+        consequent_limits: Some(observation_limits()),
+        ..crate::spine::ClauseRun::from(request)
+    })
+    .expect("report");
     assert_eq!(
         states(&report),
         [
@@ -651,7 +658,11 @@ fn observed_nested_calls_keep_both_actual_parent_frames() {
         path: "clause-run.native".to_owned(),
         bytes: text.into_bytes(),
     };
-    let report = run_clause_observed(request, observation_limits()).unwrap();
+    let report = run_clause(crate::spine::ClauseRun {
+        consequent_limits: Some(observation_limits()),
+        ..crate::spine::ClauseRun::from(request)
+    })
+    .unwrap();
     assert_eq!(
         states(&report),
         [ConsequentState::Entered, ConsequentState::Skipped]
@@ -688,8 +699,11 @@ fn observed_undefined_only_does_not_treat_mapped_false_as_native_boolean() {
         Some(false),
         "Only over two objects is a mapped undefined violation"
     );
-    let observed =
-        run_clause_observed(request_with_body(body, chain), observation_limits()).unwrap();
+    let observed = run_clause(crate::spine::ClauseRun {
+        consequent_limits: Some(observation_limits()),
+        ..crate::spine::ClauseRun::from(request_with_body(body, chain))
+    })
+    .unwrap();
     assert_eq!(observed.disposition.truth(), ordinary.disposition.truth());
     assert_eq!(
         observed.consequent_source_events,
@@ -729,7 +743,11 @@ fn observed_limits_refuse_whole_expansion_and_preserve_legacy_small_budget() {
             work_units: 8,
         },
     ] {
-        let report = run_clause_observed(request_with_body(body, chain), limits).expect("report");
+        let report = run_clause(crate::spine::ClauseRun {
+            consequent_limits: Some(limits),
+            ..crate::spine::ClauseRun::from(request_with_body(body, chain))
+        })
+        .expect("report");
         assert_eq!(
             report.consequent_source_events,
             ConsequentSourceEvents::Refused(ConsequentEventRefusal::ObservationLimit)
@@ -760,13 +778,13 @@ fn observed_limits_refuse_whole_expansion_and_preserve_legacy_small_budget() {
             .1;
         let mut request = request_with_body(&body, chain);
         request.accounting.work_units = work;
-        let observed = run_clause_observed(
-            request,
-            ConsequentObservationLimits {
+        let observed = run_clause(crate::spine::ClauseRun {
+            consequent_limits: Some(ConsequentObservationLimits {
                 retained_bytes: 0,
                 work_units: 0,
-            },
-        )
+            }),
+            ..crate::spine::ClauseRun::from(request)
+        })
         .expect("report");
         assert_eq!(
             observed.consequent_source_events, ordinary.consequent_source_events,
@@ -900,8 +918,11 @@ fn observed_source_and_admitted_package_share_native_recording() {
             .len(),
         1
     );
-    let converted =
-        run_clause_observed(request_with_body(body, &[("a", None)]), recording_only).unwrap();
+    let converted = run_clause(crate::spine::ClauseRun {
+        consequent_limits: Some(recording_only),
+        ..crate::spine::ClauseRun::from(request_with_body(body, &[("a", None)]))
+    })
+    .unwrap();
     assert_eq!(converted.disposition.truth(), Some(true));
     assert_eq!(
         converted.consequent_source_events,
@@ -932,7 +953,11 @@ fn observed_imported_bodies_keep_their_own_package_and_source() {
         path: "library.native".to_owned(),
         bytes: b"language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; function probe using v(x: Int[0, 9]): Boolean pure { x = 0 implies true }".to_vec(),
     }]).expect("dependency input");
-    let report = run_clause_observed(request, observation_limits()).expect("observed report");
+    let report = run_clause(crate::spine::ClauseRun {
+        consequent_limits: Some(observation_limits()),
+        ..crate::spine::ClauseRun::from(request)
+    })
+    .expect("observed report");
     assert_eq!(
         states(&report),
         [ConsequentState::Entered, ConsequentState::Skipped]
@@ -974,7 +999,11 @@ fn observed_native_stops_and_direct_function_selection_remain_unavailable() {
     for work in [0, total - 1] {
         let mut request = request_with_body(body, &[("a", None)]);
         request.accounting.work_units = work;
-        let observed = run_clause_observed(request, observation_limits()).unwrap();
+        let observed = run_clause(crate::spine::ClauseRun {
+            consequent_limits: Some(observation_limits()),
+            ..crate::spine::ClauseRun::from(request)
+        })
+        .unwrap();
         assert_eq!(observed.disposition.truth(), None);
         assert_eq!(
             observed.consequent_source_events,
@@ -1000,7 +1029,11 @@ fn observed_native_stops_and_direct_function_selection_remain_unavailable() {
         snapshot,
         snapshot_path: None,
     };
-    let report = run_clause_observed(request, observation_limits()).unwrap();
+    let report = run_clause(crate::spine::ClauseRun {
+        consequent_limits: Some(observation_limits()),
+        ..crate::spine::ClauseRun::from(request)
+    })
+    .unwrap();
     assert_eq!(report.disposition.truth(), Some(true));
     assert_eq!(
         report.consequent_source_events,

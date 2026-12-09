@@ -193,8 +193,11 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
         "Low has no requirement record"
     );
 
-    let emitted = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("S4 emits the checked unit");
+    let emitted = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("S4 emits the checked unit");
     let emitted_bytes = emitted.package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(emitted_bytes).expect("S4 JSON");
     let low_nodes: Vec<_> = wire["semantic_graph"]["nodes"]

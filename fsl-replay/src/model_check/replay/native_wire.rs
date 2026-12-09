@@ -547,7 +547,7 @@ impl WireRun<'_> {
 }
 
 /// FR-217-AC-11: replay a protocol counterexample document over the checked
-/// item's native protocol subject, as [`replay_protocol_trace`] replays the
+/// item's native protocol subject, as [`replay_protocol_trace_with_temporal_selections`] replays the
 /// typed payload.
 ///
 /// A protocol transition identity is not decodable from the wire, so each step
@@ -561,7 +561,7 @@ impl WireRun<'_> {
 ///
 /// # Errors
 ///
-/// [`ReplayRefusal`] as [`replay_protocol_trace`] refuses a counterexample.
+/// [`ReplayRefusal`] as [`replay_protocol_trace_with_temporal_selections`] refuses a counterexample.
 #[implements("FR-217-AC-11")]
 pub fn replay_protocol_wire(
     source: &CheckedItemSource<'_>,

@@ -44,7 +44,9 @@ fn checked_protocol_identity_and_locus(tail: &str) -> (String, Value) {
     });
     let path = directory.path().join("compile.json");
     std::fs::write(&path, request.to_string()).unwrap();
-    let bytes = fsl_command::command::compile(&path).expect("the checked fixture compiles");
+    let bytes = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the checked fixture compiles");
     let mut package: Value = serde_json::from_slice(&bytes).unwrap();
     // FR-322 uses document-held IDs for export outcomes and source maps.
     fsl_semantics::check::wire_id::resolve_operand_slots(&mut package)
@@ -352,7 +354,10 @@ fn export_unit_with_protocol_role_and_over_type(
         format!("{unit}{tail}"),
     )
     .unwrap();
-    let result = match fsl_command::command::run(&path, &crate::negotiation::Fr290) {
+    let result = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    )) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).unwrap(),
@@ -415,7 +420,10 @@ fn export_two_model_protocol(
         }}),
     );
     std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run(&request_path, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &request_path,
+        &crate::negotiation::Fr290,
+    )) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).unwrap(),
@@ -444,7 +452,9 @@ fn checked_export_node(
     });
     let compile_path = directory.join("lamp-compile.json");
     std::fs::write(&compile_path, compile.to_string()).unwrap();
-    fsl_command::command::compile(&compile_path).expect("the Lamp checked package compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the Lamp checked package compiles");
     let mut checked: Value =
         serde_json::from_slice(&std::fs::read(directory.join("package.json")).unwrap()).unwrap();
     // FR-322 uses document-held IDs for export outcomes and source maps.
@@ -536,7 +546,10 @@ mod dense_time {
     }
 
     fn run_lamp(path: &Path) -> (u8, Value) {
-        match fsl_command::command::run(path, &crate::negotiation::Fr290) {
+        match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            path,
+            &crate::negotiation::Fr290,
+        )) {
             Ok(result) => (
                 result.exit_code,
                 serde_json::from_str(&result.value.to_string()).unwrap(),
@@ -3116,7 +3129,10 @@ fn tableau_request_with_formula(
 }
 
 fn run_tableau(path: &std::path::Path) -> (u8, Value) {
-    match fsl_command::command::run(path, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        path,
+        &crate::negotiation::Fr290,
+    )) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).unwrap(),

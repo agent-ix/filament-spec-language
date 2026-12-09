@@ -235,7 +235,7 @@ impl<'a, D> CheckContext<'a, D> {
 ///
 /// **No `package` part (ADR-012 §2 "Packaging").** A family's
 /// packaging is its `check` lowering to the checked semantic graph
-/// (FR-093); `fsl_package::emit_checked` writes every family's nodes, one
+/// (FR-093); `fsl_package::emit` writes every family's nodes, one
 /// arm per node tag, and is all-or-nothing over the nodes a node names
 /// (FR-062-AC-9). History: an earlier
 /// version of this trait also required `package(checked: &Self::Checked,

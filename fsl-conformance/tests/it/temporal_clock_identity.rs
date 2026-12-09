@@ -9,9 +9,8 @@ use fsl_package::{
     ClockSelectionCause, EmitLimits, EmitRefusal, V2ReadLimits,
 };
 use fsl_replay::spine::{
-    check_with_execution_points_and_source_inputs, package_with_temporal_selections, parse, select,
-    CompileRefusal, DependencyInput, PackageLimits, ParseRequest, RequestClocks, SourceInputs,
-    SpineLimits,
+    check, package_with_temporal_selections, parse, select, CompileRefusal, DependencyInput,
+    PackageLimits, ParseRequest, RequestClocks, SpineLimits,
 };
 use fsl_replay::StateGraphIdentity;
 use ix_trace_rs::trace;
@@ -100,19 +99,22 @@ fn checked_with_clocks(
     let cancel = Cancel::new();
     let (parsed, models, packages) = prepared_unit();
     let selections = clocks.check_selections(&parsed);
-    let checked = check_with_execution_points_and_source_inputs(
-        &parsed,
-        "acme/orders".to_owned(),
-        &BTreeMap::new(),
-        SourceInputs {
+    let checked = check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&BTreeMap::new()),
+        },
+        fsl_replay::spine::UnitCheckOptions {
             temporal_selections: &selections,
             clocks: Some(clocks),
-            ..SourceInputs::default()
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "acme/orders".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                SpineLimits::default(),
+                &cancel,
+            )
         },
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &cancel,
     )
     .expect("S3 and S4 check the timestamped clause")
     .into_value();
@@ -278,19 +280,22 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
         wrong_selection.is_empty(),
         "fixed-sample is not a timestamp selection"
     );
-    let wrong_checked = check_with_execution_points_and_source_inputs(
-        &wrong_parsed,
-        "acme/orders".to_owned(),
-        &BTreeMap::new(),
-        SourceInputs {
+    let wrong_checked = check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &wrong_parsed,
+            execution_points: Some(&BTreeMap::new()),
+        },
+        fsl_replay::spine::UnitCheckOptions {
             temporal_selections: &wrong_selection,
             clocks: Some(&wrong_kind),
-            ..SourceInputs::default()
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "acme/orders".to_owned(),
+                &wrong_models,
+                &DependencyInput::default(),
+                SpineLimits::default(),
+                &Cancel::new(),
+            )
         },
-        &wrong_models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &Cancel::new(),
     )
     .expect("the source unit checks before clock-selection emission")
     .into_value();

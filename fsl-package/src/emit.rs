@@ -104,6 +104,25 @@ pub trait EmitProbe {
     fn event(&mut self, event: EmitProbeEvent<'_>);
 }
 
+/// A borrowed observer observes as the one it borrows.
+impl<T: EmitProbe + ?Sized> EmitProbe for &mut T {
+    fn repeated_operand_rewrite(&self) -> bool {
+        (**self).repeated_operand_rewrite()
+    }
+    fn repeated_read_index_rewrite(&self) -> bool {
+        (**self).repeated_read_index_rewrite()
+    }
+    fn repeated_compile_index_rewrites(&self) -> bool {
+        (**self).repeated_compile_index_rewrites()
+    }
+    fn use_location_spend(&mut self, work: u64, storage: u64) {
+        (**self).use_location_spend(work, storage);
+    }
+    fn event(&mut self, event: EmitProbeEvent<'_>) {
+        (**self).event(event);
+    }
+}
+
 pub(crate) struct NoopEmitProbe;
 impl EmitProbe for NoopEmitProbe {
     fn event(&mut self, _event: EmitProbeEvent<'_>) {}
@@ -233,7 +252,7 @@ pub enum EmitRefusal {
     },
     /// The graph has protocol-local refusals, so only its per-protocol result
     /// API may expose the successful protocol nodes.
-    #[error("per-protocol refusals require emit_checked_with_protocol_results")]
+    #[error("per-protocol refusals require a protocol-results emission")]
     ProtocolResultsRequired,
     /// Interval-bearing source emission requires its original prepared owner.
     #[error("source emission requires its original prepared source-use owner")]
@@ -2101,7 +2120,7 @@ fn admitted_key(keys: &mut StructuralKeys, id: &CheckedNodeId) -> Result<NodeKey
     keys.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)
 }
 
-/// The Contract IR occurrence `origin` names, as [`emit_checked`] writes it
+/// The Contract IR occurrence `origin` names, as [`emit`] writes it
 /// on a node. `None` for a role FR-322 does not name.
 pub fn checked_occurrence(origin: &Origin) -> Option<CheckedOccurrence> {
     Some(CheckedOccurrence {
@@ -6589,42 +6608,6 @@ fn source_emission_cancel(
     Ok(Cancel::new())
 }
 
-/// Emit `package` as `filament.checked-package/v2` bytes (FR-322), placing each
-/// occurrence at the region of the checked unit its location names
-/// (`CheckedGraph::region`, FR-096).
-///
-/// A package emitted before (by this function or
-/// [`emit_checked_with_cancel`]) returns its remembered emission, so a
-/// dependency reached again, or a caller that emits what the lifecycle already
-/// emitted, does not emit it twice. A successful abstraction binding changes
-/// the package and drops that emission ([`CheckedPackage::bind_abstraction`]).
-///
-/// `limits` is the caller's ceiling on the package's canonical bytes
-/// (`emit.output_bytes`); a remembered emission longer than it is refused
-/// with [`EmitRefusal::OutputLimit`] in place of being returned.
-pub fn emit_checked(package: &CheckedPackage, limits: EmitLimits) -> Result<Emission, EmitRefusal> {
-    require_protocol_results_for_refusals(package)?;
-    if let Some(emission) = package.remembered_emission() {
-        return remembered_within(&emission, limits, package.graph());
-    }
-    let cancel = source_emission_cancel(package, limits)?;
-    emit_checked_with_cancel(package, &cancel, limits)
-}
-
-/// The emission of the library `identity` that `package` linked
-/// ([`CheckedPackage::dependency_emission`]), held to `limits` as
-/// [`emit_checked`] holds a remembered one; `None` when `identity` is not in
-/// the closure `package` linked.
-#[implements("FR-640-AC-17")]
-pub fn emit_linked_dependency(
-    package: &CheckedPackage,
-    identity: &fsl_semantics::library::LibraryName,
-    limits: EmitLimits,
-) -> Option<Result<Emission, EmitRefusal>> {
-    let (graph, emission) = package.linked_dependency(identity)?;
-    Some(remembered_within(emission, limits, graph))
-}
-
 /// A remembered `emission`, when its canonical bytes fit `limits`.
 fn remembered_within(
     emission: &Emission,
@@ -6641,85 +6624,9 @@ fn remembered_within(
     Ok(emission.clone())
 }
 
-/// Emit the checked graph without reading or populating `CheckedPackage`'s
-/// remembered emission. Per-protocol results use this before deciding
-/// whether the aggregate is admissible.
-fn emit_checked_uncached(
-    package: &CheckedPackage,
-    cancel: &Cancel,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    let graph = package.graph();
-    emit_package_inner(
-        package,
-        |location| graph.region(location),
-        |_| None,
-        cancel,
-        &ir_decodes,
-        &[],
-        limits,
-    )
-    .map_err(|refusal| locate_output_limit(refusal, graph))
-}
-
 /// Emit checked protocols independently and retain each protocol's result
 /// when another protocol was refused by S3 (FR-383 AC-18, AC-28, AC-29).
 /// The returned aggregate carries a package only when every protocol emits.
-pub fn emit_checked_with_protocol_results(
-    package: &CheckedPackage,
-    limits: EmitLimits,
-) -> Result<ProtocolEmission<'_>, EmitRefusal> {
-    emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
-        package,
-        &[],
-        &source_emission_cancel(package, limits)?,
-        limits,
-    )
-}
-
-/// Fixture emission of protocol results through the package's retained
-/// original source operation when it has one.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn emit_checked_with_protocol_results_for_fixture(
-    package: &CheckedPackage,
-    limits: EmitLimits,
-) -> Result<ProtocolEmission, EmitRefusal> {
-    if package.has_original_source_operation() {
-        let mut operation = package.original_source_operation()?;
-        let cancel = operation.cancel();
-        operation.emit_protocol_results(&[], &cancel, limits)
-    } else {
-        emit_checked_with_protocol_results(package, limits)
-    }
-}
-
-/// Emit each protocol independently while applying the package's explicit
-/// temporal selections and polling the caller's cancellation handle.
-pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel<'a>(
-    package: &'a CheckedPackage,
-    selections: &[TemporalClockSelection],
-    cancel: &Cancel,
-    limits: EmitLimits,
-) -> Result<ProtocolEmission<'a>, EmitRefusal> {
-    let mut probe = NoopEmitProbe;
-    emit_checked_protocol_results_impl(package, selections, cancel, limits, &mut probe, None)
-}
-
-/// Test-support form of [`emit_checked_with_protocol_results_and_temporal_selections_and_cancel`]
-/// with an explicit observer for this one emission.
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel_with_probe<'a>(
-    package: &'a CheckedPackage,
-    selections: &[TemporalClockSelection],
-    cancel: &Cancel,
-    limits: EmitLimits,
-    probe: &mut dyn EmitProbe,
-) -> Result<ProtocolEmission<'a>, EmitRefusal> {
-    emit_checked_protocol_results_impl(package, selections, cancel, limits, probe, None)
-}
-
 #[implements("FR-869-AC-10")]
 fn emit_checked_protocol_results_impl<'a>(
     package: &'a CheckedPackage,
@@ -6850,106 +6757,6 @@ fn emit_checked_protocol_results_impl<'a>(
     })
 }
 
-/// Fixture emission of `package`: through its original source operation when
-/// it carries a source-use owner, else as a plain link emits. A package that
-/// carries an owner refuses raw [`emit_checked`] (FSpec FR-322-AC-666).
-#[cfg(feature = "test-support")]
-pub fn emit_checked_for_fixture(
-    package: &CheckedPackage,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    if package.has_original_source_operation() {
-        package.original_source_operation()?.emit_checked(limits)
-    } else {
-        emit_checked(package, limits)
-    }
-}
-
-/// As [`emit_checked_for_fixture`], with explicit temporal clock selections.
-#[cfg(feature = "test-support")]
-pub fn emit_checked_with_temporal_selections_for_fixture(
-    package: &CheckedPackage,
-    selections: &[TemporalClockSelection],
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    if package.has_original_source_operation() {
-        package
-            .original_source_operation()?
-            .emit_with_temporal_selections(selections, limits)
-    } else {
-        emit_checked_with_temporal_selections(package, selections, limits)
-    }
-}
-
-/// Emit a checked package with explicit clock configurations for every
-/// temporal declaration whose selected profile requires one (FR-050,
-/// FR-322-AC-294). Each selection is joined to the checked graph by its exact
-/// source document and declaration byte span. The checked clause supplies the
-/// clock name, and the emitter supplies its final structural declaration ID.
-///
-/// This entry point does not use or populate the package's remembered
-/// emission: the explicit selections are part of this emission's identity.
-pub fn emit_checked_with_temporal_selections(
-    package: &CheckedPackage,
-    selections: &[TemporalClockSelection],
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    emit_checked_with_temporal_selections_and_cancel(
-        package,
-        selections,
-        &source_emission_cancel(package, limits)?,
-        limits,
-    )
-}
-
-/// Emit with exact temporal selections while polling the caller's cancellation
-/// handle at the same points as [`emit_checked_with_cancel`].
-pub fn emit_checked_with_temporal_selections_and_cancel(
-    package: &CheckedPackage,
-    selections: &[TemporalClockSelection],
-    cancel: &Cancel,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    require_protocol_results_for_refusals(package)?;
-    let graph = package.graph();
-    emit_package_inner(
-        package,
-        |location| graph.region(location),
-        |_| None,
-        cancel,
-        &ir_decodes,
-        selections,
-        limits,
-    )
-    .map_err(|refusal| locate_output_limit(refusal, graph))
-}
-
-/// Emit an analysis request while retaining a complete canonical node graph
-/// when only configured temporal clock selections are missing (FR-621).
-/// The retained graph supports identity conversion and supplies no byte facts.
-#[implements("FR-621-AC-31")]
-pub fn emit_checked_for_analysis(
-    package: &CheckedPackage,
-    selections: &[TemporalClockSelection],
-    limits: EmitLimits,
-) -> crate::AnalysisEmission {
-    match source_emission_cancel(package, limits) {
-        Ok(cancel) => emit_checked_for_analysis_with_cancel(package, selections, &cancel, limits),
-        Err(refusal) => crate::AnalysisEmission::Refused(refusal),
-    }
-}
-
-/// The analysis emission under the caller's cancellation handle.
-#[implements("FR-621-AC-31", "FR-277-AC-16")]
-pub fn emit_checked_for_analysis_with_cancel(
-    package: &CheckedPackage,
-    selections: &[TemporalClockSelection],
-    cancel: &Cancel,
-    limits: EmitLimits,
-) -> crate::AnalysisEmission {
-    emit_checked_for_analysis_impl(package, selections, cancel, limits, None)
-}
-
 fn emit_checked_for_analysis_impl(
     package: &CheckedPackage,
     selections: &[TemporalClockSelection],
@@ -7000,23 +6807,6 @@ struct AnalysisGraphCapture {
     graph: Option<crate::EmissionGraph>,
     refusal: Option<EmitRefusal>,
     unavailable: BTreeMap<NodeKey, EmitRefusal>,
-}
-
-/// [`emit_checked_with_temporal_selections_and_cancel`] for a library unit a
-/// request compiles with its program (FR-099), remembering the emission. The
-/// request's clock selections (FR-640) serve its library units too, so the
-/// emission under them is the library's one package: its importers link
-/// these bytes, and a later [`emit_checked`] of it returns them.
-pub fn emit_dependency_with_temporal_selections_and_cancel(
-    package: &CheckedPackage,
-    selections: &[TemporalClockSelection],
-    cancel: &Cancel,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    let emission =
-        emit_checked_with_temporal_selections_and_cancel(package, selections, cancel, limits)?;
-    package.remember_emission(&emission);
-    Ok(emission)
 }
 
 /// The metadata of a timed clause node with one `expression` occurrence,
@@ -8878,129 +8668,10 @@ pub fn emit_timed_models(
     .with_identity_row_selection(&[]))
 }
 
-/// [`emit_checked`] under the caller's [`Cancel`] handle, polled once at
-/// entry and at every node it writes (FR-276). A cancelled handle stops the
-/// emitter with [`EmitRefusal::Cancelled`] and writes no bytes. It always
-/// emits, so every node is polled; the emission it returns is remembered for
-/// [`emit_checked`].
-pub fn emit_checked_with_cancel(
-    package: &CheckedPackage,
-    cancel: &Cancel,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    require_protocol_results_for_refusals(package)?;
-    let emission = emit_checked_uncached(package, cancel, limits)?;
-    package.remember_emission(&emission);
-    Ok(emission)
-}
-
-/// Emit a checked package while sending test observations to this explicit
-/// per-emission probe. Available only to test-support dependents.
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-pub fn emit_checked_with_probe(
-    package: &CheckedPackage,
-    limits: EmitLimits,
-    probe: &mut crate::test_support::EmissionProbe,
-) -> Result<Emission, EmitRefusal> {
-    require_protocol_results_for_refusals(package)?;
-    let graph = package.graph();
-    emit_package_inner_with_probe(
-        package,
-        |location| graph.region(location),
-        |_| None,
-        &source_emission_cancel(package, limits)?,
-        EmitPackagePlan {
-            decodes: &ir_decodes,
-            temporal_selections: &[],
-            limits,
-        },
-        probe,
-        None,
-    )
-    .map_err(|refusal| locate_output_limit(refusal, graph))
-}
-
-/// Emit `package` as `filament.checked-package/v2` bytes (FR-322). `regions`
-/// places each occurrence `check` recorded (see the module doc). The entry
-/// point for a package built from forms that carry no spans, whose caller
-/// places every occurrence itself.
-pub fn emit_package(
-    package: &CheckedPackage,
-    regions: impl Fn(&Location) -> Option<SourceRegion>,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    require_protocol_results_for_refusals(package)?;
-    let graph = package.graph();
-    emit_package_inner(
-        package,
-        regions,
-        |_| None,
-        &source_emission_cancel(package, limits)?,
-        &ir_decodes,
-        &[],
-        limits,
-    )
-    .map_err(|refusal| locate_output_limit(refusal, graph))
-}
-
-/// Emit a checked package with caller-placed source regions and explicit
-/// temporal clock selections. The table is joined to the checked source and
-/// declaration spans before any bytes are encoded.
-pub fn emit_package_with_temporal_selections(
-    package: &CheckedPackage,
-    regions: impl Fn(&Location) -> Option<SourceRegion>,
-    selections: &[TemporalClockSelection],
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    require_protocol_results_for_refusals(package)?;
-    let graph = package.graph();
-    emit_package_inner(
-        package,
-        regions,
-        |_| None,
-        &source_emission_cancel(package, limits)?,
-        &ir_decodes,
-        selections,
-        limits,
-    )
-    .map_err(|refusal| locate_output_limit(refusal, graph))
-}
-
-/// As [`emit_package`], but lets a caller force a specific node's wire
-/// encoding to fail in place of writing it, in graph order
-/// ([`emit_package_inner`]'s `nodes` step): the injectable failure point
-/// FR-105-AC-6 requires to prove that node emission is all-or-nothing.
-/// No non-test caller exists; this compiles into no non-test
-/// build (`#[cfg(any(test, feature = "test-support"))]`), and
-/// `emit_package`/`emit_checked` never pass a `fault` that fires. Only this
-/// module's own tests call it directly; a dependent crate's tests go through
-/// [`emit_checked_with_fault`], the `test-support`-gated public wrapper
-/// below, so a private `fn` is enough here.
-#[cfg(any(test, feature = "test-support"))]
-fn emit_package_with_fault(
-    package: &CheckedPackage,
-    regions: impl Fn(&Location) -> Option<SourceRegion>,
-    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    require_protocol_results_for_refusals(package)?;
-    emit_package_inner(
-        package,
-        regions,
-        fault,
-        &source_emission_cancel(package, limits)?,
-        &ir_decodes,
-        &[],
-        limits,
-    )
-}
-
-/// As [`emit_package`], but against an IR whose v2 vocabulary `decodes`
-/// describes in place of the one this build links: a node whose tag and form
-/// it refuses is omitted with [`OmissionCause::UnsupportedForm`], together
-/// with every node that names it (FR-320-AC-2). Only this module's own tests
-/// call it.
+/// [`emit`] against an IR whose v2 vocabulary `decodes` describes in place of
+/// the one this build links: a node whose tag and form it refuses is omitted
+/// with [`OmissionCause::UnsupportedForm`], together with every node that
+/// names it (FR-320-AC-2). Only this module's own tests call it.
 #[cfg(test)]
 fn emit_package_decoding(
     package: &CheckedPackage,
@@ -9008,59 +8679,26 @@ fn emit_package_decoding(
     decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
     limits: EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    emit_package_inner(
+    emit_package_inner_with_probe(
         package,
         regions,
         |_| None,
         &source_emission_cancel(package, limits)?,
-        decodes,
-        &[],
-        limits,
+        EmitPackagePlan {
+            decodes,
+            temporal_selections: &[],
+            limits,
+        },
+        &mut NoopEmitProbe,
+        None,
     )
 }
 
-/// As [`emit_checked`], but lets a caller force a specific node's wire
-/// encoding to fail, by [`CheckedNodeId`] (FR-105-AC-6). Public only
-/// under `test-support`, so it never reaches a shipped build: a dependent
-/// crate's own tests (e.g. fsl-replay's frame-node fixtures) enable the
-/// feature only from a `[dev-dependencies]` edge, which
-/// `no_shipped_dependency_enables_test_support` checks.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn emit_checked_with_fault(
-    package: &CheckedPackage,
-    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    require_protocol_results_for_refusals(package)?;
-    let graph = package.graph();
-    emit_package_with_fault(package, |location| graph.region(location), fault, limits)
-}
-
-/// Fixture emission for [`emit_checked_with_fault`], using the retained
-/// original source operation when the checked package has one.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn emit_checked_with_fault_for_fixture(
-    package: &CheckedPackage,
-    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    if package.has_original_source_operation() {
-        package
-            .original_source_operation()?
-            .emit_checked_with_fault(fault, limits)
-    } else {
-        emit_checked_with_fault(package, fault, limits)
-    }
-}
-
-/// The [`CheckedNodeId`] [`emit_checked_with_fault`]'s `fault` closure
-/// receives for the graph node `key` names ([`node_id`]'s own conversion),
-/// so a dependent crate's test can target one specific node (e.g. a
-/// `frame` node found via [`fsl_semantics::check::SemanticNode::key`])
-/// without reimplementing the conversion. Public only under `test-support`;
-/// see [`emit_checked_with_fault`].
+/// The [`CheckedNodeId`] a request's `fault` closure receives for the graph
+/// node `key` names ([`node_id`]'s own conversion), so a dependent crate's
+/// test can target one specific node (e.g. a `frame` node found via
+/// [`fsl_semantics::check::SemanticNode::key`]) without reimplementing the
+/// conversion. Public only under `test-support`.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn checked_node_id_of(key: &NodeKey) -> CheckedNodeId {
@@ -9387,36 +9025,6 @@ fn is_compensation_node(node: &CheckedSemanticNodeV2) -> bool {
         == Some(CheckedNodeKind::Protocol(ProtocolForm::Compensation))
 }
 
-/// The body shared by [`emit_package`] and [`emit_package_with_fault`].
-/// `fault` runs against each node's id, in graph order, just before that
-/// node would be written; every production call site is `emit_package`,
-/// which passes `|_| None`, so this behaves exactly as `emit_package`
-/// always has for every non-test caller.
-fn emit_package_inner(
-    package: &CheckedPackage,
-    regions: impl Fn(&Location) -> Option<SourceRegion>,
-    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
-    cancel: &Cancel,
-    decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
-    temporal_selections: &[TemporalClockSelection],
-    limits: EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    let mut probe = NoopEmitProbe;
-    emit_package_inner_with_probe(
-        package,
-        regions,
-        fault,
-        cancel,
-        EmitPackagePlan {
-            decodes,
-            temporal_selections,
-            limits,
-        },
-        &mut probe,
-        None,
-    )
-}
-
 #[derive(Clone, Copy)]
 struct EmitPackagePlan<'a> {
     decodes: &'a dyn Fn(CheckedNodeTag, &str) -> bool,
@@ -9451,7 +9059,7 @@ fn emit_package_inner_with_probe(
 }
 
 /// The emitted graph's typed nodes, with document-held operand indices, as
-/// [`emit_checked`] encodes them. Only tests read typed nodes beside the
+/// [`emit`] encodes them. Only tests read typed nodes beside the
 /// bytes; an [`Emission`] does not retain them.
 #[cfg(test)]
 pub(crate) fn emitted_document_nodes(
@@ -9498,7 +9106,7 @@ fn declared_forms_for_emission(graph: &CheckedGraph) -> Vec<(SemanticNode, Locat
         .collect()
 }
 
-/// [`emit_package_inner`], also returning the typed graph nodes with
+/// [`emit_package_inner_with_probe`], also returning the typed graph nodes with
 /// document-held operand indices when `keep_nodes` is set (empty otherwise).
 /// The emission itself never holds them: a caller that reads typed nodes
 /// (the per-protocol results) takes them here and drops them when done.
@@ -13907,7 +13515,7 @@ impl ForeignNodes {
         for identity in package.dependencies().keys() {
             // Every direct dependency has a selection and emitted snapshot
             // before link_with constructs the importing package.
-            let emission = emit_linked_dependency(package, identity, limits)
+            let emission = emit(package, &EmitRequest::new(limits).linked(identity))
                 .ok_or(EmitRefusal::SourceMapInvariant)??;
             // Read the dependency's wire order from its own bytes, held by the
             // link-time emission to `limits.output_bytes`.
@@ -13974,7 +13582,7 @@ impl ForeignNodes {
             if !package.dependencies().contains_key(identity) {
                 return Err(EmitRefusal::SourceMapInvariant);
             }
-            let emission = emit_linked_dependency(package, identity, limits)
+            let emission = emit(package, &EmitRequest::new(limits).linked(identity))
                 .ok_or(EmitRefusal::SourceMapInvariant)??;
             let graph_bytes = emission.package().bytes();
             let graph_source_bytes =
@@ -14814,6 +14422,14 @@ pub(crate) use use_locations::{
 mod monitor_plan;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
+mod request;
+#[cfg(any(test, feature = "test-support"))]
+pub use request::NodeFault;
+pub use request::{
+    emit, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, Package, ProtocolResults,
+    RegionResolver,
+};
+use request::{emit_placed, purpose};
 mod reference_sets;
 mod time_source_nodes;
 mod timed_order;

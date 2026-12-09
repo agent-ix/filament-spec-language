@@ -154,11 +154,13 @@ fn package_bytes(
     let check_started = Instant::now();
     let checked = spine::check(
         &parsed,
-        "qsl-3570".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "qsl-3570".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &Cancel::new(),
+        ),
     )
     .expect("the replay source checks")
     .into_value();
@@ -396,12 +398,12 @@ fn assert_command_replay(wire: ReplayRequestWire) {
             output_bytes: wire.accounting_limits.projection_bytes,
         },
     );
-    let in_process = fsl_replay::replay(
+    let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(
         wire.clone(),
         &packages,
         ReplayLimits::default().with_input_bytes(WIDE),
         &mut output_owner,
-    )
+    ))
     .expect("in-process replay completes");
     let expected: Value = serde_json::from_str(
         &in_process

@@ -2401,7 +2401,7 @@ fn zero_weight_workloads_follow_enabled_operation_weights() {
 #[test]
 fn service_is_emitted_and_its_steps_hold_for_the_emitted_model() {
     let world = World::new(&world::service(""));
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
+    let emission = fsl_package::emit(&world.package, &fsl_package::EmitRequest::fixture())
         .unwrap_or_else(|refusal| panic!("S4 emits Service: {refusal:?}"));
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("JSON bytes");
@@ -2452,7 +2452,7 @@ fn service_reward_is_emitted_beside_its_random_parameter_and_workload() {
         .body
         .replace("random Server::attempt(ok) ~ { true: 98, false: 2 };\n", "");
     let world = World::new(&model);
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
+    let emission = fsl_package::emit(&world.package, &fsl_package::EmitRequest::fixture())
         .unwrap_or_else(|refusal| panic!("S4 emits the reward: {refusal:?}"));
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("JSON bytes");
@@ -2506,7 +2506,7 @@ fn service_reward_is_emitted_beside_its_random_parameter_and_workload() {
 #[test]
 fn service_random_parameter_and_workload_are_emitted() {
     let world = World::new(&service_without_reward(false));
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
+    let emission = fsl_package::emit(&world.package, &fsl_package::EmitRequest::fixture())
         .unwrap_or_else(|refusal| panic!("S4 emits the random parameter: {refusal:?}"));
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("JSON bytes");

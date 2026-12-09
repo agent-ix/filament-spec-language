@@ -1666,11 +1666,13 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         polls.load(Ordering::Relaxed)
     };
     let emission = counted(&mut |cancel| {
-        fsl_package::emit_checked_with_temporal_selections_and_cancel(
+        fsl_package::emit(
             &invariant.package,
-            &clock_selections,
-            cancel,
-            EmitLimits::fixture(),
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(&clock_selections),
+                cancel: Some(cancel),
+                ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+            },
         )
         .expect("emits with the fixture's selected temporal clock");
     });

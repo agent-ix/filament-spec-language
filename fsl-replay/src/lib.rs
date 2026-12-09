@@ -218,7 +218,12 @@ pub(crate) fn replay_with_fixture_packages(
             output_bytes: u64::MAX,
         },
     );
-    replay(wire, &packages, limits, &mut output_owner)
+    replay(crate::ReplayJob::new(
+        wire,
+        &packages,
+        limits,
+        &mut output_owner,
+    ))
 }
 
 #[cfg(test)]
@@ -232,10 +237,10 @@ pub(crate) fn test_invocation_ref() -> InvocationDocumentRef {
 }
 
 pub use admitted::{
-    compile_admitted, compile_admitted_with_temporal_selections, AdmittedCompilation,
-    AdmittedComposite, AdmittedCompositeForm, AdmittedContext, AdmittedDimension,
-    AdmittedDimensionEquivalence, AdmittedEnum, AdmittedEnumCase, AdmittedLookupRefusal,
-    AdmittedRefusal, AdmittedResource, AdmittedUnionMember, AdmittedUnit,
+    compile_admitted, AdmittedCompilation, AdmittedComposite, AdmittedCompositeForm,
+    AdmittedContext, AdmittedDimension, AdmittedDimensionEquivalence, AdmittedEnum,
+    AdmittedEnumCase, AdmittedLookupRefusal, AdmittedRefusal, AdmittedResource,
+    AdmittedUnionMember, AdmittedUnit,
 };
 pub use application::{
     acquire_checked_closure, acquire_checked_closure_with_integer_division,
@@ -250,13 +255,12 @@ pub use build_inventory::{
     build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, Profile,
 };
 pub use call_replay_context::{
-    run_with_replay_context, CallReplayContext, PackageId, ReplayRunToken, RunWithReplayContext,
+    run_with_replay_context, CallReplayContext, PackageId, ReplayContextRun, ReplayRunToken,
+    RunWithReplayContext,
 };
 pub use call_requirements::{
-    call_requirements_for, run_with_requirements, run_with_requirements_reading,
-    run_with_requirements_reading_and_profile_catalog,
-    run_with_requirements_reading_and_profile_catalog_and_integer_division, CallRequirement,
-    CallRequirements, RequirementsRun, RunWithRequirements,
+    call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
+    RunWithRequirements,
 };
 pub use call_site::{
     call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
@@ -342,11 +346,7 @@ pub use filament_checked::integer_division::AdmittedIntegerDivision;
 /// The semantic owner's division-definition admission and closed definition references.
 pub use fsl_semantics::value::{admit_integer_division, DefinitionReference, DefinitionRole};
 
-pub use compile::{
-    compile_package, compile_package_with_execution_points, compile_package_with_integer_division,
-    compile_package_with_temporal_selections,
-    compile_package_with_temporal_selections_and_execution_points, CompileUnit, CompiledPackage,
-};
+pub use compile::{compile_package, CompileRequest, CompileUnit, CompiledPackage};
 pub use composite::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, CompositeParityReport,
     CompositeParityResult, EqualityOutcome, FalsifiedParity, IncompleteStage, NativeCause,
@@ -356,18 +356,17 @@ pub use composite::{
 pub use exact_probabilistic::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord,
 };
-pub use execute::{
-    output_admission_catalog, parity_obligation, replay, replay_checked_package,
-    replay_composite_parity, replay_frame, replay_operator_parity, replay_value_parity,
-    replay_with_cancel, replay_with_cancel_and_temporal_selections,
-    replay_with_temporal_selections, settle_verified_shadow, value_parity_obligation, BoundEntries,
-    DependencySelectionsCause, Domain, FrameIdentityMismatch, FrameReplayResult,
-    IdentityEncodeError, LimitAboveReader, MalformedOperationReason, PackageReadRefusal,
-    ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayRefusal, ScalarIdentityMismatch,
-    ValueParityArgument, ValueParityPreimage, ValueParityReport, ValueParityResult,
-};
 #[cfg(feature = "bench-counters")]
-pub use execute::{replay_with_parse_counter, replay_with_parse_counts};
+pub use execute::ParseCounts;
+pub use execute::{
+    output_admission_catalog, parity_obligation, replay, replay_composite_parity, replay_frame,
+    replay_operator_parity, replay_value_parity, settle_verified_shadow, value_parity_obligation,
+    BoundEntries, DependencySelectionsCause, Domain, FrameIdentityMismatch, FrameReplayResult,
+    IdentityEncodeError, LimitAboveReader, MalformedOperationReason, PackageReadRefusal,
+    ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute,
+    ScalarIdentityMismatch, ValueParityArgument, ValueParityPreimage, ValueParityReport,
+    ValueParityResult,
+};
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
@@ -419,7 +418,7 @@ pub use model_check::finite_hyper_replay::{
 };
 pub use model_check::graph_evidence_read::{read_item_evidence, ItemEvidenceSubject, ItemOutcome};
 pub use model_check::graph_replay::{
-    replay_model_graph, replay_model_graph_from_package, replay_model_graph_with_cancel,
+    replay_model_graph, replay_model_graph_from_package,
     replay_model_graph_with_cancel_and_temporal_selections,
     replay_model_graph_with_temporal_selections,
 };
@@ -493,7 +492,7 @@ pub use model_check::replay::{
     replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_model_wire,
     replay_protocol_model_subject_from_package,
-    replay_protocol_model_subject_with_temporal_selections, replay_protocol_trace,
+    replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
@@ -741,7 +740,7 @@ pub use fsl_semantics::library::LibraryName;
 pub use fsl_semantics::model::object_environment::ObjectEnvironment;
 pub use spine::{
     Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallValue,
-    ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, SpineLimits,
+    ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, RunRequest, SpineLimits,
 };
 // FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).

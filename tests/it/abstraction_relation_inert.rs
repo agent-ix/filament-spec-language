@@ -10,7 +10,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{BackendId, SourceIdentity};
-use fsl_package::{emit_package, export_bindings, CheckedPackage, ExportRefusal};
+use fsl_package::{emit, export_bindings, CheckedPackage, ExportRefusal};
 use fsl_replay::spine::{run_clause, ClauseRunStage};
 use fsl_route::request::items_from_requirements;
 use fsl_route::routing::{route, RouteDisposition};
@@ -225,10 +225,11 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
         "linking carries the source-checked relation"
     );
     let source = package.graph().source().clone();
-    let emission = emit_package(
+    let emission = emit(
         &package,
-        move |_| Some(SourceRegion::new(source.clone(), 0, 1).expect("a source region")),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()).regions(&move |_| {
+            Some(SourceRegion::new(source.clone(), 0, 1).expect("a source region"))
+        }),
     )
     .expect("the checked package emits");
     let wire: serde_json::Value =

@@ -704,10 +704,12 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     }
 
     assert!(matches!(
-        fsl_package::emit_checked_with_temporal_selections(
+        fsl_package::emit(
             &world.package,
-            &[],
-            EmitLimits::fixture(),
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(&[]),
+                ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+            }
         ),
         Err(fsl_package::EmitRefusal::MissingTemporalClockSelection { .. })
     ));
@@ -756,17 +758,21 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     .expect("explicit selections permit complete hyper identity read-back");
     // Identity lookup has not supplied the absent clock rows to strict emission.
     assert!(matches!(
-        fsl_package::emit_checked_with_temporal_selections(
+        fsl_package::emit(
             &world.package,
-            &[],
-            EmitLimits::fixture(),
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(&[]),
+                ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+            }
         ),
         Err(fsl_package::EmitRefusal::MissingTemporalClockSelection { .. })
     ));
-    fsl_package::emit_checked_with_temporal_selections(
+    fsl_package::emit(
         &world.package,
-        &selections,
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .expect("the explicit temporal and hyper trace rows permit strict emission");
 }
@@ -800,8 +806,14 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
         selections.push(selection);
     }
     let emit = EmitLimits::fixture();
-    let emission = fsl_package::emit_checked_with_temporal_selections(package, &selections, emit)
-        .expect("the package emits");
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(emit)
+        },
+    )
+    .expect("the package emits");
     let read = fsl_package::read_evaluation_emission(
         package,
         &emission,
@@ -3120,10 +3132,14 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         &mut graph_output_owner,
     );
     let mut instance = OwnedInstance::in_slot(&mut result.items[0], 0);
-    let size = fsl_package::emit_checked_with_temporal_selections(
+    let size = fsl_package::emit(
         &world.package,
-        &crate::fill::tcb_01_event_position_selection(&world.package),
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&crate::fill::tcb_01_event_position_selection(
+                &world.package,
+            )),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .expect("the package emits")
     .package()
