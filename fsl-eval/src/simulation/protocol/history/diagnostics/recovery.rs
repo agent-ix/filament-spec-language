@@ -138,7 +138,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             )
             .map_err(|original| (original, None, None))?;
             let protocol_name = match (execution.protocol, execution.package_subject) {
-                (Some(protocol), None) => protocol.name.as_str(),
+                (Some(protocol), None) => protocol.name(),
                 (None, Some(subject)) => subject.protocol.as_str(),
                 _ => {
                     return Err(before(point_fault(

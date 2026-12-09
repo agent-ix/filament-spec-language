@@ -272,7 +272,7 @@ pub fn evaluate_closed_with_frame(
 /// environment is empty.
 pub fn evaluate_reward(
     package: &CheckedPackage,
-    reward: &fsl_semantics::source::Reward,
+    reward: &filament_checked::model::probabilistic::CheckedReward,
     arguments: Vec<Value>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
@@ -284,7 +284,7 @@ pub fn evaluate_reward(
 /// S6a interpreter before S4 has built a `CheckedPackage`.
 pub(super) fn evaluate_reward_in_graph(
     graph: &fsl_semantics::CheckedGraph,
-    reward: &fsl_semantics::source::Reward,
+    reward: &filament_checked::model::probabilistic::CheckedReward,
     arguments: Vec<Value>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
@@ -296,7 +296,7 @@ pub(super) fn evaluate_reward_in_graph(
         meter,
         graph.evaluator_dispatch_tables(),
     )
-    .run(reward.expression(), reward.slots(), arguments)
+    .run(reward.body().root(), reward.slots(), arguments)
 }
 
 /// The S6a reward evaluator supplied to every S3 check by the spine.
@@ -308,7 +308,7 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
     fn evaluate(
         &self,
         graph: &fsl_semantics::CheckedGraph,
-        reward: &fsl_semantics::source::Reward,
+        reward: &filament_checked::model::probabilistic::CheckedReward,
         arguments: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Value, fsl_semantics::RewardEvaluationFailure> {

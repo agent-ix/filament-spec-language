@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native thread/fork metadata over one compatible diagnostic configuration.
 
+use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedOutstanding};
 use ix_trace_rs::implements;
 
 use filament_checked::model::protocol::ProtocolNodeId;
 use fsl_foundation::budget::DiagnosticBudget;
-use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding};
+
 
 use super::admission::{Admission, ProjectionStop};
 use super::control::{Action, Control};

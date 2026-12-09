@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual by-move Source setup and serial native OVER/frontier integration.
 
+use filament_checked::model::protocol::{CheckedProtocol};
 use ix_trace_rs::implements;
 
 use std::cell::RefCell;
@@ -16,7 +17,7 @@ use fsl_foundation::budget::{
 };
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
-use fsl_semantics::source::CheckedProtocol;
+
 
 use super::super::admission::ProjectionStop;
 use super::super::driver::{self, Completion};
