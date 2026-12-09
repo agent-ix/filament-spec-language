@@ -3,6 +3,7 @@
 //! "Timed-model nodes").
 
 use super::super::element_type;
+use filament_checked::model::timed::ClockPlaceStep;
 use ix_trace_rs::trace;
 
 /// SR-1746002 FND-002: a slot row below an `Option<..>` collection, FSL
@@ -25,7 +26,6 @@ fn the_element_type_reads_through_an_option() {
 #[trace("FR-230-AC-19", "FR-230-AC-62")]
 #[test]
 fn a_package_map_of_clocks_lists_a_key_selected_place() {
-    use super::super::super::PlaceStep;
     use super::{key, object, one, DomainPackage, DomainPackageRecord};
     use super::{FieldMemberRecord, NativeValueType, ValueTypeRef};
     use crate::check::lowering::model::AdmittedModel;
@@ -33,6 +33,7 @@ fn a_package_map_of_clocks_lists_a_key_selected_place() {
     use crate::model::domain_package::AliasTypeRecord;
     use crate::model::domain_package::{MapTypeRecord, RecordValueTypeRecord};
     use crate::model::normalize::{normalize, NormalizeOutcome};
+    use filament_checked::model::timed::ClockPlaceStep;
     use filament_exact::Presence;
 
     let package = DomainPackage::new(
@@ -108,7 +109,7 @@ fn a_package_map_of_clocks_lists_a_key_selected_place() {
     assert!(named.contains(&"t.[key].x".to_owned()), "{named:?}");
 
     let ticks = places.iter().find(|p| p.name() == "m.[key]").unwrap();
-    let PlaceStep::Slot(shape) = &ticks.path[1] else {
+    let ClockPlaceStep::Slot(shape) = &ticks.path[1] else {
         panic!("a map slot step");
     };
     assert!(shape.map && shape.unique && !shape.ordered);

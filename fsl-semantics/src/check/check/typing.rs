@@ -16,6 +16,7 @@
 //! the same point of that order, so every checked tree, slot and refusal is
 //! that typer's.
 
+use filament_checked::model::timed::ClockPlaceStep;
 use filament_checked::node::{
     CheckedLiteral, Connective, ConnectiveOrigin, IndexedKind, IntegerDivisionOperator, NodeKind,
     RecordSlot, Visit,
@@ -1135,23 +1136,18 @@ impl<'a> Typer<'a> {
                             if !self.scope.types.conforms(object.clone(), owner.clone()) {
                                 return false;
                             }
-                            let Some((
-                                super::super::lowering::PlaceStep::Field(place_field),
-                                steps,
-                            )) = path.split_first()
+                            let Some((ClockPlaceStep::Field(place_field), steps)) =
+                                path.split_first()
                             else {
                                 return false;
                             };
                             place_field == field
-                                && matches!(
-                                    steps.first(),
-                                    Some(super::super::lowering::PlaceStep::Slot(_))
-                                )
+                                && matches!(steps.first(), Some(ClockPlaceStep::Slot(_)))
                                 && steps.len() == suffix.len() + 1
                                 && steps.iter().skip(1).zip(&suffix).all(|(step, field)| {
                                     matches!(
                                         step,
-                                        super::super::lowering::PlaceStep::Field(place_field)
+                                        ClockPlaceStep::Field(place_field)
                                             if place_field.as_str() == *field
                                     )
                                 })

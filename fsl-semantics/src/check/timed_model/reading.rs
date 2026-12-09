@@ -20,6 +20,7 @@
 //! replaced by their arguments, so the recorded guard holds atomic clock
 //! constraints over the receiver's clocks only.
 
+use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -37,7 +38,6 @@ use ix_trace_rs::implements;
 use super::{timed, ClockConstraint, Clocks, DataLiteral, Dnf, Located, PartBudget};
 use crate::check::assemble::{ClockReadingDeclaration, ClockSlot};
 use crate::check::lowering::AdmittedModel;
-use crate::check::lowering::PlaceStep;
 use crate::check::model_spelling::ModelSpellings;
 use crate::check::refusal::{CheckCause, TemporalCause, TimeUnitCause, TimedConstruct};
 use filament_checked::key::DeclarationKey;
@@ -53,7 +53,7 @@ pub(super) type Places = Vec<(Vec<(DataLiteral, bool)>, Place)>;
 pub(super) struct Place {
     /// The reference fields walked from the receiver to the object holding
     /// the clock; none for the receiver's own clock.
-    pub(super) via: Vec<PlaceStep>,
+    pub(super) via: Vec<ClockPlaceStep>,
     /// The clock.
     pub(super) clock: ClockId,
     /// The operation's `Clock` parameter position, for a place an instance
@@ -138,8 +138,8 @@ impl<'r> Declarations<'r> {
     /// What the path `steps` below `root` reaches. From an object
     /// parameter, the leading reference fields select the object the rest
     /// of the path is read on (FR-230-AC-10's `o.peer.x`).
-    fn path_kind(&self, root: &PathRoot, steps: &[PlaceStep]) -> PathKind {
-        let reached: Vec<(Vec<PlaceStep>, &[PlaceStep])> = match root {
+    fn path_kind(&self, root: &PathRoot, steps: &[ClockPlaceStep]) -> PathKind {
+        let reached: Vec<(Vec<ClockPlaceStep>, &[ClockPlaceStep])> = match root {
             PathRoot::Object(object) => self
                 .models
                 .iter()
@@ -352,11 +352,11 @@ impl<'d> Body<'d> {
     /// The place path at `id`: the field steps of `r.f.g…` and the node `r`
     /// they start from, `self` or a parameter. `None` when `id` is no field
     /// path.
-    fn path(&self, id: ExprId) -> Option<(ExprId, Vec<PlaceStep>)> {
+    fn path(&self, id: ExprId) -> Option<(ExprId, Vec<ClockPlaceStep>)> {
         let mut steps = Vec::new();
         let mut at = id;
         while let Some(ExprNode::Field { operand, field, .. }) = self.node(at) {
-            steps.push(PlaceStep::Field(field.clone()));
+            steps.push(ClockPlaceStep::Field(field.clone()));
             at = *operand;
         }
         if steps.is_empty() {
@@ -716,7 +716,7 @@ enum Argument {
     Places(Places),
     /// A place path below the receiver: `self` (no steps) for an object
     /// parameter, or a clock-bearing record value for a record parameter.
-    Path(Vec<PlaceStep>),
+    Path(Vec<ClockPlaceStep>),
     /// A data argument: the call-site term it is, and its value as a
     /// constant time quantity, or why it is none.
     Value {
@@ -1416,7 +1416,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
         declaration: &ClockReadingDeclaration,
         type_form: &fsl_forms::TypeForm,
         argument: ExprId,
-    ) -> Option<Vec<PlaceStep>> {
+    ) -> Option<Vec<ClockPlaceStep>> {
         let (model, expected) = self.declarations.object_type(declaration, type_form)?;
         let path = match self.located.node(argument)? {
             ExprNode::SelfRef => Vec::new(),
@@ -1434,7 +1434,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
         declaration: &ClockReadingDeclaration,
         type_form: &fsl_forms::TypeForm,
         argument: ExprId,
-    ) -> Result<Vec<PlaceStep>, CheckCause> {
+    ) -> Result<Vec<ClockPlaceStep>, CheckCause> {
         let span = self.located.span(argument);
         let not_a_place = || timed(TemporalCause::NotAPlaceExpression { span });
         let Some((_, expected)) = self.declarations.record_type(declaration, type_form) else {
@@ -1452,7 +1452,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
     /// The collection path a call-site argument for a clock collection
     /// parameter denotes: a place path `self.f…` to a collection of the
     /// receiver holding clock places below its slot.
-    fn site_collection(&self, argument: ExprId) -> Result<Vec<PlaceStep>, CheckCause> {
+    fn site_collection(&self, argument: ExprId) -> Result<Vec<ClockPlaceStep>, CheckCause> {
         let span = self.located.span(argument);
         let path = super::self_path(self.located.form, argument)
             .ok_or_else(|| timed(TemporalCause::NotAPlaceExpression { span }))?;
@@ -1461,7 +1461,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                 .model
                 .conforms(self.context.clone(), clock.owner.clone())
                 && clock.path.starts_with(&path)
-                && matches!(clock.path.get(path.len()), Some(PlaceStep::Slot(_)))
+                && matches!(clock.path.get(path.len()), Some(ClockPlaceStep::Slot(_)))
         });
         if collection {
             Ok(path)
@@ -1472,7 +1472,11 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
 
     /// The receiver path the place path at body node `root` starts from:
     /// none for `self`, an object or record parameter's argument path.
-    fn prefix(&self, frame: &Frame<'_, 'e>, root: ExprId) -> Result<Vec<PlaceStep>, CheckCause> {
+    fn prefix(
+        &self,
+        frame: &Frame<'_, 'e>,
+        root: ExprId,
+    ) -> Result<Vec<ClockPlaceStep>, CheckCause> {
         let body = frame.body;
         match body.node(root) {
             Some(ExprNode::SelfRef) => Ok(Vec::new()),
@@ -1616,7 +1620,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                     for step in path {
                         // An argument path names a single record or object,
                         // never a collection slot.
-                        let PlaceStep::Field(field) = step else {
+                        let ClockPlaceStep::Field(field) = step else {
                             return Err(timed(TemporalCause::NotAPlaceExpression {
                                 span: body.span(occurrence),
                             }));
@@ -4408,7 +4412,7 @@ mod tests {
             located.clock[read.index()] = Some(ClockId::from_index(0));
             located.first[read.index()] = Some(point(read.index()));
         }
-        let x = fixture.place("x", vec![PlaceStep::Field("x".to_owned())]);
+        let x = fixture.place("x", vec![ClockPlaceStep::Field("x".to_owned())]);
         fixture.with_clocks(declared, vec![x], |clocks| {
             let expansion = Expansion {
                 located: &located,

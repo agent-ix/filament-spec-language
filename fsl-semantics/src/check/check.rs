@@ -44,6 +44,7 @@
 //! this ticket. The denial is pointed at the one seam the review actually
 //! flagged.
 
+use filament_checked::model::timed::ClockPlaceStep;
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, ConnectiveOrigin, NodeKind, OrderedKind, RecordField,
     RecordSlot, Visit,
@@ -1153,11 +1154,7 @@ pub struct Scope {
     pub(crate) known_populations: Vec<String>,
     /// The object type and path of every clock place of the unit's timed
     /// models, which `ref(p)` names (FR-230 "Clock references").
-    clock_places: Vec<(
-        EffectiveId,
-        Vec<super::lowering::PlaceStep>,
-        Option<NodeKey>,
-    )>,
+    clock_places: Vec<(EffectiveId, Vec<ClockPlaceStep>, Option<NodeKey>)>,
     /// The guarded clock places named by presence reads in data clauses.
     clock_presence_places: Vec<super::timed_model::PresencePlace>,
     /// The names of the unit's clock-reading declarations (FR-230): a call
@@ -3260,24 +3257,25 @@ fn ordering_binary_operator(operator: OrderingOperator) -> fsl_forms::BinaryOper
 /// union case is the field read after its union field, and a selector is a
 /// slot step. Each selector's index in `path` comes back, in order.
 fn named_by(
-    steps: &[super::lowering::PlaceStep],
+    steps: &[ClockPlaceStep],
     path: &[(Option<&str>, Option<Location>)],
 ) -> Option<Vec<usize>> {
-    use super::lowering::PlaceStep;
+    use ClockPlaceStep;
     if steps.len() != path.len() {
         return None;
     }
     let mut slots = Vec::new();
     for (index, (step, read)) in steps.iter().zip(path).enumerate() {
         match (step, read) {
-            (PlaceStep::Field(name) | PlaceStep::Union(name), (Some(read), _)) if name == read => {}
-            (PlaceStep::Slot(_), (None, Some(_))) => slots.push(index),
+            (ClockPlaceStep::Field(name) | ClockPlaceStep::Union(name), (Some(read), _))
+                if name == read => {}
+            (ClockPlaceStep::Slot(_), (None, Some(_))) => slots.push(index),
             // A different field name, a field read where a slot is, a selector
             // where a field is.
-            (PlaceStep::Field(_) | PlaceStep::Union(_), (Some(_), _))
-            | (PlaceStep::Field(_) | PlaceStep::Union(_), (None, _))
-            | (PlaceStep::Slot(_), (Some(_), _))
-            | (PlaceStep::Slot(_), (None, None)) => return None,
+            (ClockPlaceStep::Field(_) | ClockPlaceStep::Union(_), (Some(_), _))
+            | (ClockPlaceStep::Field(_) | ClockPlaceStep::Union(_), (None, _))
+            | (ClockPlaceStep::Slot(_), (Some(_), _))
+            | (ClockPlaceStep::Slot(_), (None, None)) => return None,
         }
     }
     Some(slots)
@@ -5669,9 +5667,8 @@ impl<'a> Typer<'a> {
             !place.slot
                 && place.path.len() == path.len()
                 && place.path.iter().zip(path).all(|(step, read)| match step {
-                    super::lowering::PlaceStep::Field(name)
-                    | super::lowering::PlaceStep::Union(name) => name == read,
-                    super::lowering::PlaceStep::Slot(_) => false,
+                    ClockPlaceStep::Field(name) | ClockPlaceStep::Union(name) => name == read,
+                    ClockPlaceStep::Slot(_) => false,
                 })
         };
         if let Some(place) = self
@@ -5986,17 +5983,17 @@ impl<'a> Typer<'a> {
             .count();
         let clock_is_terminal_field = matches!(
             steps.last(),
-            Some(super::lowering::PlaceStep::Field(_) | super::lowering::PlaceStep::Union(_))
+            Some(ClockPlaceStep::Field(_) | ClockPlaceStep::Union(_))
         );
         let mut selected = selectors.iter().skip(selector_offset).zip(slots);
         for step in steps {
-            let super::lowering::PlaceStep::Slot(shape) = step else {
+            let ClockPlaceStep::Slot(shape) = step else {
                 continue;
             };
             let Some((selector, index)) = selected.next() else {
                 return Err(mismatch(location));
             };
-            if shape.map {
+            if shape.is_map() {
                 return Err(mismatch(location));
             }
             if !matches!(&selector.value_type, ValueType::Integer | ValueType::Int(_)) {
@@ -6100,10 +6097,9 @@ impl<'a> Typer<'a> {
                 .find_map(|(candidate, path, key)| {
                     (self.scope.types.conforms(object.clone(), candidate.clone()))
                         .then(|| match path.as_slice() {
-                            [
-                                super::lowering::PlaceStep::Field(name),
-                                super::lowering::PlaceStep::Slot(shape),
-                            ] if name == field && !shape.map => {
+                            [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(shape)]
+                                if name == field && !shape.is_map() =>
+                            {
                                 key.as_ref().map(|key| (*shape, key.clone()))
                             }
                             _ => None,
@@ -6113,15 +6109,15 @@ impl<'a> Typer<'a> {
         else {
             return Ok(None);
         };
-        let kind = match (shape.ordered, shape.unique) {
+        let kind = match (shape.ordered(), shape.unique()) {
             (true, false) => CollectionKind::Sequence,
             (true, true) => CollectionKind::OrderedSet,
             (false, true) => CollectionKind::Set,
             (false, false) => return Ok(None),
         };
         let cardinality = shape
-            .max
-            .map(|maximum| bound(shape.min, maximum, location))
+            .max()
+            .map(|maximum| bound(shape.min(), maximum, location))
             .transpose()?;
         let value_type = ValueType::collection(CollectionType::new(
             kind,
@@ -6156,7 +6152,7 @@ impl<'a> Typer<'a> {
         field: &str,
         location: &Location,
     ) -> Option<NodeDraft> {
-        use super::lowering::PlaceStep;
+        use ClockPlaceStep;
         let mut names: Vec<Option<String>> = vec![None, Some(field.to_owned())];
         // The selector nodes, innermost first while walking; `None` is the
         // operand itself, which is pushed only once the place is found.
@@ -6201,12 +6197,12 @@ impl<'a> Typer<'a> {
                             .iter()
                             .zip(&names)
                             .all(|(step, name)| match (step, name) {
-                                (PlaceStep::Field(step), Some(name)) => step == name,
-                                (PlaceStep::Slot(_), None) => true,
+                                (ClockPlaceStep::Field(step), Some(name)) => step == name,
+                                (ClockPlaceStep::Slot(_), None) => true,
                                 _ => false,
                             }))
                     .then(|| match steps.last() {
-                        Some(PlaceStep::Slot(shape)) if !shape.map => {
+                        Some(ClockPlaceStep::Slot(shape)) if !shape.is_map() => {
                             key.clone().map(|key| (*shape, key))
                         }
                         _ => None,
@@ -6221,7 +6217,7 @@ impl<'a> Typer<'a> {
             .into_iter()
             .map(|slot| slot.unwrap_or(operand_id))
             .collect();
-        let cardinality = shape.max.map(CardinalityBound::at_most);
+        let cardinality = shape.max().map(CardinalityBound::at_most);
         let value_type = ValueType::collection(CollectionType::new(
             CollectionKind::Set,
             ValueType::Integer,

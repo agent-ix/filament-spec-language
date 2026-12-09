@@ -13,6 +13,7 @@
 //! clocks of slot `j` and reads its data through an [`ElementBinding`],
 //! the binder renamed for the slot.
 
+use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -29,7 +30,6 @@ use super::{
     Located, PartBudget, ResetDraft, SlotRef,
 };
 use crate::check::check::reserved_slot_cause;
-use crate::check::lowering::{CollectionShape, PlaceStep};
 use crate::check::refusal::{CheckCause, TemporalCause};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::task::ClockOp;
@@ -43,7 +43,7 @@ struct Quantifier<'f> {
     /// The field names from the receiver to the collection: its field, or
     /// a collection below a record field.
     path: Vec<String>,
-    shape: CollectionShape,
+    shape: ClockCollectionShape,
     body: ExprId,
     /// The quantifier's span, used to locate the selected data predicate.
     span: fsl_foundation::Span,
@@ -75,15 +75,15 @@ fn quantifier<'f>(
             return None;
         }
         match clock.path.get(path.len()) {
-            Some(PlaceStep::Slot(shape)) => Some(*shape),
+            Some(ClockPlaceStep::Slot(shape)) => Some(*shape),
             _ => None,
         }
     })?;
     let path = path
         .into_iter()
         .map(|step| match step {
-            PlaceStep::Field(name) => Some(name),
-            PlaceStep::Slot(_) | PlaceStep::Union(_) => None,
+            ClockPlaceStep::Field(name) => Some(name),
+            ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_) => None,
         })
         .collect::<Option<Vec<_>>>()?;
     Some(Quantifier {
@@ -143,7 +143,7 @@ pub(super) fn read(
     if let Some(cause) = reserved_slot_cause(quantifier.binder, Some(located.binder_span(id))) {
         return Err(cause);
     }
-    let Some(max) = quantifier.shape.max else {
+    let Some(max) = quantifier.shape.max() else {
         // The family of the entries indexed by size: the body read once at
         // the template slot, instantiated at each held slot by the reading.
         let binding = ElementBinding {
@@ -221,7 +221,7 @@ pub(super) fn read(
     let each =
         |pick: &dyn Fn(&(Dnf, Dnf)) -> Dnf, budget: &mut PartBudget| -> Result<Dnf, CheckCause> {
             let mut parts = Vec::new();
-            for count in quantifier.shape.min..=max {
+            for count in quantifier.shape.min()..=max {
                 let mut entry: Dnf = vec![(
                     vec![(size(BinaryOperator::Equal, count)?, true)],
                     Vec::new(),
@@ -282,7 +282,7 @@ pub(super) fn invariant_bound(
                 return None;
             }
             match clock.path.get(collection_path.len()) {
-                Some(PlaceStep::Slot(shape)) => Some(*shape),
+                Some(ClockPlaceStep::Slot(shape)) => Some(*shape),
                 _ => None,
             }
         })
@@ -290,8 +290,8 @@ pub(super) fn invariant_bound(
     let path = collection_path
         .into_iter()
         .map(|step| match step {
-            PlaceStep::Field(name) => Some(name),
-            PlaceStep::Slot(_) | PlaceStep::Union(_) => None,
+            ClockPlaceStep::Field(name) => Some(name),
+            ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_) => None,
         })
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| timed(TemporalCause::TimeInvariantShape { span: form.span }))?;
@@ -643,17 +643,17 @@ fn element_clock(
         let Some((head, rest)) = clock.path.split_at_checked(quantifier.path.len()) else {
             return false;
         };
-        let [PlaceStep::Slot(_), below @ ..] = rest else {
+        let [ClockPlaceStep::Slot(_), below @ ..] = rest else {
             return false;
         };
         head.iter()
             .zip(&quantifier.path)
-            .all(|(step, name)| matches!(step, PlaceStep::Field(field) if field == name))
+            .all(|(step, name)| matches!(step, ClockPlaceStep::Field(field) if field == name))
             && below.len() == steps.len()
             && below
                 .iter()
                 .zip(&steps)
-                .all(|(step, name)| matches!(step, PlaceStep::Field(below) if below == name))
+                .all(|(step, name)| matches!(step, ClockPlaceStep::Field(below) if below == name))
     })?;
     Some(ClockId::from_index(position))
 }
@@ -1051,7 +1051,7 @@ mod tests {
         }
         let place = fixture.slot_place("g");
         let shape = match &place.path[1] {
-            PlaceStep::Slot(shape) => *shape,
+            ClockPlaceStep::Slot(shape) => *shape,
             _ => unreachable!("a slot place"),
         };
         let quantifier = Quantifier {

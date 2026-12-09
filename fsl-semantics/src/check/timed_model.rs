@@ -30,6 +30,7 @@ use crate::check::Edge;
 use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
+use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
@@ -55,7 +56,7 @@ use ix_trace_rs::implements;
 pub use self::collection_write::{CollectionWrite, Written};
 use super::assemble::TimedDeclaration;
 use super::check::NamedScope;
-use super::lowering::{strictly_below, AdmittedModel, ClaimConstraint, CollectionShape, PlaceStep};
+use super::lowering::{strictly_below, AdmittedModel, ClaimConstraint};
 use super::refusal::TimedConstruct;
 use super::refusal::{
     CheckCause, ExcludedClauseForm, SemanticCheckRefusal, TemporalCause, TimedOmission,
@@ -90,7 +91,7 @@ pub(crate) use reading::site as clock_reading_site;
 pub struct ClockField {
     owner: EffectiveId,
     field: DeclarationKey,
-    path: Vec<PlaceStep>,
+    path: Vec<ClockPlaceStep>,
     name: String,
     /// The clock aliases the clock is typed by, each alias of an alias on
     /// the chain.
@@ -125,7 +126,7 @@ impl ClockField {
     }
 
     /// The path from the object to the clock, the object's field first.
-    pub fn path(&self) -> &[PlaceStep] {
+    pub fn path(&self) -> &[ClockPlaceStep] {
         &self.path
     }
 
@@ -147,16 +148,16 @@ impl ClockField {
     /// and `None` when one of them declares no maximum.
     pub fn bound(&self) -> Option<u64> {
         self.path.iter().try_fold(1_u64, |count, step| match step {
-            PlaceStep::Field(_) | PlaceStep::Union(_) => Some(count),
-            PlaceStep::Slot(shape) => count.checked_mul(shape.max?),
+            ClockPlaceStep::Field(_) | ClockPlaceStep::Union(_) => Some(count),
+            ClockPlaceStep::Slot(shape) => count.checked_mul((*shape).max()?),
         })
     }
 
     /// The collection shapes on the place's path, outermost first.
-    pub fn slots(&self) -> impl Iterator<Item = &CollectionShape> {
+    pub fn slots(&self) -> impl Iterator<Item = &ClockCollectionShape> {
         self.path.iter().filter_map(|step| match step {
-            PlaceStep::Slot(shape) => Some(shape),
-            PlaceStep::Field(_) | PlaceStep::Union(_) => None,
+            ClockPlaceStep::Slot(shape) => Some(shape),
+            ClockPlaceStep::Field(_) | ClockPlaceStep::Union(_) => None,
         })
     }
 }
@@ -243,7 +244,7 @@ impl TimedSite {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClockConstraint {
     clock: ClockId,
-    via: Vec<PlaceStep>,
+    via: Vec<ClockPlaceStep>,
     slots: Vec<SlotRef>,
     /// The slot selector introduced by a quantified read, when present.
     /// Each selector is also a typed `parameter` binder on its guard part.
@@ -267,7 +268,7 @@ impl ClockConstraint {
     #[implements("FR-940-AC-39")]
     pub fn from_parts(
         clock: ClockId,
-        via: Vec<PlaceStep>,
+        via: Vec<ClockPlaceStep>,
         slots: Vec<SlotRef>,
         binding: Option<ElementBinding>,
         op: ClockOp,
@@ -295,7 +296,7 @@ impl ClockConstraint {
     #[implements("FR-940-AC-39")]
     pub fn from_package_parts(
         clock: ClockId,
-        via: Vec<PlaceStep>,
+        via: Vec<ClockPlaceStep>,
         slots: Vec<SlotRef>,
         binding: Option<ElementBinding>,
         op: ClockOp,
@@ -331,7 +332,7 @@ impl ClockConstraint {
     /// the clock, in order: none for a clock of the receiver; `[peer]` for
     /// `self.peer`'s clock, which each state's value of `self.peer` selects
     /// (FR-230-AC-10).
-    pub fn via(&self) -> &[PlaceStep] {
+    pub fn via(&self) -> &[ClockPlaceStep] {
         &self.via
     }
 
@@ -1114,7 +1115,7 @@ pub struct PresencePlace {
     pub(crate) case: Option<String>,
     /// The full non-collection path, allowing `present(self.s.0.Case)` to
     /// identify a nested union clock without flattening its tuple/record path.
-    pub(crate) path: Vec<PlaceStep>,
+    pub(crate) path: Vec<ClockPlaceStep>,
     /// Whether the place is the element of a `Sequence<Option<Clock>>`
     /// field, whose presences `forall(e in r.f: present(e))` reads.
     pub(crate) slot: bool,
@@ -1150,21 +1151,21 @@ pub(crate) fn slot_presence_query(query: fsl_forms::ExprRef<'_>) -> Option<(bool
 /// system holds the bit of: an `Option<Clock>` field, or an element of a
 /// `Sequence<Option<Clock>>` field with a declared maximum, one bit for each
 /// slot (FR-230 "Presence bit", FR-230-AC-41/42).
-fn bit_path(path: &[PlaceStep]) -> bool {
+fn bit_path(path: &[ClockPlaceStep]) -> bool {
     match path {
-        [PlaceStep::Field(_)] => true,
-        [PlaceStep::Field(_), PlaceStep::Slot(shape)] => {
-            (shape.ordered && !shape.unique || shape.map) && shape.max.is_some()
+        [ClockPlaceStep::Field(_)] => true,
+        [ClockPlaceStep::Field(_), ClockPlaceStep::Slot(shape)] => {
+            (shape.ordered() && !shape.unique() || shape.is_map()) && (*shape).max().is_some()
         }
         _ => false,
     }
 }
 
-fn slot_presence_path(path: &[PlaceStep]) -> bool {
+fn slot_presence_path(path: &[ClockPlaceStep]) -> bool {
     matches!(
         path,
-        [PlaceStep::Field(_), PlaceStep::Slot(shape)]
-            if (shape.ordered && !shape.unique || shape.map) && shape.max.is_some()
+        [ClockPlaceStep::Field(_), ClockPlaceStep::Slot(shape)]
+            if (shape.ordered() && !shape.unique() || shape.is_map()) && (*shape).max().is_some()
     )
 }
 
@@ -1177,8 +1178,8 @@ pub(crate) fn presence_places(clocks: &[ClockField]) -> Vec<PresencePlace> {
         .filter(|clock| clock.guarded)
         .filter_map(|clock| {
             let (field, case, slot) = match clock.path.as_slice() {
-                [PlaceStep::Field(field)] if clock.bit => (field.clone(), None, false),
-                [PlaceStep::Field(field), PlaceStep::Slot(_)]
+                [ClockPlaceStep::Field(field)] if clock.bit => (field.clone(), None, false),
+                [ClockPlaceStep::Field(field), ClockPlaceStep::Slot(_)]
                     if clock.bit || slot_presence_path(&clock.path) =>
                 {
                     (field.clone(), None, true)
@@ -1203,21 +1204,23 @@ pub(crate) fn presence_places(clocks: &[ClockField]) -> Vec<PresencePlace> {
 /// clock path: its root object field, and an optional case key. Direct paths
 /// retain their existing field/case form; deeper paths carry an opaque suffix
 /// derived from their checked steps.
-pub(super) fn place_presence_key(path: &[PlaceStep]) -> Option<(String, Option<String>)> {
-    let [PlaceStep::Field(field), suffix @ ..] = path else {
+pub(super) fn place_presence_key(path: &[ClockPlaceStep]) -> Option<(String, Option<String>)> {
+    let [ClockPlaceStep::Field(field), suffix @ ..] = path else {
         return None;
     };
     if suffix.is_empty() {
         return Some((field.clone(), None));
     }
-    if suffix.iter().any(|step| matches!(step, PlaceStep::Slot(_)))
+    if suffix
+        .iter()
+        .any(|step| matches!(step, ClockPlaceStep::Slot(_)))
         || !suffix
             .iter()
-            .any(|step| matches!(step, PlaceStep::Union(_)))
+            .any(|step| matches!(step, ClockPlaceStep::Union(_)))
     {
         return None;
     }
-    if let [PlaceStep::Union(case)] = suffix {
+    if let [ClockPlaceStep::Union(case)] = suffix {
         return Some((field.clone(), Some(case.clone())));
     }
     Some((field.clone(), Some(format!("@clock-path:{suffix:?}"))))
@@ -1842,7 +1845,7 @@ impl TimedModel {
             clock
                 .path
                 .iter()
-                .any(|step| matches!(step, PlaceStep::Slot(_)))
+                .any(|step| matches!(step, ClockPlaceStep::Slot(_)))
         }) {
             return None;
         }
@@ -2560,8 +2563,8 @@ impl Clocks<'_> {
         };
         self.fields.iter().any(|clock| {
             matches!(clock.path.as_slice(),
-                [PlaceStep::Field(name), PlaceStep::Slot(shape)]
-                    if name == field && (clock.bit || shape.map && shape.max.is_some()))
+                [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(shape)]
+                    if name == field && (clock.bit || shape.is_map() && (*shape).max().is_some()))
         })
     }
 
@@ -2630,8 +2633,8 @@ impl Clocks<'_> {
             form.expression.get(*source).map(|node| node.node()),
             Some(ExprNode::Field { field, .. })
                 if self.fields.iter().any(|clock| matches!(clock.path.as_slice(),
-                    [PlaceStep::Field(name), PlaceStep::Slot(shape)]
-                        if name == field && shape.max.is_some()))
+                    [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(shape)]
+                        if name == field && (*shape).max().is_some()))
         );
         presence && !(constrained && !other_read && bounded)
     }
@@ -2659,8 +2662,8 @@ impl Clocks<'_> {
         self.fields.iter().any(|clock| {
             clock.guarded
                 && match clock.path.as_slice() {
-                    [PlaceStep::Field(name)] => name == field,
-                    [PlaceStep::Field(name), PlaceStep::Union(case)] => {
+                    [ClockPlaceStep::Field(name)] => name == field,
+                    [ClockPlaceStep::Field(name), ClockPlaceStep::Union(case)] => {
                         case == field && union == Some(name)
                     }
                     _ => false,
@@ -2677,7 +2680,7 @@ impl Clocks<'_> {
     /// Whether `path` (its slots open) is a clock place of an object of type
     /// `context`, or a clock-bearing value: a clock place lies at or below
     /// it.
-    fn reaches(&self, path: &[PlaceStep], context: &EffectiveId) -> bool {
+    fn reaches(&self, path: &[ClockPlaceStep], context: &EffectiveId) -> bool {
         self.fields.iter().any(|clock| {
             clock.path.len() >= path.len()
                 && same_place(&clock.path[..path.len()], path)
@@ -2687,7 +2690,7 @@ impl Clocks<'_> {
 
     /// Whether the value an object of type `context` holds at `path` is
     /// clock-bearing: a clock place lies strictly below it.
-    fn bears_path(&self, path: &[PlaceStep], context: &EffectiveId) -> bool {
+    fn bears_path(&self, path: &[ClockPlaceStep], context: &EffectiveId) -> bool {
         self.fields.iter().any(|clock| {
             strictly_below(&clock.path, path)
                 && self.model.conforms(context.clone(), clock.owner.clone())
@@ -3111,20 +3114,20 @@ pub(crate) fn claim_clock_parts(
 
 /// The record-field path `f.g…` of `self.f.g…` at `id` of `form`, the
 /// object's field first; `None` when `id` is no such path.
-fn self_path(form: &ExpressionForm, id: ExprId) -> Option<Vec<PlaceStep>> {
+fn self_path(form: &ExpressionForm, id: ExprId) -> Option<Vec<ClockPlaceStep>> {
     let mut path = Vec::new();
     let mut at = id;
     loop {
         match form.expression.get(at)?.node() {
             ExprNode::Field { operand, field, .. } => {
-                path.push(PlaceStep::Field(field.clone()));
+                path.push(ClockPlaceStep::Field(field.clone()));
                 at = *operand;
             }
             ExprNode::Index { operand, index } => {
                 let ExprNode::Integer(position) = form.expression.get(*index)?.node() else {
                     return None;
                 };
-                path.push(PlaceStep::Field(position.to_u64()?.to_string()));
+                path.push(ClockPlaceStep::Field(position.to_u64()?.to_string()));
                 at = *operand;
             }
             ExprNode::SelfRef if !path.is_empty() => {
@@ -3168,13 +3171,13 @@ fn element_path(
     form: &ExpressionForm,
     id: ExprId,
     parents: &[Option<ExprId>],
-) -> Option<Vec<PlaceStep>> {
+) -> Option<Vec<ClockPlaceStep>> {
     let mut steps = Vec::new();
     let mut at = id;
     let name = loop {
         match form.expression.get(at)?.node() {
             ExprNode::Field { operand, field, .. } => {
-                steps.push(PlaceStep::Field(field.clone()));
+                steps.push(ClockPlaceStep::Field(field.clone()));
                 at = *operand;
             }
             ExprNode::Name(name) if name.segments.len() == 1 => break name.name.as_str(),
@@ -3192,7 +3195,7 @@ fn element_path(
         {
             if binder == name && source != child {
                 let mut path = self_path(form, source)?;
-                path.push(PlaceStep::Slot(OPEN_SLOT));
+                path.push(ClockPlaceStep::Slot(OPEN_SLOT));
                 path.extend(steps);
                 return Some(path);
             }
@@ -3204,33 +3207,31 @@ fn element_path(
 
 /// The slot shape [`element_path`] writes, which [`same_place`] does not
 /// compare.
-const OPEN_SLOT: CollectionShape = CollectionShape {
-    ordered: false,
-    unique: false,
-    min: 0,
-    max: None,
-    map: false,
-};
+const OPEN_SLOT: ClockCollectionShape =
+    filament_checked::construct::clock_collection_shape(false, false, 0, None, false);
 
 /// The place path of `self.f[i].g[j]…` at `id` with each literal selector a
 /// slot step, and the slot each names: at least one, every index an integer
 /// literal.
 #[implements("FR-230-AC-67")]
-fn selection_path(form: &ExpressionForm, id: ExprId) -> Option<(Vec<PlaceStep>, Vec<SlotTerm>)> {
+fn selection_path(
+    form: &ExpressionForm,
+    id: ExprId,
+) -> Option<(Vec<ClockPlaceStep>, Vec<SlotTerm>)> {
     let mut steps = Vec::new();
     let mut selectors = Vec::new();
     let mut at = id;
     loop {
         match form.expression.get(at)?.node() {
             ExprNode::Field { operand, field, .. } => {
-                steps.push(PlaceStep::Field(field.clone()));
+                steps.push(ClockPlaceStep::Field(field.clone()));
                 at = *operand;
             }
             ExprNode::Index { operand, index } => {
                 let ExprNode::Integer(position) = form.expression.get(*index)?.node() else {
                     return None;
                 };
-                steps.push(PlaceStep::Slot(OPEN_SLOT));
+                steps.push(ClockPlaceStep::Slot(OPEN_SLOT));
                 selectors.push((position.to_u64()?, *index));
                 at = *operand;
             }
@@ -3249,8 +3250,8 @@ fn selection_path(form: &ExpressionForm, id: ExprId) -> Option<(Vec<PlaceStep>, 
     let mut next = selectors.into_iter();
     for step in &steps {
         match step {
-            PlaceStep::Field(name) | PlaceStep::Union(name) => key.push(name.clone()),
-            PlaceStep::Slot(_) => {
+            ClockPlaceStep::Field(name) | ClockPlaceStep::Union(name) => key.push(name.clone()),
+            ClockPlaceStep::Slot(_) => {
                 let (value, index) = next.next()?;
                 slots.push(SlotTerm {
                     value,
@@ -3351,15 +3352,15 @@ fn established_size(form: &ExpressionForm, collection: &[String]) -> u64 {
 
 /// Whether two place paths name one place: equal steps, any slot matching
 /// any slot.
-fn same_place(left: &[PlaceStep], right: &[PlaceStep]) -> bool {
+fn same_place(left: &[ClockPlaceStep], right: &[ClockPlaceStep]) -> bool {
     left.len() == right.len()
         && left.iter().zip(right).all(|steps| match steps {
             // A read path names a union case as a field (`self.state.Armed`).
             (
-                PlaceStep::Field(left) | PlaceStep::Union(left),
-                PlaceStep::Field(right) | PlaceStep::Union(right),
+                ClockPlaceStep::Field(left) | ClockPlaceStep::Union(left),
+                ClockPlaceStep::Field(right) | ClockPlaceStep::Union(right),
             ) => left == right,
-            (PlaceStep::Slot(_), PlaceStep::Slot(_)) => true,
+            (ClockPlaceStep::Slot(_), ClockPlaceStep::Slot(_)) => true,
             _ => false,
         })
 }
@@ -4823,7 +4824,7 @@ fn union_write<'c>(
         .filter(|(_, clock)| {
             clock.path.len() == path.len() + 1
                 && same_place(&clock.path[..path.len()], &path)
-                && matches!(clock.path.last(), Some(PlaceStep::Union(_)))
+                && matches!(clock.path.last(), Some(ClockPlaceStep::Union(_)))
                 && clocks.model.conforms(context.clone(), clock.owner.clone())
         })
         .map(|(index, clock)| (ClockId::from_index(index), clock))
@@ -4843,7 +4844,7 @@ fn union_write<'c>(
         nullary: None,
     };
     for (clock, field) in &cases {
-        let Some(PlaceStep::Union(held)) = field.path.last() else {
+        let Some(ClockPlaceStep::Union(held)) = field.path.last() else {
             continue;
         };
         if held != case {
@@ -4884,7 +4885,7 @@ impl RecordWrite<'_, '_, '_> {
     /// The clock places of the receiver at `path` or strictly below it.
     fn places_below<'p>(
         &'p self,
-        path: &'p [PlaceStep],
+        path: &'p [ClockPlaceStep],
     ) -> impl Iterator<Item = (usize, &'p ClockField)> + 'p {
         self.clocks
             .fields
@@ -4906,7 +4907,7 @@ impl RecordWrite<'_, '_, '_> {
     /// that clock no constant, which no reset admits (`clock-write`).
     fn resets(
         &self,
-        path: Vec<PlaceStep>,
+        path: Vec<ClockPlaceStep>,
         literal: ExprId,
         cut: &mut ResetCut,
     ) -> Result<(), TemporalCause> {
@@ -4926,7 +4927,7 @@ impl RecordWrite<'_, '_, '_> {
     /// literal, which stays a data write.
     fn components(
         &self,
-        path: Vec<PlaceStep>,
+        path: Vec<ClockPlaceStep>,
         literal: ExprId,
         cut: &mut ResetCut,
         out: &mut Vec<(ClockId, Rational, Span)>,
@@ -4954,12 +4955,12 @@ struct ComponentWalk<'a, 'w, 'f, 'c> {
 /// A node of the walk of [`RecordWrite::components`].
 enum ComponentNode<'f> {
     /// The record literal `1` written at the path `0`.
-    Record(Rc<Vec<PlaceStep>>, ExprId),
+    Record(Rc<Vec<ClockPlaceStep>>, ExprId),
     /// The field `name` of a record literal written at `path`, with its
     /// initializer: read in the order of the record's fields, so each
     /// field's refusals and effects come before those of the next field.
     Field {
-        path: Rc<Vec<PlaceStep>>,
+        path: Rc<Vec<ClockPlaceStep>>,
         name: &'f str,
         initializer: &'f fsl_forms::FieldInitializer,
     },
@@ -4989,8 +4990,8 @@ impl<'f> Fold for ComponentWalk<'_, '_, 'f, '_> {
                 let named: BTreeSet<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
                 let omitted = write.places_below(&path).any(|(_, clock)| {
                     clock.path.get(path.len()).is_some_and(|step| match step {
-                        PlaceStep::Field(component) => !named.contains(component.as_str()),
-                        PlaceStep::Slot(_) | PlaceStep::Union(_) => false,
+                        ClockPlaceStep::Field(component) => !named.contains(component.as_str()),
+                        ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_) => false,
                     })
                 });
                 if omitted {
@@ -5015,7 +5016,7 @@ impl<'f> Fold for ComponentWalk<'_, '_, 'f, '_> {
                 initializer,
             } => {
                 let mut below = path.to_vec();
-                below.push(PlaceStep::Field(name.to_owned()));
+                below.push(ClockPlaceStep::Field(name.to_owned()));
                 let place = write
                     .places_below(&path)
                     .find(|(_, clock)| clock.path == below)
@@ -5281,13 +5282,13 @@ fn unchecked_selector(
                 ExprNode::Select { .. } | ExprNode::Index { .. }
             ) && !under_ref.contains(&node.id())
                 && !self_path(form, node.id()).is_some_and(|path| {
-                    let Some((PlaceStep::Field(_), parent)) = path.split_last() else {
+                    let Some((ClockPlaceStep::Field(_), parent)) = path.split_last() else {
                         return false;
                     };
                     clocks.fields.iter().any(|clock| {
                         clock.path.len() > parent.len()
                             && same_place(&clock.path[..parent.len()], parent)
-                            && matches!(&clock.path[parent.len()], PlaceStep::Field(_))
+                            && matches!(&clock.path[parent.len()], ClockPlaceStep::Field(_))
                             && clocks.model.conforms(context.clone(), clock.owner.clone())
                     })
                 })
@@ -5368,9 +5369,9 @@ fn read_clause(
                 else {
                     return false;
                 };
-                cut.writes
-                    .iter()
-                    .any(|write| matches!(first, PlaceStep::Field(field) if field == write.field()))
+                cut.writes.iter().any(
+                    |write| matches!(first, ClockPlaceStep::Field(field) if field == write.field()),
+                )
             }) {
                 return Err(timed(TemporalCause::ConflictingClockWrite {
                     span: reset.span,
@@ -5640,7 +5641,7 @@ fn clock_bounds(
             let slots = field
                 .path
                 .iter()
-                .filter(|step| matches!(step, PlaceStep::Slot(_)))
+                .filter(|step| matches!(step, ClockPlaceStep::Slot(_)))
                 .map(|_| SlotRef::Family)
                 .collect();
             by_owner
@@ -5865,8 +5866,8 @@ fn timed_declaration_owner(
                     let names: Vec<&str> = path
                         .iter()
                         .filter_map(|step| match step {
-                            PlaceStep::Field(name) => Some(name.as_str()),
-                            PlaceStep::Slot(_) | PlaceStep::Union(_) => None,
+                            ClockPlaceStep::Field(name) => Some(name.as_str()),
+                            ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_) => None,
                         })
                         .collect();
                     let owners = timed_models
@@ -5877,8 +5878,8 @@ fn timed_declaration_owner(
                                     .path
                                     .iter()
                                     .filter_map(|step| match step {
-                                        PlaceStep::Field(name) => Some(name.as_str()),
-                                        PlaceStep::Slot(_) | PlaceStep::Union(_) => None,
+                                        ClockPlaceStep::Field(name) => Some(name.as_str()),
+                                        ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_) => None,
                                     })
                                     .eq(names.iter().copied())
                             });
@@ -7838,7 +7839,7 @@ mod tests {
     /// The body of `RecordWrite::components` before it was made stack-safe.
     fn components_recursive(
         write: &RecordWrite<'_, '_, '_>,
-        path: Vec<PlaceStep>,
+        path: Vec<ClockPlaceStep>,
         literal: ExprId,
         cut: &mut ResetCut,
         out: &mut Vec<(ClockId, Rational, Span)>,
@@ -7853,8 +7854,8 @@ mod tests {
         let named: BTreeSet<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
         let omitted = write.places_below(&path).any(|(_, clock)| {
             clock.path.get(path.len()).is_some_and(|step| match step {
-                PlaceStep::Field(component) => !named.contains(component.as_str()),
-                PlaceStep::Slot(_) | PlaceStep::Union(_) => false,
+                ClockPlaceStep::Field(component) => !named.contains(component.as_str()),
+                ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_) => false,
             })
         });
         if omitted {
@@ -7864,7 +7865,7 @@ mod tests {
         }
         for (name, initializer) in fields {
             let mut below = path.clone();
-            below.push(PlaceStep::Field(name.clone()));
+            below.push(ClockPlaceStep::Field(name.clone()));
             let place = write
                 .places_below(&path)
                 .find(|(_, clock)| clock.path == below)
@@ -7912,10 +7913,10 @@ mod tests {
     #[test]
     fn stack_safe_record_components_matches_recursive() {
         let fixture = Fixture::new();
-        let field = |names: &[&str]| -> Vec<PlaceStep> {
+        let field = |names: &[&str]| -> Vec<ClockPlaceStep> {
             names
                 .iter()
-                .map(|name| PlaceStep::Field((*name).to_owned()))
+                .map(|name| ClockPlaceStep::Field((*name).to_owned()))
                 .collect()
         };
         let places = |fixture: &Fixture| {
@@ -8100,8 +8101,8 @@ mod tests {
             let root = form.expression.root_id();
             // One place, `a` repeated `LEVELS` times and then `c`: every
             // literal but the innermost holds a clock-bearing field `a`.
-            let mut path: Vec<PlaceStep> = vec![PlaceStep::Field("a".to_owned()); LEVELS];
-            path.push(PlaceStep::Field("c".to_owned()));
+            let mut path: Vec<ClockPlaceStep> = vec![ClockPlaceStep::Field("a".to_owned()); LEVELS];
+            path.push(ClockPlaceStep::Field("c".to_owned()));
             let place = fixture.place("deep", path);
             let refusal = with_write(&fixture, &form, &[], vec![place], |write| {
                 let (mut cut, mut out) = (ResetCut::default(), Vec::new());

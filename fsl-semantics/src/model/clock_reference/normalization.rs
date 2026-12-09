@@ -3,6 +3,7 @@
 //! Source handles are resolved against the checked declaration that owns them;
 //! a short member spelling is resolved only in its actual declaring row.
 
+use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::BTreeMap;
 
 use crate::fault::clock_declaration as fault;
@@ -546,7 +547,7 @@ impl SourceDeclarations {
     /// the same original-declaration resolver and path normalizer.
     pub fn clock_template_rows(
         &self,
-        steps: &[crate::check::PlaceStep],
+        steps: &[filament_checked::model::timed::ClockPlaceStep],
         rows: &[crate::check::PlaceRow],
     ) -> Result<PlaceTemplate, ClockDeclarationResolutionError> {
         let first = rows
@@ -580,7 +581,7 @@ impl SourceDeclarations {
     #[ix_trace_rs::string_edge]
     pub fn clock_origin_rows(
         &self,
-        steps: &[crate::check::PlaceStep],
+        steps: &[filament_checked::model::timed::ClockPlaceStep],
         rows: &[crate::check::PlaceRow],
     ) -> Result<ClockDeclarationOrigin, ClockDeclarationResolutionError> {
         if steps.len() != rows.len() {
@@ -588,7 +589,7 @@ impl SourceDeclarations {
         }
         let mut members = Vec::new();
         for (step, row) in steps.iter().zip(rows) {
-            let crate::check::PlaceStep::Field(name) = step else {
+            let filament_checked::model::timed::ClockPlaceStep::Field(name) = step else {
                 continue;
             };
             if super::identity::Decimal::new(name).is_ok() {

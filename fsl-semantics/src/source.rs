@@ -25,7 +25,7 @@ pub use crate::check::{
     CheckedTemporalClause, CheckedTerminalMember, CheckedTimedPredicate, ClauseStepReads,
     ClockConstraint, CollectionWrite, ControlStep, ConvexPart, EdgeKind, ElementBinding,
     EnumBinding, ExpressionRecord, FormulaNode, ModelTimeBinding, ModelTimeSource, Operator,
-    PackageStateGraphForm, PlaceStep, Port, PredicateRole, ProbForm, QuantifiedFamily, ReachTarget,
+    PackageStateGraphForm, Port, PredicateRole, ProbForm, QuantifiedFamily, ReachTarget,
     ReadReward, RefinementV2EncodingError, Reward, Scope, SlotRef, StateAlternative,
     StateGraphForm, StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode,
     TerminalKeys, TimeSourceKind, TimeUnitCause, TimedModel, UnaryTemporal, Urgency,

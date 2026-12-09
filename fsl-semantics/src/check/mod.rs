@@ -72,6 +72,7 @@ use crate::check::node_walk::NodeWalk;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::timed::ClockPlaceStep;
 use filament_checked::node::NodeKind;
 use filament_checked::node::{CollectionLoss, NodeId};
 use filament_checked::CheckedNode;
@@ -808,9 +809,9 @@ pub use temporal_clause::check_clauses;
 
 pub use fsl_forms::AggregateComparison;
 pub use lowering::{
-    clock_field_member_type, collection_kind, source_object_owner_chain, CollectionShape, PlaceRow,
-    PlaceStep, SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload,
-    SourceClockEntry, SourceClockMembers,
+    clock_field_member_type, collection_kind, source_object_owner_chain, PlaceRow,
+    SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload, SourceClockEntry,
+    SourceClockMembers,
 };
 pub use temporal_clause::{
     AggregateWindow, CheckedAggregate, CheckedFormula, CheckedOperator, CheckedProtocolFairness,
@@ -3906,7 +3907,7 @@ impl FslCheckedGraph {
                 }]
             };
             for (clock, node) in model.clocks().iter().zip(model.place_nodes()) {
-                if clock.slots().any(|shape| shape.map) {
+                if clock.slots().any(|shape| shape.is_map()) {
                     continue;
                 }
                 let template = declarations.clock_template(clock).map_err(resolution)?;
@@ -5072,7 +5073,7 @@ impl FslCheckedGraph {
                 if clock.owner() != *owner {
                     continue;
                 }
-                if let Some(PlaceStep::Field(name)) = clock.path().first() {
+                if let Some(ClockPlaceStep::Field(name)) = clock.path().first() {
                     names.push(name.clone());
                 }
             }

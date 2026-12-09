@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Clock components retained from source type forms before data projection.
 
+use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{CollectionKind, NodeKey, ValueType};
 use fsl_forms::{BuiltinType, DeclarationForm, TypeForm, TypeFormHead};
 
 use crate::check::lowering::{
-    clock_type_identity, CollectionShape, PlaceStep, SourceClockEntry, SourceClockLayout,
-    SourceClockMembers, SourceClockPlace,
+    clock_type_identity, SourceClockEntry, SourceClockLayout, SourceClockMembers, SourceClockPlace,
 };
 use crate::check::type_form::TypeNames;
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, ValueTypeRef};
@@ -155,13 +155,15 @@ pub(in crate::check::assemble) fn source_places(
                             },
                             _ => continue,
                         };
-                        place.path.push(PlaceStep::Slot(CollectionShape {
-                            ordered: kind.is_ordered(),
-                            unique: kind.is_unique(),
-                            min,
-                            max,
-                            map: false,
-                        }));
+                        place.path.push(ClockPlaceStep::Slot(
+                            filament_checked::construct::clock_collection_shape(
+                                kind.is_ordered(),
+                                kind.is_unique(),
+                                min,
+                                max,
+                                false,
+                            ),
+                        ));
                         place.bit = false;
                         place.case = false;
                         let identity = render(inner);
@@ -345,7 +347,7 @@ fn members<'a>(
         DeclarationForm::Record(record) => {
             for field in &record.fields {
                 let mut place = at.clone();
-                place.path.push(PlaceStep::Field(field.name.clone()));
+                place.path.push(ClockPlaceStep::Field(field.name.clone()));
                 place.bit = field.optional && !place.optional;
                 place.case = false;
                 place.optional |= field.optional;
@@ -364,7 +366,7 @@ fn members<'a>(
         DeclarationForm::Tuple(tuple) => {
             for (position, form) in tuple.elements.iter().enumerate() {
                 let mut place = at.clone();
-                place.path.push(PlaceStep::Field(position.to_string()));
+                place.path.push(ClockPlaceStep::Field(position.to_string()));
                 place.bit = false;
                 place.case = false;
                 place.members.push((render(form), None));
@@ -379,7 +381,9 @@ fn members<'a>(
             for member in &union.members {
                 for form in &member.payload {
                     let mut place = at.clone();
-                    place.path.push(PlaceStep::Union(member.name.name.clone()));
+                    place
+                        .path
+                        .push(ClockPlaceStep::Union(member.name.name.clone()));
                     place.case = !place.optional && place.path.len() == 1;
                     place.bit = false;
                     place.optional = true;
@@ -661,37 +665,37 @@ mod tests {
             .collect();
         assert!(
             paths.contains(&vec![
-                PlaceStep::Field("w".to_owned()),
-                PlaceStep::Field("c".to_owned())
+                ClockPlaceStep::Field("w".to_owned()),
+                ClockPlaceStep::Field("c".to_owned())
             ]),
             "{paths:?}"
         );
         assert!(
             paths.contains(&vec![
-                PlaceStep::Field("model_w".to_owned()),
-                PlaceStep::Field("c".to_owned())
+                ClockPlaceStep::Field("model_w".to_owned()),
+                ClockPlaceStep::Field("c".to_owned())
             ]),
             "{paths:?}"
         );
         assert!(
             paths.contains(&vec![
-                PlaceStep::Field("nested".to_owned()),
-                PlaceStep::Field("w".to_owned()),
-                PlaceStep::Field("c".to_owned())
+                ClockPlaceStep::Field("nested".to_owned()),
+                ClockPlaceStep::Field("w".to_owned()),
+                ClockPlaceStep::Field("c".to_owned())
             ]),
             "{paths:?}"
         );
         assert!(
             paths.contains(&vec![
-                PlaceStep::Field("collection".to_owned()),
-                PlaceStep::Slot(CollectionShape {
-                    ordered: true,
-                    unique: false,
-                    min: 0,
-                    max: Some(2),
-                    map: false
-                }),
-                PlaceStep::Field("c".to_owned())
+                ClockPlaceStep::Field("collection".to_owned()),
+                ClockPlaceStep::Slot(filament_checked::construct::clock_collection_shape(
+                    true,
+                    false,
+                    0,
+                    Some(2),
+                    false
+                )),
+                ClockPlaceStep::Field("c".to_owned())
             ]),
             "{paths:?}"
         );
@@ -701,8 +705,8 @@ mod tests {
             .find(|place| {
                 place.path
                     == vec![
-                        PlaceStep::Field("w".to_owned()),
-                        PlaceStep::Field("c".to_owned()),
+                        ClockPlaceStep::Field("w".to_owned()),
+                        ClockPlaceStep::Field("c".to_owned()),
                     ]
             })
             .expect("w.c");
@@ -723,9 +727,9 @@ mod tests {
             .find(|place| {
                 place.path
                     == vec![
-                        PlaceStep::Field("nested".to_owned()),
-                        PlaceStep::Field("w".to_owned()),
-                        PlaceStep::Field("c".to_owned()),
+                        ClockPlaceStep::Field("nested".to_owned()),
+                        ClockPlaceStep::Field("w".to_owned()),
+                        ClockPlaceStep::Field("c".to_owned()),
                     ]
             })
             .expect("nested.w.c")
@@ -739,7 +743,7 @@ mod tests {
         assert_eq!(rows[0].member_type, nested[1].member_type);
         assert_eq!(nested[1].member_type, nested[2].declaring_type);
         let collection = source_model.clock_places().iter().find(|place| {
-            matches!(place.path.first(), Some(PlaceStep::Field(name)) if name == "collection")
+            matches!(place.path.first(), Some(ClockPlaceStep::Field(name)) if name == "collection")
         }).expect("collection clock").rows();
         assert_eq!(collection[1].member_type, rows[0].member_type);
         assert_eq!(collection[1].member_type, collection[2].declaring_type);

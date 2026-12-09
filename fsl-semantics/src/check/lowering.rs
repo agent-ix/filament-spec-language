@@ -123,10 +123,9 @@ pub(crate) use model::{
 };
 pub use model::{
     clock_field_member_type, collection_kind, model_root_key, source_object_owner_chain,
-    AdmittedModel, CollectionShape, ForeignView, ModelClause, PlaceRow, PlaceStep,
-    SelectedModelEnumDeclaration, SelectedModelEnumMember, SelectedModelUnion,
-    SelectedModelUnionCase, SelectedModelUnionPayload, SelectedOperationMember, SourceClockEntry,
-    SourceClockMembers,
+    AdmittedModel, ForeignView, ModelClause, PlaceRow, SelectedModelEnumDeclaration,
+    SelectedModelEnumMember, SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload,
+    SelectedOperationMember, SourceClockEntry, SourceClockMembers,
 };
 pub(crate) use model::{model_node_content, population_node_content};
 pub(crate) use protocol::{
@@ -7835,7 +7834,7 @@ impl<'a> Lowering<'a> {
         let (place, shape) = self
             .timed_place_slot(owner_type.clone(), field)
             .ok_or_else(|| fault(location, KeyFault::UnresolvedDraft))?;
-        let selector_type = if shape.map {
+        let selector_type = if shape.is_map() {
             self.models
                 .iter()
                 .find_map(|model| model.clock_map_key_type(owner_type.clone(), field))
@@ -7856,7 +7855,7 @@ impl<'a> Lowering<'a> {
         let domain_type = CollectionType::new(
             CollectionKind::Set,
             selector_type,
-            shape.max.map(CardinalityBound::at_most),
+            shape.max().map(CardinalityBound::at_most),
         );
         let domain_type = self.collection_type(&domain_type, selector.clone(), location)?;
         let selector = require_admitted(selector, location)?;

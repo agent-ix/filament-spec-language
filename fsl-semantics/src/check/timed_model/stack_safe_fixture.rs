@@ -4,6 +4,7 @@
 //! located expression trees built node by node, so a test runs a walk over
 //! an expression of any depth without the checker's earlier stages.
 
+use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
@@ -15,7 +16,7 @@ use fsl_forms::{
 use fsl_foundation::Span;
 
 use super::super::assemble::ClockReadingDeclaration;
-use super::super::lowering::{AdmittedModel, CollectionShape, PlaceStep};
+use super::super::lowering::AdmittedModel;
 use super::super::model_spelling::ModelSpellings;
 use super::super::time_units::TimeUnits;
 use super::reading::Declarations;
@@ -63,7 +64,7 @@ impl Fixture {
     }
 
     /// A clock place of `Call` at `path`.
-    pub(super) fn place(&self, name: &str, path: Vec<PlaceStep>) -> ClockField {
+    pub(super) fn place(&self, name: &str, path: Vec<ClockPlaceStep>) -> ClockField {
         ClockField {
             owner: self.context.clone(),
             field: key(&format!("Call/{name}")),
@@ -82,14 +83,10 @@ impl Fixture {
         self.place(
             field,
             vec![
-                PlaceStep::Field(field.to_owned()),
-                PlaceStep::Slot(CollectionShape {
-                    ordered: true,
-                    unique: false,
-                    min: 0,
-                    max: None,
-                    map: false,
-                }),
+                ClockPlaceStep::Field(field.to_owned()),
+                ClockPlaceStep::Slot(filament_checked::construct::clock_collection_shape(
+                    true, false, 0, None, false,
+                )),
             ],
         )
     }

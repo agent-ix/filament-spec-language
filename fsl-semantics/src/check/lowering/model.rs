@@ -11,6 +11,7 @@
 //! declaration node `check` keys is one model correspondence entry, and
 //! `check` is the correspondence's only writer.
 
+use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use filament_checked::node::{AuthoredBound, EndSide};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -51,39 +52,6 @@ use fsl_forms::{DeclaredClauseKind, NameForm};
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use ix_trace_rs::implements;
 
-/// One step of a clock place's path below its object (FR-230 "Places"): a
-/// field of a record by name, or a slot of a clock collection.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum PlaceStep {
-    /// A field, by its member name.
-    Field(String),
-    /// The payload of the union case named, whose place is guarded by the
-    /// case: live while the value is that case (FR-230 "Records, tuples and
-    /// unions").
-    Union(String),
-    /// A slot of the collection the steps before it reach: each element
-    /// the collection holds is one slot (FR-230 "Clock collections").
-    Slot(CollectionShape),
-}
-
-/// The shape of a clock collection (FR-230 "Clock collections", FSpec
-/// FR-415): a member whose multiplicity is not `[1, 1]`, by its kind and
-/// cardinality.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct CollectionShape {
-    /// Whether the elements are ordered (`Sequence`, `OrderedSet`).
-    pub ordered: bool,
-    /// Whether the elements are unique (`Set`, `OrderedSet`).
-    pub unique: bool,
-    /// The fewest elements the collection holds.
-    pub min: u64,
-    /// The most elements it holds; `None` when no maximum is declared.
-    pub max: Option<u64>,
-    /// Whether the collection is a `Map`, whose instance a slot step selects
-    /// by the entry's key and not by position (FR-230 "Clock collections").
-    pub map: bool,
-}
-
 /// One clock place of an object type of the package (FR-230 "Places",
 /// FSpec FR-415 "Clock places").
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -94,7 +62,7 @@ pub(crate) struct PackagePlace {
     /// frame names to reset it.
     pub(crate) field: DeclarationKey,
     /// The path from the object to the clock, the object's field first.
-    pub(crate) path: Vec<PlaceStep>,
+    pub(crate) path: Vec<ClockPlaceStep>,
     /// Whether an optional member (`presence: optional`, `Option<Clock>`)
     /// is on the path.
     pub(crate) optional: bool,
@@ -164,7 +132,7 @@ pub(crate) struct SourceClockLayout {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SourceClockPlace {
     /// Steps below the value's containing field.
-    pub path: Vec<PlaceStep>,
+    pub path: Vec<ClockPlaceStep>,
     /// Whether the path passes through an optional value or case.
     pub optional: bool,
     /// Whether this clock alone introduces an optional presence bit.
@@ -201,11 +169,11 @@ pub struct PlaceRow {
 }
 
 /// The wire name of a collection of `shape` (FSpec FR-322 `slot` step).
-pub fn collection_kind(shape: CollectionShape) -> &'static str {
-    if shape.map {
+pub fn collection_kind(shape: ClockCollectionShape) -> &'static str {
+    if shape.is_map() {
         return "map";
     }
-    match (shape.ordered, shape.unique) {
+    match (shape.ordered(), shape.unique()) {
         (true, false) => "sequence",
         (false, true) => "set",
         (false, false) => "bag",
@@ -214,8 +182,8 @@ pub fn collection_kind(shape: CollectionShape) -> &'static str {
 }
 
 /// `inner` wrapped in the collection type of `shape`.
-fn collection_type(shape: CollectionShape, inner: &str) -> String {
-    let kind = match (shape.ordered, shape.unique) {
+fn collection_type(shape: ClockCollectionShape, inner: &str) -> String {
+    let kind = match (shape.ordered(), shape.unique()) {
         (true, false) => "Sequence",
         (false, true) => "Set",
         (false, false) => "Bag",
@@ -326,13 +294,13 @@ fn field_member_type(
         return element;
     }
     collection_type(
-        CollectionShape {
-            ordered: field.multiplicity.ordered,
-            unique: field.multiplicity.unique,
-            min: field.multiplicity.lower,
-            max: field.multiplicity.upper,
-            map: false,
-        },
+        filament_checked::construct::clock_collection_shape(
+            field.multiplicity.ordered,
+            field.multiplicity.unique,
+            field.multiplicity.lower,
+            field.multiplicity.upper,
+            false,
+        ),
         &element,
     )
 }
@@ -384,7 +352,7 @@ fn single(field: &crate::model::domain_package::FieldMemberRecord) -> bool {
 
 /// Whether the place path `place` lies strictly below `path`: the value at
 /// `path` holds the place.
-pub(crate) fn strictly_below(place: &[PlaceStep], path: &[PlaceStep]) -> bool {
+pub(crate) fn strictly_below(place: &[ClockPlaceStep], path: &[ClockPlaceStep]) -> bool {
     place.len() > path.len() && place.starts_with(path)
 }
 
@@ -397,7 +365,7 @@ impl PackagePlace {
             let previous = rows.last().map(|row| row.member_type.clone());
             let (member_type, identity) = self.members.get(index).cloned().unwrap_or_default();
             let (declaring_type, member_identity) = match step {
-                PlaceStep::Field(name) => {
+                ClockPlaceStep::Field(name) => {
                     let declaring = previous.unwrap_or_else(|| self.declaring.clone());
                     let identity = name
                         .parse::<u64>()
@@ -413,11 +381,11 @@ impl PackagePlace {
                         .unwrap_or_default();
                     (declaring, identity)
                 }
-                PlaceStep::Slot(shape) if shape.map => {
+                ClockPlaceStep::Slot(shape) if shape.is_map() => {
                     let parent = previous.unwrap_or_default();
                     (parent.clone(), format!("{parent}[slot]"))
                 }
-                PlaceStep::Slot(_) => {
+                ClockPlaceStep::Slot(_) => {
                     let parent = previous.unwrap_or_default();
                     (
                         self.resolved_slots
@@ -427,7 +395,7 @@ impl PackagePlace {
                         format!("{parent}[slot]"),
                     )
                 }
-                PlaceStep::Union(case) => {
+                ClockPlaceStep::Union(case) => {
                     let declaring = previous.unwrap_or_default();
                     let identity = identity.unwrap_or_else(|| {
                         if self.source {
@@ -440,11 +408,11 @@ impl PackagePlace {
                 }
             };
             let (collection_kind, minimum, maximum) = match self.path.get(index + 1) {
-                Some(PlaceStep::Slot(shape)) => (
+                Some(ClockPlaceStep::Slot(shape)) => (
                     collection_kind(*shape).to_owned(),
-                    shape.min.to_string(),
-                    shape
-                        .max
+                    (*shape).min().to_string(),
+                    (*shape)
+                        .max()
                         .map_or_else(|| "unbounded".to_owned(), |max| max.to_string()),
                 ),
                 _ => ("none".to_owned(), String::new(), String::new()),
@@ -466,9 +434,9 @@ impl PackagePlace {
         self.path
             .iter()
             .map(|step| match step {
-                PlaceStep::Field(name) | PlaceStep::Union(name) => name.as_str(),
-                PlaceStep::Slot(shape) if shape.map => "[key]",
-                PlaceStep::Slot(_) => "[slot]",
+                ClockPlaceStep::Field(name) | ClockPlaceStep::Union(name) => name.as_str(),
+                ClockPlaceStep::Slot(shape) if shape.is_map() => "[key]",
+                ClockPlaceStep::Slot(_) => "[slot]",
             })
             .collect::<Vec<_>>()
             .join(".")
@@ -942,8 +910,8 @@ impl AdmittedModel {
             self.conforms(object.clone(), place.owner.clone())
                 && matches!(
                     place.path.as_slice(),
-                    [PlaceStep::Field(name), PlaceStep::Slot(shape)]
-                        if name == field_name && shape.map
+                    [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(shape)]
+                        if name == field_name && shape.is_map()
                 )
         })?;
         let DomainPackageRecord::FieldMember(field) = self.records.get(&place.field)? else {
@@ -1372,7 +1340,7 @@ impl AdmittedModel {
             .min_by_key(|(_, span)| span.start)
             .map(|(place, span)| {
                 let name = match place.path.first() {
-                    Some(PlaceStep::Field(name)) => name.clone(),
+                    Some(ClockPlaceStep::Field(name)) => name.clone(),
                     _ => place.field.node.clone(),
                 };
                 (name, span)
@@ -2041,7 +2009,7 @@ impl AdmittedModel {
             let root = PackagePlace {
                 owner,
                 field: field.key.clone(),
-                path: vec![PlaceStep::Field(name.to_owned())],
+                path: vec![ClockPlaceStep::Field(name.to_owned())],
                 optional: false,
                 bit: false,
                 case: false,
@@ -2195,13 +2163,15 @@ impl AdmittedModel {
             .push((member_type.clone(), Some(field.key.node.clone())));
         let mut reached = member_type;
         if !single(field) {
-            at.path.push(PlaceStep::Slot(CollectionShape {
-                ordered: field.multiplicity.ordered,
-                unique: field.multiplicity.unique,
-                min: field.multiplicity.lower,
-                max: field.multiplicity.upper,
-                map: false,
-            }));
+            at.path.push(ClockPlaceStep::Slot(
+                filament_checked::construct::clock_collection_shape(
+                    field.multiplicity.ordered,
+                    field.multiplicity.unique,
+                    field.multiplicity.lower,
+                    field.multiplicity.upper,
+                    false,
+                ),
+            ));
             reached = if resolved {
                 element_identity
             } else {
@@ -2270,13 +2240,9 @@ impl AdmittedModel {
             };
         }
         for _ in 0..sequences {
-            at.path.push(PlaceStep::Slot(CollectionShape {
-                ordered: true,
-                unique: false,
-                min: 0,
-                max: None,
-                map: false,
-            }));
+            at.path.push(ClockPlaceStep::Slot(
+                filament_checked::construct::clock_collection_shape(true, false, 0, None, false),
+            ));
             reached = element_type(&reached).to_owned();
             at.members.push((reached.clone(), None));
         }
@@ -2311,7 +2277,7 @@ impl AdmittedModel {
                     let mut below = at.clone();
                     below
                         .path
-                        .push(PlaceStep::Field(position.ordinal.to_string()));
+                        .push(ClockPlaceStep::Field(position.ordinal.to_string()));
                     let Some(declared) = self.rendered(&position.value_type) else {
                         continue;
                     };
@@ -2343,7 +2309,7 @@ impl AdmittedModel {
                         });
                     if clock {
                         let mut below = at.clone();
-                        below.path.push(PlaceStep::Union(case.case.clone()));
+                        below.path.push(ClockPlaceStep::Union(case.case.clone()));
                         below.members.push((
                             "ix://filament/native/Clock".to_owned(),
                             Some(case.key.node.clone()),
@@ -2370,7 +2336,7 @@ impl AdmittedModel {
                         continue;
                     };
                     let mut below = at.clone();
-                    below.path.push(PlaceStep::Field(name.to_owned()));
+                    below.path.push(ClockPlaceStep::Field(name.to_owned()));
                     kids.push(PlaceNode::Field {
                         field: inner,
                         at: below,
@@ -2384,13 +2350,11 @@ impl AdmittedModel {
             // no place id.
             Some(DomainPackageRecord::MapType(map)) if !visiting.contains(&key) => {
                 visiting.push(key);
-                at.path.push(PlaceStep::Slot(CollectionShape {
-                    ordered: false,
-                    unique: true,
-                    min: map.lower,
-                    max: map.upper,
-                    map: true,
-                }));
+                at.path.push(ClockPlaceStep::Slot(
+                    filament_checked::construct::clock_collection_shape(
+                        false, true, map.lower, map.upper, true,
+                    ),
+                ));
                 let Some(values) = self.rendered(&map.values) else {
                     visiting.pop();
                     return Entered::Done(());
@@ -2426,13 +2390,15 @@ impl AdmittedModel {
                     let (min, max) = collection
                         .bound()
                         .map_or((0, None), |bound| (bound.minimum(), Some(bound.maximum())));
-                    at.path.push(PlaceStep::Slot(CollectionShape {
-                        ordered: collection.kind().is_ordered(),
-                        unique: collection.kind().is_unique(),
-                        min,
-                        max,
-                        map: false,
-                    }));
+                    at.path.push(ClockPlaceStep::Slot(
+                        filament_checked::construct::clock_collection_shape(
+                            collection.kind().is_ordered(),
+                            collection.kind().is_unique(),
+                            min,
+                            max,
+                            false,
+                        ),
+                    ));
                     let element = self
                         .resolved_identity(collection.element())
                         .unwrap_or_default();
@@ -2465,13 +2431,11 @@ impl AdmittedModel {
                     let (min, max) = map
                         .bound()
                         .map_or((0, None), |bound| (bound.minimum(), Some(bound.maximum())));
-                    at.path.push(PlaceStep::Slot(CollectionShape {
-                        ordered: false,
-                        unique: true,
-                        min,
-                        max,
-                        map: true,
-                    }));
+                    at.path.push(ClockPlaceStep::Slot(
+                        filament_checked::construct::clock_collection_shape(
+                            false, true, min, max, true,
+                        ),
+                    ));
                     at.members.push((
                         self.resolved_identity(map.values()).unwrap_or_default(),
                         None,
@@ -2517,7 +2481,7 @@ impl AdmittedModel {
     pub(crate) fn clock_place(
         &self,
         object: EffectiveId,
-        path: &[PlaceStep],
+        path: &[ClockPlaceStep],
     ) -> Option<&PackagePlace> {
         self.clock_places()
             .iter()
@@ -2589,15 +2553,15 @@ impl AdmittedModel {
     /// The clock places of a value of the package record type `key`, each by
     /// its path below the value, in the order [`Self::clock_places`] lists
     /// them.
-    pub(crate) fn record_clock_paths(&self, key: &DeclarationKey) -> Vec<Vec<PlaceStep>> {
+    pub(crate) fn record_clock_paths(&self, key: &DeclarationKey) -> Vec<Vec<ClockPlaceStep>> {
         use crate::model::domain_package::ValueTypeRef;
         let mut paths = Vec::new();
-        let mut pending: Vec<(&DeclarationKey, Vec<PlaceStep>, Vec<&DeclarationKey>)> =
+        let mut pending: Vec<(&DeclarationKey, Vec<ClockPlaceStep>, Vec<&DeclarationKey>)> =
             vec![(key, Vec::new(), vec![key])];
         while let Some((record, prefix, visiting)) = pending.pop() {
             for (name, field) in self.members_of(record) {
                 let mut path = prefix.clone();
-                path.push(PlaceStep::Field(name.to_owned()));
+                path.push(ClockPlaceStep::Field(name.to_owned()));
                 let named = crate::model::domain_package::unaliased(&field.value_type, |key| {
                     self.records.get(key)
                 });
@@ -2668,11 +2632,11 @@ impl AdmittedModel {
     pub(crate) fn through_references(
         &self,
         object: EffectiveId,
-        path: &[PlaceStep],
+        path: &[ClockPlaceStep],
     ) -> (usize, EffectiveId) {
         let mut at = object;
         for (walked, step) in path.iter().enumerate() {
-            let PlaceStep::Field(name) = step else {
+            let ClockPlaceStep::Field(name) = step else {
                 return (walked, at);
             };
             match self.referenced_object(at.clone(), name) {
@@ -2689,10 +2653,10 @@ impl AdmittedModel {
     pub(crate) fn record_at(
         &self,
         object: EffectiveId,
-        path: &[PlaceStep],
+        path: &[ClockPlaceStep],
     ) -> Option<&DeclarationKey> {
         use crate::model::domain_package::ValueTypeRef;
-        let (PlaceStep::Field(first), rest) = path.split_first()? else {
+        let (ClockPlaceStep::Field(first), rest) = path.split_first()? else {
             return None;
         };
         let mut held = self.records.values().find_map(|record| {
@@ -2706,7 +2670,7 @@ impl AdmittedModel {
                 .then_some(&field.value_type)
         })?;
         for step in rest {
-            let PlaceStep::Field(step) = step else {
+            let ClockPlaceStep::Field(step) = step else {
                 return None;
             };
             let ValueTypeRef::Package(record) = held else {
@@ -2807,7 +2771,7 @@ impl AdmittedModel {
     /// The clock field `name` an object of type `object` holds: one declared
     /// on `object` itself or on one of its ancestors.
     pub(crate) fn clock_field(&self, object: EffectiveId, name: &str) -> Option<&DeclarationKey> {
-        self.clock_place(object, &[PlaceStep::Field(name.to_owned())])
+        self.clock_place(object, &[ClockPlaceStep::Field(name.to_owned())])
             .map(|place| &place.field)
     }
 
@@ -4531,13 +4495,15 @@ mod stack_safe {
                 .push((member_type.clone(), Some(field.key.node.clone())));
             let mut reached = member_type;
             if !single(field) {
-                at.path.push(PlaceStep::Slot(CollectionShape {
-                    ordered: field.multiplicity.ordered,
-                    unique: field.multiplicity.unique,
-                    min: field.multiplicity.lower,
-                    max: field.multiplicity.upper,
-                    map: false,
-                }));
+                at.path.push(ClockPlaceStep::Slot(
+                    filament_checked::construct::clock_collection_shape(
+                        field.multiplicity.ordered,
+                        field.multiplicity.unique,
+                        field.multiplicity.lower,
+                        field.multiplicity.upper,
+                        false,
+                    ),
+                ));
                 reached = if resolved {
                     element_identity
                 } else {
@@ -4609,13 +4575,11 @@ mod stack_safe {
                 };
             }
             for _ in 0..sequences {
-                at.path.push(PlaceStep::Slot(CollectionShape {
-                    ordered: true,
-                    unique: false,
-                    min: 0,
-                    max: None,
-                    map: false,
-                }));
+                at.path.push(ClockPlaceStep::Slot(
+                    filament_checked::construct::clock_collection_shape(
+                        true, false, 0, None, false,
+                    ),
+                ));
                 reached = element_type(&reached).to_owned();
                 at.members.push((reached.clone(), None));
             }
@@ -4652,7 +4616,7 @@ mod stack_safe {
                         let mut below = at.clone();
                         below
                             .path
-                            .push(PlaceStep::Field(position.ordinal.to_string()));
+                            .push(ClockPlaceStep::Field(position.ordinal.to_string()));
                         let Some(declared) = self.rendered_recursive(&position.value_type) else {
                             continue;
                         };
@@ -4686,7 +4650,7 @@ mod stack_safe {
                             });
                         if clock {
                             let mut below = at.clone();
-                            below.path.push(PlaceStep::Union(case.case.clone()));
+                            below.path.push(ClockPlaceStep::Union(case.case.clone()));
                             below.members.push((
                                 "ix://filament/native/Clock".to_owned(),
                                 Some(case.key.node.clone()),
@@ -4712,7 +4676,7 @@ mod stack_safe {
                             continue;
                         };
                         let mut below = at.clone();
-                        below.path.push(PlaceStep::Field(name.to_owned()));
+                        below.path.push(ClockPlaceStep::Field(name.to_owned()));
                         self.places_of_recursive(inner, below, visiting, places);
                     }
                     visiting.pop();
@@ -4723,13 +4687,11 @@ mod stack_safe {
                 // no place id.
                 Some(DomainPackageRecord::MapType(map)) if !visiting.contains(&key) => {
                     visiting.push(key);
-                    at.path.push(PlaceStep::Slot(CollectionShape {
-                        ordered: false,
-                        unique: true,
-                        min: map.lower,
-                        max: map.upper,
-                        map: true,
-                    }));
+                    at.path.push(ClockPlaceStep::Slot(
+                        filament_checked::construct::clock_collection_shape(
+                            false, true, map.lower, map.upper, true,
+                        ),
+                    ));
                     let Some(values) = self.rendered_recursive(&map.values) else {
                         visiting.pop();
                         return;
@@ -4840,7 +4802,7 @@ mod stack_safe {
                 let root = PackagePlace {
                     owner,
                     field: field.key.clone(),
-                    path: vec![PlaceStep::Field(name.to_owned())],
+                    path: vec![ClockPlaceStep::Field(name.to_owned())],
                     optional: false,
                     bit: false,
                     case: false,

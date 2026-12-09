@@ -10,6 +10,7 @@
 //! every claim as before; claims written identically are indistinguishable,
 //! so which of them takes which rank is unobservable. The node's body is written by S4 from the nodes the claim reads.
 
+use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::{hash_map, BTreeMap};
 
 use filament_contract_model::CheckedUseLocationSlot as UseSlot;
@@ -22,7 +23,7 @@ use super::temporal::{stage_fault, FormulaCondition, FormulaInput};
 use super::timed_clause::ClaimConstraintInput;
 use super::{
     collection_kind, literal_operand_text, Binder, Binders, FunctionInput, Lowering, ModelClause,
-    NodeContent, NodeRef, PlaceStep, SemanticNode, FUNCTION_BODY,
+    NodeContent, NodeRef, SemanticNode, FUNCTION_BODY,
 };
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
@@ -987,18 +988,18 @@ const fn clock_comparison_rank(op: ClockOp) -> u64 {
 
 /// A place step as the constraint order key reads it: a field named by a
 /// position is a tuple step, as the `clock_place` node writes it.
-fn place_step_order(step: &PlaceStep) -> ClockStepOrder {
+fn place_step_order(step: &ClockPlaceStep) -> ClockStepOrder {
     let count = |value: u64| Rational::from_integer(filament_exact::Integer::from(value));
     match step {
-        PlaceStep::Field(name) => match name.parse::<u64>() {
+        ClockPlaceStep::Field(name) => match name.parse::<u64>() {
             Ok(position) => ClockStepOrder::Tuple(count(position)),
             Err(_) => ClockStepOrder::Field(name.as_str().into()),
         },
-        PlaceStep::Union(case) => ClockStepOrder::Union(case.as_str().into()),
-        PlaceStep::Slot(shape) => ClockStepOrder::Slot {
+        ClockPlaceStep::Union(case) => ClockStepOrder::Union(case.as_str().into()),
+        ClockPlaceStep::Slot(shape) => ClockStepOrder::Slot {
             collection: collection_kind(*shape).into(),
-            minimum: count(shape.min),
-            maximum: shape.max.map_or(SlotMaximum::Unbounded, |maximum| {
+            minimum: count((*shape).min()),
+            maximum: (*shape).max().map_or(SlotMaximum::Unbounded, |maximum| {
                 SlotMaximum::Bounded(count(maximum))
             }),
         },

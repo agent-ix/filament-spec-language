@@ -3,12 +3,13 @@
 //! record or a clock alias, read and reset by its path.
 
 use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    BindingValue, BodyTerm, CollectionShape, LeafTerm, LiteralValue, MemberTerm, NodeRef, NodeTag,
-    PlaceStep, SlotRef,
+    BindingValue, BodyTerm, ClockCollectionShape, ClockPlaceStep, LeafTerm, LiteralValue,
+    MemberTerm, NodeRef, NodeTag, SlotRef,
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -97,7 +98,7 @@ fn a_package_record_holds_its_clock_as_a_place_of_its_object() {
     );
     let graph = check(&document, &body).expect("the record's clock is a place");
     let model = timed(&graph);
-    let places: Vec<(&str, &[PlaceStep], &str)> = model
+    let places: Vec<(&str, &[ClockPlaceStep], &str)> = model
         .clocks()
         .iter()
         .map(|clock| (clock.name(), clock.path(), clock.field().node.as_str()))
@@ -111,20 +112,24 @@ fn a_package_record_holds_its_clock_as_a_place_of_its_object() {
             (
                 "t.x",
                 &[
-                    PlaceStep::Field("t".to_owned()),
-                    PlaceStep::Field("x".to_owned())
+                    ClockPlaceStep::Field("t".to_owned()),
+                    ClockPlaceStep::Field("x".to_owned())
                 ][..],
                 t.as_str()
             ),
             (
                 "u.x",
                 &[
-                    PlaceStep::Field("u".to_owned()),
-                    PlaceStep::Field("x".to_owned())
+                    ClockPlaceStep::Field("u".to_owned()),
+                    ClockPlaceStep::Field("x".to_owned())
                 ][..],
                 u.as_str()
             ),
-            ("x", &[PlaceStep::Field("x".to_owned())][..], x.as_str()),
+            (
+                "x",
+                &[ClockPlaceStep::Field("x".to_owned())][..],
+                x.as_str()
+            ),
         ]
     );
     assert_eq!(
@@ -424,7 +429,7 @@ fn a_clock_through_a_reference_field_is_the_referenced_objects() {
         ),
         (
             "x",
-            &[PlaceStep::Field("peer".to_owned())][..],
+            &[ClockPlaceStep::Field("peer".to_owned())][..],
             ClockOp::LessOrEqual,
             exact(2, 1)
         )
@@ -441,12 +446,12 @@ fn a_clock_through_a_reference_field_is_the_referenced_objects() {
     )
     .expect("`self.peer` is an object argument");
     let model = timed(&graph);
-    let vias: Vec<&[PlaceStep]> = model.guards()[0].parts()[0]
+    let vias: Vec<&[ClockPlaceStep]> = model.guards()[0].parts()[0]
         .clocks()
         .iter()
         .map(|constraint| constraint.via())
         .collect();
-    assert_eq!(vias, [&[PlaceStep::Field("peer".to_owned())][..]]);
+    assert_eq!(vias, [&[ClockPlaceStep::Field("peer".to_owned())][..]]);
 }
 
 /// Part of FR-230-AC-10 (TC-685), SR-1651 GA FND-002: `not (peer_clock(self)
@@ -494,7 +499,7 @@ fn a_negated_peer_clock_keeps_its_reference_and_other_references_refuse() {
     assert_eq!(
         constraints,
         [(
-            &[PlaceStep::Field("peer".to_owned())][..],
+            &[ClockPlaceStep::Field("peer".to_owned())][..],
             ClockOp::Greater,
             exact(2, 1)
         )]
@@ -572,15 +577,11 @@ fn a_record_collection_holds_one_clock_place_per_slot() {
         assert_eq!(
             place.path(),
             [
-                PlaceStep::Field("ts".to_owned()),
-                PlaceStep::Slot(CollectionShape {
-                    ordered,
-                    unique,
-                    min: 0,
-                    max: upper,
-                    map: false,
-                }),
-                PlaceStep::Field("x".to_owned()),
+                ClockPlaceStep::Field("ts".to_owned()),
+                ClockPlaceStep::Slot(filament_checked::construct::clock_collection_shape(
+                    ordered, unique, 0, upper, false
+                )),
+                ClockPlaceStep::Field("x".to_owned()),
             ]
         );
         assert_eq!(place.field().node, package("Call/ts"));
@@ -1198,13 +1199,9 @@ fn a_package_sequence_type_is_an_unbounded_clock_collection() {
     let graph = check(&document, &format!("{UNITS}{DENSE}"))
         .unwrap_or_else(|refusals| panic!("a sequence type checks: {refusals:?}"));
     let model = timed(&graph);
-    let unbounded = PlaceStep::Slot(CollectionShape {
-        ordered: true,
-        unique: false,
-        min: 0,
-        max: None,
-        map: false,
-    });
+    let unbounded = ClockPlaceStep::Slot(filament_checked::construct::clock_collection_shape(
+        true, false, 0, None, false,
+    ));
     let q = model
         .clocks()
         .iter()
@@ -1213,9 +1210,9 @@ fn a_package_sequence_type_is_an_unbounded_clock_collection() {
     assert_eq!(
         q.path(),
         [
-            PlaceStep::Field("q".to_owned()),
+            ClockPlaceStep::Field("q".to_owned()),
             unbounded.clone(),
-            PlaceStep::Field("x".to_owned()),
+            ClockPlaceStep::Field("x".to_owned()),
         ]
     );
     assert_eq!(q.bound(), None);
@@ -1232,7 +1229,7 @@ fn a_package_sequence_type_is_an_unbounded_clock_collection() {
         .unwrap_or_else(|| panic!("ks's place: {:?}", model.clocks()));
     assert_eq!(
         ks.path(),
-        [PlaceStep::Field("ks".to_owned()), unbounded.clone()]
+        [ClockPlaceStep::Field("ks".to_owned()), unbounded.clone()]
     );
     let ds = graph
         .scope()
@@ -1336,14 +1333,14 @@ fn a_clock_collection_field_parameter_and_result_check_with_their_bounds() {
         assert_eq!(
             q.path(),
             [
-                PlaceStep::Field("q".to_owned()),
-                PlaceStep::Slot(CollectionShape {
-                    ordered: true,
-                    unique: false,
-                    min: 0,
-                    max: Some(maximum),
-                    map: false,
-                }),
+                ClockPlaceStep::Field("q".to_owned()),
+                ClockPlaceStep::Slot(filament_checked::construct::clock_collection_shape(
+                    true,
+                    false,
+                    0,
+                    Some(maximum),
+                    false
+                )),
             ]
         );
         assert_eq!(q.bound(), Some(maximum));

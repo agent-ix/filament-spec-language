@@ -6,6 +6,7 @@
 //! pre-state element it comes from, or fresh with the exact constants of a
 //! record literal's clock components.
 
+use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -18,7 +19,6 @@ use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 use super::{self_path, Clocks, Located, RecordWrite, ResetCut};
-use crate::check::lowering::PlaceStep;
 use crate::check::refusal::TemporalCause;
 use filament_checked::model::timed::ClockId;
 
@@ -323,9 +323,9 @@ pub(super) fn collection_field(
     id: ExprId,
     clocks: &Clocks<'_>,
     context: &EffectiveId,
-) -> Option<(String, Vec<PlaceStep>)> {
+) -> Option<(String, Vec<ClockPlaceStep>)> {
     let path = self_path(located.form, id)?;
-    let [PlaceStep::Field(field)] = path.as_slice() else {
+    let [ClockPlaceStep::Field(field)] = path.as_slice() else {
         return None;
     };
     clocks.fields.iter().find_map(|clock| {
@@ -335,7 +335,9 @@ pub(super) fn collection_field(
             return None;
         }
         match clock.path.get(path.len()) {
-            Some(PlaceStep::Slot(_)) => Some((field.clone(), clock.path[..=path.len()].to_vec())),
+            Some(ClockPlaceStep::Slot(_)) => {
+                Some((field.clone(), clock.path[..=path.len()].to_vec()))
+            }
             _ => None,
         }
     })
@@ -346,7 +348,7 @@ pub(super) fn collection_field(
 pub(super) struct Writing<'w, 'f, 'c> {
     pub(super) record: RecordWrite<'w, 'f, 'c>,
     /// `[f, Slot]`: the path to an element of the written field.
-    pub(super) element: Vec<PlaceStep>,
+    pub(super) element: Vec<ClockPlaceStep>,
 }
 
 impl Writing<'_, '_, '_> {
@@ -392,7 +394,7 @@ impl Writing<'_, '_, '_> {
     /// The receiver's clock collection field node `id` names, `self.g`.
     fn collection(&self, id: ExprId) -> Option<String> {
         let path = self_path(self.record.located.form, id)?;
-        let [PlaceStep::Field(field)] = path.as_slice() else {
+        let [ClockPlaceStep::Field(field)] = path.as_slice() else {
             return None;
         };
         self.record
@@ -402,7 +404,7 @@ impl Writing<'_, '_, '_> {
             .any(|clock| {
                 clock.path.len() > 1
                     && clock.path[0] == path[0]
-                    && matches!(clock.path[1], PlaceStep::Slot(_))
+                    && matches!(clock.path[1], ClockPlaceStep::Slot(_))
             })
             .then(|| field.clone())
     }
