@@ -4,9 +4,10 @@
 use crate::task_admission::schedule as admission;
 
 use filament_exact::{Cancel, Integer, Rational};
+use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use fsl_replay::{
-    Arrival, ClosedFormOutcome, Criticality, Identifier, QualifiedName, ScheduleClaim,
-    ScheduleSubject, SchedulingPolicy, Task, TaskFixpoint, Wcet,
+    ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, Identifier, QualifiedName,
+    ScheduleSubject, TaskFixpoint,
 };
 
 use super::{analyze, ScheduleLimits};
@@ -24,8 +25,8 @@ pub(super) fn id(name: &str) -> Identifier {
     Identifier::new(name).expect("literal task identifier")
 }
 
-pub(super) fn task(name: &str, c: i64, t: i64, d: i64, priority: u64) -> Task {
-    Task {
+pub(super) fn task(name: &str, c: i64, t: i64, d: i64, priority: u64) -> ClosedFormTask {
+    ClosedFormTask {
         name: id(name),
         arrival: Arrival::Periodic { period: n(t) },
         deadline: n(d),
@@ -37,10 +38,10 @@ pub(super) fn task(name: &str, c: i64, t: i64, d: i64, priority: u64) -> Task {
     }
 }
 
-pub(super) fn subject(name: &str, tasks: Vec<Task>, policy: SchedulingPolicy) -> ScheduleSubject {
+pub(super) fn subject(name: &str, tasks: Vec<ClosedFormTask>, policy: SchedulingPolicy) -> ScheduleSubject {
     let name = QualifiedName::new(vec![id(name)]).expect("one name segment");
     let set = admission::task_set(name, tasks).expect("valid published task set");
-    admission::subject(set, ScheduleClaim::Schedulable(policy)).expect("valid scheduling claim")
+    admission::subject(set, ClosedFormScheduleClaim::Schedulable(policy)).expect("valid scheduling claim")
 }
 
 pub(super) fn run(subject: &ScheduleSubject) -> ClosedFormOutcome {
@@ -63,7 +64,7 @@ pub(super) fn assert_responses(points: &[TaskFixpoint], expected: &[(&str, i64)]
 /// Burns, Wellings and Zhang (2009), Table 1: columns T, C, D.
 /// https://www.cs.york.ac.uk/rts/static/papers/R%3ABurns%3A2009.pdf
 /// The synchronous busy period is 988 (Section 4); Section 3.2 accepts EDF.
-pub(super) fn burns_table_one() -> Vec<Task> {
+pub(super) fn burns_table_one() -> Vec<ClosedFormTask> {
     vec![
         task("tau1", 1, 10, 4, 1),
         task("tau2", 2, 50, 50, 2),
@@ -81,7 +82,7 @@ pub(super) fn burns_table_one() -> Vec<Task> {
 /// Buttazzo (2005), Section 5.1, Figure 8: C=(4,6,5), T=D=(8,12,20).
 /// https://retis.santannapisa.it/~giorgio/paps/2005/rtsj05-rmedf.pdf
 /// The paper states utilization 1.25, exactly 5/4.
-pub(super) fn buttazzo_overload() -> Vec<Task> {
+pub(super) fn buttazzo_overload() -> Vec<ClosedFormTask> {
     vec![
         task("tau1", 4, 8, 8, 1),
         task("tau2", 6, 12, 12, 2),

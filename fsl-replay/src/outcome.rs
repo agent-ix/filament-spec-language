@@ -9041,7 +9041,7 @@ mod tests {
             )
             .expect("nonzero denominator")
         };
-        let confidence = statistical::Confidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
+        let confidence = statistical::StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
             .expect("valid confidence");
         let estimate = match decision {
             Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => None,

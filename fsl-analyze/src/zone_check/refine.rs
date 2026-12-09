@@ -76,7 +76,7 @@ use super::certificate::Proof;
 use super::concretise::{concretise, Stage, Target};
 use super::divergence::{Escape, EscapeWitness};
 use super::search::{
-    not_simulated, widen, Arrival, Halt, Inserted, Judged, Run, Searched, ZoneCheckLimit,
+    not_simulated, widen, ZoneArrival, Halt, Inserted, Judged, Run, Searched, ZoneCheckLimit,
     ZoneCheckLimits, ZoneCheckRefusal, ZoneStats, ZoneStop, ZoneUndecided,
 };
 use super::Dbm;
@@ -798,7 +798,7 @@ impl Product<'_, '_> {
         q: usize,
         zone: Dbm,
         initial: Option<usize>,
-        arrival: Option<(Arrival, Option<Taken>)>,
+        arrival: Option<(ZoneArrival, Option<Taken>)>,
         auxiliary_transform: Option<super::concretise::ClockTransform>,
         queue: &mut VecDeque<usize>,
     ) -> Result<usize, Halt> {
@@ -881,7 +881,7 @@ impl Product<'_, '_> {
         if q == LOCKED_ENTRY || q == LOCKED_INTERIOR {
             // The locked region, on concrete steps only: no `check_step`.
             for successor in run.successors(&state, &zone, &scale)? {
-                let arrival = Arrival {
+                let arrival = ZoneArrival {
                     from: node,
                     step: Some((successor.step, successor.part)),
                     piece: None,
@@ -935,7 +935,7 @@ impl Product<'_, '_> {
                 };
                 slot.insert(edge);
             }
-            let arrival = Arrival {
+            let arrival = ZoneArrival {
                 from: node,
                 step: Some((successor.step, successor.part)),
                 piece: None,
@@ -1840,7 +1840,7 @@ impl Product<'_, '_> {
                 continue;
             }
             let dying: Vec<usize> = (0..count).filter(|at| !piece.alive.contains(at)).collect();
-            let arrival = Arrival {
+            let arrival = ZoneArrival {
                 from: node,
                 step: None,
                 piece: None,

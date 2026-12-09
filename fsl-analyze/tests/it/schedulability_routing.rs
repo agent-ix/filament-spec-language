@@ -250,12 +250,13 @@ fn registry_of(engines: &fsl_analyze::analyze::Engines) -> Registry {
 /// its outcome and FR-248's settlement of it.
 fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalValue) {
     use filament_exact::{Identifier, Integer, Rational};
-    use fsl_replay::{Arrival, Criticality, QualifiedName, ScheduleSubject, Task, TaskSet, Wcet};
+    use filament_checked::model::task::{Arrival, Criticality, Wcet};
+    use fsl_replay::{ClosedFormTask, QualifiedName, ScheduleSubject, TaskSet};
     let n = |value: i64| {
         Rational::new(Integer::from(value), Integer::from(1_i64)).expect("a nonzero divisor")
     };
     let id = |name: &str| Identifier::new(name).expect("an identifier");
-    let task = |name: &str, wcet: i64, period: i64, priority: u64| Task {
+    let task = |name: &str, wcet: i64, period: i64, priority: u64| ClosedFormTask {
         name: id(name),
         arrival: Arrival::Periodic { period: n(period) },
         deadline: n(period),
@@ -272,7 +273,7 @@ fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalVal
     .expect("an admitted task set");
     let subject = ScheduleSubject::new(
         set,
-        fsl_replay::ScheduleClaim::Response {
+        fsl_replay::ClosedFormScheduleClaim::Response {
             task: id("c"),
             bound: n(bound),
         },

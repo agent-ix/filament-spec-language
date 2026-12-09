@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 use crate::task_admission::schedule as admission;
 
 use filament_exact::Rational;
-use fsl_replay::{JobIterates, Task};
+use fsl_replay::{JobIterates, ClosedFormTask};
 
 use super::arith::{ceil, int, quotient};
 use super::{Analysed, Pace};
@@ -57,7 +57,7 @@ pub(super) enum Jobs {
 /// a job's response time `w + J - q * T` passes `bound`.
 #[implements("FR-247-AC-5", "FR-247-AC-9")]
 pub(super) fn jobs(
-    task: &Task,
+    task: &ClosedFormTask,
     level: &Level<'_>,
     bound: &Rational,
     pace: &mut Pace<'_>,

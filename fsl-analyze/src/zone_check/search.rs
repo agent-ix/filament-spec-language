@@ -360,7 +360,7 @@ pub(super) struct SymbolicEdge {
 /// How a new node is reached: an edge from a stored node, with its step
 /// and piece.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Arrival {
+pub(super) struct ZoneArrival {
     pub(super) from: usize,
     pub(super) step: Option<(usize, usize)>,
     pub(super) piece: Option<usize>,
@@ -1972,7 +1972,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         q: usize,
         zone: Dbm,
         initial: Option<usize>,
-        arrival: Option<Arrival>,
+        arrival: Option<ZoneArrival>,
     ) -> Result<Option<usize>, Halt> {
         Ok(match self.insert_at(state, q, zone, initial, arrival)? {
             Inserted::New(node) => Some(node),
@@ -1990,7 +1990,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         q: usize,
         zone: Dbm,
         initial: Option<usize>,
-        arrival: Option<Arrival>,
+        arrival: Option<ZoneArrival>,
     ) -> Result<Inserted, Halt> {
         let (state, mut zone, permutation) = self.canonical(state, zone)?;
         // A place that is not live at the state (an absent or dropped
@@ -2319,7 +2319,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 if let Some(h) = horizon {
                     successor.zone.free(h)?;
                 }
-                let arrival = Arrival {
+                let arrival = ZoneArrival {
                     from: node,
                     step: Some((successor.step, successor.part)),
                     piece: None,
@@ -2368,7 +2368,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 if at.is_empty() {
                     continue;
                 }
-                let arrival = Arrival {
+                let arrival = ZoneArrival {
                     from: node,
                     step: Some((successor.step, successor.part)),
                     piece: period.is_none().then_some(piece),
@@ -2402,7 +2402,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 };
                 let read = self.window_step(q, &state, stamp, true)?;
                 self.settle(&state, &mut at)?;
-                let arrival = Arrival {
+                let arrival = ZoneArrival {
                     from: node,
                     step: None,
                     piece: period.is_none().then_some(piece),

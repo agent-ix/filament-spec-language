@@ -374,21 +374,21 @@ function f using v(x: Integer): Integer pure { x }\n";
                     filament_exact::Identifier::new("Ctl").expect("task-set name")
                 ])
                 .expect("qualified task-set name"),
-                vec![fsl_replay::Task {
+                vec![fsl_replay::ClosedFormTask {
                     name: filament_exact::Identifier::new("a").expect("task name"),
-                    arrival: fsl_replay::Arrival::Periodic {
+                    arrival: filament_checked::model::task::Arrival::Periodic {
                         period: rational(4),
                     },
                     deadline: rational(4),
-                    wcet: fsl_replay::Wcet::Single(rational(1)),
+                    wcet: filament_checked::model::task::Wcet::Single(rational(1)),
                     priority: Some(1),
-                    criticality: fsl_replay::Criticality::Lo,
+                    criticality: filament_checked::model::task::Criticality::Lo,
                     jitter: rational(0),
                     blocking: rational(0),
                 }],
             )
             .expect("task set is admitted"),
-            fsl_replay::ScheduleClaim::Schedulable(fsl_replay::SchedulingPolicy::FixedPriority),
+            fsl_replay::ClosedFormScheduleClaim::Schedulable(filament_checked::model::task::SchedulingPolicy::FixedPriority),
         )
         .expect("schedulability claim is admitted");
         let cancel = filament_exact::Cancel::new();

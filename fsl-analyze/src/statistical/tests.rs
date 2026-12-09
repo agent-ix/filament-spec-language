@@ -16,7 +16,7 @@ use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::{weighted_choice, ChoicePoint, TotalAboveDrawRange, WeightsRefusal};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::statistical::{
-    BoundComparison, ClaimForm, Confidence, Coverage, Decision, MeasureValue, StatisticalLimit,
+    BoundComparison, ClaimForm, StatisticalConfidence, Coverage, Decision, MeasureValue, StatisticalLimit,
     StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal, StatisticalStop,
     StatisticalUnsupported, StatisticalVerdict, TestResult, UndecidedCause, VerdictBound,
     WitnessValue,
@@ -98,8 +98,8 @@ fn sampler_ref() -> DefinitionRef {
     DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1").expect("sampler reference")
 }
 
-fn confidence(iota: Rational) -> Confidence {
-    Confidence::new(ratio(1, 100), ratio(1, 100), iota).expect("confidence")
+fn confidence(iota: Rational) -> StatisticalConfidence {
+    StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), iota).expect("confidence")
 }
 
 fn claim(
@@ -110,7 +110,7 @@ fn claim(
 ) -> StatisticalClaim {
     StatisticalClaim::new(
         form,
-        Bound {
+        ClaimBound {
             comparison,
             threshold,
         },
@@ -764,8 +764,8 @@ fn okamoto_decides_a_mean_of_a_fraction_over_the_sample_mean() {
 #[trace("TC-624", "FR-189-AC-13")]
 #[test]
 fn event_samples_of_a_mean_of_a_fraction_estimate_their_holding_share() {
-    let confidence = Confidence::new(ratio(1, 3), ratio(1, 3), ratio(2, 5)).expect("confidence");
-    let bound = |comparison| Bound {
+    let confidence = StatisticalConfidence::new(ratio(1, 3), ratio(1, 3), ratio(2, 5)).expect("confidence");
+    let bound = |comparison| ClaimBound {
         comparison,
         threshold: ratio(1, 2),
     };
@@ -1775,7 +1775,7 @@ fn requests_and_claims_outside_the_method_are_refused() {
         StatisticalRefusal::GeneratorMismatch { supplied: other },
     );
 
-    let wide = Bound {
+    let wide = ClaimBound {
         comparison: Comparison::AtLeast,
         threshold: ratio(1, 20),
     };
@@ -1783,7 +1783,7 @@ fn requests_and_claims_outside_the_method_are_refused() {
         StatisticalClaim::new(ClaimForm::Probability, wide, confidence(ratio(1, 10))),
         Err(ClaimRefusal::NoIndifferenceRegion)
     );
-    let strict = Bound {
+    let strict = ClaimBound {
         comparison: Comparison::Below,
         threshold: ratio(1, 2),
     };
@@ -2008,11 +2008,11 @@ fn the_least_favourable_test_follows_decision_margin_and_index() {
     let rejected = Decision::Rejected;
     let accepted = Decision::Accepted;
     let undecided = Decision::Undecided(UndecidedCause::IndifferenceRegion);
-    let at_least = Bound {
+    let at_least = ClaimBound {
         comparison: Comparison::AtLeast,
         threshold: ratio(19, 20),
     };
-    let chosen = |tests: &[TestResult], bound: &Bound| {
+    let chosen = |tests: &[TestResult], bound: &ClaimBound| {
         least_favourable(tests, bound.comparison).map(|test| test.index)
     };
     let cases = [
@@ -2045,7 +2045,7 @@ fn the_least_favourable_test_follows_decision_margin_and_index() {
         ];
         assert_eq!(chosen(&tests, &at_least), Some(expected));
     }
-    let at_most = Bound {
+    let at_most = ClaimBound {
         comparison: Comparison::AtMost,
         threshold: ratio(1, 20),
     };
@@ -2821,7 +2821,7 @@ fn a_long_run_fraction_keeps_no_witness() {
 #[trace("TC-628")]
 #[test]
 fn the_violating_side_follows_the_bound_direction() {
-    let bound = |comparison| Bound {
+    let bound = |comparison| ClaimBound {
         comparison,
         threshold: ratio(1, 2),
     };
@@ -2877,14 +2877,14 @@ fn four_sample_claim(
     alpha: Rational,
     iota: Rational,
 ) -> StatisticalClaim {
-    let confidence = Confidence::new(alpha.clone(), alpha, iota).expect("confidence");
+    let confidence = StatisticalConfidence::new(alpha.clone(), alpha, iota).expect("confidence");
     match form {
         ClaimForm::Quantile => {
             StatisticalClaim::quantile(theta, QuantileComparison::AtMost, int(at_most), confidence)
         }
         _ => StatisticalClaim::new(
             form,
-            Bound {
+            ClaimBound {
                 comparison: Comparison::AtLeast,
                 threshold: theta,
             },
@@ -3137,7 +3137,7 @@ fn an_at_least_quantile_claims_estimate_is_its_strict_probability() {
     let (event, _) = reduce_quantile(ratio(1, 2), QuantileComparison::AtLeast, int(3));
     // `m = 2`: `α' = 21/100`, `ι = 1/5` give `N = ⌈ln(100/21) / (2/25)⌉ = 20`.
     let confidence =
-        Confidence::new(ratio(21, 50), ratio(21, 50), ratio(1, 5)).expect("confidence");
+        StatisticalConfidence::new(ratio(21, 50), ratio(21, 50), ratio(1, 5)).expect("confidence");
     let claim =
         StatisticalClaim::quantile(ratio(1, 2), QuantileComparison::AtLeast, int(3), confidence)
             .expect("claim");
@@ -3232,7 +3232,7 @@ fn the_quantile_is_the_nearest_rank_with_censored_samples_last() {
 /// reaches a verdict without the level it writes.
 #[test]
 fn a_quantile_claim_is_refused_without_its_written_level() {
-    let reduced = Bound {
+    let reduced = ClaimBound {
         comparison: Comparison::AtLeast,
         threshold: ratio(19, 20),
     };

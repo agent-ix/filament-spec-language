@@ -508,11 +508,11 @@ impl StateGraphIdentity {
 /// An HP-5 clause's identity in its package, resolved through FR-488's I2
 /// hyper-root lookup. A replay request cannot supply this identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HyperIdentity {
+pub struct ClauseHyperIdentity {
     occurrence: OccurrenceKey,
 }
 
-impl HyperIdentity {
+impl ClauseHyperIdentity {
     /// The checked `claim` occurrence of the hyper clause.
     pub fn occurrence(&self) -> &OccurrenceKey {
         &self.occurrence

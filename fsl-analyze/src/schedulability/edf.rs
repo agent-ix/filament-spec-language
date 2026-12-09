@@ -128,7 +128,8 @@ mod tests {
     use crate::schedulability::test_support::{
         burns_table_one, buttazzo_overload, n, rational, run, subject,
     };
-    use fsl_replay::{ClosedFormEvidence, ClosedFormOutcome, MissEvidence, SchedulingPolicy};
+    use filament_checked::model::task::SchedulingPolicy;
+    use fsl_replay::{ClosedFormEvidence, ClosedFormOutcome, MissEvidence};
     use ix_trace_rs::trace;
 
     // Burns, Wellings and Zhang (2009), Table 1, Section 3.2 (all-EDF

@@ -4,8 +4,8 @@
 use super::*;
 use crate::certificate::closed_form::outcome::ClosedFormEvidence;
 use crate::{
-    Arrival, Criticality, ExactRational, JobIterates, QualifiedName, ScheduleClaim,
-    SchedulingPolicy, Task, TaskFixpoint, TaskSet, Wcet,
+    Arrival, Criticality, ExactRational, JobIterates, QualifiedName, ClosedFormScheduleClaim,
+    SchedulingPolicy, ClosedFormTask, TaskFixpoint, TaskSet, Wcet,
 };
 use filament_exact::{Identifier, Integer, Rational};
 use fsl_foundation::budget::OutputAdmissionLimits;
@@ -17,7 +17,7 @@ fn integer(value: i64) -> Rational {
 
 fn subject() -> ScheduleSubject {
     let name = Identifier::new("task").unwrap();
-    let task = Task {
+    let task = ClosedFormTask {
         name,
         arrival: Arrival::Periodic { period: integer(4) },
         deadline: integer(4),
@@ -34,7 +34,7 @@ fn subject() -> ScheduleSubject {
     .unwrap();
     ScheduleSubject::new(
         set,
-        ScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
     )
     .unwrap()
 }

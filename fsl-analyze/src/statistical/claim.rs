@@ -6,7 +6,7 @@
 
 use filament_exact::Rational;
 use fsl_replay::statistical::{
-    BoundComparison, ClaimForm, Confidence, MeasureValue, StatisticalRefusal, VerdictBound,
+    BoundComparison, ClaimForm, StatisticalConfidence, MeasureValue, StatisticalRefusal, VerdictBound,
 };
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::ProbScheduler;
@@ -29,14 +29,14 @@ pub enum Comparison {
 /// A bound on a probability, a mean fraction or a long-run fraction: the
 /// comparison and a threshold in `(0, 1)`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Bound {
+pub struct ClaimBound {
     /// The comparison.
     pub comparison: Comparison,
     /// The threshold `θ`.
     pub threshold: Rational,
 }
 
-impl Bound {
+impl ClaimBound {
     /// Whether the true value `value` meets the bound.
     pub fn holds(&self, value: &Rational) -> bool {
         match self.comparison {
@@ -52,8 +52,8 @@ impl Bound {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StatisticalClaim {
     form: ClaimForm,
-    bound: Bound,
-    confidence: Confidence,
+    bound: ClaimBound,
+    confidence: StatisticalConfidence,
     /// The claim's own bound as a verdict writes it (FR-410 `bound`), fixed
     /// at construction: for a quantile its level, comparison and threshold
     /// as written, never the reduced `bound` the counts decide.
@@ -94,8 +94,8 @@ impl StatisticalClaim {
     /// builds.
     pub fn new(
         form: ClaimForm,
-        bound: Bound,
-        confidence: Confidence,
+        bound: ClaimBound,
+        confidence: StatisticalConfidence,
     ) -> Result<Self, ClaimRefusal> {
         if form == ClaimForm::Quantile {
             return Err(ClaimRefusal::QuantileWithoutLevel);
@@ -126,7 +126,7 @@ impl StatisticalClaim {
         level: Rational,
         comparison: QuantileComparison,
         threshold: Rational,
-        confidence: Confidence,
+        confidence: StatisticalConfidence,
     ) -> Result<Self, ClaimRefusal> {
         let verdict_bound = VerdictBound {
             form: ClaimForm::Quantile,
@@ -143,8 +143,8 @@ impl StatisticalClaim {
 
     fn checked(
         form: ClaimForm,
-        bound: Bound,
-        confidence: Confidence,
+        bound: ClaimBound,
+        confidence: StatisticalConfidence,
         verdict_bound: VerdictBound,
     ) -> Result<Self, ClaimRefusal> {
         let iota = confidence.indifference();
@@ -172,12 +172,12 @@ impl StatisticalClaim {
     }
 
     /// The bound the counts decide.
-    pub fn bound(&self) -> &Bound {
+    pub fn bound(&self) -> &ClaimBound {
         &self.bound
     }
 
     /// The claim's `α`, `β` and `ι`.
-    pub fn confidence(&self) -> &Confidence {
+    pub fn confidence(&self) -> &StatisticalConfidence {
         &self.confidence
     }
 
@@ -230,14 +230,14 @@ pub fn reduce_quantile(
     level: Rational,
     comparison: QuantileComparison,
     threshold: Rational,
-) -> (MeasureEvent, Bound) {
+) -> (MeasureEvent, ClaimBound) {
     match comparison {
         QuantileComparison::AtMost => (
             MeasureEvent {
                 strict: false,
                 threshold,
             },
-            Bound {
+            ClaimBound {
                 comparison: Comparison::AtLeast,
                 threshold: level,
             },
@@ -247,7 +247,7 @@ pub fn reduce_quantile(
                 strict: true,
                 threshold,
             },
-            Bound {
+            ClaimBound {
                 comparison: Comparison::Below,
                 threshold: level,
             },

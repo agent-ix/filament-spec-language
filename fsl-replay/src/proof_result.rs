@@ -5300,7 +5300,7 @@ mod tests {
     /// A completed verdict with no test and no witness.
     fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict {
         use crate::statistical::{
-            Confidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
+            StatisticalConfidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
         };
         use filament_exact::{Integer, Rational};
         use filament_semantic_value::selection::DefinitionRef;
@@ -5320,7 +5320,7 @@ mod tests {
             basis: StatisticalBasis {
                 method: StatisticalMethod::Okamoto,
                 delay_grid_bits: None,
-                confidence: Confidence::new(half.clone(), half.clone(), half.clone()).unwrap(),
+                confidence: StatisticalConfidence::new(half.clone(), half.clone(), half.clone()).unwrap(),
                 samples: 0,
                 draws: 0,
                 tests: 0,
