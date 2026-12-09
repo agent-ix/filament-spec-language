@@ -210,13 +210,14 @@ normal = [
     "fsl-export",
     "fsl-forms",
     "fsl-foundation",
+    "fsl-inspect",
     "fsl-package",
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
     "fsl-source",
 ]
-dev = ["filament-observation", "filament-mltl", "fsl-inspect", "tl-mltl", "tl-syntax"]
+dev = ["filament-observation", "filament-mltl", "tl-mltl", "tl-syntax"]
 build = []
 
 [[packages]]
@@ -541,6 +542,7 @@ dev = [
     "fsl-certificate-mutation",
     "fsl-command",
     "fsl-definitional-reference",
+    "fsl-forms",
     "fsl-proptest-policy",
 ]
 build = []
