@@ -656,6 +656,7 @@ fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
     struct WireTypes {
         enums: BTreeSet<String>,
         serialized: BTreeSet<String>,
+        aliases: BTreeMap<String, String>,
         module: Vec<String>,
     }
     impl<'ast> Visit<'ast> for WireTypes {
@@ -698,14 +699,26 @@ fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
                 })
             }) {
                 if let syn::Type::Path(ty) = item.self_ty.as_ref() {
-                    self.serialized.extend(resolved_module_paths(
-                        &self.module,
-                        &ty.path
-                            .segments
-                            .iter()
-                            .map(|s| s.ident.to_string())
-                            .collect::<Vec<_>>(),
-                    ));
+                    let segments = ty
+                        .path
+                        .segments
+                        .iter()
+                        .map(|segment| segment.ident.to_string())
+                        .collect::<Vec<_>>();
+                    if segments.len() == 1 {
+                        if let Some(alias) = self.aliases.get(&wire_alias_key(
+                            &self.module,
+                            segments.first().expect("single segment exists"),
+                        )) {
+                            self.serialized.insert(alias.clone());
+                        } else {
+                            self.serialized
+                                .extend(resolved_module_paths(&self.module, &segments));
+                        }
+                    } else {
+                        self.serialized
+                            .extend(resolved_module_paths(&self.module, &segments));
+                    }
                 }
             }
             syn::visit::visit_item_impl(self, item);
@@ -715,6 +728,7 @@ fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
     struct EnumUses {
         serialized_owners: BTreeSet<String>,
         enum_names: BTreeSet<String>,
+        aliases: BTreeMap<String, String>,
         owner: Option<String>,
         names: BTreeSet<String>,
         module: Vec<String>,
@@ -723,16 +737,29 @@ fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
         fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
             let prior = self.owner.clone();
             self.owner = match item.self_ty.as_ref() {
-                syn::Type::Path(ty) => resolved_module_paths(
-                    &self.module,
-                    &ty.path
+                syn::Type::Path(ty) => {
+                    let segments = ty
+                        .path
                         .segments
                         .iter()
                         .map(|segment| segment.ident.to_string())
-                        .collect::<Vec<_>>(),
-                )
-                .into_iter()
-                .find(|path| self.serialized_owners.contains(path)),
+                        .collect::<Vec<_>>();
+                    let candidates = if segments.len() == 1 {
+                        let alias = self.aliases.get(&wire_alias_key(
+                            &self.module,
+                            segments.first().expect("single segment exists"),
+                        ));
+                        alias.cloned().map_or_else(
+                            || resolved_module_paths(&self.module, &segments),
+                            |alias| vec![alias],
+                        )
+                    } else {
+                        resolved_module_paths(&self.module, &segments)
+                    };
+                    candidates
+                        .into_iter()
+                        .find(|path| self.serialized_owners.contains(path))
+                }
                 _ => None,
             };
             if let Some(owner) = &self.owner {
@@ -794,9 +821,11 @@ fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
     let mut enums = BTreeSet::new();
     let mut serialized = BTreeSet::new();
     for (module, file) in sources {
+        let aliases = wire_type_aliases(module, file);
         let mut types = WireTypes {
             enums: BTreeSet::new(),
             serialized: BTreeSet::new(),
+            aliases,
             module: module.clone(),
         };
         types.visit_file(file);
@@ -808,6 +837,7 @@ fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
         let mut uses = EnumUses {
             serialized_owners: serialized.clone(),
             enum_names: enums.clone(),
+            aliases: wire_type_aliases(module, file),
             owner: None,
             names: BTreeSet::new(),
             module: module.clone(),
@@ -816,6 +846,51 @@ fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
         names.extend(uses.names);
     }
     names
+}
+
+fn wire_alias_key(module: &[String], alias: &str) -> String {
+    format!("{}::{alias}", module.join("::"))
+}
+
+fn wire_type_aliases(module: &[String], file: &syn::File) -> BTreeMap<String, String> {
+    struct Aliases {
+        module: Vec<String>,
+        aliases: BTreeMap<String, String>,
+    }
+    impl<'ast> Visit<'ast> for Aliases {
+        fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+            let mut entries = Vec::new();
+            flatten_use(&item.tree, Vec::new(), &mut entries);
+            for (path, alias, glob) in entries {
+                if glob || path.is_empty() {
+                    continue;
+                }
+                let name = alias.or_else(|| path.last().cloned());
+                if let Some(name) = name {
+                    let resolved = normalize_use_path(&self.module, &path);
+                    self.aliases
+                        .insert(wire_alias_key(&self.module, &name), resolved.join("::"));
+                }
+            }
+            syn::visit::visit_item_use(self, item);
+        }
+
+        fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+            if let Some((_, items)) = &item.content {
+                self.module.push(item.ident.to_string());
+                for item in items {
+                    self.visit_item(item);
+                }
+                self.module.pop();
+            }
+        }
+    }
+    let mut visitor = Aliases {
+        module: module.to_vec(),
+        aliases: BTreeMap::new(),
+    };
+    visitor.visit_file(file);
+    visitor.aliases
 }
 
 fn resolved_module_paths(module: &[String], segments: &[String]) -> Vec<String> {
@@ -850,14 +925,6 @@ fn resolved_module_paths(module: &[String], segments: &[String]) -> Vec<String> 
     relative.push(name.clone());
     candidates.insert(relative.join("::"));
 
-    if !matches!(
-        prefix.first().map(String::as_str),
-        Some("crate" | "self" | "super")
-    ) {
-        let mut crate_relative = prefix.to_vec();
-        crate_relative.push(name.clone());
-        candidates.insert(crate_relative.join("::"));
-    }
     candidates.into_iter().collect()
 }
 
@@ -2055,13 +2122,13 @@ mod tests {
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
         fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
         fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\n").unwrap();
-        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"#[derive(serde::Serialize)] pub enum WireCause { Allowed }\npub enum PlainCause { Only }\npub fn ignored() {}\npub struct WireStruct;\npub enum ManualCause { Encoded }\npub struct WireEnvelope;\nimpl serde::Serialize for WireEnvelope { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\nimpl WireEnvelope { fn encode_manual(&self, cause: ManualCause) { match cause { ManualCause::Encoded => {} } } }\npub mod collision { pub enum SharedName { Variant } }\npub use collision::SharedName;\npub mod wired { pub enum SharedName { Encoded } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match SharedName::Encoded { SharedName::Encoded => {} } serializer.serialize_unit() } } }\npub struct RootAdapter;\nimpl serde::Serialize for RootAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match wired::SharedName::Encoded { wired::SharedName::Encoded => {} } serializer.serialize_unit() } }\npub mod separated;\npub mod codec;\npub use separated::Separate;\n").unwrap();
+        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"#[derive(serde::Serialize)] pub enum WireCause { Allowed }\npub enum PlainCause { Only }\npub fn ignored() {}\npub struct WireStruct;\npub enum ManualCause { Encoded }\npub struct WireEnvelope;\nimpl serde::Serialize for WireEnvelope { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\nimpl WireEnvelope { fn encode_manual(&self, cause: ManualCause) { match cause { ManualCause::Encoded => {} } } }\npub mod collision { pub enum SharedName { Variant } }\npub use collision::SharedName;\npub mod wired { pub enum SharedName { Encoded } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match SharedName::Encoded { SharedName::Encoded => {} } serializer.serialize_unit() } } }\npub struct RootAdapter;\nimpl serde::Serialize for RootAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match wired::SharedName::Encoded { wired::SharedName::Encoded => {} } serializer.serialize_unit() } }\npub mod separated;\npub mod codec;\npub use separated::Separate;\npub mod peer { pub enum Shared { RootVariant } }\npub use peer::Shared as RootShared;\npub mod inner { pub mod peer { pub enum Shared { NestedVariant } } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match peer::Shared::NestedVariant { peer::Shared::NestedVariant => {} } serializer.serialize_unit() } } }\n").unwrap();
         fs::write(
             root.path().join("provider/src/separated.rs"),
             "pub enum Separate { Value }\n",
         )
         .unwrap();
-        fs::write(root.path().join("provider/src/codec.rs"), "impl serde::Serialize for crate::separated::Separate { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\n").unwrap();
+        fs::write(root.path().join("provider/src/codec.rs"), "use crate::separated::Separate;\nimpl serde::Serialize for Separate { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\n").unwrap();
 
         fs::create_dir_all(root.path().join("consumer/src")).unwrap();
         fs::create_dir_all(root.path().join("consumer/tests")).unwrap();
@@ -2326,6 +2393,17 @@ mod tests {
     fn wire_rows_reject_same_named_enum_in_another_module() {
         let fixture = fixture();
         let (report, passed) = check_wire_row(&fixture, "collision::SharedName::Variant");
+        assert!(!passed);
+        assert!(report.contains(
+            "wire row must name a variant of a serialized enum on the crate root surface"
+        ));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn wire_rows_reject_ambiguous_relative_enum_paths() {
+        let fixture = fixture();
+        let (report, passed) = check_wire_row(&fixture, "peer::Shared::RootVariant");
         assert!(!passed);
         assert!(report.contains(
             "wire row must name a variant of a serialized enum on the crate root surface"
