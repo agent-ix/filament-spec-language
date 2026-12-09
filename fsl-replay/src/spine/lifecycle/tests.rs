@@ -1066,7 +1066,7 @@ fn checked_protocol_source(bytes: &[u8]) -> CheckedUnit {
 #[test]
 fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
     use fsl_semantics::library::bundle::{
-        Definition, DefinitionCatalog, DefinitionRole, PackageEmissionLimits, ReaderAuthority,
+        Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority, ResolvedPackageLimits,
     };
 
     let root_identity = "filament.value.complete/v1";
@@ -1106,7 +1106,7 @@ fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
         &parsed,
         super::ProfileCatalogInput {
             catalog: &catalog,
-            limits: PackageEmissionLimits::default(),
+            limits: ResolvedPackageLimits::default(),
         },
         crate::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
@@ -1163,7 +1163,7 @@ fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
 #[test]
 fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
     use fsl_semantics::library::bundle::{
-        Definition, DefinitionCatalog, DefinitionRole, PackageEmissionLimits, ReaderAuthority,
+        Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority, ResolvedPackageLimits,
     };
 
     let selected_identity = "filament.protocol.finite-global/v1";
@@ -1201,7 +1201,7 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
         &parsed,
         super::ProfileCatalogInput {
             catalog: &catalog,
-            limits: PackageEmissionLimits::default(),
+            limits: ResolvedPackageLimits::default(),
         },
         crate::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
@@ -1237,8 +1237,8 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
 fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
-        Definition, DefinitionCatalog, DefinitionRole, PackageEmissionLimits, PackageError,
-        ReaderAuthority,
+        Definition, DefinitionCatalog, DefinitionRole, PackageError, ReaderAuthority,
+        ResolvedPackageLimits,
     };
 
     let protocol = DefinitionRef::new("agent-ix", "filament.protocol.finite-global/v1").unwrap();
@@ -1276,7 +1276,7 @@ fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
         &parsed,
         super::ProfileCatalogInput {
             catalog: &catalog,
-            limits: PackageEmissionLimits::default(),
+            limits: ResolvedPackageLimits::default(),
         },
         crate::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
