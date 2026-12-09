@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The root integration support the `it_run` and `it_export` binaries share.
 //! Each file is the one the root binaries load, so the helpers have one
-//! source; none holds a `#[test]`.
+//! source; none holds a test function.
 #![allow(
     dead_code,
     unused_imports,
