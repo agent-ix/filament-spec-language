@@ -6023,8 +6023,8 @@ impl fsl_eval::model_subject::ModelLetters for NoLetters {
     fn activation_reads(
         &self,
     ) -> Result<
-        std::collections::BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
-        fsl_semantics::check::footprint::FootprintRefusal,
+        std::collections::BTreeSet<fsl_semantics::model::footprint::SymbolicLocation>,
+        fsl_semantics::model::footprint::FootprintRefusal,
     > {
         unreachable!("the identity of the clause is resolved before any footprint is read")
     }
@@ -6033,8 +6033,8 @@ impl fsl_eval::model_subject::ModelLetters for NoLetters {
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
     ) -> Result<
-        std::collections::BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
-        fsl_semantics::check::footprint::FootprintRefusal,
+        std::collections::BTreeSet<fsl_semantics::model::footprint::SymbolicLocation>,
+        fsl_semantics::model::footprint::FootprintRefusal,
     > {
         unreachable!("the identity of the clause is resolved before any footprint is read")
     }

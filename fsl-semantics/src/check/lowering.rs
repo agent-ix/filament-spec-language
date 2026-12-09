@@ -801,7 +801,7 @@ impl SemanticGraph {
     pub(super) fn node_ref_with_budget(
         &self,
         key: &NodeKey,
-        budget: &mut (impl super::footprint::FootprintBudget + ?Sized),
+        budget: &mut (impl crate::model::footprint::FootprintBudget + ?Sized),
     ) -> Result<Option<&SemanticNode>, filament_exact::ReservationDenied> {
         budget.work(1)?;
         let mut keys = self.order.iter();

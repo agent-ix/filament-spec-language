@@ -89,7 +89,7 @@ use super::check::{
 };
 use super::ir::static_integer_range;
 use super::lowering::AdmittedModel;
-use super::observation::observations_of;
+use crate::model::footprint::observations_of;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::state_clause::{observation_of, ClauseDeclarations};
 use crate::family::CheckContext;

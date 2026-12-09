@@ -3985,7 +3985,7 @@ fn relation_component_reads(
         .enumerate()
         .map(|(index, execution)| (execution.variable.name.as_str(), index))
         .collect();
-    let observations = super::observation::observations_of(
+    let observations = crate::model::footprint::observations_of(
         typed_body.root(),
         Observation::Current,
         parameter_count,

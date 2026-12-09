@@ -3632,7 +3632,7 @@ pub(crate) fn observation_facts_with_budget<B>(
 ) -> Result<ModelFacts, ObservationPreparationError>
 where
     B: fsl_foundation::budget::DiagnosticPreparationBudget
-        + crate::source::footprint::FootprintBudget
+        + crate::model::footprint::FootprintBudget
         + ?Sized,
 {
     relationships::model_facts_with_budget(owner, views, types, budget)

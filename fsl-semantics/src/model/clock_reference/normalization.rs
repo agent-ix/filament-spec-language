@@ -1144,7 +1144,7 @@ mod tests {
     #[trace("FR-1040-AC-9", "FR-226-AC-9", "FR-226-AC-13")]
     #[test]
     fn checked_type_scope_query_preserves_original_policy_without_declared_key_copies() {
-        use crate::check::footprint::FootprintBudget;
+        use crate::model::footprint::FootprintBudget;
         use crate::model::clock_reference::{
             is_declared_owner_scope,
             membership::{error, Check},

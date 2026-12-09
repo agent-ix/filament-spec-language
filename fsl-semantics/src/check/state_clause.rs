@@ -36,7 +36,7 @@ use super::check::{bind_parameters, Signatures, StateContext, Typer};
 use super::claims::{wire, RequirementRecord};
 use super::facts::{CheckedFacts, Definedness};
 use super::lowering::{AdmittedModel, LoweredClause};
-use super::observation::observations_of;
+use crate::model::footprint::observations_of;
 use super::references::{body_objects, ModelReferences};
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::Scope;

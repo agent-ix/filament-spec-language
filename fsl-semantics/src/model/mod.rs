@@ -20,6 +20,7 @@ pub mod domain_package;
 #[cfg(any(test, feature = "test-support"))]
 pub mod domain_package_fixture;
 pub mod effective_state_machine;
+pub mod footprint;
 mod event;
 mod fault;
 pub mod index;

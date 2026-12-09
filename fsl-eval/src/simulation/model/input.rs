@@ -39,7 +39,7 @@ use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, ModelSelections};
 use fsl_semantics::model::state::StateModel;
-use fsl_semantics::source::footprint::{
+use fsl_semantics::model::footprint::{
     derive_atom_reads, derive_attempt_footprint_fallback_with_reference_literals,
     derive_constraint_reads, derive_footprint, derive_guard_reads, derive_node_reads,
     derive_selected_footprint_with_reference_literals, derive_slot_reads, reference_literals_of,
@@ -2700,9 +2700,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _slot: &fsl_package::BareSlot,
         _projection: &fsl_package::ReaderProtocolProjection,
         _over: &NodeKey,
-        _budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+        _budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
     ) -> Result<
-        Result<BodyReads, fsl_semantics::source::footprint::FootprintDerivationError>,
+        Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError>,
         InternalFault,
     > {
         Err(PACKAGE_FORM)
@@ -4682,12 +4682,12 @@ impl ModelEvaluator for BarePackage<'_> {
         slot: &fsl_package::BareSlot,
         projection: &fsl_package::ReaderProtocolProjection,
         over: &NodeKey,
-        budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+        budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
     ) -> Result<
-        Result<BodyReads, fsl_semantics::source::footprint::FootprintDerivationError>,
+        Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError>,
         InternalFault,
     > {
-        use fsl_semantics::source::footprint::FootprintDerivationError;
+        use fsl_semantics::model::footprint::FootprintDerivationError;
 
         if budget.reserve(8).is_err() {
             return Ok(Err(FootprintDerivationError::Denied));
@@ -5122,7 +5122,7 @@ fn package_footprint(
         model,
         &clauses,
         reference_literals,
-        fsl_semantics::source::footprint::PackageOperation {
+        fsl_semantics::model::footprint::PackageOperation {
             receiver_type,
             declaring,
             operation,

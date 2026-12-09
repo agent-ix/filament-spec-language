@@ -106,7 +106,7 @@ impl DeclaredClockPlaces {
     ) -> Result<bool, crate::model::observation::ObservationPreparationError>
     where
         B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::source::footprint::FootprintBudget
+            + crate::model::footprint::FootprintBudget
             + ?Sized,
     {
         membership::Check::new(Some(budget))

@@ -260,7 +260,7 @@ pub(crate) fn observe_state_with_budget<B>(
 ) -> Result<Observation, super::ObservationPreparationError>
 where
     B: fsl_foundation::budget::DiagnosticPreparationBudget
-        + crate::source::footprint::FootprintBudget
+        + crate::model::footprint::FootprintBudget
         + ?Sized,
 {
     observe_state_using(

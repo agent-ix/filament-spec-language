@@ -1964,7 +1964,7 @@ impl StateModel {
     ) -> Result<Observation, crate::model::observation::ObservationPreparationError>
     where
         B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::source::footprint::FootprintBudget
+            + crate::model::footprint::FootprintBudget
             + ?Sized,
     {
         self.prepared_observation_with_budget(state, identity, budget)
@@ -1991,7 +1991,7 @@ impl StateModel {
     ) -> Result<(Observation, ModelFacts), crate::model::observation::ObservationPreparationError>
     where
         B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::source::footprint::FootprintBudget
+            + crate::model::footprint::FootprintBudget
             + ?Sized,
     {
         let facts = observation_facts_with_budget(self, &self.views, &self.types, budget)?;
@@ -2044,7 +2044,7 @@ impl StateModel {
     ) -> Result<Observation, crate::model::observation::ObservationPreparationError>
     where
         B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::source::footprint::FootprintBudget
+            + crate::model::footprint::FootprintBudget
             + ?Sized,
     {
         self.observation_with_origins_using_facts(state, identity, indices, writes, budget, drop)
@@ -2068,7 +2068,7 @@ impl StateModel {
     ) -> Result<(Observation, ModelFacts), crate::model::observation::ObservationPreparationError>
     where
         B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::source::footprint::FootprintBudget
+            + crate::model::footprint::FootprintBudget
             + ?Sized,
     {
         self.observation_with_origins_using_facts(
@@ -2098,7 +2098,7 @@ impl StateModel {
     ) -> Result<(Observation, Kept), crate::model::observation::ObservationPreparationError>
     where
         B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::source::footprint::FootprintBudget
+            + crate::model::footprint::FootprintBudget
             + ?Sized,
     {
         let (observation, facts) =
@@ -2138,7 +2138,7 @@ impl StateModel {
     >
     where
         B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::source::footprint::FootprintBudget
+            + crate::model::footprint::FootprintBudget
             + ?Sized,
     {
         crate::model::observation::origin_shadow_rows_with_budget(
@@ -2797,7 +2797,7 @@ impl StateModel {
     >
     where
         B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::source::footprint::FootprintBudget
+            + crate::model::footprint::FootprintBudget
             + ?Sized,
     {
         crate::model::observation::field_origin_rows_with_budget(self, indices, fields, budget)

@@ -18,7 +18,7 @@ use super::super::{AdmissionFailure, ObservationPreparationError};
 use crate::model::clock_reference::DeclaredClockPlaces;
 use crate::model::normalize::ObjectUniverse;
 use crate::model::object_environment::ObjectEnvironment;
-use crate::source::footprint::FootprintBudget;
+use crate::model::footprint::FootprintBudget;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::object_closure::ObjectClosure;

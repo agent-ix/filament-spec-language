@@ -1901,7 +1901,7 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
 #[test]
 fn the_port_derives_the_package_footprints_the_source_derives() {
     use fsl_eval::simulation::model::ModelEvaluator;
-    use fsl_semantics::check::footprint::{derive_atom_reads, derive_guard_reads};
+    use fsl_semantics::model::footprint::{derive_atom_reads, derive_guard_reads};
 
     let (_ws, handoff, mut budget) = handoff_of(
         "package-forms-footprints",
