@@ -47,14 +47,14 @@ mod command_harness;
     unused_imports,
     reason = "each root binary uses the part of the shared helpers its modules need"
 )]
-pub(crate) mod examples;
+#[path = "../support/emit_checked_v2_helpers.rs"]
+mod emit_checked_v2;
 #[allow(
     dead_code,
     unused_imports,
     reason = "each root binary uses the part of the shared helpers its modules need"
 )]
-#[path = "../support/emit_checked_v2_helpers.rs"]
-mod emit_checked_v2;
+pub(crate) mod examples;
 pub(crate) mod negotiation;
 #[allow(
     dead_code,

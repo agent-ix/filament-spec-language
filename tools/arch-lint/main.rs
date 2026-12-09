@@ -50,6 +50,7 @@ fn usage() -> Error {
          arch-lint recursion-scan --fsl <path>\n\
          arch-lint crate-split <plan-file> --fsl <path> [--print-surface]\n\
          arch-lint size-ratchet --fsl <path>\n\
+         arch-lint test-binary-size --fsl <path> [--list]\n\
          arch-lint panic-ratchet --fsl <path> [--snapshot]\n\
          arch-lint public-surface --fsl <path> [--snapshot]\n\
          arch-lint discarded-error-ratchet --fsl <path>\n\
@@ -501,6 +502,29 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 .map(|report| (report, true))
                 .map_err(|message| Error::new(Code::SizeRatchet, message))
         }
+        "test-binary-size" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            let list = take_bool(&mut args, "--list");
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            if list {
+                let mut report = String::new();
+                for binary in arch_lint::test_binary_size::measure(&root)
+                    .map_err(|message| Error::new(Code::SizeRatchet, message))?
+                {
+                    report.push_str(&format!(
+                        "{}::{}\t{}\t{}\t{}\n",
+                        binary.package, binary.target, binary.lines, binary.files, binary.root
+                    ));
+                }
+                return Ok((report, true));
+            }
+            arch_lint::test_binary_size::run(&root)
+                .map(|report| (report, true))
+                .map_err(|message| Error::new(Code::SizeRatchet, message))
+        }
         "panic-ratchet" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -652,6 +676,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        vec!["test-binary-size", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         vec!["panic-ratchet", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
@@ -702,10 +730,11 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
         );
     }
 
-    const SLOW_GUARDS: [&str; 5] = [
+    const SLOW_GUARDS: [&str; 6] = [
         "api-surface",
         "trusted-base",
         "size-ratchet",
+        "test-binary-size",
         "public-surface",
         "discarded-error-ratchet",
     ];

@@ -43,13 +43,6 @@ pub(crate) mod plan_model;
     unused_imports,
     reason = "each root binary uses the part of the shared support its modules need"
 )]
-#[path = "../../fsl-semantics/tests/support/abstraction.rs"]
-pub(crate) mod probabilistic_model;
-#[allow(
-    dead_code,
-    unused_imports,
-    reason = "each root binary uses the part of the shared support its modules need"
-)]
 #[path = "refinement_cas.rs"]
 pub mod refinement_cas;
 #[allow(
@@ -70,6 +63,11 @@ pub mod route_result;
     reason = "each root binary uses the part of the shared support its modules need"
 )]
 pub mod spine_model;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 pub mod workspace;
 
 #[allow(
@@ -102,6 +100,11 @@ pub(crate) fn observation_producer() -> filament_observation::AdmittedStaticBund
         .expect("caller admits producer")
 }
 
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared support its modules need"
+)]
 #[path = "admitted_charge.rs"]
 mod admitted_charge;
 #[allow(

@@ -36,7 +36,7 @@ pub(crate) mod negotiation;
 )]
 #[path = "../../fsl-semantics/tests/support/reward_evaluator.rs"]
 mod reward_evaluator;
-#[path = "../support/mod.rs"]
+#[path = "../support/handoff_support.rs"]
 pub(crate) mod support;
 
 mod bare_equality;
