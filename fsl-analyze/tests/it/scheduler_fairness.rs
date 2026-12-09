@@ -42,7 +42,7 @@ use fsl_replay::{
 };
 
 use fsl_semantics::check::{
-    CheckCause, CheckedProtocolTarget, PackageDeclarations, ProtocolAnchorCause,
+    CheckCause, CheckedProtocolTarget, PackageDeclarations, ProtocolAnchorCause, // 4e
     SemanticCheckRefusal, TemporalCause,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -309,7 +309,7 @@ impl Chatter {
 /// Read one authored fairness list through the strict emitted-package form.
 fn package_clause_fairness(
     chatter: &Chatter,
-) -> Vec<fsl_semantics::check::CheckedProtocolFairness> {
+) -> Vec<fsl_semantics::check::CheckedProtocolFairness> { // 4e
     use fsl_package::{AnalysisView, BarePackage, BareSupply, V2ReadLimits};
 
     let selections = tcb_01_event_position_selection(&chatter.checked);
@@ -754,7 +754,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         .iter()
         .find(|control| control.name == "Both")
         .expect("Both");
-    let fairness: Vec<_> = branch.clause().protocol_fairness().collect();
+    let fairness: Vec<_> = branch.clause().protocol_fairness().collect(); // 4e
     assert_eq!(fairness.len(), 1);
     assert_eq!(
         fairness[0].0.target,
@@ -768,7 +768,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         branch
             .clause()
             .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
+            .map(|(fairness, _)| fairness.clone()) // 4e
             .collect::<Vec<_>>(),
         "strict package read retains branch target identity"
     );
@@ -804,7 +804,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         attempt
             .clause()
             .protocol_fairness()
-            .next()
+            .next() // 4e
             .expect("target")
             .0
             .target,
@@ -815,7 +815,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         attempt
             .clause()
             .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
+            .map(|(fairness, _)| fairness.clone()) // 4e
             .collect::<Vec<_>>(),
         "strict package read retains attempt target identity"
     );
@@ -843,7 +843,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         ordered
             .clause()
             .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
+            .map(|(fairness, _)| fairness.clone()) // 4e
             .collect::<Vec<_>>(),
         "package reader preserves first-occurrence order across target classes"
     );
@@ -1151,7 +1151,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         let source_clause = checked.graph().temporal_clauses()[0].clause();
         let expected: Vec<_> = source_clause
             .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
+            .map(|(fairness, _)| fairness.clone()) // 4e
             .collect();
         let actual: Vec<_> = package_form
             .protocol_fairness
@@ -1328,7 +1328,7 @@ fn component_checker_accepts_proof_under(fairness: &str) {
             );
         let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
         assert_eq!(
-            chatter.clause().protocol_fairness().count(),
+            chatter.clause().protocol_fairness().count(), // 4e
             1,
             "{fairness}"
         );
@@ -1416,7 +1416,7 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
         chatter
             .clause()
             .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
+            .map(|(fairness, _)| fairness.clone()) // 4e
             .collect::<Vec<_>>(),
         "strict package read retains the root target identity"
     );
@@ -1499,7 +1499,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
             "d",
         );
     let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
-    assert_eq!(chatter.clause().protocol_fairness().count(), 1);
+    assert_eq!(chatter.clause().protocol_fairness().count(), 1); // 4e
     let selections = tcb_01_event_position_selection(&chatter.checked);
     let emitted = fsl_package::emit(
         &chatter.checked,
@@ -1594,7 +1594,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
             panic!("the package input resolves its emitted claim occurrence: {refusal:?}")
         });
     assert_eq!(
-        package_evaluator.protocol_fairness(),
+        package_evaluator.protocol_fairness(), // 4e
         evaluator_clause.protocol_fairness(),
         "the package reader preserves the producer's authored protocol target"
     );

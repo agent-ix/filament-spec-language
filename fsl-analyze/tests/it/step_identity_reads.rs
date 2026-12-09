@@ -60,7 +60,7 @@ fn node_of(make: fn(&str) -> Case, kind: &str, node: &str) -> usize {
     let case = make(&format!(
         "always[0,1] holds(present({read}) or not present({read}))"
     ));
-    let reads = case.checked.graph().temporal_clauses()[0].step_reads();
+    let reads = fsl_semantics::source::clause_step_reads(&case.checked.graph().temporal_clauses()[0]);
     let ids = if kind == "message" {
         reads.message
     } else {

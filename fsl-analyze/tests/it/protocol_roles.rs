@@ -1754,9 +1754,9 @@ fn an_each_fairness_member_over_a_role_owned_node_emits_as_over_any_node() {
     assert!(matches!(
         clause
             .protocol_fairness()
-            .next()
+            .next() // 4e
             .map(|(constraint, _)| &constraint.target),
-        Some(fsl_semantics::check::CheckedProtocolTarget::AttemptNode { .. })
+        Some(fsl_semantics::check::CheckedProtocolTarget::AttemptNode { .. }) // 4e
     ));
 }
 
