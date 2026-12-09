@@ -9,9 +9,10 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
 
+test_support_public!(pub(super),
 /// Actual bounded fair-proof checking stages, for default-off observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BoundedFairProbabilityPhase {
+enum BoundedFairProbabilityPhase {
     /// Strict objective intake.
     Intake,
     /// Looking up an operation's actual declaring model identity.
@@ -22,7 +23,7 @@ pub enum BoundedFairProbabilityPhase {
     Graph,
     /// Checking offered values and remaining-horizon ranks.
     Equality,
-}
+});
 
 pub(super) struct Control<'a> {
     cancel: &'a Cancel,
