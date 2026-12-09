@@ -17,7 +17,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::model::clause_observation::Observation;
+use filament_checked::model::observation::Observation;
 use fsl_semantics::model::object_environment::{ObservedRead, ReadLog};
 use fsl_semantics::model::observation::AdmittedObservations;
 use fsl_semantics::model::state::StateModel;
@@ -1095,11 +1095,11 @@ impl<'a> ModelSystem<'a> {
     /// [`FootprintRefusal`] as [`Self::atom_reads`] refuses.
     pub fn state_graph_reads(
         &self,
-        claim: &fsl_semantics::source::CheckedStateGraphClaim,
+        claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
         role: fsl_semantics::source::PredicateRole,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
         use fsl_semantics::source::PredicateRole;
-        let (from, target) = claim.node_predicates();
+        let (from, target) = fsl_semantics::source::node_predicates(claim.form());
         let predicate = match role {
             PredicateRole::From => from,
             PredicateRole::Target => Some(target),
@@ -1107,7 +1107,7 @@ impl<'a> ModelSystem<'a> {
         let Some(over) = claim.over() else {
             return Ok(BTreeSet::new());
         };
-        let parameter = (over.name.clone(), ValueType::Reference(over.object.clone()));
+        let parameter = (over.name().to_owned(), ValueType::Reference(over.object().clone()));
         match predicate {
             None => Ok(BTreeSet::new()),
             Some(predicate) if predicate.package().is_some() => {

@@ -106,11 +106,12 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
         context: declaration.context.clone(),
         operation: None,
         operations: input.operations.clone(),
-        named_populations: package
-            .graph()
-            .state_clause(clause)
-            .expect("checked clause")
-            .named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(
+            package
+                .graph()
+                .state_clause(clause)
+                .expect("checked clause"),
+        ),
     };
     let package_observations = observations_from(
         clause,
@@ -139,7 +140,8 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
         .graph()
         .state_clause(clause)
         .expect("checked clause")
-        .body()];
+        .body()
+        .root()];
     let mut stops = Vec::new();
     while let Some(node) = pending.pop() {
         if matches!(node.kind(), NodeKind::Query { .. }) {

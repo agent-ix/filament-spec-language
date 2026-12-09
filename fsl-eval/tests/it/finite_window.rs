@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits, Undefined};
 use fsl_eval::temporal::{
@@ -19,7 +20,6 @@ use fsl_eval::temporal::{
     TemporalRefusal, TemporalTrace, TimestampedObservation, TimestampedTrace, UndefinedCause,
     Valuation, Watermark, WindowClock, WindowProgress, WindowVerdict,
 };
-use fsl_semantics::check::FormulaNode;
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 

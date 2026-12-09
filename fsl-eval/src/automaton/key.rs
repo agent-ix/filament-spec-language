@@ -41,6 +41,7 @@
 
 use filament_canonical::{Limits, Node, NodeRef};
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{
     Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
@@ -48,7 +49,6 @@ use filament_exact::{NodeKey, Value};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::source::TemporalClauseNode;
 use ix_trace_rs::implements;
 
 use super::key_state::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
@@ -320,17 +320,12 @@ impl StateContext {
     /// The context of an FSL source clause, retaining its checked source
     /// property classification alongside the provider evaluator projection.
     pub fn clause_from_source(
-        node: &TemporalClauseNode,
+        node: &CheckedTemporalClauseNode,
         occurrence: OccurrenceKey,
         binding: Vec<ContextBinding>,
     ) -> Self {
-        let clause = node.clause().evaluator_view();
-        Self::clause_with_property_form(
-            &clause,
-            occurrence,
-            binding,
-            fsl_semantics::source::temporal_property_form(node),
-        )
+        let clause = node.clause();
+        Self::clause_with_property_form(&clause, occurrence, binding, node.clause().property_form())
     }
 
     fn clause_with_property_form(
@@ -967,10 +962,9 @@ pub fn is_safety_translated(clause: &CheckedTemporalClause) -> bool {
 
 /// Whether the source clause's evaluator projection translates as safety,
 /// retaining the FSL-owned property-form classification when present.
-pub fn is_safety_translated_from_source(node: &TemporalClauseNode) -> bool {
-    let clause = node.clause().evaluator_view();
-    safety_shape_with_property_form(&clause, fsl_semantics::source::temporal_property_form(node))
-        .is_some()
+pub fn is_safety_translated_from_source(node: &CheckedTemporalClauseNode) -> bool {
+    let clause = node.clause();
+    safety_shape_with_property_form(&clause, node.clause().property_form()).is_some()
 }
 
 /// The kind of subject a clause ranges over: FR-338 fixes its past-window
@@ -1119,7 +1113,7 @@ impl SafetyStates {
     /// Build safety states from the paired FSL source clause so its checked
     /// property-form classification remains authoritative.
     pub fn clause_from_source(
-        node: &TemporalClauseNode,
+        node: &CheckedTemporalClauseNode,
         context: &StateContext,
         subject: SubjectKind,
     ) -> Result<Self, TranslationRefusal> {
@@ -1129,17 +1123,17 @@ impl SafetyStates {
     /// Retain source classification under the caller canonical identity allowance.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn clause_from_source_with_limits(
-        node: &TemporalClauseNode,
+        node: &CheckedTemporalClauseNode,
         context: &StateContext,
         subject: SubjectKind,
         identity: IdentityLimits,
     ) -> Result<Self, TranslationRefusal> {
-        let clause = node.clause().evaluator_view();
+        let clause = node.clause();
         Self::clause_with_property_form(
             &clause,
             context,
             subject,
-            fsl_semantics::source::temporal_property_form(node),
+            node.clause().property_form(),
             identity,
         )
     }

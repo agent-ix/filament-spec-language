@@ -65,7 +65,7 @@ fn read(
 /// alone cannot resolve the unit `ms`), handed to `inspect`.
 fn timestamped<R>(
     body: &str,
-    inspect: impl FnOnce(&fsl_semantics::check::CheckedTemporalClause) -> R,
+    inspect: impl FnOnce(&filament_checked::model::temporal::CheckedTemporalClause) -> R,
 ) -> R {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
@@ -529,7 +529,7 @@ fn event_clause<R>(
     prelude: &str,
     over: &str,
     body: &str,
-    inspect: impl FnOnce(&fsl_semantics::check::CheckedTemporalClause) -> R,
+    inspect: impl FnOnce(&filament_checked::model::temporal::CheckedTemporalClause) -> R,
 ) -> R {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
@@ -571,7 +571,7 @@ fn event_clause<R>(
 /// The reading at `position` of the one aggregate atom of `clause`, compared
 /// with `threshold`, over `samples`.
 fn read_clause(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     threshold: Rational,
     samples: &[AggregateSample],
     position: u64,

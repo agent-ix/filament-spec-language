@@ -22,6 +22,7 @@ use filament_semantic_value::declaration::{
     ObjectTypeDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::EnumMemberIndex;
+use fsl_semantics::ExpressionRecord;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -660,7 +661,7 @@ mod checked {
     use fsl_forms::{BinaryOperator, BinderQuery, Expression, TypeForm};
     use fsl_package::CheckedPackage;
     use fsl_semantics::check::{
-        CheckCause, CheckedExpression, EnumBinding, PackageDeclarations, SemanticCheckRefusal,
+        CheckCause, EnumBinding, PackageDeclarations, SemanticCheckRefusal,
     };
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::value::enumeration::{
@@ -705,7 +706,7 @@ mod checked {
         package: &CheckedPackage,
         parameters: &[(&str, ValueType)],
         expression: &Expression,
-    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
+    ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         package.graph().check_expression(
             parameters
                 .iter()

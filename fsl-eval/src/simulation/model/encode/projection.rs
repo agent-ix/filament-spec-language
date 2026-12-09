@@ -7,13 +7,13 @@ use std::collections::BTreeMap;
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::timed::ClockPlaceStep;
 use filament_exact::{
     CollectionKind, EffectiveId, FieldValue, IeeeWidth, Integer, NodeKey, ObjectReference,
     Timestamp, UnitId, Uuid, Value, VariantId,
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
-use fsl_semantics::source::PlaceStep;
 use ix_trace_rs::implements;
 
 use super::{DeclarationRecord, Enc, KeyNames, Placeholder, Typing};
@@ -1014,13 +1014,13 @@ pub(super) fn reference(source: &ObjectReference) -> Enc {
 pub(super) fn clock_place(
     object: &ObjectReference,
     field: &DeclarationKey,
-    path: &[PlaceStep],
+    path: &[ClockPlaceStep],
     slots: &[usize],
 ) -> Enc {
     retained(|sink| project_clock_place(sink, object, field, path, slots))
 }
 
-pub(super) fn clock_place_step(step: &PlaceStep, slot: Option<usize>) -> Enc {
+pub(super) fn clock_place_step(step: &ClockPlaceStep, slot: Option<usize>) -> Enc {
     retained(|sink| project_clock_place_step(sink, step, slot))
 }
 
@@ -1031,7 +1031,7 @@ pub(super) fn project_clock_place<S: ValueSink>(
     sink: &mut S,
     object: &ObjectReference,
     field: &DeclarationKey,
-    path: &[PlaceStep],
+    path: &[ClockPlaceStep],
     slots: &[usize],
 ) -> Result<(), S::Error> {
     sink.visit()?;
@@ -1044,7 +1044,7 @@ pub(super) fn project_clock_place<S: ValueSink>(
         sink.begin_array(ArrayOrder::Retained)?;
         let mut slots = slots.iter();
         for step in path {
-            let slot = if matches!(step, PlaceStep::Slot(_)) {
+            let slot = if matches!(step, ClockPlaceStep::Slot(_)) {
                 slots.next().copied()
             } else {
                 None
@@ -1058,20 +1058,20 @@ pub(super) fn project_clock_place<S: ValueSink>(
 #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
 fn project_clock_place_step<S: ValueSink>(
     sink: &mut S,
-    step: &PlaceStep,
+    step: &ClockPlaceStep,
     slot: Option<usize>,
 ) -> Result<(), S::Error> {
     sink.visit()?;
     match step {
-        PlaceStep::Field(name) => tagged(sink, "field", |sink| {
+        ClockPlaceStep::Field(name) => tagged(sink, "field", |sink| {
             sink.name("name")?;
             sink.text(name.as_str())
         }),
-        PlaceStep::Union(case) => tagged(sink, "union", |sink| {
+        ClockPlaceStep::Union(case) => tagged(sink, "union", |sink| {
             sink.name("case")?;
             sink.text(case.as_str())
         }),
-        PlaceStep::Slot(_) => tagged(sink, "slot", |sink| {
+        ClockPlaceStep::Slot(_) => tagged(sink, "slot", |sink| {
             sink.name("index")?;
             match slot {
                 Some(index) => match u64::try_from(index) {

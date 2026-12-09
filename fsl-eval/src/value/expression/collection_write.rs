@@ -6,10 +6,11 @@
 //! constant).
 //!
 //! The written collection is evaluated whole, and each occurrence of `E` is
-//! walked beside its checked [`Written`] record to say where it comes from.
+//! walked beside its checked [`CheckedClockWritten`] record to say where it comes from.
 //! Which occurrence each slot of the result is, the caller decides by value
 //! (see [`WrittenCollection::Computed`]).
 
+use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::model::timed::ClockId;
 use filament_checked::node::{Connective, NodeKind, Visit};
 use filament_checked::CheckedNode;
@@ -19,7 +20,6 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
-use fsl_semantics::source::Written;
 use fsl_semantics::CheckedGraph;
 use std::marker::PhantomData;
 
@@ -84,10 +84,10 @@ pub(super) fn evaluate(
     graph: &CheckedGraph,
     setup: &ClauseSetup<'_>,
     field: &str,
-    written: &Written,
+    written: &CheckedClockWritten,
     meter: &mut Meter,
 ) -> Result<Option<WrittenCollection>, CallFailure> {
-    let Some(right) = written_side(setup.declaration.body(), field) else {
+    let Some(right) = written_side(setup.declaration.body().root(), field) else {
         return Ok(None);
     };
     let mut frame: Vec<Option<Value>> = setup.bindings.iter().cloned().map(Some).collect();
@@ -204,7 +204,7 @@ impl Walk<'_, '_, '_> {
     /// known.
     fn occurrences<'x, 'n>(
         &mut self,
-        written: &'x Written,
+        written: &'x CheckedClockWritten,
         node: CheckedNode<'n>,
     ) -> Result<Vec<Occurrence>, Short> {
         #[cfg(feature = "test-support")]
@@ -221,9 +221,13 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The one occurrence the element `node`, checked as `written`, is.
-    fn element(&mut self, written: &Written, node: CheckedNode<'_>) -> Result<Occurrence, Short> {
+    fn element(
+        &mut self,
+        written: &CheckedClockWritten,
+        node: CheckedNode<'_>,
+    ) -> Result<Occurrence, Short> {
         match (written, node.kind()) {
-            (Written::Element(_), NodeKind::Local(slot)) => {
+            (CheckedClockWritten::Element(_), NodeKind::Local(slot)) => {
                 let value = self
                     .frame
                     .get(*slot)
@@ -239,7 +243,7 @@ impl Walk<'_, '_, '_> {
                     .ok_or(Short::Fault("collection-write-unbound-element"))?;
                 Ok((value, provenance))
             }
-            (Written::Fresh(clocks), NodeKind::Record { .. }) => {
+            (CheckedClockWritten::Fresh(clocks), NodeKind::Record { .. }) => {
                 Ok((self.value(node)?, Provenance::Fresh(clocks.clone())))
             }
             _ => Err(Short::Fault("collection-write-shape")),
@@ -279,7 +283,7 @@ enum Then<'x, 'n> {
     /// bound to it and carrying its provenance.
     Map {
         slot: usize,
-        written: &'x Written,
+        written: &'x CheckedClockWritten,
         body: CheckedNode<'n>,
     },
 }
@@ -288,11 +292,11 @@ enum Then<'x, 'n> {
 /// expression.
 struct Occurrences<'s, 'w, 'a, 'm, 'x, 'n> {
     walk: &'s mut Walk<'w, 'a, 'm>,
-    nodes: PhantomData<(&'x Written, CheckedNode<'n>)>,
+    nodes: PhantomData<(&'x CheckedClockWritten, CheckedNode<'n>)>,
 }
 
 impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, 'x, 'n> {
-    type Node = (&'x Written, CheckedNode<'n>);
+    type Node = (&'x CheckedClockWritten, CheckedNode<'n>);
     type Frame = Then<'x, 'n>;
     type Out = Vec<Occurrence>;
     type Err = Short;
@@ -304,8 +308,8 @@ impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, 'x, 'n> {
     ) -> Result<Entered<Self::Frame, Self::Out>, Short> {
         let shape = || Short::Fault("collection-write-shape");
         match (written, node.kind()) {
-            (Written::Field { pre: false, .. }, _) => Err(Short::PostState),
-            (Written::Field { field, pre: true }, _) => {
+            (CheckedClockWritten::Field { pre: false, .. }, _) => Err(Short::PostState),
+            (CheckedClockWritten::Field { field, pre: true }, _) => {
                 let Value::Collection(collection) = self.walk.value(node)? else {
                     return Err(shape());
                 };
@@ -326,7 +330,10 @@ impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, 'x, 'n> {
                         .collect(),
                 ))
             }
-            (Written::Literal { occurrences, .. }, NodeKind::Collection { elements, .. }) => {
+            (
+                CheckedClockWritten::Literal { occurrences, .. },
+                NodeKind::Collection { elements, .. },
+            ) => {
                 if occurrences.len() != elements.len() {
                     return Err(shape());
                 }
@@ -337,10 +344,12 @@ impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, 'x, 'n> {
                     .collect::<Result<_, _>>()
                     .map(Entered::Done)
             }
-            (Written::Flatten(inner), NodeKind::Flatten(operand)) => {
+            (CheckedClockWritten::Flatten(inner), NodeKind::Flatten(operand)) => {
                 let operand = node.at(*operand);
-                let (Written::Literal { occurrences, .. }, NodeKind::Collection { elements, .. }) =
-                    (&**inner, operand.kind())
+                let (
+                    CheckedClockWritten::Literal { occurrences, .. },
+                    NodeKind::Collection { elements, .. },
+                ) = (&**inner, operand.kind())
                 else {
                     return Err(shape());
                 };
@@ -355,12 +364,12 @@ impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, 'x, 'n> {
                 );
                 Ok(Entered::Open(Then::Flatten))
             }
-            (Written::Convert(inner), NodeKind::ConvertCollection { operand, .. }) => {
+            (CheckedClockWritten::Convert(inner), NodeKind::ConvertCollection { operand, .. }) => {
                 kids.push((&**inner, node.at(*operand)));
                 Ok(Entered::Open(Then::Convert))
             }
             (
-                Written::Filter(source),
+                CheckedClockWritten::Filter(source),
                 NodeKind::Query {
                     visit: Visit::Filter,
                     slot,
@@ -376,7 +385,7 @@ impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, 'x, 'n> {
                 }))
             }
             (
-                Written::Map { source, body },
+                CheckedClockWritten::Map { source, body },
                 NodeKind::Query {
                     visit: Visit::Map,
                     slot,

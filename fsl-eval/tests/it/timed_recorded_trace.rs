@@ -10,6 +10,8 @@ use filament_checked::model::temporal::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::temporal_laws::assert_temporal_outcome;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Integer, Meter, Rational};
 use fsl_eval::temporal::{
@@ -18,8 +20,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_clauses, CheckedTemporalClause, ClockConfiguration, FormulaNode, PackageDeclarations,
-    SCALAR_LIMITS_UNLIMITED,
+    check_clauses, ClockConfiguration, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;

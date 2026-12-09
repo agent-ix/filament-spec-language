@@ -18,7 +18,10 @@ use std::convert::Infallible;
 
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::task::ClockOp;
-use fsl_semantics::source::{ClockConstraint, ConvexPart, PlaceStep, Written};
+use filament_checked::model::timed::CheckedClockConstraint;
+use filament_checked::model::timed::CheckedClockGuardPart;
+use filament_checked::model::timed::CheckedClockWritten;
+use filament_checked::model::timed::ClockPlaceStep;
 use ix_trace_rs::implements;
 
 use super::{
@@ -549,7 +552,9 @@ impl TimedSystem<'_, '_> {
     /// of each quantifier family below it (FR-230 "Family parts"), and each
     /// time invariant's bounds. Empty for a model with no clocks.
     #[implements("FR-236-AC-3")]
-    pub(in crate::simulation::model) fn compared_constraints(&self) -> Vec<&ClockConstraint> {
+    pub(in crate::simulation::model) fn compared_constraints(
+        &self,
+    ) -> Vec<&CheckedClockConstraint> {
         infallible(self.compared_constraints_in(&mut LegacyFunding))
     }
 
@@ -565,7 +570,7 @@ impl TimedSystem<'_, '_> {
         &self,
         budget: &mut dyn ModelKeyBudget,
         cancel: &Cancel,
-    ) -> Result<Vec<&ClockConstraint>, ModelKeyError> {
+    ) -> Result<Vec<&CheckedClockConstraint>, ModelKeyError> {
         self.compared_constraints_in(&mut CallerFunding { budget, cancel })
     }
 
@@ -573,7 +578,7 @@ impl TimedSystem<'_, '_> {
     fn compared_constraints_in<A: SourceFunding>(
         &self,
         funding: &mut A,
-    ) -> Result<Vec<&ClockConstraint>, A::Error> {
+    ) -> Result<Vec<&CheckedClockConstraint>, A::Error> {
         funding.work(1)?;
         let Some(model) = self.timed_model() else {
             return Ok(Vec::new());
@@ -999,10 +1004,10 @@ fn infallible<T>(result: Result<T, Infallible>) -> T {
 /// Preserve the original breadth-first family order and final invariant order.
 #[implements("FR-236-AC-3", "FSpec-FR-725-AC-16")]
 fn collect_constraints<'a, A: SourceFunding>(
-    guards: impl Iterator<Item = &'a [ConvexPart]>,
-    invariants: impl Iterator<Item = &'a [ClockConstraint]>,
+    guards: impl Iterator<Item = &'a [CheckedClockGuardPart]>,
+    invariants: impl Iterator<Item = &'a [CheckedClockConstraint]>,
     funding: &mut A,
-) -> Result<Vec<&'a ClockConstraint>, A::Error> {
+) -> Result<Vec<&'a CheckedClockConstraint>, A::Error> {
     let mut parts = Vec::new();
     for guard in guards {
         funding.work(1)?;
@@ -1041,8 +1046,8 @@ fn collect_constraints<'a, A: SourceFunding>(
 fn carry_moves<
     'a,
     A: SourceFunding,
-    I: Iterator<Item = (usize, &'a [PlaceStep])>,
-    W: Iterator<Item = (&'a str, &'a Written)>,
+    I: Iterator<Item = (usize, &'a [ClockPlaceStep])>,
+    W: Iterator<Item = (&'a str, &'a CheckedClockWritten)>,
 >(
     clocks: impl Fn() -> I,
     writes: impl Iterator<Item = W>,
@@ -1112,7 +1117,7 @@ fn raise_caps<T: Clone + Ord, A: SourceFunding>(
 /// The receiver's collection fields `written` carries elements from, in
 /// pre-order. Both callers use the same explicit heap stack at any depth.
 #[cfg(test)]
-fn fields_read<'w>(written: &'w Written, read: &mut Vec<&'w str>) {
+fn fields_read<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {
     infallible(fields_read_in(written, read, &mut LegacyFunding));
 }
 
@@ -1121,7 +1126,7 @@ fn fields_read<'w>(written: &'w Written, read: &mut Vec<&'w str>) {
 #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
 #[implements("FR-356-AC-11")]
 fn fields_read_in<'w, A: SourceFunding>(
-    written: &'w Written,
+    written: &'w CheckedClockWritten,
     read: &mut Vec<&'w str>,
     funding: &mut A,
 ) -> Result<(), A::Error> {
@@ -1130,17 +1135,19 @@ fn fields_read_in<'w, A: SourceFunding>(
     while let Some(written) = pending.pop() {
         funding.work(1)?;
         match written {
-            Written::Field { field, .. } => funding.push(read, field.as_str())?,
-            Written::Element(_) | Written::Fresh(_) => {}
-            Written::Literal { occurrences, .. } => {
+            CheckedClockWritten::Field { field, .. } => funding.push(read, field.as_str())?,
+            CheckedClockWritten::Element(_) | CheckedClockWritten::Fresh(_) => {}
+            CheckedClockWritten::Literal { occurrences, .. } => {
                 for occurrence in occurrences.iter().rev() {
                     funding.push(&mut pending, occurrence)?;
                 }
             }
-            Written::Filter(source) | Written::Flatten(source) | Written::Convert(source) => {
+            CheckedClockWritten::Filter(source)
+            | CheckedClockWritten::Flatten(source)
+            | CheckedClockWritten::Convert(source) => {
                 funding.push(&mut pending, source.as_ref())?
             }
-            Written::Map { source, body } => {
+            CheckedClockWritten::Map { source, body } => {
                 funding.push(&mut pending, body.as_ref())?;
                 funding.push(&mut pending, source.as_ref())?;
             }
@@ -1161,13 +1168,13 @@ fn name_equal<A: SourceFunding>(
 /// The steps of a clock's path below a slot of the original named collection.
 #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
 fn below_slot<'p, A: SourceFunding>(
-    path: &'p [PlaceStep],
+    path: &'p [ClockPlaceStep],
     collection: &str,
     funding: &mut A,
-) -> Result<Option<&'p [PlaceStep]>, A::Error> {
+) -> Result<Option<&'p [ClockPlaceStep]>, A::Error> {
     funding.work(1)?;
     match path {
-        [PlaceStep::Field(head), PlaceStep::Slot(_), below @ ..]
+        [ClockPlaceStep::Field(head), ClockPlaceStep::Slot(_), below @ ..]
             if name_equal(head, collection, funding)? =>
         {
             Ok(Some(below))
@@ -1180,8 +1187,8 @@ fn below_slot<'p, A: SourceFunding>(
 /// original field/union names and path positions still distinguish places.
 #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
 fn same_place<A: SourceFunding>(
-    left: &[PlaceStep],
-    right: &[PlaceStep],
+    left: &[ClockPlaceStep],
+    right: &[ClockPlaceStep],
     funding: &mut A,
 ) -> Result<bool, A::Error> {
     funding.work(1)?;
@@ -1191,14 +1198,16 @@ fn same_place<A: SourceFunding>(
     for (left, right) in left.iter().zip(right) {
         funding.work(1)?;
         let equal = match (left, right) {
-            (PlaceStep::Slot(_), PlaceStep::Slot(_)) => true,
-            (PlaceStep::Field(left), PlaceStep::Field(right))
-            | (PlaceStep::Union(left), PlaceStep::Union(right)) => {
+            (ClockPlaceStep::Slot(_), ClockPlaceStep::Slot(_)) => true,
+            (ClockPlaceStep::Field(left), ClockPlaceStep::Field(right))
+            | (ClockPlaceStep::Union(left), ClockPlaceStep::Union(right)) => {
                 name_equal(left, right, funding)?
             }
-            (PlaceStep::Field(_), PlaceStep::Union(_) | PlaceStep::Slot(_))
-            | (PlaceStep::Union(_), PlaceStep::Field(_) | PlaceStep::Slot(_))
-            | (PlaceStep::Slot(_), PlaceStep::Field(_) | PlaceStep::Union(_)) => false,
+            (ClockPlaceStep::Field(_), ClockPlaceStep::Union(_) | ClockPlaceStep::Slot(_))
+            | (ClockPlaceStep::Union(_), ClockPlaceStep::Field(_) | ClockPlaceStep::Slot(_))
+            | (ClockPlaceStep::Slot(_), ClockPlaceStep::Field(_) | ClockPlaceStep::Union(_)) => {
+                false
+            }
         };
         if !equal {
             return Ok(false);
@@ -1338,21 +1347,20 @@ mod tests {
         }
     }
 
-    fn constraint(clock: usize, bound: i64) -> ClockConstraint {
-        ClockConstraint::from_parts(
+    fn constraint(clock: usize, bound: i64) -> CheckedClockConstraint {
+        filament_checked::construct::checked_clock_constraint(
             filament_checked::model::timed::ClockId::from_index(clock),
             Vec::new(),
             Vec::new(),
             None,
             filament_checked::model::task::ClockOp::GreaterOrEqual,
             exact(bound),
-            fsl_foundation::Span { start: 0, end: 0 },
             None,
         )
     }
 
-    fn part(clocks: Vec<ClockConstraint>) -> ConvexPart {
-        ConvexPart::from_parts(
+    fn part(clocks: Vec<CheckedClockConstraint>) -> CheckedClockGuardPart {
+        filament_checked::construct::checked_clock_guard_part(
             None,
             Vec::new(),
             Vec::new(),
@@ -1362,7 +1370,6 @@ mod tests {
             clocks,
             Vec::new(),
         )
-        .unwrap()
     }
 
     #[trace("FR-236-AC-3", "FSpec-FR-725-AC-16")]
@@ -1441,26 +1448,20 @@ mod tests {
         assert_eq!(denied.storage, 0);
     }
 
-    fn shape(ordered: bool) -> fsl_semantics::check::CollectionShape {
-        fsl_semantics::check::CollectionShape {
-            ordered,
-            unique: !ordered,
-            min: 0,
-            max: Some(8),
-            map: false,
-        }
+    fn shape(ordered: bool) -> filament_checked::model::timed::ClockCollectionShape {
+        filament_checked::construct::clock_collection_shape(ordered, !ordered, 0, Some(8), false)
     }
-    fn clock_path(collection: &str, ordered: bool) -> Vec<PlaceStep> {
+    fn clock_path(collection: &str, ordered: bool) -> Vec<ClockPlaceStep> {
         vec![
-            PlaceStep::Field(collection.into()),
-            PlaceStep::Slot(shape(ordered)),
-            PlaceStep::Union("active".into()),
-            PlaceStep::Field("x".into()),
-            PlaceStep::Slot(shape(ordered)),
+            ClockPlaceStep::Field(collection.into()),
+            ClockPlaceStep::Slot(shape(ordered)),
+            ClockPlaceStep::Union("active".into()),
+            ClockPlaceStep::Field("x".into()),
+            ClockPlaceStep::Slot(shape(ordered)),
         ]
     }
-    fn carried(field: &str) -> Written {
-        Written::Field {
+    fn carried(field: &str) -> CheckedClockWritten {
+        CheckedClockWritten::Field {
             field: field.into(),
             pre: true,
         }
@@ -1479,14 +1480,14 @@ mod tests {
             ("b", carried("a")),
             (
                 "c",
-                Written::Map {
-                    source: Box::new(Written::Filter(Box::new(carried("a")))),
-                    body: Box::new(Written::Literal {
+                CheckedClockWritten::Map {
+                    source: Box::new(CheckedClockWritten::Filter(Box::new(carried("a")))),
+                    body: Box::new(CheckedClockWritten::Literal {
                         kind: filament_exact::CollectionKind::Sequence,
                         occurrences: vec![
-                            Written::Fresh(Vec::new()),
-                            Written::Element("e".into()),
-                            Written::Convert(Box::new(carried("b"))),
+                            CheckedClockWritten::Fresh(Vec::new()),
+                            CheckedClockWritten::Element("e".into()),
+                            CheckedClockWritten::Convert(Box::new(carried("b"))),
                             carried("a"),
                         ],
                     }),
@@ -1673,7 +1674,7 @@ mod tests {
             work_limit: 4,
             ..Admission::default()
         };
-        let path = [PlaceStep::Field("λ".into())];
+        let path = [ClockPlaceStep::Field("λ".into())];
         assert_eq!(
             same_place(
                 &path,
@@ -1693,8 +1694,8 @@ mod tests {
         assert_eq!(denied.storage, 0);
         let mut admitted = Admission::default();
         assert!(same_place(
-            &[PlaceStep::Slot(shape(true))],
-            &[PlaceStep::Slot(shape(false))],
+            &[ClockPlaceStep::Slot(shape(true))],
+            &[ClockPlaceStep::Slot(shape(false))],
             &mut CallerFunding {
                 budget: &mut admitted,
                 cancel: &cancel
@@ -1702,8 +1703,8 @@ mod tests {
         )
         .unwrap());
         assert!(!same_place(
-            &[PlaceStep::Field("x".into())],
-            &[PlaceStep::Union("x".into())],
+            &[ClockPlaceStep::Field("x".into())],
+            &[ClockPlaceStep::Union("x".into())],
             &mut CallerFunding {
                 budget: &mut admitted,
                 cancel: &cancel
@@ -1753,24 +1754,26 @@ mod tests {
 
 #[cfg(test)]
 mod fields_read_tests {
-    use super::{fields_read, Written};
+    use super::{fields_read, CheckedClockWritten};
     use filament_exact::CollectionKind;
     use ix_trace_rs::trace;
 
     /// The recursive body [`fields_read`] replaced.
-    fn recursive<'w>(written: &'w Written, read: &mut Vec<&'w str>) {
+    fn recursive<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {
         match written {
-            Written::Field { field, .. } => read.push(field),
-            Written::Element(_) | Written::Fresh(_) => {}
-            Written::Literal { occurrences, .. } => {
+            CheckedClockWritten::Field { field, .. } => read.push(field),
+            CheckedClockWritten::Element(_) | CheckedClockWritten::Fresh(_) => {}
+            CheckedClockWritten::Literal { occurrences, .. } => {
                 for occurrence in occurrences {
                     recursive(occurrence, read);
                 }
             }
-            Written::Filter(source) | Written::Flatten(source) | Written::Convert(source) => {
+            CheckedClockWritten::Filter(source)
+            | CheckedClockWritten::Flatten(source)
+            | CheckedClockWritten::Convert(source) => {
                 recursive(source, read);
             }
-            Written::Map { source, body } => {
+            CheckedClockWritten::Map { source, body } => {
                 recursive(source, read);
                 recursive(body, read);
             }
@@ -1788,7 +1791,7 @@ mod fields_read_tests {
         }
     }
 
-    fn random(rng: &mut Rng, depth: usize) -> Written {
+    fn random(rng: &mut Rng, depth: usize) -> CheckedClockWritten {
         let choice = if depth == 0 {
             rng.below(3)
         } else {
@@ -1796,20 +1799,20 @@ mod fields_read_tests {
         };
         let inner = |rng: &mut Rng| Box::new(random(rng, depth.saturating_sub(1)));
         match choice {
-            0 => Written::Field {
+            0 => CheckedClockWritten::Field {
                 field: format!("f{}", rng.below(9)),
                 pre: rng.below(2) == 0,
             },
-            1 => Written::Element("e".to_owned()),
-            2 => Written::Fresh(Vec::new()),
-            3 => Written::Literal {
+            1 => CheckedClockWritten::Element("e".to_owned()),
+            2 => CheckedClockWritten::Fresh(Vec::new()),
+            3 => CheckedClockWritten::Literal {
                 kind: CollectionKind::Sequence,
                 occurrences: (0..rng.below(4)).map(|_| random(rng, depth - 1)).collect(),
             },
-            4 => Written::Filter(inner(rng)),
-            5 => Written::Flatten(inner(rng)),
-            6 => Written::Convert(inner(rng)),
-            _ => Written::Map {
+            4 => CheckedClockWritten::Filter(inner(rng)),
+            5 => CheckedClockWritten::Flatten(inner(rng)),
+            6 => CheckedClockWritten::Convert(inner(rng)),
+            _ => CheckedClockWritten::Map {
                 source: inner(rng),
                 body: inner(rng),
             },
@@ -1833,7 +1836,7 @@ mod fields_read_tests {
     }
 
     /// A field under 100,000 nested `flatten`s and `map` sources is read on a
-    /// 512 KiB stack; `Written` drops without recursion, so the test leaves
+    /// 512 KiB stack; `CheckedClockWritten` drops without recursion, so the test leaves
     /// it to drop at the end.
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
@@ -1841,17 +1844,17 @@ mod fields_read_tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                let mut written = Written::Field {
+                let mut written = CheckedClockWritten::Field {
                     field: "deep".to_owned(),
                     pre: true,
                 };
                 for level in 0..100_000 {
                     written = if level % 2 == 0 {
-                        Written::Flatten(Box::new(written))
+                        CheckedClockWritten::Flatten(Box::new(written))
                     } else {
-                        Written::Map {
+                        CheckedClockWritten::Map {
                             source: Box::new(written),
-                            body: Box::new(Written::Element("e".to_owned())),
+                            body: Box::new(CheckedClockWritten::Element("e".to_owned())),
                         }
                     };
                 }

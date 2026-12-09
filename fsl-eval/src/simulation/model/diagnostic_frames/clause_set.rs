@@ -5,6 +5,7 @@ use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::mem::size_of;
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_eval::CallFailure;
 use filament_exact::Value;
 use filament_semantic_value::call::InputRefusal;
@@ -13,7 +14,6 @@ use fsl_foundation::budget::DiagnosticStop;
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use fsl_semantics::model::observation::{AdmittedObservations, Observation};
-use fsl_semantics::source::CheckedStateClause;
 
 use super::super::contracts::Conjunction;
 use super::super::domain::values::Values;
@@ -63,7 +63,7 @@ enum Resolved<'clause> {
 }
 
 impl Resolved<'_> {
-    fn observation(&self) -> fsl_semantics::model::clause_observation::Observation {
+    fn observation(&self) -> filament_checked::model::observation::Observation {
         match self {
             Self::Source(clause) => clause.observation(),
             Self::Package(projected) => projected.clause.observation(),
@@ -206,7 +206,7 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
                     let identical = self.metadata(&mut |values| {
                         values
                             .budget
-                            .nodes_equal(clause.node(), &observations.clause)
+                            .nodes_equal(clause.identity(), &observations.clause)
                     })?;
                     if !identical {
                         return Err(InputRefusal::ObservationsMismatch.into());
@@ -475,7 +475,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
         &self,
         name: &QualifiedName,
         observations: &AdmittedObservations<O>,
-    ) -> Result<fsl_semantics::model::clause_observation::Observation, CallFailure> {
+    ) -> Result<filament_checked::model::observation::Observation, CallFailure> {
         Ok(self.resolve(name, observations)?.observation())
     }
 

@@ -6,6 +6,7 @@
 #[path = "support/cause_assertions.rs"]
 mod cause_assertions;
 
+use fsl_semantics::ExpressionRecord;
 use filament_eval::FamilyOutcome;
 use filament_exact::EffectiveId;
 use filament_exact::NodeKey;
@@ -201,7 +202,7 @@ fn check(
     package: &CheckedPackage,
     parameters: &[(&str, ValueType)],
     expression: &Expression,
-) -> Result<fsl_semantics::check::CheckedExpression, SemanticCheckRefusal> {
+) -> Result<ExpressionRecord, SemanticCheckRefusal> {
     check_as(package, parameters, expression, None)
 }
 
@@ -212,7 +213,7 @@ fn check_as(
     parameters: &[(&str, ValueType)],
     expression: &Expression,
     expected: Option<&ValueType>,
-) -> Result<fsl_semantics::check::CheckedExpression, SemanticCheckRefusal> {
+) -> Result<ExpressionRecord, SemanticCheckRefusal> {
     let parameters = parameters
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
@@ -289,7 +290,7 @@ fn run_in(
 
 fn evaluate_checked(
     package: &CheckedPackage,
-    checked: &fsl_semantics::check::CheckedExpression,
+    checked: &ExpressionRecord,
     arguments: Vec<Value>,
     limits: ScalarLimits,
     objects: &ObjectEnvironment,
@@ -1133,7 +1134,7 @@ fn check_linked(
     package: &CheckedPackage,
     parameters: &[(&str, ValueType)],
     expression: &Expression,
-) -> Result<fsl_semantics::check::CheckedExpression, SemanticCheckRefusal> {
+) -> Result<ExpressionRecord, SemanticCheckRefusal> {
     let parameters = parameters
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))

@@ -2370,7 +2370,7 @@ mod tests {
         let population = fsl_semantics::model::key::population_node_key(&instance.population)
             .expect("the original selected population declaration key");
         let reference = system
-            .bound_reference(receiver_type, instance)
+            .bound_reference(receiver_type.clone(), instance)
             .expect("the original admitted native source reference");
         (reference, population)
     }

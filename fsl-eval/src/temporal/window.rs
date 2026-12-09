@@ -35,10 +35,12 @@
 
 use std::cmp::Ordering;
 
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::AggregateKind as CheckedKind;
+use filament_checked::model::temporal::AggregateWindow;
+use filament_checked::model::temporal::CheckedAggregate;
 use filament_exact::{Charge, ChargePoint, ComparisonOperator, Integer, Meter, Rational};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::source::{AggregateComparison, AggregateWindow, CheckedAggregate};
 
 use super::finite_window::Valuation;
 use super::letters::{AtomReading, LetterStop, UndefinedCause};
@@ -597,7 +599,7 @@ impl AggregateAtom {
         checked: &CheckedAggregate,
         threshold: Rational,
     ) -> Result<Self, TermRefusal> {
-        let kind = match &checked.kind {
+        let kind = match &checked.kind() {
             CheckedKind::Count => AggregateKind::Count,
             CheckedKind::Sum => AggregateKind::Sum,
             CheckedKind::Min => AggregateKind::Min,
@@ -605,25 +607,25 @@ impl AggregateAtom {
             CheckedKind::Fraction => AggregateKind::Fraction,
             CheckedKind::Quantile(level) => AggregateKind::Quantile(level.clone()),
         };
-        let window = match &checked.window {
+        let window = match &checked.window() {
             AggregateWindow::Positions { lower, upper } => PastWindow::Positions {
                 a: *lower,
                 b: *upper,
             },
             AggregateWindow::Duration(window) => PastWindow::Duration {
-                a: window.lower.clone(),
-                b: window.upper.clone(),
+                a: window.lower().clone(),
+                b: window.upper().clone(),
             },
         };
-        let operator = match checked.comparison {
-            AggregateComparison::Less => ComparisonOperator::Less,
-            AggregateComparison::LessEqual => ComparisonOperator::LessOrEqual,
-            AggregateComparison::Equal => ComparisonOperator::Equal,
-            AggregateComparison::GreaterEqual => ComparisonOperator::GreaterOrEqual,
-            AggregateComparison::Greater => ComparisonOperator::Greater,
+        let operator = match checked.comparison() {
+            ClockOp::Less => ComparisonOperator::Less,
+            ClockOp::LessOrEqual => ComparisonOperator::LessOrEqual,
+            ClockOp::Equal => ComparisonOperator::Equal,
+            ClockOp::GreaterOrEqual => ComparisonOperator::GreaterOrEqual,
+            ClockOp::Greater => ComparisonOperator::Greater,
         };
         Ok(Self::new(
-            AggregateTerm::new(kind, window, checked.min_count)?,
+            AggregateTerm::new(kind, window, checked.min_count())?,
             operator,
             threshold,
         ))

@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::mem::size_of;
 
+use filament_checked::model::observation::Observation as ClauseObservation;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{Cancel, CancelCause, Meter, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
@@ -16,7 +17,6 @@ use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::clause_observation::Observation as ClauseObservation;
 use fsl_semantics::model::observation::{
     admit_observations, AdmittedObservations, AnchorKind, ClauseFacts, ClauseSelection,
     ClauseSelectionInput, DocumentRef, ObservationLimits, Provisions, SelectedAnchor,
@@ -92,12 +92,12 @@ invariant BetaTrue using v on M::ConfigVersion at current { true }
             graph.model_selections(),
             graph.scope().types(),
             &ClauseFacts {
-                identity: clause.identity(),
+                identity: clause.identity().clone(),
                 kind: clause.kind(),
-                context: clause.context(),
+                context: clause.context().clone(),
                 operation: None,
                 operations: Default::default(),
-                named_populations: clause.named_reads(),
+                named_populations: fsl_semantics::source::state_clause_named_reads(clause),
             },
             &models,
             ModelNormalizationLimits::default(),

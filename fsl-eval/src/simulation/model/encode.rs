@@ -27,8 +27,8 @@ use fsl_foundation::node_wire::node_key_from_json;
 use serde_json::Value as Json;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::timed::ClockPlaceStep;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel};
-use fsl_semantics::source::PlaceStep;
 use fsl_semantics::source::{EnumBinding, VariantTypeDeclaration};
 use ix_trace_rs::implements;
 
@@ -1827,13 +1827,13 @@ pub(crate) fn reference_enc(reference: &ObjectReference) -> Enc {
 pub(super) fn clock_place_enc(
     object: &ObjectReference,
     field: &DeclarationKey,
-    path: &[PlaceStep],
+    path: &[ClockPlaceStep],
     slots: &[usize],
 ) -> Enc {
     projection::clock_place(object, field, path, slots)
 }
 
-pub(super) fn clock_place_step_enc(step: &PlaceStep, slot: Option<usize>) -> Enc {
+pub(super) fn clock_place_step_enc(step: &ClockPlaceStep, slot: Option<usize>) -> Enc {
     projection::clock_place_step(step, slot)
 }
 

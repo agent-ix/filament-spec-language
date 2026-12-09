@@ -99,6 +99,7 @@
 //! prepared value borrows the package it was prepared from; the interpreter
 //! is that case.
 
+use fsl_semantics::ExpressionRecord;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -114,7 +115,6 @@ use fsl_foundation::{Setting, SettingLimits};
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
-use fsl_semantics::source::CheckedExpression;
 use ix_trace_rs::implements;
 
 use crate::value::CheckedPackageEvaluation;
@@ -427,7 +427,7 @@ pub trait PreparedEntries {
     /// `prepare` can retain it by its [`EntrySelection::Expression`] root.
     fn evaluate_expression(
         &self,
-        _expression: &CheckedExpression,
+        _expression: &ExpressionRecord,
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
@@ -672,7 +672,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
     #[implements("FR-279-AC-6", "FR-403-AC-13")]
     fn evaluate_expression(
         &self,
-        expression: &CheckedExpression,
+        expression: &ExpressionRecord,
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
@@ -727,7 +727,7 @@ pub enum ExecuteSelection {
     Expression {
         /// The checked expression, retained by reference-counted handle so
         /// requests remain cloneable.
-        expression: Arc<CheckedExpression>,
+        expression: Arc<ExpressionRecord>,
         /// Parameter values in the order the expression declares them.
         arguments: Vec<Value>,
         /// The object environment the expression reads.
@@ -776,9 +776,12 @@ pub fn execute(
     let entry = match &request.selection {
         ExecuteSelection::Function { name, .. } => EntrySelection::function(name.clone()),
         ExecuteSelection::Clause { clause, .. } => EntrySelection::clause(clause.clone()),
-        ExecuteSelection::Expression { expression, .. } => {
-            EntrySelection::expression(package.graph().node_key(expression.root()).cloned())
-        }
+        ExecuteSelection::Expression { expression, .. } => EntrySelection::expression(
+            package
+                .graph()
+                .node_key(expression.term().body().root())
+                .cloned(),
+        ),
     };
     let interpreter = Interpreter;
     let chosen: &dyn SuppliedBackend = backends

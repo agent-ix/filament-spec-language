@@ -297,7 +297,6 @@ fn checked_dispatch_package() -> fsl_package::CheckedPackage {
 fn checked_dispatch_package_with_candidate(
     candidate: filament_checked::model::dispatch::DispatchCandidate,
 ) -> fsl_package::CheckedPackage {
-    use filament_checked::model::dispatch::DispatchTable as SourceDispatchTable;
     use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm};
     use fsl_semantics::check::{DispatchOperation, PackageDeclarations};
     let span = fsl_foundation::Span { start: 0, end: 0 };
@@ -400,7 +399,6 @@ fn set_frames(machine: &mut CheckedMachine<'_, '_>, frames: Vec<Vec<Option<Value
 #[test]
 #[trace("TC-917", "FR-090-AC-15", "FR-090-AC-16")]
 fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
-    use filament_checked::model::dispatch::DispatchCandidate;
     let node = body(|ids| NodeKind::Dispatch {
         receiver: ids[0],
         operation: 0,
@@ -514,7 +512,6 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
 #[test]
 #[trace("TC-917", "FR-090-AC-16")]
 fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
-    use filament_checked::model::dispatch::DispatchCandidate;
     let objects = ObjectEnvironment::default();
     let receiver = reference();
     let node = evaluator_body(
@@ -721,7 +718,7 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
         fsl_package::EmitLimits::fixture(),
     )
     .unwrap();
-    let callee = library.graph().callable("Body").unwrap().identity.clone();
+    let callee = library.graph().callable("Body").unwrap().identity().clone();
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
@@ -927,7 +924,7 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
             .unwrap(),
     );
     let graph = package.graph();
-    let node = graph.function_state(0).unwrap().body;
+    let node = graph.function_state(0).unwrap().body();
     let objects = ObjectEnvironment::default();
     for missing_position in [true, false] {
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
@@ -2078,7 +2075,7 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
         .unwrap_or_else(|_| panic!("typed branch fixture"));
     machine.push_value(Value::Boolean(false), false);
     machine
-        .step(Task::Branch(branch.root()))
+        .step(Task::Branch(branch.term().body().root()))
         .unwrap_or_else(|_| panic!("checked branch"));
     finish_tasks(&mut machine).unwrap_or_else(|_| panic!("branch result"));
     assert!(matches!(
@@ -2919,7 +2916,6 @@ fn a_seq_integer_after_the_first_keeps_its_bounds_owner_not_the_merged_results()
 #[test]
 #[trace("FR-520-AC-11", "TC-1315")]
 fn a_dispatched_call_binds_the_receivers_owner_to_its_callee_frames() {
-    use filament_checked::model::dispatch::DispatchCandidate;
     let objects = ObjectEnvironment::default();
     let receiver = reference();
     let node = evaluator_body(

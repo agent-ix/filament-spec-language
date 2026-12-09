@@ -178,12 +178,12 @@ pub(crate) struct ProjectedClause {
 
 fn clause_body<'p>(
     projected: &'p ProjectedClause,
-    operation: Option<&fsl_semantics::model::operation::OperationDeclaration>,
+    operation: Option<&filament_checked::model::operation::OperationDeclaration>,
 ) -> Result<
     fsl_semantics::source::footprint::ClauseBody<'p, ReaderNode<'p>>,
     fsl_semantics::source::footprint::FootprintRefusal,
 > {
-    use fsl_semantics::model::clause_observation::Observation;
+    use filament_checked::model::observation::Observation;
     use fsl_semantics::source::footprint::FootprintRefusal;
     let declaration = &projected.declaration;
     let mut types = vec![ValueType::Reference(declaration.context.clone())];
@@ -447,7 +447,7 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
     fsl_semantics::source::footprint::SymbolicFootprint,
     fsl_semantics::source::footprint::FootprintDerivationError,
 > {
-    use fsl_semantics::model::clause_observation::Observation;
+    use filament_checked::model::observation::Observation;
     use fsl_semantics::source::footprint::{
         ClauseBody, FootprintDerivationError, FootprintRefusal,
     };

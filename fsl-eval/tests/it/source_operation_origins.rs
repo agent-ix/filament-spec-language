@@ -230,7 +230,7 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         Some(population)
     );
     let evaluate =
-        |clause: &fsl_semantics::source::CheckedOperationClause,
+        |clause: &filament_checked::model::operation_clause::CheckedOperationClause,
          observations: &fsl_semantics::model::observation::OperationContractObservations| {
             fsl_eval::value::evaluate_operation_contract(
                 &package,

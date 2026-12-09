@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::operation::OperationLookup;
+use filament_checked::model::temporal::FormulaNode;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
 use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
@@ -14,14 +16,12 @@ use fsl_foundation::QualifiedName;
 use fsl_package::emit;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::footprint::{derive_footprint, SymbolicLocation};
-use fsl_semantics::check::FormulaNode;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_observations, admit_trace_snapshot, AdmissionFailure, AdmittedObservations, ClauseFacts,
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits, OperationFacts,
     Provisions, SelectedAnchor, SelectedObject,
 };
-use fsl_semantics::model::operation::OperationLookup;
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;

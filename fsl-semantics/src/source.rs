@@ -40,7 +40,9 @@ pub use crate::check::{
 };
 pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
 pub use crate::check::{operation_clause_member, operation_clause_origin};
-pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
+pub use crate::check::{
+    schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work, timed_by,
+};
 pub use crate::check::{
     AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound,
     CheckedProbabilisticModel, CheckedRefinement, CheckedRow, ClauseStepReads, EnumBinding,

@@ -8,9 +8,9 @@ use filament_checked::model::task::{
     Arrival, CheckedModeSwitch as ModeSwitch, CheckedRelease as Release, CheckedScheduleClaim,
     CheckedTaskSet as TaskSet, Criticality, SchedulingPolicy, Task, Wcet,
 };
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::source::TimeSourceKind;
 
 use super::{GuardedStep, TimedState, TimedStop, TimedSystem};
 
@@ -1599,7 +1599,7 @@ impl<'a> TaskProductPlan<'a> {
             .source_package()
             .ok_or(TaskProductPlanRefusal::MissingTaskSet)?
             .graph()
-            .evaluator_task_sets();
+            .task_sets();
         let claim = checked
             .claims()
             .iter()

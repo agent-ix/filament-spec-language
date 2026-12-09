@@ -231,12 +231,12 @@ mod tests {
                 CheckingLimits::default(),
             )
             .unwrap();
-        let NodeKind::Equality(_, _, left, _) = checked.root().kind() else {
+        let NodeKind::Equality(_, _, left, _) = checked.term().body().root().kind() else {
             panic!("checked equality");
         };
         let reads = BTreeMap::from([(
-            checked.root().at(*left).location().clone(),
-            fsl_semantics::model::clause_observation::Observation::Pre,
+            checked.term().body().root().at(*left).location().clone(),
+            filament_checked::model::observation::Observation::Pre,
         )]);
         let evaluator_checked = &checked;
         let reference = |universe| {
@@ -289,8 +289,8 @@ mod tests {
             )
             .with_trail(trail)
             .run_traced(
-                evaluator_checked.body().root(),
-                checked.slots(),
+                evaluator_checked.term().body().root(),
+                checked.term().slots(),
                 vec![Value::Reference(receiver.clone())],
             )
             .unwrap();
@@ -561,7 +561,7 @@ mod tests {
             )]));
         let reads: std::collections::BTreeMap<
             Location,
-            fsl_semantics::model::clause_observation::Observation,
+            filament_checked::model::observation::Observation,
         > = std::collections::BTreeMap::new();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let arguments = vec![Value::Population(population_id)];
@@ -576,8 +576,8 @@ mod tests {
             graph.evaluator_dispatch_tables(),
         )
         .run(
-            evaluator_expression.body().root(),
-            expression.slots(),
+            evaluator_expression.term().body().root(),
+            expression.term().slots(),
             arguments,
         )
         .expect("population evaluation completes without an internal fault");
@@ -634,7 +634,7 @@ mod tests {
             .expect("the admitted population binds cleanly");
         let reads: std::collections::BTreeMap<
             Location,
-            fsl_semantics::model::clause_observation::Observation,
+            filament_checked::model::observation::Observation,
         > = std::collections::BTreeMap::new();
         let present_arguments = vec![
             Value::Population(population_id.clone()),
@@ -656,8 +656,8 @@ mod tests {
             graph.evaluator_dispatch_tables(),
         )
         .run(
-            evaluator_expression.body().root(),
-            expression.slots(),
+            evaluator_expression.term().body().root(),
+            expression.term().slots(),
             present_arguments,
         )
         .expect("a present lookup completes under the protocol context");
@@ -687,8 +687,8 @@ mod tests {
             graph.evaluator_dispatch_tables(),
         )
         .run(
-            evaluator_expression.body().root(),
-            expression.slots(),
+            evaluator_expression.term().body().root(),
+            expression.term().slots(),
             missing_arguments,
         )
         .expect("the absent lookup returns its family result, never an `Err`");
@@ -736,8 +736,8 @@ mod tests {
             graph.evaluator_dispatch_tables(),
         )
         .run(
-            evaluator_undefined_expression.body().root(),
-            undefined_expression.slots(),
+            evaluator_undefined_expression.term().body().root(),
+            undefined_expression.term().slots(),
             undefined_arguments,
         )
         .expect("the absent lookup returns its family result, never an `Err`");
@@ -836,10 +836,10 @@ mod tests {
         // `objects` (the post/current environment) for.
         let reads: std::collections::BTreeMap<
             Location,
-            fsl_semantics::model::clause_observation::Observation,
+            filament_checked::model::observation::Observation,
         > = std::collections::BTreeMap::from([(
-            expression.root().location().clone(),
-            fsl_semantics::model::clause_observation::Observation::Pre,
+            expression.term().body().root().location().clone(),
+            filament_checked::model::observation::Observation::Pre,
         )]);
         let objects = ObjectEnvironment::default();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
@@ -859,8 +859,8 @@ mod tests {
             graph.evaluator_dispatch_tables(),
         )
         .run(
-            evaluator_expression.body().root(),
-            expression.slots(),
+            evaluator_expression.term().body().root(),
+            expression.term().slots(),
             arguments,
         )
         .expect("a family-owned refusal is `Ok(FamilyEvaluated)`, never an `Err`");
@@ -959,10 +959,10 @@ mod tests {
         // itself, no `pre_objects` needed.
         let reads: std::collections::BTreeMap<
             Location,
-            fsl_semantics::model::clause_observation::Observation,
+            filament_checked::model::observation::Observation,
         > = std::collections::BTreeMap::from([(
-            expression.root().location().clone(),
-            fsl_semantics::model::clause_observation::Observation::Current,
+            expression.term().body().root().location().clone(),
+            filament_checked::model::observation::Observation::Current,
         )]);
         let reference = ObjectReference::new(
             crate::test_ids::universe_id([9]),
@@ -996,8 +996,8 @@ mod tests {
             graph.evaluator_dispatch_tables(),
         )
         .run(
-            evaluator_expression.body().root(),
-            expression.slots(),
+            evaluator_expression.term().body().root(),
+            expression.term().slots(),
             arguments,
         )
         .expect("deref(r).x over an admitted object completes");
@@ -1231,7 +1231,7 @@ mod tests {
         let objects = ObjectEnvironment::default();
         let reads: std::collections::BTreeMap<
             Location,
-            fsl_semantics::model::clause_observation::Observation,
+            filament_checked::model::observation::Observation,
         > = std::collections::BTreeMap::new();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let outside = Value::Integer(Integer::from(-1_i64));
@@ -1246,8 +1246,8 @@ mod tests {
             graph.evaluator_dispatch_tables(),
         )
         .run(
-            evaluator_expression.body().root(),
-            expression.slots(),
+            evaluator_expression.term().body().root(),
+            expression.term().slots(),
             vec![outside.clone(), outside],
         )
         .expect_err("operands outside their type with no witnessed read fault");
@@ -1327,8 +1327,8 @@ mod tests {
             )
             .with_trail(trail)
             .run_traced(
-                evaluator_checked.body().root(),
-                checked.slots(),
+                evaluator_checked.term().body().root(),
+                checked.term().slots(),
                 vec![
                     Value::Float(IeeeValue::binary64(0x3ff0_0000_0000_0000)),
                     Value::Float(IeeeValue::binary64(0x4000_0000_0000_0000)),
@@ -1339,7 +1339,7 @@ mod tests {
                 evaluation.outcome,
                 FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
             ));
-            let mut nodes = vec![checked.root()];
+            let mut nodes = vec![checked.term().body().root()];
             let mut decisions = Vec::new();
             while let Some(node) = nodes.pop() {
                 let children: Vec<_> = match node.kind() {

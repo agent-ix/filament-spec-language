@@ -104,10 +104,10 @@ mod tests {
         };
         let mut locations = Vec::new();
         for clause in clauses {
-            let claim = OccurrenceKey::new(clause.identity(), clause.claim().clone());
+            let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
             for position in [1, 2] {
                 let atom = HoldsAtom {
-                    clause: clause.identity(),
+                    clause: clause.identity().clone(),
                     position,
                 };
                 let mut meter = Meter::new(accounting);
@@ -163,11 +163,11 @@ mod tests {
             );
         }
         let wrong = OccurrenceKey::new(
-            clauses[1].identity(),
+            clauses[1].identity().clone(),
             Origin::new(Role::new("claim"), u64::MAX),
         );
         let atom = HoldsAtom {
-            clause: clauses[1].identity(),
+            clause: clauses[1].identity().clone(),
             position: 2,
         };
         let mut meter = Meter::new(accounting);
