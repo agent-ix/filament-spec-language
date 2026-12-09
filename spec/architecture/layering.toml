@@ -104,7 +104,11 @@ build = []
 name = "arch-lint"
 layer = "repository-tool"
 core = false
-normal = ["filament-walk"]
+normal = [
+    "filament-walk",
+    "fsl-string-edge", # QSL-4431: the guard tool runs the shared string-edge scanner.
+    "quire-rs", # QSL-4400: the trace guard reads Quire's model.
+]
 dev = []
 build = []
 
