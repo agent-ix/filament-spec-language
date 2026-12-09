@@ -1722,7 +1722,7 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
             fsl_replay::OutcomeReadError::Encoding(_)
             | fsl_replay::OutcomeReadError::SchemaDefinition(_) => Code::RuntimeInvariant,
             fsl_replay::OutcomeReadError::Recording { .. }
-            | fsl_replay::OutcomeReadError::Schema { .. }
+            | fsl_replay::OutcomeReadError::Schema(_)
             | fsl_replay::OutcomeReadError::Member { .. }
             | fsl_replay::OutcomeReadError::Diagnostics(_) => Code::InvalidResult,
         },
@@ -1839,7 +1839,7 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
             | fsl_replay::OutcomeReadError::SchemaDefinition(_),
         ) => Some("established-invariant-broken"),
         Read::Outcome(
-            fsl_replay::OutcomeReadError::Schema { .. }
+            fsl_replay::OutcomeReadError::Schema(_)
             | fsl_replay::OutcomeReadError::Member { .. }
             | fsl_replay::OutcomeReadError::Diagnostics(_),
         )
@@ -1882,7 +1882,9 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
             details.insert("pointer".to_owned(), json!(pointer));
             details.insert("locus".to_owned(), json!(locus));
         }
-        Read::Outcome(fsl_replay::OutcomeReadError::Schema { pointer, .. }) => {
+        Read::Outcome(fsl_replay::OutcomeReadError::Schema(
+            fsl_replay::shared_wire::LocatedReason { at: pointer, .. },
+        )) => {
             details.insert("pointer".to_owned(), json!(pointer));
         }
         Read::Context(pointer) => {
@@ -2219,9 +2221,9 @@ fn finish_recording_acquisition_headers(
                 valid &= header.set_str("pointer", pointer);
                 valid &= header.set_str("locus", locus);
             }
-            Read::Outcome(fsl_replay::OutcomeReadError::Schema { pointer, .. }) if attributed => {
-                valid &= header.set_str("pointer", pointer)
-            }
+            Read::Outcome(fsl_replay::OutcomeReadError::Schema(
+                fsl_replay::shared_wire::LocatedReason { at: pointer, .. },
+            )) if attributed => valid &= header.set_str("pointer", pointer),
             Read::Record(refusal) if attributed => {
                 valid &= header.set_str("pointer", &refusal.pointer);
                 valid &= header.set_numeric("item_index", refusal.item_index as u128);
