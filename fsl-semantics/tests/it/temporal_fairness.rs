@@ -19,8 +19,8 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{
-    check_clauses, CheckCause, CheckedTemporalClause, SemanticCheckRefusal, TemporalCause,
-    TemporalTraceFamily,
+    check_clauses, claim_requirements, interval_key, CheckCause, ClauseCheck, SemanticCheckRefusal,
+    TemporalCause, TemporalTraceFamily,
 };
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
 use ix_trace_rs::trace;
@@ -48,7 +48,7 @@ const INFINITE: &str = "filament.temporal.infinite-trace/v1";
 const CONFIG_VERSION: &str = "Config::ConfigVersion";
 const ATTEMPT_UPDATE: &str = "Config::ConfigVersion::attemptUpdate";
 
-type Outcome = Result<CheckedTemporalClause, StageFailure<SemanticCheckRefusal>>;
+type Outcome = Result<ClauseCheck, StageFailure<SemanticCheckRefusal>>;
 
 /// The `ConfigVersion` document, with its one `attemptUpdate` operation.
 fn config_version() -> Vec<u8> {
@@ -103,10 +103,10 @@ fn node_identity(body: &str) -> filament_exact::NodeKey {
     let [clause] = graph.temporal_clauses() else {
         panic!("{body}: one emitted clause");
     };
-    clause.identity()
+    clause.identity().clone()
 }
 
-fn checked(profile: &str, body: &str) -> (String, CheckedTemporalClause) {
+fn checked(profile: &str, body: &str) -> (String, ClauseCheck) {
     match check_in(&config_version(), profile, CONFIG_VERSION, body) {
         (text, Ok(clause)) => (text, clause),
         (_, Err(failure)) => panic!("{body}: the clause checks, not {failure:?}"),
@@ -150,9 +150,9 @@ fn closed(lower: u64, upper: u64) -> Option<CheckedInterval> {
     ))
 }
 
-fn only_constraint(clause: &CheckedTemporalClause) -> &FairnessConstraint {
-    let [constraint] = clause.fairness() else {
-        panic!("one constraint: {:?}", clause.fairness());
+fn only_constraint(clause: &ClauseCheck) -> &FairnessConstraint {
+    let [constraint] = clause.0.fairness() else {
+        panic!("one constraint: {:?}", clause.0.fairness());
     };
     constraint
 }
@@ -183,12 +183,12 @@ fn an_unmarked_granularity_checks_as_whole_and_each_differs() {
         only_constraint(&unmarked).granularity(),
         FairnessGranularity::Whole
     );
-    assert_eq!(unmarked.fairness(), whole.fairness());
+    assert_eq!(unmarked.0.fairness(), whole.0.fairness());
     assert_eq!(
         only_constraint(&each).granularity(),
         FairnessGranularity::Each
     );
-    assert_ne!(whole.fairness(), each.fairness());
+    assert_ne!(whole.0.fairness(), each.0.fairness());
     assert_eq!(only_constraint(&each).operation().name(), "attemptUpdate");
 
     let alone = checked(
@@ -196,7 +196,7 @@ fn an_unmarked_granularity_checks_as_whole_and_each_differs() {
         &format!("fair weak attemptUpdate; {EVENTUALLY_TWO}"),
     )
     .1;
-    assert_eq!(alone.fairness(), unmarked.fairness());
+    assert_eq!(alone.0.fairness(), unmarked.0.fairness());
 
     let identity =
         |written: &str| node_identity(&format!("fair {written}{ATTEMPT_UPDATE}; {EVENTUALLY_TWO}"));
@@ -289,7 +289,7 @@ fn an_unresolved_or_misplaced_constraint_refuses_and_a_repeated_one_joins_once()
         &format!("fair weak {ATTEMPT_UPDATE}; fair weak whole {ATTEMPT_UPDATE}; {EVENTUALLY_TWO}"),
     )
     .1;
-    assert_eq!(twice.fairness().len(), 1);
+    assert_eq!(twice.0.fairness().len(), 1);
 }
 
 const RECOVERY: &str =
@@ -305,6 +305,7 @@ const RECOVERY: &str =
 fn intervals_nest_under_unbounded_operators_and_key_by_profile() {
     let (_, recovery) = checked(INFINITE, RECOVERY);
     let intervals: Vec<_> = recovery
+        .1
         .operators()
         .iter()
         .map(|operator| operator.interval.clone())
@@ -313,7 +314,8 @@ fn intervals_nest_under_unbounded_operators_and_key_by_profile() {
 
     let (_, open) = checked(INFINITE, "eventually[3,*] holds(c.versionNumber = 2)");
     assert_eq!(
-        open.operators()
+        open.1
+            .operators()
             .iter()
             .map(|op| op.interval.clone())
             .collect::<Vec<_>>(),
@@ -333,19 +335,17 @@ fn intervals_nest_under_unbounded_operators_and_key_by_profile() {
 
     let key_of = |profile: &str| {
         let (_, clause) = checked(profile, "always[0,2] holds(c.versionNumber = 2)");
-        let [operator] = clause.operators() else {
+        let [operator] = clause.1.operators() else {
             panic!("one operator");
         };
-        clause
-            .interval_key(operator.node)
-            .expect("a finite interval has a key")
+        interval_key(&clause.0, &clause.1, operator.node).expect("a finite interval has a key")
     };
     assert_ne!(key_of(INFINITE), key_of(EVENT));
 }
 
-fn form_of(profile: &str, body: &str) -> (CheckedTemporalClause, Option<PropertyForm>) {
+fn form_of(profile: &str, body: &str) -> (ClauseCheck, Option<PropertyForm>) {
     let (_, clause) = checked(profile, body);
-    let form = clause.property_form();
+    let form = clause.0.property_form();
     (clause, form)
 }
 
@@ -357,27 +357,28 @@ fn form_of(profile: &str, body: &str) -> (CheckedTemporalClause, Option<Property
 #[trace("TC-518", "FR-123-AC-4")]
 #[test]
 fn clauses_over_a_model_subject_classify_into_their_property_form() {
-    let unbounded = |clause: &CheckedTemporalClause| {
+    let unbounded = |clause: &ClauseCheck| {
         let [claim] = TemporalTraceFamily::requirements(clause)
             .try_into()
             .expect("one claim");
-        let record = claim
-            .requirements(
-                fixture_key(1),
-                &[fixture_key(2)],
-                // The population's key is FR-336's test; this one reads the
-                // formula's domain.
-                &claim
-                    .populations()
-                    .iter()
-                    .map(|_| DomainKey::Population {
-                        member_type: fixture_key(3),
-                        ordinal: 0,
-                    })
-                    .collect::<Vec<_>>(),
-                &[],
-            )
-            .expect("the record is keyed");
+        let record = claim_requirements(
+            &claim,
+            None,
+            fixture_key(1),
+            &[fixture_key(2)],
+            // The population's key is FR-336's test; this one reads the
+            // formula's domain.
+            &claim
+                .populations()
+                .iter()
+                .map(|_| DomainKey::Population {
+                    member_type: fixture_key(3),
+                    ordinal: 0,
+                })
+                .collect::<Vec<_>>(),
+            &[],
+        )
+        .expect("the record is keyed");
         assert_eq!(record.kind(), Capability::TemporalSatisfaction);
         let ClaimExtent::Unbounded(domains) = record.extent() else {
             panic!("unbounded: {:?}", record.extent());
@@ -423,7 +424,10 @@ fn clauses_over_a_model_subject_classify_into_their_property_form() {
 
     let (clause, form) = form_of(FIXED, "eventually[0,5] holds(c.versionNumber = 2)");
     assert_eq!(form, None);
-    assert_eq!(clause.profile(), TemporalProfile::FixedSampleFalseExtension);
+    assert_eq!(
+        clause.0.profile(),
+        TemporalProfile::FixedSampleFalseExtension
+    );
 }
 
 /// FR-134 (item path): the requirements recorded for a clause carry the
@@ -437,21 +441,22 @@ fn a_clauses_requirements_carry_its_fairness_kinds() {
         let [claim] = TemporalTraceFamily::requirements(&clause)
             .try_into()
             .expect("one claim");
-        claim
-            .requirements(
-                fixture_key(1),
-                &[fixture_key(2)],
-                // The clauses are over `ConfigVersion`, whose population is
-                // unbounded: the caller keys it.
-                &[DomainKey::Population {
-                    member_type: fixture_key(3),
-                    ordinal: 0,
-                }],
-                &[],
-            )
-            .expect("the record is keyed")
-            .fairness()
-            .clone()
+        claim_requirements(
+            &claim,
+            None,
+            fixture_key(1),
+            &[fixture_key(2)],
+            // The clauses are over `ConfigVersion`, whose population is
+            // unbounded: the caller keys it.
+            &[DomainKey::Population {
+                member_type: fixture_key(3),
+                ordinal: 0,
+            }],
+            &[],
+        )
+        .expect("the record is keyed")
+        .fairness()
+        .clone()
     };
     use std::collections::BTreeSet;
     assert_eq!(

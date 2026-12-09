@@ -75,7 +75,7 @@ pub(crate) fn claim_of(
 }
 
 /// The FSL record of a population the provider's claim lists.
-pub(crate) fn fsl_population(population: &ProviderPopulation) -> PopulationDomain {
+pub fn fsl_population(population: &ProviderPopulation) -> PopulationDomain {
     PopulationDomain {
         object: population.object(),
         ordinal: population.ordinal(),
@@ -156,8 +156,8 @@ pub fn claim_requirements_over(
     punctual: Option<Span>,
     extent: ClaimExtent,
 ) -> Requirements {
-    let requirements = Requirements::new(claim.kind(), extent)
-        .with_fairness(claim.fairness().iter().copied());
+    let requirements =
+        Requirements::new(claim.kind(), extent).with_fairness(claim.fairness().iter().copied());
     let requirements = if claim.model_subject() {
         requirements.over_model_subject()
     } else {

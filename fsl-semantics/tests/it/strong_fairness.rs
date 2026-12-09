@@ -12,7 +12,7 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity,
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{
-    check_clauses, CheckCause, CheckedTemporalClause, SemanticCheckRefusal, TemporalCause,
+    check_clauses, CheckCause, ClauseCheck, SemanticCheckRefusal, TemporalCause,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -164,7 +164,7 @@ fn check_in(
     body: &str,
 ) -> (
     String,
-    Result<CheckedTemporalClause, StageFailure<SemanticCheckRefusal>>,
+    Result<ClauseCheck, StageFailure<SemanticCheckRefusal>>,
 ) {
     let (profiles, declarations) = (profile_header(profile), clause_body(body));
     let package = admit_and_assemble_with_profiles(&mutex_document(), &profiles, &declarations)
@@ -183,7 +183,7 @@ fn check_in(
 fn fairness_of(written: &str) -> Vec<FairnessConstraint> {
     let body = format!("{written} {SERVED}");
     match check_in(INFINITE, &body) {
-        (_, Ok(clause)) => clause.fairness().to_vec(),
+        (_, Ok(clause)) => clause.0.fairness().to_vec(),
         (_, Err(failure)) => panic!("{body}: the clause checks, not {failure:?}"),
     }
 }
@@ -208,7 +208,7 @@ fn node_identity(written: &str) -> filament_exact::NodeKey {
     let [clause] = graph.temporal_clauses() else {
         panic!("{body}: one emitted clause");
     };
-    clause.identity()
+    clause.identity().clone()
 }
 
 /// `(kind, operation name, granularity)` of each member, in set order.

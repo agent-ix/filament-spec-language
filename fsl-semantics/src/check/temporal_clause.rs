@@ -48,24 +48,24 @@
 //! package's signatures are known, and the clause is emitted as FR-337's
 //! v2 temporal clause node.
 
-use crate::check::Edge;
 use crate::check::source_facts::TemporalClauseFacts;
+use crate::check::Edge;
 use filament_checked::model::protocol::{CheckedProtocolFairness, CheckedProtocolTarget};
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::AggregateWindow;
-use filament_checked::model::temporal::CheckedAggregate;
-use filament_checked::model::temporal::CheckedFormula;
-use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_checked::model::temporal::FormulaNode;
-use filament_checked::model::temporal::TemporalClaim;
-use filament_checked::model::temporal::UnaryTemporal;
-use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CaptureSite;
+use filament_checked::model::temporal::CheckedAggregate;
+use filament_checked::model::temporal::CheckedFormula;
 use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TemporalClaim;
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::temporal::TimedPropertyForm;
+use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::fault::temporal_clause as fault;
@@ -121,8 +121,8 @@ pub use package::{
 pub use timed::{ModelTimeSource, TimeNominalForm, TimeNominalNode, TimeNominalOrigin};
 pub use view::{
     claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
-    duration_window_model_nodes, duration_window_units, interval_key, position_counting_operator,
-    reads_at_activation, timed_interval_key,
+    duration_window_model_nodes, duration_window_units, fsl_population, interval_key,
+    position_counting_operator, reads_at_activation, timed_interval_key,
 };
 
 /// The stage name this module's faults report.
@@ -2099,8 +2099,7 @@ impl PackageClauseForm {
         let mut provision = MeteredProperty { budget };
         provision.work(None)?;
         check_package_fairness(self.profile, &self.fairness)?;
-        let (formula, _) =
-            package::package_formula_with_provision(&self.formula, &mut provision)?;
+        let (formula, _) = package::package_formula_with_provision(&self.formula, &mut provision)?;
         property_form_with_provision(
             self.profile,
             matches!(self.over.1, ValueType::Reference(_)),
@@ -2388,9 +2387,7 @@ mod package_property_budget_tests {
             Some(PropertyForm::Safety)
         );
         assert_eq!(
-            package::package_formula(&nested().formula)
-                .unwrap()
-                .0,
+            package::package_formula(&nested().formula).unwrap().0,
             source
         );
 
@@ -2763,4 +2760,3 @@ mod package_property_budget_tests {
         assert_eq!(prior.consumed(), before);
     }
 }
-

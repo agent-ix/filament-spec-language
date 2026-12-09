@@ -72,9 +72,9 @@ use crate::check::node_walk::NodeWalk;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::timed::ClockPlaceStep;
+use filament_checked::node::CollectionLoss;
 #[cfg(any(test, feature = "test-support"))]
 use filament_checked::node::NodeKind;
-use filament_checked::node::CollectionLoss;
 use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 mod abstraction;
@@ -379,11 +379,11 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::function::FormedUnits;
+use filament_checked::model::hyper::{CheckedHyperClause, CheckedModelRelation};
 use filament_checked::model::operation::{
     CheckedOperationFrame, ClauseOperation, OperationSelection,
 };
 use filament_checked::model::state_clause::CheckedStateClause;
-use filament_checked::model::hyper::{CheckedHyperClause, CheckedModelRelation};
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 mod formed_units;
 pub(crate) use check::NamedScope;
@@ -738,7 +738,7 @@ pub use hyper_clause::check_hyper_clauses;
 pub use hyper_clause::CheckedHyper;
 pub use hyper_clause::{
     argument_read_type, classify_package_hyper_facts, decodable_argument, has_existential_match,
-    has_universal_match, hyper_unsupported_reason, hyper_universals, operation_text,
+    has_universal_match, hyper_universals, hyper_unsupported_reason, operation_text,
     package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, HyperCause,
     HyperDeclaration, HyperDeclarations, MatchPart, OperationContractClaim, PackageAlignSkip,
     PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct,
@@ -801,8 +801,8 @@ pub use refusal::{
 };
 pub use state_graph_claim::{
     node_predicates, package_state_graph_claim, state_graph_predicate_site,
-    state_graph_requirements, PackageStateGraphForm, PackageStateGraphKind,
-    PackageStatePredicate, StateGraphDeclaration,
+    state_graph_requirements, PackageStateGraphForm, PackageStateGraphKind, PackageStatePredicate,
+    StateGraphDeclaration,
 };
 pub(crate) use temporal_clause::aggregate_spelling;
 #[cfg(any(test, feature = "test-support"))]
@@ -816,11 +816,12 @@ pub use lowering::{
 };
 pub use temporal_clause::{
     claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
-    duration_window_model_nodes, duration_window_units, interval_key, model_time_binding,
-    package_clause, package_model_time_clause, package_run_clause, position_counting_operator,
-    reads_at_activation, timed_interval_key, CheckedOperator, ClauseCheck, ClockUnitSelection,
-    ModelTimeSource, TemporalDeclaration, TemporalDeclarations, TemporalSelection,
-    TemporalTraceFamily, TimeNominalForm, TimeNominalNode, TimeNominalOrigin, DEFAULT_CLOCK_ROLE,
+    duration_window_model_nodes, duration_window_units, fsl_population, interval_key,
+    model_time_binding, package_clause, package_model_time_clause, package_run_clause,
+    position_counting_operator, reads_at_activation, timed_interval_key, CheckedOperator,
+    ClauseCheck, ClockUnitSelection, ModelTimeSource, TemporalDeclaration, TemporalDeclarations,
+    TemporalSelection, TemporalTraceFamily, TimeNominalForm, TimeNominalNode, TimeNominalOrigin,
+    DEFAULT_CLOCK_ROLE,
 };
 pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFairnessMember, PackageFormulaNode,
@@ -828,11 +829,11 @@ pub use temporal_clause::{
 };
 pub use timed_model::{
     guard_covered, invariant_site, package_alternative, package_constraint, package_guard,
-    package_invariant, package_part, package_predicate, package_reset, package_resets,
-    written_of_pre_state, AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, TimedModelDraft, ConstraintEntry, ConstraintNodes,
-    ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes, PartEntry,
-    PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
-    TimedClauseNodes, TimedSite, timed_by,
+    package_invariant, package_part, package_predicate, package_reset, package_resets, timed_by,
+    written_of_pre_state, AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry,
+    ConstraintNodes, ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes,
+    PartEntry, PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
+    TimedClauseNodes, TimedModelDraft, TimedSite,
 };
 
 /// Every checked function with its signature, index-aligned by construction:
@@ -1806,7 +1807,6 @@ pub struct ClauseStepReads {
     /// The `effect` nodes whose occurrence identity is read.
     pub effect: BTreeSet<ProtocolNodeId>,
 }
-
 
 /// A checked standalone expression over named parameters, with the checker
 /// facts around the provider's term: the graph that established its typing
@@ -2794,14 +2794,14 @@ fn finish_step_relations(
             &[],
             &[],
         )
-            .map_err(|_| {
-                vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(
-                        KeyFault::UnkeyableRequirements,
-                    ))),
-                }]
-            })?;
+        .map_err(|_| {
+            vec![SemanticCheckRefusal {
+                location: root(Origin::Expression),
+                cause: Box::new(CheckCause::InternalFault(Box::new(
+                    KeyFault::UnkeyableRequirements,
+                ))),
+            }]
+        })?;
         let record =
             claims::RequirementRecord::model_claim(requirements, claims::wire(boolean.clone()));
         added.push((occurrence.clone(), record));
@@ -4544,7 +4544,9 @@ impl FslCheckedGraph {
     }
 
     /// FR-337: every emitted temporal clause, in declaration order.
-    pub fn temporal_clauses(&self) -> &[filament_checked::model::temporal::CheckedTemporalClauseNode] {
+    pub fn temporal_clauses(
+        &self,
+    ) -> &[filament_checked::model::temporal::CheckedTemporalClauseNode] {
         &self.temporal_clauses
     }
 

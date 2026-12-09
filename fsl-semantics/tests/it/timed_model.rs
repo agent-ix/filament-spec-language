@@ -5,7 +5,10 @@
 //! `ix://filament/native/Clock`, with the guards and resets written as the
 //! unit's own state clauses.
 
+use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::TimeSourceKind;
+use filament_checked::model::timed::CheckedTimedModel as TimedModel;
 use filament_checked::node::NodeKind;
 use filament_checked::CheckedNode;
 use filament_exact::{Integer, Rational, ValueType};
@@ -13,9 +16,8 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
     AggregateTerm, BodyTerm, CheckCause, CheckingLimitKind, MeasureObligation,
-    SemanticCheckRefusal, StatePredicate, TemporalCause, TimeSourceKind,
+    SemanticCheckRefusal, TemporalCause,
 };
-use filament_checked::model::timed::CheckedTimedModel as TimedModel;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -695,7 +697,7 @@ fn a_disjunctive_guard_splits_into_convex_parts() {
                         .expect("a data predicate")
                         .body()
                         .expect("the checked source predicate retains its body")
-                .root(),
+                        .root(),
                 ),
                 constraint.op(),
                 constraint.bound().clone(),
@@ -938,7 +940,7 @@ fn parts(model: &TimedModel, guard: usize) -> Vec<(Vec<String>, Vec<Bound>)> {
                         attributes(
                             data.body()
                                 .expect("the checked source predicate retains its body")
-                .root(),
+                                .root(),
                         )
                     })
                     .unwrap_or_default(),
@@ -1182,7 +1184,7 @@ pub(super) fn shown_parts(model: &TimedModel, guard: usize) -> Vec<(Option<Strin
                     shown(
                         data.body()
                             .expect("the checked source predicate retains its body")
-                .root(),
+                            .root(),
                     )
                 }),
                 part.clocks()
