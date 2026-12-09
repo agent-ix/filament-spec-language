@@ -33,6 +33,18 @@ use super::graph::{
 
 type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding, Vec<u8>>;
 
+#[implements("FR-621-AC-37")]
+fn operation_name(
+    operation: &fsl_semantics::check::OperationKey,
+) -> Result<String, ModelRelationRefusal> {
+    fsl_semantics::check::operation_text(operation).map_err(|_| {
+        ModelRelationRefusal::Fault(InternalFault::new(
+            "EN-1",
+            "operation-identity-encoding-failed",
+        ))
+    })
+}
+
 /// Model expansion with result-aware transition identities for relation checks.
 struct RelationSystem<'s, 'a> {
     system: &'s ModelSystem<'a>,
@@ -405,14 +417,7 @@ pub(crate) fn check_model_relation_input_with_accounting(
         .map_err(ModelRelationRefusal::Fault)?;
     let operation_names: Vec<String> = executions
         .iter()
-        .map(|(_, operation)| {
-            fsl_semantics::check::operation_text(operation).map_err(|_| {
-                ModelRelationRefusal::Fault(InternalFault::new(
-                    "EN-1",
-                    "operation-identity-encoding-failed",
-                ))
-            })
-        })
+        .map(|(_, operation)| operation_name(operation))
         .collect::<Result<_, _>>()?;
     let edges: Vec<Vec<usize>> = operation_names
         .iter()
@@ -826,12 +831,7 @@ fn certificate(
             if owner != alias {
                 continue;
             }
-            let operation = fsl_semantics::check::operation_text(operation).map_err(|_| {
-                ModelRelationRefusal::Fault(InternalFault::new(
-                    "EN-1",
-                    "operation-identity-encoding-failed",
-                ))
-            })?;
+            let operation = operation_name(operation)?;
             let transitions = graph
                 .edges()
                 .iter()

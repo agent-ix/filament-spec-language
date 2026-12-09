@@ -27,6 +27,7 @@ use filament_semantic_value::location::{
 use filament_semantic_value::quantity::UnitTable;
 use fsl_forms::{ExprId, ExprNode, Expression, ExpressionSpans, StepLabelForm};
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use crate::check::abstraction::OperationKey;
 use crate::check::check::{bind_parameters, HyperTyping, NamedScope, Scope, StateContext, Typer};
@@ -78,6 +79,18 @@ pub fn operation_text(operation: &OperationKey) -> Result<String, filament_canon
             operation.declaring.node,
             operation.operation.as_str()
         ),
+    })
+}
+
+#[implements("FR-172-AC-5")]
+pub(crate) fn operation_text_for_match(
+    operation: &OperationKey,
+) -> Result<String, fsl_foundation::diagnostic::StageFailure<SemanticCheckRefusal>> {
+    operation_text(operation).map_err(|_| {
+        fsl_foundation::diagnostic::StageFailure::Fault(crate::fault::internal(
+            "S3",
+            "canonical-declaration-identity-encoding-failed",
+        ))
     })
 }
 
