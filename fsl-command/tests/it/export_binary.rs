@@ -25,7 +25,7 @@ mod check_imports;
 mod compile_package_output;
 mod compound_quantity_types;
 mod control_node_lowered_type;
-mod emit_checked_v2;
+mod package_inputs;
 mod mapping_support_occurrences;
 mod quantity_negation_v2;
 mod quantity_power_v2;
