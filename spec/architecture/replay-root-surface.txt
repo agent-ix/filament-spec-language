@@ -1332,7 +1332,6 @@ use undefined_finding
 use undefined_reason
 use value_parity_obligation
 use with_model_output_context
-use with_native_protocol_prefix
 use witness_entry_name
 use write_clause_run_result
 use write_elapsed_quantile_subsystem

@@ -87,8 +87,8 @@ pub use native_wire::{
     clone_recording_read_json, materialize_recording_read_json,
     materialize_recording_read_json_with_ordinary_items, project_native_protocol_node_text,
     project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
-    replay_model_wire, replay_protocol_wire, with_native_protocol_prefix, CheckedItemSource,
-    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
+    replay_model_wire, replay_protocol_wire, CheckedItemSource, NativeProtocolPrefixMember,
+    NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
 };
 pub(crate) use native_wire::{
     project_native_protocol_effective_text, project_native_protocol_recording_witness,
