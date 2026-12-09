@@ -2179,10 +2179,9 @@ pub fn read_outcome_diagnostics(
     if format != crate::outcome::OUTCOME_FORMAT {
         return Err(NativeRunReadError::UnsupportedFormat(format.to_owned()));
     }
-    let diagnostics = root.get("diagnostics").ok_or(NativeRunReadError::invalid(
-        "diagnostics",
-        "a diagnostic array is required",
-    ))?;
+    let diagnostics = root.get("diagnostics").ok_or_else(|| {
+        NativeRunReadError::invalid("diagnostics", "a diagnostic array is required")
+    })?;
     let Node::Array(entries) = diagnostics.node() else {
         return Err(NativeRunReadError::invalid(
             "diagnostics",
@@ -2445,7 +2444,7 @@ pub fn read_native_run_result_bounded(
         }
         let details = root
             .get("details")
-            .ok_or(NativeRunReadError::invalid("details", "expected an object"))?;
+            .ok_or_else(|| NativeRunReadError::invalid("details", "expected an object"))?;
         let Some(code) = Code::from_code(&document.code) else {
             return Err(NativeRunReadError::invalid("code", "unknown catalog code"));
         };
