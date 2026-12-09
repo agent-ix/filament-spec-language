@@ -32,14 +32,14 @@ use super::{
 };
 use crate::check::check::ScopedHistory;
 use crate::check::lowering::AdmittedModel;
-use crate::check::protocol_clause::{BoundAttempt, CheckedProtocol};
-use crate::check::protocol_obligation::CheckedActivation;
+use crate::check::protocol_clause::{BoundAttempt, ProtocolDraft};
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::operation::OperationDeclaration;
+use filament_checked::model::protocol::CheckedActivation;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -330,7 +330,7 @@ pub(super) struct Typing {
 /// The concrete protocol clause of a refinement, as the unit checked it.
 pub(crate) struct ProtocolClause<'a> {
     pub(crate) form: &'a ProtocolDeclarationForm,
-    pub(crate) checked: &'a CheckedProtocol,
+    pub(crate) checked: &'a ProtocolDraft,
     /// The attempts' operations, as `protocol_clause::check` bound them.
     pub(crate) attempts: &'a [BoundAttempt],
 }
@@ -400,9 +400,9 @@ enum Need {
 
 fn node_entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel, entries: &mut Vec<Entry>) {
     let tree = &clause.checked.controls;
-    for control in &tree.controls {
-        let node = control.node;
-        let name = control.name.clone();
+    for control in tree.controls() {
+        let node = control.node();
+        let name = control.name().to_owned();
         let row = |kind| StepClass::ProtocolNode { kind, node };
         let mut plain = |class: StepClass, keyword, row, need| {
             entries.push(Entry {
@@ -413,7 +413,7 @@ fn node_entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel, entries: 
                 need,
             });
         };
-        match control.kind {
+        match control.kind() {
             ProtocolNodeKind::Attempt => {
                 let operation = clause
                     .attempts
@@ -497,15 +497,15 @@ fn outermost_parallels(clause: &ProtocolClause<'_>) -> Vec<ProtocolNodeId> {
     let Some(root) = tree.root() else {
         return found;
     };
-    let mut pending = vec![root.node];
+    let mut pending = vec![root.node()];
     while let Some(node) = pending.pop() {
         let Some(control) = tree.control(node) else {
             continue;
         };
-        if control.kind == ProtocolNodeKind::Parallel {
+        if control.kind() == ProtocolNodeKind::Parallel {
             found.push(node);
         } else {
-            pending.extend(control.children.iter().rev());
+            pending.extend(control.children().iter().rev());
         }
     }
     found
@@ -518,17 +518,17 @@ fn entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel) -> Vec<Entry> 
     let mut entries = Vec::new();
     node_entries(clause, concrete, &mut entries);
     let obligations = &clause.checked.obligations;
-    for template in &obligations.compensations {
-        let operation = concrete.operation_key(&template.operation).cloned();
+    for template in obligations.compensations() {
+        let operation = concrete.operation_key(&template.operation()).cloned();
         entries.push(Entry {
-            class: StepClass::CompensationAttempt(template.name.clone()),
+            class: StepClass::CompensationAttempt(template.name().to_owned()),
             keyword: None,
-            name: template.name.clone(),
+            name: template.name().to_owned(),
             row: RowClass::Template,
             need: Need::OrOperation(operation),
         });
         // These apply no operation, so each needs a row of its own.
-        let name = || template.name.clone();
+        let name = || template.name().to_owned();
         for (class, keyword) in [
             (StepClass::CompensationEnd(name()), StepClassKeyword::Cend),
             (StepClass::CompensationFail(name()), StepClassKeyword::Cfail),
@@ -544,14 +544,14 @@ fn entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel) -> Vec<Entry> 
             entries.push(Entry {
                 class,
                 keyword: Some(keyword),
-                name: template.name.clone(),
+                name: template.name().to_owned(),
                 row: RowClass::Template,
                 need: Need::Row,
             });
         }
     }
     for channel in &clause.checked.channels {
-        let admits = |kind| match (kind, channel.delivery) {
+        let admits = |kind| match (kind, channel.delivery()) {
             (
                 ChannelStepKind::Duplicate,
                 ChannelDelivery::Unknown | ChannelDelivery::AtLeastOnce,
@@ -572,10 +572,10 @@ fn entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel) -> Vec<Entry> 
                 entries.push(Entry {
                     class: StepClass::Channel {
                         kind,
-                        channel: channel.name.clone(),
+                        channel: channel.name().to_owned(),
                     },
                     keyword: Some(keyword),
-                    name: channel.name.clone(),
+                    name: channel.name().to_owned(),
                     row: RowClass::Channel,
                     need: Need::Row,
                 });
@@ -595,17 +595,17 @@ fn entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel) -> Vec<Entry> 
                 entries.push(Entry {
                     class: StepClass::Role {
                         kind,
-                        role: role.name.clone(),
+                        role: role.name().to_owned(),
                     },
                     keyword: Some(keyword),
-                    name: role.name.clone(),
+                    name: role.name().to_owned(),
                     row: RowClass::Role,
                     need: Need::Row,
                 });
             }
         }
     }
-    if matches!(obligations.activation, CheckedActivation::OnEach { .. }) {
+    if matches!(obligations.activation(), CheckedActivation::OnEach { .. }) {
         entries.push(Entry {
             class: StepClass::Trigger,
             keyword: Some(StepClassKeyword::Activate),
@@ -616,11 +616,11 @@ fn entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel) -> Vec<Entry> 
     }
     // One `memory <kind>` row covers a kind for every outermost `parallel`,
     // since the row names no node (FR-136).
-    let memory = &clause.checked.memory.parallels;
+    let memory = &clause.checked.memory.parallels();
     let kinds: BTreeSet<MemoryStepKind> = outermost_parallels(clause)
         .into_iter()
-        .filter_map(|node| memory.iter().find(|parallel| parallel.node == node))
-        .flat_map(|parallel| MemoryStepKind::of_model(parallel.memory).iter().copied())
+        .filter_map(|node| memory.iter().find(|parallel| parallel.node() == node))
+        .flat_map(|parallel| MemoryStepKind::of_model(parallel.memory()).iter().copied())
         .collect();
     entries.extend(kinds.into_iter().map(|kind| Entry {
         class: StepClass::MemoryStep(kind),
@@ -787,8 +787,8 @@ impl ProtocolRefinement<'_> {
 }
 
 /// The default scheduler members of a concrete protocol subject (FR-137).
-fn scheduler_fairness(protocol: &CheckedProtocol) -> Vec<RefinementFairness> {
-    use crate::check::CheckedScheduling;
+fn scheduler_fairness(protocol: &ProtocolDraft) -> Vec<RefinementFairness> {
+    use filament_checked::model::protocol::CheckedScheduling;
     use filament_semantic_value::protocol::ProtocolNodeKind;
 
     if protocol.slots.scheduling == CheckedScheduling::Adversarial {
@@ -796,30 +796,30 @@ fn scheduler_fairness(protocol: &CheckedProtocol) -> Vec<RefinementFairness> {
     }
     let tree = &protocol.controls;
     let mut members = vec![RefinementFairness::Scheduler(RefinementThreadTarget::Root)];
-    for control in &tree.controls {
-        if control.kind != ProtocolNodeKind::Parallel {
+    for control in tree.controls() {
+        if control.kind() != ProtocolNodeKind::Parallel {
             continue;
         }
-        let parallel = control.path.join("/");
+        let parallel = control.path().join("/");
         for child in control
-            .children
+            .children()
             .iter()
             .filter_map(|node| tree.control(*node))
         {
-            if child.kind == ProtocolNodeKind::Branch {
+            if child.kind() == ProtocolNodeKind::Branch {
                 members.push(RefinementFairness::Scheduler(
                     RefinementThreadTarget::Branch {
                         parallel: parallel.clone(),
-                        branch: child.name.clone(),
+                        branch: child.name().to_owned(),
                     },
                 ));
             }
         }
     }
-    for compensation in &protocol.obligations.compensations {
+    for compensation in protocol.obligations.compensations() {
         members.push(RefinementFairness::Scheduler(
             RefinementThreadTarget::CompensationTemplate {
-                name: compensation.name.clone(),
+                name: compensation.name().to_owned(),
             },
         ));
     }
@@ -1096,12 +1096,12 @@ fn applied_operation(
             let template = clause
                 .checked
                 .obligations
-                .compensations
+                .compensations()
                 .iter()
-                .find(|template| template.name == *name)?;
+                .find(|template| template.name() == *name)?;
             Some((
-                template.operation.declaring().clone(),
-                template.operation.declaration().clone(),
+                template.operation().declaring().clone(),
+                template.operation().declaration().clone(),
             ))
         }
         _ => None,

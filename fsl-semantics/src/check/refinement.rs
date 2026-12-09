@@ -3035,7 +3035,7 @@ pub(crate) struct RefinementEnv<'e> {
 /// the clause was refused by its own checks.
 pub(crate) struct ProtocolView<'e> {
     pub(crate) form: &'e fsl_forms::ProtocolDeclarationForm,
-    pub(crate) checked: Option<&'e super::protocol_clause::CheckedProtocol>,
+    pub(crate) checked: Option<&'e super::protocol_clause::ProtocolDraft>,
     /// The attempts of the clause, as `protocol_clause::check` bound them.
     pub(crate) attempts: &'e [super::protocol_clause::BoundAttempt],
 }
@@ -3132,10 +3132,9 @@ fn resolve_protocol(
         let acts_on_abstract_model = {
             let object_types = abstract_side.object_types(types).unwrap_or_default();
             checked.roles.iter().any(|role| {
-                role.context
-                    .as_ref()
+                role.context()
                     .is_some_and(|context| object_types.iter().any(|object| object.id == *context))
-                    || role.model_selection.as_deref()
+                    || role.model_selection()
                         == Some(abstract_side.model.selection().identity.as_str())
             })
         };

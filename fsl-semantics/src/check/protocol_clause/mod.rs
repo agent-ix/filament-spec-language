@@ -41,24 +41,21 @@ mod tests;
 use crate::check::Edge;
 pub(super) use awaits::Selections;
 pub(super) use coverage::{content, profile_uses};
-use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::construct;
+use filament_checked::model::protocol::{
+    CheckedControlTree, CheckedJoinPolicy, CheckedOutstanding, CheckedOwner, CheckedVia,
+    ProtocolNodeId,
+};
 pub(crate) use graph::{dominates, repeat_body};
 pub(crate) use types::BoundAttempt;
 use types::PendingPredicateJoin;
-pub use types::{
-    CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
-    CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
-    CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolExpressionBindings,
-    CheckedProtocolNodeKeys, CheckedRecommendation, CheckedRole, CheckedVia, ControlStep, EdgeKind,
-    Port, PortRef,
-};
+pub(crate) use types::ProtocolDraft;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_forms::{BinderForm, BinderKind, JoinPolicy, ProtocolDeclarationForm};
 use fsl_foundation::Span;
 
-use super::protocol_obligation::CheckedObligations;
 use super::protocol_requirement::UnitDeclarations;
 use super::refusal::{AliasKind, CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
 use super::state_clause::{AttemptDeclaration, StateClauseDeclaration};
@@ -113,7 +110,7 @@ pub(super) fn check(
     attempts: &[AttemptDeclaration],
     state_clauses: &[StateClauseDeclaration],
     selections: Selections<'_>,
-) -> Result<(CheckedProtocol, Vec<BoundAttempt>), Vec<SemanticCheckRefusal>> {
+) -> Result<(ProtocolDraft, Vec<BoundAttempt>), Vec<SemanticCheckRefusal>> {
     let mut refusals: Vec<(Span, SemanticCheckRefusal)> = Vec::new();
 
     // Every static node by (its scope, its name): the declaration
@@ -178,11 +175,11 @@ pub(super) fn check(
         bind_attempts(protocol, attempts, state_clauses, scope.types());
     refusals.extend(contract_refusals);
 
-    let awaits = match awaits::check(protocol, selections) {
+    let (awaits, await_spans) = match awaits::check(protocol, selections) {
         Ok(awaits) => awaits,
         Err(await_refusals) => {
             refusals.extend(await_refusals);
-            Vec::new()
+            (Vec::new(), Vec::new())
         }
     };
 
@@ -222,25 +219,23 @@ pub(super) fn check(
                 .name
                 .split_once("::")
                 .map_or(role.context.name.as_str(), |(alias, _)| alias);
-            CheckedRole {
-                name: role.name.name.clone(),
-                context: port
-                    .map(|(_, owner)| owner.clone())
+            construct::checked_role(
+                role.name.name.clone(),
+                port.map(|(_, owner)| owner.clone())
                     .or_else(|| unit.object_type_named(&role.context.name)),
-                model_member: port.map(|(key, _)| key.clone()),
+                port.map(|(key, _)| key.clone()),
                 // Only a Port role is written `on M::X` and binds the
                 // model's selection; every other role keeps the whole-name
                 // lookup, so a qualified non-Port role gets no selection.
-                model_selection: unit
-                    .model_selection(if port.is_some() {
-                        alias
-                    } else {
-                        role.context.name.as_str()
-                    })
-                    .map(|selection| selection.identity.clone()),
-                replicated: role.replicated.is_some(),
-                observe_only: role.observe_only,
-            }
+                unit.model_selection(if port.is_some() {
+                    alias
+                } else {
+                    role.context.name.as_str()
+                })
+                .map(|selection| selection.identity.clone()),
+                role.replicated.is_some(),
+                role.observe_only,
+            )
         })
         .collect();
     let mut parallels = Vec::new();
@@ -278,12 +273,12 @@ pub(super) fn check(
             }
         };
         if let Some(policy) = policy {
-            parallels.push(CheckedParallel {
-                node: ProtocolNodeId::new(parallel.declaration),
+            parallels.push(construct::checked_parallel(
+                ProtocolNodeId::new(parallel.declaration),
                 policy,
                 joined,
                 outstanding,
-            });
+            ));
         }
     }
 
@@ -301,15 +296,14 @@ pub(super) fn check(
         .iter()
         .enumerate()
         .filter_map(|(index, declaration)| {
-            declaration.channel.as_ref().map(|channel| CheckedVia {
-                node: ProtocolNodeId::new(index),
-                channel: channel.name.clone(),
+            declaration.channel.as_ref().map(|channel| {
+                construct::checked_via(ProtocolNodeId::new(index), channel.name.clone())
             })
         })
         .collect();
 
     Ok((
-        CheckedProtocol {
+        ProtocolDraft {
             name: protocol.name.name.clone(),
             vias,
             owners: Vec::new(),
@@ -322,16 +316,22 @@ pub(super) fn check(
             resolved_anchors: resolved,
             attempts: Vec::new(),
             recommendations: Vec::new(),
-            obligations: CheckedObligations::default(),
+            obligations: Default::default(),
+            compensation_spans: Vec::new(),
+            obligation_units: Default::default(),
             channels: Vec::new(),
+            channel_spans: Vec::new(),
             controls: compiled.tree,
             edges: compiled.edges,
-            slots: crate::check::protocol_slots::CheckedSlots::default(),
+            slots: Default::default(),
             compensation_operations: Vec::new(),
             awaits,
+            await_spans,
             requirements: Vec::new(),
+            requirement_spans: Vec::new(),
             relationships: Vec::new(),
-            memory: crate::check::protocol_memory::CheckedMemory::default(),
+            relationship_spans: Vec::new(),
+            memory: Default::default(),
         },
         bound_attempts,
     ))
@@ -421,19 +421,19 @@ fn observe_only_refusals(
             .map(|name| name.name.as_str())
             .collect();
         let control_boundary = controls
-            .controls
+            .controls()
             .iter()
             .filter(|control| {
-                control.observe_only
-                    && control.path.len() <= scope.len()
+                control.observe_only()
+                    && control.path().len() <= scope.len()
                     && control
-                        .path
+                        .path()
                         .iter()
                         .map(String::as_str)
-                        .eq(scope[..control.path.len()].iter().copied())
+                        .eq(scope[..control.path().len()].iter().copied())
             })
-            .max_by_key(|control| control.path.len())
-            .map(|control| control.name.clone());
+            .max_by_key(|control| control.path().len())
+            .map(|control| control.name().to_owned());
         let boundary = control_boundary
             .or_else(|| {
                 declaration
@@ -464,7 +464,7 @@ fn observe_only_refusals(
 /// nested repeat exit feasibility under the shared S3 work meter.
 pub(crate) fn progress(
     protocol: &ProtocolDeclarationForm,
-    checked: &CheckedProtocol,
+    checked: &ProtocolDraft,
     profile: Option<&str>,
     nested_false_feasible: &BTreeMap<ProtocolNodeId, bool>,
 ) -> Vec<(Span, SemanticCheckRefusal)> {
@@ -586,16 +586,13 @@ pub(crate) fn written_owner(
 /// one owns nothing; the controls check refuses it.
 pub(crate) fn owners(
     protocol: &ProtocolDeclarationForm,
-    checked: &CheckedProtocol,
+    checked: &ProtocolDraft,
 ) -> Vec<CheckedOwner> {
-    let role_of = |name: &str| checked.roles.iter().position(|role| role.name == name);
+    let role_of = |name: &str| checked.roles.iter().position(|role| role.name() == name);
     let mut owners = Vec::new();
     for index in 0..protocol.declarations.len() {
         if let Some(role) = written_owner(protocol, index).and_then(role_of) {
-            owners.push(CheckedOwner {
-                node: ProtocolNodeId::new(index),
-                role,
-            });
+            owners.push(construct::checked_owner(ProtocolNodeId::new(index), role));
         }
     }
     let decided = protocol
@@ -610,13 +607,13 @@ pub(crate) fn owners(
         );
     for (declaration, owner) in decided {
         if let Some(role) = role_of(&owner.name) {
-            owners.push(CheckedOwner {
-                node: ProtocolNodeId::new(declaration),
+            owners.push(construct::checked_owner(
+                ProtocolNodeId::new(declaration),
                 role,
-            });
+            ));
         }
     }
-    owners.sort_by_key(|owner| owner.node);
+    owners.sort_by_key(|owner| owner.node());
     owners
 }
 

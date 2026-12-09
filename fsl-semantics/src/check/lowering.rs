@@ -1281,10 +1281,10 @@ pub(crate) struct Lowering<'a> {
     /// Parameter nodes minted while lowering one protocol's expression
     /// bodies, by enclosing protocol declaration.
     protocol_binder_keys:
-        BTreeMap<String, Vec<crate::check::protocol_clause::CheckedProtocolBinderKey>>,
+        BTreeMap<String, Vec<filament_checked::model::protocol::CheckedProtocolBinderKey>>,
     /// Exact source-parameter mapping for each protocol expression body.
     protocol_expression_binders:
-        BTreeMap<String, Vec<crate::check::protocol_clause::CheckedProtocolExpressionBindings>>,
+        BTreeMap<String, Vec<filament_checked::model::protocol::CheckedProtocolExpressionBindings>>,
     /// See [`Lowered::related_renames`].
     related_renames: Vec<(Location, String)>,
     /// See [`Lowered::related_canonical_positions`].
@@ -4135,13 +4135,13 @@ impl<'a> Lowering<'a> {
             self.protocol_binder_keys
                 .entry(protocol.clone())
                 .or_default()
-                .push(crate::check::protocol_clause::CheckedProtocolBinderKey {
-                    name: name.to_owned(),
+                .push(filament_checked::construct::checked_protocol_binder_key(
+                    name.to_owned(),
                     level,
-                    introducing: None,
-                    node: require_admitted(key.clone(), location)?,
-                    semantic_type: require_admitted(semantic_type, location)?,
-                });
+                    None,
+                    require_admitted(key.clone(), location)?,
+                    require_admitted(semantic_type, location)?,
+                ));
         }
         self.record(key.clone(), OccurrenceRole::Expression, location.clone());
         Ok(key)
@@ -5205,23 +5205,23 @@ impl<'a> Lowering<'a> {
                 .scope
                 .iter()
                 .filter_map(|binder| {
-                    Some(crate::check::protocol_clause::CheckedProtocolBinderKey {
-                        name: binders.slot_names.get(binder.slot)?.clone(),
-                        level: binder.slot,
-                        introducing: None,
-                        node: binder.parameter.admitted()?.clone(),
-                        semantic_type: binder.semantic_type.admitted()?.clone(),
-                    })
+                    Some(filament_checked::construct::checked_protocol_binder_key(
+                        binders.slot_names.get(binder.slot)?.clone(),
+                        binder.slot,
+                        None,
+                        binder.parameter.admitted()?.clone(),
+                        binder.semantic_type.admitted()?.clone(),
+                    ))
                 })
                 .collect();
             self.protocol_expression_binders
                 .entry(protocol.clone())
                 .or_default()
                 .push(
-                    crate::check::protocol_clause::CheckedProtocolExpressionBindings {
-                        location: root.location().clone(),
-                        binders: expression_binders,
-                    },
+                    filament_checked::construct::checked_protocol_expression_bindings(
+                        root.location().clone(),
+                        expression_binders,
+                    ),
                 );
         }
         let scope = binders.scope.len();

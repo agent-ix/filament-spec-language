@@ -261,7 +261,8 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) finite_hyper_nodes:
         Late<Vec<crate::check::hyper_clause::CheckedFiniteHyperClause>>,
     pub(in crate::check) hyper_nodes: Late<Vec<filament_checked::model::hyper::CheckedHyperClause>>,
-    pub(in crate::check) hyper_clause_facts: Late<Vec<crate::check::source_facts::HyperClauseFacts>>,
+    pub(in crate::check) hyper_clause_facts:
+        Late<Vec<crate::check::source_facts::HyperClauseFacts>>,
     pub(in crate::check) requirements: Late<
         std::collections::HashMap<
             filament_semantic_value::provenance::OccurrenceKey,
@@ -269,10 +270,14 @@ pub(in crate::check) struct Cx<'a> {
         >,
     >,
     pub(in crate::check) state_clauses: Late<Vec<crate::check::CheckedStateClause>>,
-    pub(in crate::check) state_graph_nodes: Late<Vec<filament_checked::model::state_graph::CheckedStateGraphClaim>>,
-    pub(in crate::check) state_graph_claim_facts: Late<Vec<crate::check::source_facts::StateGraphClaimFacts>>,
-    pub(in crate::check) temporal_clauses: Late<Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>>,
-    pub(in crate::check) temporal_clause_facts: Late<Vec<crate::check::source_facts::TemporalClauseFacts>>,
+    pub(in crate::check) state_graph_nodes:
+        Late<Vec<filament_checked::model::state_graph::CheckedStateGraphClaim>>,
+    pub(in crate::check) state_graph_claim_facts:
+        Late<Vec<crate::check::source_facts::StateGraphClaimFacts>>,
+    pub(in crate::check) temporal_clauses:
+        Late<Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>>,
+    pub(in crate::check) temporal_clause_facts:
+        Late<Vec<crate::check::source_facts::TemporalClauseFacts>>,
     pub(in crate::check) settled_clause_keys: Late<Option<Vec<NodeKey>>>,
     pub(in crate::check) temporal_positions: Late<BTreeMap<usize, usize>>,
     pub(in crate::check) settled_temporal_keys: Late<Option<Vec<NodeKey>>>,
@@ -332,7 +337,8 @@ pub(in crate::check) struct Cx<'a> {
         Late<Vec<hybrid_synthesis::CheckedHybridSynthesis>>,
     pub(in crate::check) checked_hyper: Late<Vec<hyper_clause::HyperClauseDraft>>,
     pub(in crate::check) checked_relations: Late<Vec<hyper_clause::RelationDraft>>,
-    pub(in crate::check) checked_state_graph_claims: Late<Vec<crate::check::state_graph_claim::StateGraphClaimDraft>>,
+    pub(in crate::check) checked_state_graph_claims:
+        Late<Vec<crate::check::state_graph_claim::StateGraphClaimDraft>>,
     pub(in crate::check) checked_temporal: Late<
         Vec<(
             usize,
@@ -344,7 +350,7 @@ pub(in crate::check) struct Cx<'a> {
         Late<filament_semantic_value::quantity::UnitTable>,
     pub(in crate::check) probabilistic_model: Late<probabilistic::CheckedProbabilisticModel>,
     pub(in crate::check) access_views: Late<Option<Vec<crate::model::normalize::EffectiveView>>>,
-    pub(in crate::check) checked_protocols: Late<Vec<CheckedProtocol>>,
+    pub(in crate::check) checked_protocols: Late<Vec<protocol_clause::ProtocolDraft>>,
     pub(in crate::check) protocol_bindings: Late<Vec<Vec<protocol_clause::BoundAttempt>>>,
     pub(in crate::check) protocol_places: Late<Vec<Option<usize>>>,
     pub(in crate::check) refinements: Late<Vec<CheckedRefinement>>,

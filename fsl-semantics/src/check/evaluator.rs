@@ -102,20 +102,6 @@ pub fn access_ordering(
     ordering
 }
 
-/// Project the checker-classified access family into its evaluator value.
-pub fn access_class(
-    class: crate::check::AccessClass,
-) -> filament_checked::model::protocol::AccessClass {
-    use filament_checked::model::protocol::AccessClass as EvaluatorClass;
-
-    match class {
-        crate::check::AccessClass::Load => EvaluatorClass::Load,
-        crate::check::AccessClass::Store => EvaluatorClass::Store,
-        crate::check::AccessClass::Rmw => EvaluatorClass::Rmw,
-        crate::check::AccessClass::Local => EvaluatorClass::Local,
-    }
-}
-
 /// Project a checked probabilistic model to the provider's source-free
 /// evaluator records. FSL retains the original records and their locations
 /// on `CheckedGraph`.

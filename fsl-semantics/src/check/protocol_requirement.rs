@@ -30,19 +30,9 @@ use fsl_foundation::Span;
 
 use super::refusal::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
 use super::temporal_clause::TemporalDeclaration;
+use filament_checked::construct;
+use filament_checked::model::protocol::CheckedRequirement;
 
-/// One checked `requires temporal T;` member (FR-218 "Outputs").
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedRequirement {
-    /// The required clause's position among the unit's `temporal` clauses,
-    /// in declaration order.
-    pub temporal: usize,
-    /// The span of the first requirement naming it.
-    pub span: Span,
-}
-
-/// Retain callable identity for semantic dispatch; other keywords are only
-/// diagnostic labels for declarations that cannot be join functions.
 #[derive(Clone, Copy)]
 pub(crate) enum UnitDeclarationKind {
     Callable(fsl_forms::DeclarationKind),
@@ -145,11 +135,12 @@ pub(crate) fn check(
     protocols: &[ProtocolDeclarationForm],
     temporal: &[TemporalDeclaration],
     declarations: &UnitDeclarations<'_>,
-) -> Result<Vec<CheckedRequirement>, Vec<SemanticCheckRefusal>> {
+) -> Result<(Vec<CheckedRequirement>, Vec<Span>), Vec<SemanticCheckRefusal>> {
     let Some(protocol) = protocols.get(index) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let mut checked: Vec<CheckedRequirement> = Vec::new();
+    let mut spans: Vec<Span> = Vec::new();
     let mut refusals = Vec::new();
     for requirement in &protocol.requirements {
         let name = &requirement.temporal;
@@ -175,15 +166,13 @@ pub(crate) fn check(
             }));
             continue;
         }
-        if !checked.iter().any(|seen| seen.temporal == clause) {
-            checked.push(CheckedRequirement {
-                temporal: clause,
-                span: name.span,
-            });
+        if !checked.iter().any(|seen| seen.temporal() == clause) {
+            checked.push(construct::checked_requirement(clause));
+            spans.push(name.span);
         }
     }
     if refusals.is_empty() {
-        Ok(checked)
+        Ok((checked, spans))
     } else {
         Err(refusals)
     }

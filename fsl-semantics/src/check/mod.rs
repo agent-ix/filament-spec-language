@@ -70,7 +70,7 @@
 // accidental collision this file introduced.
 use crate::check::node_walk::NodeWalk;
 use filament_checked::model::dispatch::DispatchTable;
-use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys, ProtocolNodeId};
 use filament_checked::model::timed::ClockPlaceStep;
 use filament_checked::node::CollectionLoss;
 #[cfg(any(test, feature = "test-support"))]
@@ -739,10 +739,10 @@ pub use hyper_clause::CheckedHyper;
 pub use hyper_clause::{
     argument_read_type, classify_package_hyper_facts, decodable_argument, has_existential_match,
     has_universal_match, hyper_universals, hyper_unsupported_reason, operation_text,
-    package_hyper_clause, relation_code_claim, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, HyperCause,
-    HyperDeclaration, HyperDeclarations, MatchPart, OperationContractClaim, PackageAlignSkip,
-    PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct,
-    STUTTER_TEXT,
+    package_hyper_clause, relation_code_claim, CheckedFiniteHyperClause,
+    CheckedFiniteTraceQuantifier, HyperCause, HyperDeclaration, HyperDeclarations, MatchPart,
+    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
+    PackageHyperQuantifier, PackageMatchConjunct, STUTTER_TEXT,
 };
 pub use identity::{
     to_kernel_value_type, CheckedClauseKind, CheckedTypeNode, CompositeForm,
@@ -753,12 +753,6 @@ pub use ir::DispatchProducerDecision;
 pub use model_conformance::ModelConformanceFailure;
 pub use navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
 pub use profile::AssuranceProfile;
-pub use protocol_clause::{
-    CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
-    CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
-    CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolNodeKeys, CheckedRole, CheckedVia,
-    ControlStep, EdgeKind, Port, PortRef,
-};
 
 /// Convert a checker-owned protocol control identity to the checked-term
 /// identity used by package projection.
@@ -770,22 +764,7 @@ pub fn checked_protocol_node_id(
     filament_checked::model::protocol::ProtocolNodeId::new(node.index())
 }
 
-pub use protocol_controls::{CheckedChannel, CheckedOrdering};
-pub use protocol_memory::{
-    AccessClass, CheckedAccess, CheckedFence, CheckedMemory, CheckedParallelMemory,
-};
-pub use protocol_obligation::{
-    CheckedActivation, CheckedBinder, CheckedCapture, CheckedCommit, CheckedCompensation,
-    CheckedDeadline, CheckedObligations, CheckedRecovery, CheckedRetry, ObligationCause,
-    ObligationOwner, ObligationStage, ReadClass,
-};
-pub use protocol_relationship::CheckedRelationship;
-pub use protocol_requirement::CheckedRequirement;
-pub use protocol_slots::{
-    CheckedCase, CheckedChoice, CheckedLifetime, CheckedLoopProof, CheckedNodeBody, CheckedReaders,
-    CheckedRelated, CheckedRepeat, CheckedReplicatedRole, CheckedScheduling, CheckedSlotBinder,
-    CheckedSlots, CheckedTerminalMember,
-};
+pub use protocol_obligation::{ObligationCause, ObligationOwner, ObligationStage, ReadClass};
 pub use refusal::{
     imported_source_location, AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd,
     CheckCause, CheckingLimitKind, CheckingStage, ClockSelectionFault, DispatchFunctionRole,
@@ -1352,6 +1331,9 @@ pub struct FslCheckedGraph {
     predicate_names: std::collections::BTreeSet<String>,
     /// FR-113: every checked protocol declaration, in declaration order.
     protocols: Vec<CheckedProtocol>,
+    /// The FSL-only facts of each checked protocol, index-aligned with
+    /// `protocols`.
+    protocol_facts: Vec<source_facts::ProtocolFacts>,
     /// FR-383: the unit's protocol names in authored declaration order,
     /// including declarations that have a scoped refusal.
     protocol_order: Vec<String>,
@@ -1563,6 +1545,7 @@ impl DebugWith for FslCheckedGraph {
             temporal_subject_aliases,
             predicate_names,
             protocols,
+            protocol_facts: _,
             protocol_order,
             protocol_refusals,
             unit_refusals,
@@ -3433,7 +3416,7 @@ impl FslCheckedGraph {
     pub(crate) fn protocol_clause_key(&self, name: &str) -> Option<&filament_exact::NodeKey> {
         self.protocol_node_keys
             .get(name)
-            .and_then(|keys| keys.clause.as_ref())
+            .and_then(|keys| keys.clause())
     }
 
     /// FSL's typed equality facts, keyed by their lowered application node
@@ -4494,6 +4477,12 @@ impl FslCheckedGraph {
         &self.protocols
     }
 
+    /// FR-113: the FSL-only facts of each checked protocol, index-aligned
+    /// with [`Self::protocols`].
+    pub fn protocol_facts(&self) -> &[source_facts::ProtocolFacts] {
+        &self.protocol_facts
+    }
+
     /// FR-488: every emitted hyper clause over `behaviours`, in declaration
     /// order, each with its `claim` occurrence.
     pub fn hyper_clauses(&self) -> &[CheckedHyperClause] {
@@ -4590,7 +4579,9 @@ impl FslCheckedGraph {
 
     /// FR-113: the checked protocol declared `name`, or `None`.
     pub fn protocol(&self, name: &str) -> Option<&CheckedProtocol> {
-        self.protocols.iter().find(|protocol| protocol.name == name)
+        self.protocols
+            .iter()
+            .find(|protocol| protocol.name() == name)
     }
 
     /// FR-383: typed refusals attributed to individual protocol declarations.
@@ -5245,7 +5236,7 @@ impl FslCheckedGraph {
 /// `finish` constraint's expression tree to its own spans.
 fn register_protocol_sites(
     protocol: &fsl_forms::ProtocolDeclarationForm,
-    checked: &protocol_clause::CheckedProtocol,
+    checked: &protocol_clause::ProtocolDraft,
     type_spans: &mut BTreeMap<String, fsl_foundation::Span>,
     site_spans: &mut BTreeMap<String, fsl_forms::ExpressionSpans>,
 ) {
@@ -5347,16 +5338,16 @@ fn register_protocol_sites(
             template.recover.predicate.spans.clone(),
         );
     }
-    for control in &checked.controls.controls {
-        if let Some(declaration) = protocol.declarations.get(control.node.index()) {
+    for control in checked.controls.controls() {
+        if let Some(declaration) = protocol.declarations.get(control.node().index()) {
             type_spans.insert(
-                protocol_site(name, ProtocolSite::Control(&control.path)),
+                protocol_site(name, ProtocolSite::Control(&control.path())),
                 declaration.name.span,
             );
             for end in declaration.related.iter().flat_map(|related| &related.ends) {
                 if let Some(span) = protocol_slots::decision_span(end) {
                     site_spans.insert(
-                        protocol_site(name, ProtocolSite::Related(&control.path, span)),
+                        protocol_site(name, ProtocolSite::Related(&control.path(), span)),
                         end.spans.clone(),
                     );
                 }
@@ -5390,7 +5381,7 @@ fn register_protocol_sites(
                 ))
         {
             site_spans.insert(
-                protocol_site(name, ProtocolSite::ControlBody(&control.path)),
+                protocol_site(name, ProtocolSite::ControlBody(&control.path())),
                 body.expression.spans.clone(),
             );
         }
@@ -5430,7 +5421,7 @@ fn register_protocol_sites(
         for entry in entries {
             if let Some(span) = protocol_slots::decision_span(entry) {
                 site_spans.insert(
-                    protocol_site(name, ProtocolSite::Decision(&control.path, span)),
+                    protocol_site(name, ProtocolSite::Decision(&control.path(), span)),
                     entry.spans.clone(),
                 );
             }
@@ -5450,7 +5441,7 @@ fn register_protocol_sites(
             site_spans.insert(
                 protocol_site(
                     name,
-                    ProtocolSite::CaseGuard(&control.path, &case.name.name),
+                    ProtocolSite::CaseGuard(&control.path(), &case.name.name),
                 ),
                 case.guard.spans.clone(),
             );

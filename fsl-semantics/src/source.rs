@@ -11,8 +11,26 @@ pub use crate::check::operation_text;
 pub use crate::check::source_facts::SourceFactsCell;
 pub use crate::check::source_facts::{
     guard_constraints, invariant_bounds, part_constraints, ClockFieldFacts, GuardFacts,
-    InvariantFacts, PartFacts, PredicateFacts, ResetFacts, ResetsFacts, SelectionFacts,
-    HyperClauseFacts, MatchConjunctFacts, RelationFacts, StateGraphClaimFacts, TaskSetFacts, TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
+    HyperClauseFacts, InvariantFacts, MatchConjunctFacts, PartFacts, PredicateFacts, ProtocolFacts,
+    RelationFacts, ResetFacts, ResetsFacts, SelectionFacts, StateGraphClaimFacts, TaskSetFacts,
+    TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
+};
+pub use crate::check::state_clause_named_reads;
+pub use crate::check::step_read::identity_declaration as step_identity_declaration;
+pub use crate::check::step_read::identity_of_key as step_identity_kind;
+pub use crate::check::step_read::identity_value_type as step_identity_value_type;
+pub use crate::check::AbstractionKey;
+pub use crate::check::{
+    argument_read_type, has_existential_match, has_universal_match, hyper_universals,
+    package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart,
+    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
+    PackageHyperQuantifier, PackageMatchConjunct,
+};
+pub use crate::check::{
+    claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
+    duration_window_model_nodes, duration_window_units, interval_key, model_time_binding,
+    package_clause, package_model_time_clause, package_run_clause, position_counting_operator,
+    reads_at_activation, timed_interval_key, CheckedOperator, ClauseCheck,
 };
 pub use crate::check::{
     guard_covered, package_alternative, package_constraint, package_guard, package_invariant,
@@ -20,40 +38,18 @@ pub use crate::check::{
     AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, GuardEntry,
     InvariantEntry, PartEntry, PredicateEntry, ResetEntry, ResetsEntry, TimedModelDraft,
 };
-pub use crate::check::state_clause_named_reads;
-pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
-pub use crate::check::step_read::identity_declaration as step_identity_declaration;
-pub use crate::check::step_read::identity_of_key as step_identity_kind;
-pub use crate::check::step_read::identity_value_type as step_identity_value_type;
-pub use crate::check::AbstractionKey;
 pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
-pub use crate::check::{
-    argument_read_type, has_existential_match, has_universal_match, hyper_universals,
-    package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart,
-    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
-    PackageHyperQuantifier, PackageMatchConjunct,
-};
 pub use crate::check::{operation_clause_member, operation_clause_origin};
+pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
 pub use crate::check::{
-    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound,
-    CheckedActivation, CheckedCommit,
-    CheckedJoinPolicy, CheckedLifetime, CheckedLoopProof,
-    CheckedOrdering, CheckedOutstanding, CheckedPlan,
-    CheckedProbabilisticModel, CheckedProtocol, CheckedProtocolNodeKeys, CheckedRefinement,
-    CheckedRow, CheckedScheduling,
-    CheckedTerminalMember, ClauseStepReads,
-    ControlStep, EdgeKind, EnumBinding, ExpressionRecord, ModelTimeSource, Operator,
-    PackageStateGraphForm, Port, PredicateRole, ProbForm, ReachTarget,
-    ReadReward, RefinementV2EncodingError, Reward, Scope, StepClass, StepRow, StepTarget, 
-    TerminalKeys, TimeUnitCause, VariantTypeDeclaration, };
+    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound, CheckedPlan,
+    CheckedProbabilisticModel, CheckedRefinement, CheckedRow, ClauseStepReads, EnumBinding,
+    ExpressionRecord, ModelTimeSource, Operator, PackageStateGraphForm, PredicateRole, ProbForm,
+    ReachTarget, ReadReward, RefinementV2EncodingError, Reward, Scope, StepClass, StepRow,
+    StepTarget, TerminalKeys, TimeUnitCause, VariantTypeDeclaration,
+};
 pub use crate::check::{CheckedPredicate, ModelSubjectRef, NodeTag};
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
-pub use crate::check::{
-    claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
-    duration_window_model_nodes, duration_window_units, interval_key, model_time_binding,
-    package_clause, package_model_time_clause, package_run_clause, position_counting_operator,
-    reads_at_activation, timed_interval_key, CheckedOperator, ClauseCheck,
-};
 use filament_checked::CheckedNode;
 pub use filament_semantic_value::protocol::ProtocolNodeKind;
 pub use filament_semantic_value::temporal::StateClauseKind;
@@ -140,7 +136,9 @@ pub fn hyper_condition<'a>(
         .iter()
         .find(|clause| clause.name() == clause_name)?;
     clause
-        .condition(filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index))
+        .condition(
+            filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
+        )
         .map(|condition| (condition.body().root(), condition.slots()))
 }
 
