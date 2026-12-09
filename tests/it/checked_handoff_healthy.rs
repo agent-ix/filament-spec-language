@@ -78,11 +78,7 @@ fn checked() -> CheckedUnit {
         .into_value();
     spine::check(
         &parsed,
-        "r".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        spine::UnitCheckOptions::new("r".to_owned(), &models, &dependencies, limits, &cancel),
     )
     .expect("R checks")
     .into_value()
