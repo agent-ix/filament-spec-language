@@ -59,7 +59,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         fsl_foundation::SourceIdentity::new("test", "staged-first-custody"),
         "staged-first-custody.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("original native source parser");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

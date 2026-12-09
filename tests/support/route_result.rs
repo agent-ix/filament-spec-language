@@ -68,7 +68,7 @@ pub fn assert_route_refusals<T: Labelled>(
     assert!(
         matches!(
             read(&canonical(&old_label), unbounded),
-            Err(NativeRunReadError::MalformedMember { .. } | NativeRunReadError::Invalid { .. })
+            Err(NativeRunReadError::MalformedMember { .. } | NativeRunReadError::Invalid(_))
         ),
         "a /2 label over the record's members is no /2 document"
     );
@@ -76,10 +76,7 @@ pub fn assert_route_refusals<T: Labelled>(
     let clause_run: Value = serde_json::from_str(CLAUSE_RUN).expect("the fixture is JSON");
     assert!(matches!(
         read(&canonical(&clause_run), unbounded),
-        Err(NativeRunReadError::Invalid {
-            member: "format",
-            ..
-        })
+        Err(NativeRunReadError::Invalid(located)) if located.at == "format"
     ));
     // A `/2` command error is the other arm.
     let command_error = json!({
@@ -177,9 +174,7 @@ pub fn assert_array_refused<T: Labelled>(
     );
     *at = Value::Array(members);
     match read(&canonical(&changed), NativeRunLimits::UNBOUNDED) {
-        Err(NativeRunReadError::Invalid {
-            member: "document", ..
-        }) => {}
+        Err(NativeRunReadError::Invalid(located)) if located.at == "document" => {}
         other => panic!(
             "expected the canonical-form refusal at {path:?}: {:?}",
             other.map(drop)

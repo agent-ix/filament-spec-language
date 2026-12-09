@@ -54,7 +54,7 @@ fn check_result(document: &[u8], unit: &str) -> Result<Checked, Vec<SemanticChec
         SourceIdentity::new("test", "decimal-value-types"),
         "decimal.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -168,7 +168,7 @@ fn intake_refusals(document: &Value) -> Vec<Refused> {
         SourceIdentity::new("test", "decimal-value-types"),
         "decimal.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let built = build_unit(&parsed).expect("S2 builds the unit");
@@ -285,7 +285,7 @@ fn target_bound_cash_without_policy_is_operator_ineligible() {
         SourceIdentity::new("test", "decimal-cash"),
         "cash.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -732,7 +732,7 @@ fn qualified_decimal_operation_parameters_resolve_in_their_owner_and_snapshot() 
         SourceIdentity::new("test", "decimal-value-types"),
         "decimal.native",
         invalid_source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source parses into diagnostics");
     let [diagnostic] = parsed.diagnostics() else {

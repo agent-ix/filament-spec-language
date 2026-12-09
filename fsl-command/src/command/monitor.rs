@@ -32,8 +32,8 @@ use super::limits::{CommandLimits, MonitorPreparationLimits};
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, request_with_overrides,
-    require_native_header, wire, FileCounts, NativeResult, RequestOverrides, Result, RunCause,
-    RunError, RunLimits, RunResult,
+    require_native_header, wire, CommandRunLimits, FileCounts, NativeResult, RequestOverrides,
+    Result, RunCause, RunError, RunResult,
 };
 
 /// The format of one event.
@@ -677,8 +677,10 @@ fn read_routed(
     if items.is_empty() {
         return Err(invalid("items", "is a non-empty array of analysis items"));
     }
-    let mut limits =
-        super::analyze::analyze_limits(&wire::AnalyzeLimits::default(), request.deadline_ms);
+    let mut limits = super::analyze::analyze_limits(
+        &wire::AnalyzeRequestLimitOverrides::default(),
+        request.deadline_ms,
+    );
     caller.apply_to_analyze(&mut limits);
     super::analyze::refuse_engine_conflict(Some(&items), &limits)?;
     super::analyze::validate_items(Some(&items))?;
@@ -1298,7 +1300,7 @@ pub fn monitor(
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
     sink: &mut dyn FnMut(&MonitorEvent),
     routing: MonitorProviders<'_>,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &CommandLimits,
     cancel: &Cancel,
 ) -> std::result::Result<MonitorSummary, Box<RunError>> {
@@ -1323,7 +1325,7 @@ pub fn monitor_with_target_preparer(
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
     sink: &mut dyn FnMut(&MonitorEvent),
     routing: MonitorProviders<'_>,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     preparation: MonitorPreparation<'_>,
     cancel: &Cancel,
 ) -> std::result::Result<MonitorSummary, Box<RunError>> {
@@ -1348,7 +1350,7 @@ struct MonitorExecution<'a, 'prepare, InputRecords> {
     records: InputRecords,
     sink: &'a mut dyn FnMut(&MonitorEvent),
     routing: MonitorProviders<'a>,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &'a CommandLimits,
     cancel: &'a Cancel,
     target_preparer: Option<&'prepare mut TargetPreparer<'prepare>>,

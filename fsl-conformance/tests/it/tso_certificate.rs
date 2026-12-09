@@ -290,7 +290,7 @@ fn checked_package() -> CheckedPackage {
         SourceIdentity::new("agent-ix", "test:tso-certificate"),
         "unit.native",
         UNIT.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

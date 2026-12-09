@@ -232,7 +232,7 @@ fn model_package_with(
         fsl_foundation::SourceIdentity::new("test", "tc235-m15"),
         "tc235-m15.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("M15 source parses");
     assert!(
@@ -251,7 +251,7 @@ fn model_package_with(
         fsl_forms::parse_clause_text(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
     })
     .expect("M15 kept operation clauses parse");

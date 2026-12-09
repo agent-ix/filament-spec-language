@@ -34,7 +34,7 @@ pub(crate) fn package_of(declarations: &str) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     if !parsed.is_admissible() {

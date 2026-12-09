@@ -556,7 +556,7 @@ mod tests {
                 fsl_foundation::SourceIdentity::new("test", "enum-catalog"),
                 "catalog.native",
                 text.as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .unwrap();
             assert_eq!(parsed.diagnostics(), []);

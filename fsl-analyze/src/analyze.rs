@@ -34,6 +34,7 @@
 
 pub(crate) mod accounting;
 mod clause_item;
+pub(crate) const DEFAULT_CLAUSE_MAX_CANDIDATES: u64 = clause_item::DEFAULT_MAX_CANDIDATES;
 mod derived_item;
 pub(crate) mod diagnostics;
 mod digital_item;
@@ -104,7 +105,8 @@ pub(crate) use clause_item::{
     ProtocolReplayInputs, ReplayShape, WireParts,
 };
 pub use clause_item::{
-    ClauseItemRefusal, ClauseLimits, ClauseSubject, PackageClauseSubject, CLAUSE_TRANSCRIPT,
+    ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
+    CLAUSE_TRANSCRIPT,
 };
 pub use derived_item::{deadlock_model_item, PackageDeadlockSubject};
 pub(crate) use derived_item::{derived_target, NoLetters};

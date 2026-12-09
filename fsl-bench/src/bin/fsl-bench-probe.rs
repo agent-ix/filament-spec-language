@@ -582,7 +582,7 @@ fn probe_model_widening(mode: &str, types: usize) -> ExitCode {
 /// it: wall time and outcome.
 fn probe_parse_volume(functions: usize, session: &ParseSession) -> ExitCode {
     let text = parse::volume_source(functions);
-    let limits = fsl_cst::Limits::default()
+    let limits = fsl_cst::SyntaxLimits::default()
         .with_source_bytes(usize::MAX)
         .with_tokens(usize::MAX)
         .with_nodes(usize::MAX);

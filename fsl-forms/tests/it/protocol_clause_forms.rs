@@ -28,7 +28,7 @@ fn parse(declarations: &str) -> (String, fsl_cst::ParsedSource) {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     (text, parsed)
@@ -1167,8 +1167,8 @@ fn on_small_stack(run: impl FnOnce() + Send + 'static) {
 }
 
 /// S1 limits raised past what any deep input here needs.
-fn raised() -> fsl_cst::Limits {
-    fsl_cst::Limits::default()
+fn raised() -> fsl_cst::SyntaxLimits {
+    fsl_cst::SyntaxLimits::default()
         .with_source_bytes(usize::MAX)
         .with_tokens(usize::MAX)
         .with_nodes(usize::MAX)

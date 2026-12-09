@@ -38,12 +38,12 @@ pub(crate) fn deep_package(profiles: &str, body: String, levels: usize) -> Check
 /// and checked under limits raised to fit a `levels`-deep input.
 pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> CheckedPackage {
     let packages = fsl_model_intake::package_input([document]).expect("the domain admits");
-    let limits = fsl_cst::Limits {
+    let limits = fsl_cst::SyntaxLimits {
         source_bytes: unit.len() + 1,
         tokens: 16 * levels + unit.len(),
         nodes: 64 * levels + unit.len(),
         work_units: usize::MAX >> 8,
-        ..fsl_cst::Limits::default()
+        ..fsl_cst::SyntaxLimits::default()
     };
     let context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
@@ -63,7 +63,7 @@ pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> Checked
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&context, text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&context, text, fsl_cst::SyntaxLimits::default())
     })
     .expect("the operation clauses parse");
     let checking = CheckingLimits::new(u64::MAX)

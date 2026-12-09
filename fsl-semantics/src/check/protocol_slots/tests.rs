@@ -81,7 +81,7 @@ fn assembled(text: &str) -> PackageDeclarations {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
@@ -352,7 +352,7 @@ fn node_id(text: &str, name: &str) -> ProtocolNodeId {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = build_unit(&parsed).expect("S2 builds the unit");
@@ -647,7 +647,8 @@ fn a_choice_can_decide_on_a_listed_field_of_its_channel_receive() {
         ProtocolAnchorCause::Exhaustiveness {
             failed,
             ..
-        } if failed.as_slice() == [super::super::refusal::ArmFault::DuplicateArm]
+        } if failed.iter().copied().collect::<Vec<_>>()
+            == [super::super::refusal::ArmFault::DuplicateArm]
     ));
 
     let repeat = format!(

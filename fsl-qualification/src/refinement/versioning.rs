@@ -384,7 +384,7 @@ fn case_requests(
         member: member.to_owned(),
         reason,
     };
-    let limits = match Limits::of(case) {
+    let limits = match QualificationCaseLimits::of(case) {
         Ok(limits) => limits,
         Err(error) => return Ok(Err(at(&error.at, error.reason))),
     };
@@ -503,13 +503,13 @@ fn dependencies(roots: &Roots, files: &[DependencyFile]) -> Result<DependencyInp
 }
 
 /// The limit sets one case states, each resolved against the setting table.
-struct Limits {
+struct QualificationCaseLimits {
     spine: SpineLimits,
     observation: ObservationLimits,
     accounting: Vec<(AccountingSetting, u64)>,
 }
 
-impl Limits {
+impl QualificationCaseLimits {
     /// Resolve the four limit sets of `case`; a set the case does not state
     /// keeps its published default. Refuses with the member at fault.
     fn of(case: &CaseFile) -> Result<Self, LocatedReason> {

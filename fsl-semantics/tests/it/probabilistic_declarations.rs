@@ -381,7 +381,7 @@ fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
     )
     .unwrap_or_else(|refusal| panic!("I1 refused: {refusal:?}"))
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
     })
     .unwrap_or_else(|failure| panic!("a kept operation clause does not parse: {failure:?}"));
     let raw = fsl_cst::parse(
@@ -389,7 +389,7 @@ fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
         fsl_foundation::SourceIdentity::new("test", "tc-620"),
         "unit.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit")
     .source()
@@ -940,7 +940,7 @@ fn a_bare_negative_weight_is_refused_at_s1() {
         fsl_foundation::SourceIdentity::new("test", "tc-620"),
         "unit.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     );
     let codes: Vec<fsl_cst::CompleteCode> = match &parsed {
         Ok(parsed) => parsed.diagnostics().iter().map(|d| d.code).collect(),

@@ -157,14 +157,14 @@ fn request_call_site(
 
 /// Caller byte ceilings for one command invocation (FR-312, FR-869).
 #[derive(Clone, Copy, Debug)]
-pub struct RunLimits {
+pub struct CommandRunLimits {
     /// Maximum bytes in the request file.
     pub request_bytes: usize,
     /// Maximum aggregate bytes in selected dependent files.
     pub dependent_bytes: usize,
 }
 
-impl Default for RunLimits {
+impl Default for CommandRunLimits {
     fn default() -> Self {
         Self {
             request_bytes: REQUEST_BYTES,
@@ -473,7 +473,7 @@ fn check_outcome_inner(
             },
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
-                limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
             },
             inputs.limits.source,
             &cancel,
@@ -3142,11 +3142,11 @@ pub enum ExportSelection {
 
 /// A caller-selected execution backend and the implementations supplied to it.
 #[derive(Clone, Copy)]
-pub struct RunExecution<'a> {
+pub(crate) struct RunExecution<'a> {
     /// Backend selected for the checked call.
-    pub backend: fsl_replay::ExecutionBackendChoice,
+    pub(crate) backend: fsl_replay::ExecutionBackendChoice,
     /// Implementations available to the selected backend.
-    pub implementations: &'a fsl_eval::execution::SuppliedBackends<'a>,
+    pub(crate) implementations: &'a fsl_eval::execution::SuppliedBackends<'a>,
 }
 
 /// One `native-run/1` job: the request file, what the caller supplies beside
@@ -3166,7 +3166,7 @@ pub struct RunRequest<'a> {
     /// every entry.
     pub path: &'a Path,
     /// The request and dependent-file byte ceilings. Read by every entry.
-    pub limits: RunLimits,
+    pub limits: CommandRunLimits,
     /// Request members supplied beside the request file (FR-640). Read by
     /// every entry.
     pub overrides: RequestOverrides<'a>,
@@ -3201,7 +3201,7 @@ impl<'a> RunRequest<'a> {
     pub fn new(path: &'a Path, negotiate: &'a dyn Negotiate) -> Self {
         Self {
             path,
-            limits: RunLimits::default(),
+            limits: CommandRunLimits::default(),
             overrides: RequestOverrides::default(),
             negotiate,
             providers: Vec::new(),
@@ -3298,7 +3298,7 @@ struct Settlement<'a> {
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
 fn run_configured(
     path: &Path,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     overrides: &RequestOverrides<'_>,
     settlement: Settlement<'_>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
@@ -4057,7 +4057,7 @@ fn check_markdown_document(
             .as_ref()
             .map(|catalog| fsl_replay::spine::ProfileCatalogInput {
                 catalog,
-                limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
             }),
         integer_division: None,
     };
@@ -4187,7 +4187,7 @@ pub fn prepare_run(request: &RunRequest<'_>) -> std::result::Result<PreparedRun,
 
 fn prepare_selected(
     path: &Path,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> std::result::Result<PreparedRun, Box<RunError>> {
     let mut sources = crate::Sources::default();
@@ -4509,7 +4509,7 @@ pub struct CompileRequest<'a> {
     pub path: &'a Path,
     /// The caller's request and dependent-file byte ceilings (FR-869);
     /// `None` uses the defaults.
-    pub limits: Option<RunLimits>,
+    pub limits: Option<CommandRunLimits>,
     /// Request members supplied beside the request file, including stage
     /// limits (FR-640, FR-869).
     pub overrides: RequestOverrides<'a>,
@@ -4577,7 +4577,7 @@ fn extension_missing_member_locus(
 
 fn compile_outcome_inner(
     path: &Path,
-    run_limits: RunLimits,
+    run_limits: CommandRunLimits,
     overrides: &RequestOverrides<'_>,
     request_limit_is_configured: bool,
     #[cfg(feature = "test-support")] mut probe: Option<
@@ -5034,9 +5034,12 @@ fn compile_formal_model_unit(
     context: &fsl_cst::ParserContext,
     source: &FormalSource,
 ) -> std::result::Result<fsl_model_intake::CompiledModelUnit, RunCause> {
-    let parsed =
-        fsl_forms::cst::parse_source(context, source.source().clone(), fsl_cst::Limits::default())
-            .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
+    let parsed = fsl_forms::cst::parse_source(
+        context,
+        source.source().clone(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
     fsl_model_intake::compile_model_unit_with_causes(
         &parsed,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -5080,7 +5083,7 @@ fn package_input_from_formal_sources(
                 source.source().identity().clone(),
                 relative_path,
                 source.source().text().as_bytes(),
-                fsl_cst::Limits::default().source_bytes,
+                fsl_cst::SyntaxLimits::default().source_bytes,
             )
             .map_err(|_refusal| RunCause::ClauseRequest {
                 member: "models".to_owned(),
@@ -5592,7 +5595,7 @@ fn check_sources<T>(
                 parse_request,
                 fsl_replay::spine::ProfileCatalogInput {
                     catalog: &extension_catalog,
-                    limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                    limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
                 },
                 limits.source,
                 &cancel,
@@ -6746,7 +6749,7 @@ fn prepare_complete_run(
             &parse_request,
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
-                limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
             },
             stage_limits.source,
             &cancel,
@@ -6810,8 +6813,9 @@ fn prepare_complete_run(
             extension_catalog,
             limits: stage_limits,
             call: spine_call,
-            emit_output_bytes: overrides::stated_emit(overrides)
-                .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+            emit_output_bytes: overrides::stated_emit(overrides).unwrap_or_else(|| {
+                fsl_replay::spine::PackageEmissionLimits::default().output_bytes
+            }),
             integer_division,
             requirements,
             certification_override: analyze::read_certification_override(
@@ -7004,7 +7008,7 @@ fn execute_prepared(
         integer_division: prepared.integer_division,
         profile_catalog: Some(fsl_replay::spine::ProfileCatalogInput {
             catalog: &prepared.extension_catalog,
-            limits: fsl_semantics::library::bundle::PackageLimits::default(),
+            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
         }),
         ..fsl_replay::spine::RunRequest::new(
             fsl_replay::CompileUnit {
@@ -7407,7 +7411,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("agent-ix", "test:model"),
             "model.fsl",
             b"@",
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("the source is read");
         let diagnostics = parsed.diagnostics();

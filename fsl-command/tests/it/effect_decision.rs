@@ -2,7 +2,7 @@
 //! FR-1046 receipts through the public native-analyze command intake.
 
 use filament_exact::Cancel;
-use fsl_command::command::RunLimits;
+use fsl_command::command::CommandRunLimits;
 use fsl_foundation::canonical_json;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -412,7 +412,7 @@ fn a_deep_opaque_grant_uses_the_shared_arena_on_a_small_stack() {
             .name("receipt-document-intake".to_owned())
             .stack_size(256 * 1024)
             .spawn(move || {
-                fsl_command::command::prepare_analyze(&path, RunLimits::default())
+                fsl_command::command::prepare_analyze(&path, CommandRunLimits::default())
                     .expect("public bounded document intake");
             })
             .expect("small-stack public receipt intake starts")
@@ -690,13 +690,13 @@ fn receipt_bytes_use_the_exact_aggregate_dependent_allowance() {
         + include_bytes!("../../../examples/protocol-recommendation/source-pre.json").len()
         + include_bytes!("../../../examples/protocol-recommendation/source-post.json").len()
         + canonical_json::encode(&fixture.receipt).unwrap().len();
-    let limits = RunLimits {
+    let limits = CommandRunLimits {
         dependent_bytes: bytes,
-        ..RunLimits::default()
+        ..CommandRunLimits::default()
     };
     let run = |limits| analyze_under(&path, limits, &Default::default(), &Cancel::new());
     assert_eq!(run(limits).document, fixture.baseline.document);
-    let denied = run(RunLimits {
+    let denied = run(CommandRunLimits {
         dependent_bytes: bytes - 1,
         ..limits
     });

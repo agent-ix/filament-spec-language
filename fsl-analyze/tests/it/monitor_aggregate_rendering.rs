@@ -74,7 +74,7 @@ fn compile(documents: &ModelDocuments, text: &str, clock: ClockConfiguration) ->
         source,
         PATH,
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source parses for its declaration span");
     let forms = fsl_forms::build_unit(&cst).expect("the source forms");

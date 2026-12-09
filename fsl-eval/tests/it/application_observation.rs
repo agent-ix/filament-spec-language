@@ -58,7 +58,7 @@ fn package_with(
         fsl_foundation::SourceIdentity::new("a", "u"),
         "observation.native",
         source.as_bytes(),
-        fsl_cst::Limits::default().with_work_units(1 << 40),
+        fsl_cst::SyntaxLimits::default().with_work_units(1 << 40),
     )
     .expect("source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

@@ -408,6 +408,12 @@ exact_normal = [
 ]
 
 [[module_rules]]
+name = "fsl-package"
+plan = "spec/architecture/package-split.toml"
+upward = 12
+sideways = 0
+
+[[module_rules]]
 name = "fsl-semantics"
 plan = "spec/architecture/semantics-split.toml"
 upward = 19
@@ -416,8 +422,14 @@ sideways = 0
 [[module_rules]]
 name = "fsl-replay"
 plan = "spec/architecture/replay-split.toml"
-upward = 126
-sideways = 11
+upward = 116
+sideways = 10
+
+[[module_rules]]
+name = "fsl-eval"
+plan = "spec/architecture/eval-split.toml"
+upward = 16
+sideways = 0
 
 [[packages]]
 name = "fsl-route"

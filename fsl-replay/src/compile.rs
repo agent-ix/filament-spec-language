@@ -60,7 +60,8 @@ pub struct CompileRequest<'a> {
     /// separately owned imported libraries, and never changes `mod`'s
     /// Euclidean semantics. A demanded law that is absent is the checker's
     /// typed missing-selection refusal.
-    pub integer_division: Option<&'a filament_checked::integer_division::AdmittedIntegerDivision>,
+    pub integer_division:
+        Option<&'a filament_checked::integer_division::AdmittedIntegerDivision>,
     /// The stage limits.
     pub limits: StageLimits,
     /// The replay limits.

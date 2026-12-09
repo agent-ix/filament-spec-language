@@ -3,7 +3,7 @@
 //! complete-V1 parser. Every parse runs on a 512 KiB thread at the default
 //! ceilings; see `tests/it/nesting_levels.rs` in the root crate for the
 //! native parser.
-use fsl_cst::{CompleteCode, CompleteDiagnostic, Limits, ParsedSource, Production, RecoveryKind};
+use fsl_cst::{CompleteCode, CompleteDiagnostic, SyntaxLimits, ParsedSource, Production, RecoveryKind};
 use fsl_foundation::{Phase, SourceIdentity, SyntaxLimit};
 use ix_trace_rs::trace;
 
@@ -39,7 +39,7 @@ fn parse(text: &str) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
         identity("nesting"),
         "nesting.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
 }
 
@@ -135,7 +135,7 @@ fn assert_longest_chain(name: &str, elements: usize, build: fn(usize) -> String)
     }
     let error = parse(&build(elements + 1)).expect_err("one element longer exceeds a ceiling");
     let limit = refused_limit(&error);
-    let defaults = Limits::default();
+    let defaults = SyntaxLimits::default();
     assert!(
         limit
             == SyntaxLimit::Tokens {
@@ -166,7 +166,7 @@ fn nested_options(depth: usize) -> String {
 }
 
 /// The deepest `Option<…>` nest whose unit `limits` admit, by bisection.
-fn deepest_options(limits: Limits) -> usize {
+fn deepest_options(limits: SyntaxLimits) -> usize {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (mut low, mut high) = (0_usize, 200_000_usize);
     while low + 1 < high {
@@ -189,26 +189,26 @@ fn deepest_options(limits: Limits) -> usize {
     low
 }
 
-/// `fsl_cst::Limits` holds source bytes, tokens, nodes and parser work
+/// `fsl_cst::SyntaxLimits` holds source bytes, tokens, nodes and parser work
 /// units, each set through its builder method; the work units bound the
 /// parse; and brackets nested 10,000 deep parse at the default limits.
 #[trace("TC-723", "FR-256-AC-3")]
 #[test]
 fn ten_thousand_nested_brackets_parse_at_the_default_limits() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let limits = Limits::default()
+    let limits = SyntaxLimits::default()
         .with_source_bytes(7)
         .with_tokens(8)
         .with_nodes(9)
         .with_work_units(10);
     assert_eq!(
         limits,
-        Limits {
+        SyntaxLimits {
             source_bytes: 7,
             tokens: 8,
             nodes: 9,
             work_units: 10,
-            ..Limits::default()
+            ..SyntaxLimits::default()
         }
     );
     let text = nested_options(3);
@@ -217,7 +217,7 @@ fn ten_thousand_nested_brackets_parse_at_the_default_limits() {
         identity("options"),
         "options.native",
         text.as_bytes(),
-        Limits::default().with_work_units(1),
+        SyntaxLimits::default().with_work_units(1),
     )
     .expect_err("one work unit per token is too few to parse");
     assert!(
@@ -241,7 +241,7 @@ fn ten_thousand_nested_brackets_parse_at_the_default_limits() {
 fn brackets_nest_to_the_default_token_ceiling() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     on_bounded_stack(move || {
-        let limits = Limits::default().with_nodes(200_000);
+        let limits = SyntaxLimits::default().with_nodes(200_000);
         let deepest = deepest_options(limits);
         let text = nested_options(deepest);
         let parsed = fsl_cst::parse(
@@ -346,7 +346,7 @@ fn a_work_budget_refusal_names_the_work_limit() {
             identity("work-limit"),
             "work-limit.native",
             text.as_bytes(),
-            Limits::default().with_work_units(1),
+            SyntaxLimits::default().with_work_units(1),
         )
         .expect_err("the selected work budget is exhausted");
         assert!(
@@ -361,9 +361,9 @@ fn a_work_budget_refusal_names_the_work_limit() {
 #[test]
 fn exhausting_the_node_ceiling_names_the_node_ceiling() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let limits = Limits {
+    let limits = SyntaxLimits {
         nodes: 20,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     let error = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -380,9 +380,9 @@ fn exhausting_the_node_ceiling_names_the_node_ceiling() {
 #[test]
 fn exhausting_the_token_ceiling_names_the_token_ceiling() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let limits = Limits {
+    let limits = SyntaxLimits {
         tokens: 40,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     let error = fsl_cst::parse(
         &qsl3309_parser_context,

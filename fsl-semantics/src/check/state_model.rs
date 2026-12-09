@@ -685,7 +685,7 @@ mod tests {
     use super::*;
     use crate::check::family::fixtures::{empty_scope, root_location};
     use crate::check::DispatchOperation;
-    use crate::family::{DiagnosticSink, ScopeStack, StageLimits};
+    use crate::family::{DiagnosticSink, ScopeStack, FamilyContractStageLimits};
     use ix_trace_rs::trace;
 
     fn check_dispatch_arity(arity: usize) -> Result<Checked, SemanticCheckRefusal> {
@@ -709,7 +709,7 @@ mod tests {
         let mut scopes = ScopeStack::default();
         let mut context = CheckContext::new(
             &scope,
-            StageLimits {
+            FamilyContractStageLimits {
                 input_bytes: 123,
                 node_count: 37,
             },
@@ -777,7 +777,7 @@ mod tests {
         diagnostics.record(&scopes, "existing diagnostic");
         let mut enclosing = CheckContext::new(
             &(),
-            StageLimits {
+            FamilyContractStageLimits {
                 input_bytes: 123,
                 node_count: 37,
             },
@@ -863,7 +863,7 @@ mod tests {
         let mut scopes = ScopeStack::default();
         let mut enclosing = CheckContext::new(
             &(),
-            StageLimits {
+            FamilyContractStageLimits {
                 input_bytes: 123,
                 node_count: 37,
             },

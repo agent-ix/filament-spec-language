@@ -210,6 +210,7 @@ settings! {
     ZoneCheckMaxAutomatonStates => "zone_check.max_automaton_states", "EN-6 zone search", NodeCount, Some(1_048_576);
     ZoneCheckMaxZoneBytes => "zone_check.max_zone_bytes", "EN-6 zone search", InputBytes, Some(1_073_741_824);
     ZoneCheckMaxCheckWork => "zone_check.max_check_work", "EN-6 task-product search pass and certificate checker", WorkBudget, Some(DEFAULT_ZONE_CHECK_MAX_CHECK_WORK);
+    TaskProductMaxWork => "task_product.max_work", "EN-6 timed task-product search", WorkBudget, Some(100_000);
     AnalysisRetainedBytes => "analysis.retained_bytes", "analysis item retained exploration state", LogicalStorage, Some(4_294_967_296);
     CertificateCheckMaxCertificateEdges => "certificate_check.max_certificate_edges", "certificate checkers", EdgeCount, Some(16_777_216);
     CertificateCheckMaxCertificateBytes => "certificate_check.max_certificate_bytes", "certificate checkers", InputBytes, Some(1_073_741_824);
@@ -334,6 +335,7 @@ impl Setting {
                 | Self::ZoneCheckMaxAutomatonStates
                 | Self::ZoneCheckMaxZoneBytes
                 | Self::ZoneCheckMaxCheckWork
+                | Self::TaskProductMaxWork
                 | Self::AnalysisRetainedBytes
                 | Self::CertificateCheckMaxCertificateEdges
                 | Self::CertificateCheckMaxCertificateBytes

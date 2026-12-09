@@ -33,7 +33,7 @@ fn parsed(text: &str) -> fsl_forms::ParsedUnit {
         SourceIdentity::new("agent-ix", "test:qsl-2094-fr393-ac8"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 accepts the type-position fixture");
     assert!(input.is_admissible(), "{:?}", input.diagnostics());

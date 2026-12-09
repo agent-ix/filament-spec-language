@@ -6,7 +6,7 @@
 //! AC-26) and for the request written with every object's members reversed
 //! (FR-286-AC-27), for an admitted request and a single-defect refusal.
 
-use fsl_command::command::{RequestOverrides, RunLimits};
+use fsl_command::command::{RequestOverrides, CommandRunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -106,7 +106,7 @@ fn run_documents_are_deterministic_and_order_free() {
     for (value, exit) in [(call("held"), 0), (call("zz"), 20)] {
         let (forward, backward) = both_orders(&case, &value);
         let go =
-            |path: &std::path::Path| run(path, RunLimits::default(), &RequestOverrides::default());
+            |path: &std::path::Path| run(path, CommandRunLimits::default(), &RequestOverrides::default());
         let first = go(&forward);
         assert_eq!(first.exit, exit, "{}", first.document);
         super::assert_outcome_schema(&first.document);

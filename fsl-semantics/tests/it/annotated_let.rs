@@ -22,7 +22,7 @@ fn check_in(
         SourceIdentity::new("test", "w17"),
         "w17.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -129,7 +129,7 @@ fn a_formatted_annotated_let_checks_as_the_original() {
         SourceIdentity::new("test", "w17"),
         "w17.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let formatted = fsl_cst::format::format(&parsed).expect("formats");

@@ -262,7 +262,7 @@ impl ParserContext {
         identity: SourceIdentity,
         path: impl Into<String>,
         bytes: &[u8],
-        limits: fsl_cst::Limits,
+        limits: fsl_cst::SyntaxLimits,
     ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
         parse(&self.0, identity, path, bytes, limits)
     }
@@ -272,7 +272,7 @@ impl ParserContext {
     pub fn parse_source(
         &self,
         source: Source,
-        limits: fsl_cst::Limits,
+        limits: fsl_cst::SyntaxLimits,
     ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
         parse_source(&self.0, source, limits)
     }
@@ -311,7 +311,7 @@ pub fn parse(
     identity: SourceIdentity,
     path: impl Into<String>,
     bytes: &[u8],
-    limits: fsl_cst::Limits,
+    limits: fsl_cst::SyntaxLimits,
 ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
     fsl_cst::parse(context, identity, path, bytes, limits)
         .map(FormsSource)
@@ -323,7 +323,7 @@ pub fn parse(
 pub fn parse_source(
     context: &fsl_cst::ParserContext,
     source: Source,
-    limits: fsl_cst::Limits,
+    limits: fsl_cst::SyntaxLimits,
 ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
     fsl_cst::parse_source(context, source, limits)
         .map(FormsSource)

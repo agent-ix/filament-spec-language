@@ -16,12 +16,12 @@ fn occurrence(file: &str, line: u32, item: &str, branch_gating: bool) -> Occurre
 }
 
 fn entry(file: &str, item: &str) -> AllowListEntry {
-    AllowListEntry::new(
-        file.to_owned(),
-        item.to_owned(),
-        "test: display-only comparison".to_owned(),
-    )
-    .expect("non-empty test reason")
+    serde_json::from_value(serde_json::json!({
+        "file": file,
+        "item": item,
+        "reason": "test: display-only comparison",
+    }))
+    .expect("valid allow-list entry")
 }
 
 /// FR-064-AC-1: the marked comparison is silent; the unmarked `match` is

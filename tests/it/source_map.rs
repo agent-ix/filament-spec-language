@@ -516,7 +516,7 @@ fn a_parse_refusal_maps_back_through_a_real_indented_body() {
         body.identity().clone(),
         "body.native",
         body.text().as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("valid UTF-8 within the ceiling");
     let region = refusal.diagnostics()[0]

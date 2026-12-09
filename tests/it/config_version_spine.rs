@@ -7,7 +7,7 @@
 use crate::command_harness::{compile_file, run_file, run_file_with_limits, Output};
 use crate::support::config_version_spine::{cases::CASES, spine, Case};
 use filament_semantic_value::catalog::Category;
-use fsl_command::command::RunLimits;
+use fsl_command::command::CommandRunLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::spine::{
     run_clause, CallOutcome, ClauseDisposition, ClauseRunRequest, ClauseRunStage,
@@ -720,9 +720,9 @@ fn clause_run_observation_limit_reports_its_own_bound() {
     .unwrap();
     let output = run_file_with_limits(
         &path.join("request.json"),
-        RunLimits {
+        CommandRunLimits {
             dependent_bytes: 8_000_000,
-            ..RunLimits::default()
+            ..CommandRunLimits::default()
         },
     );
     assert_eq!(output.status.code(), Some(22), "{output:?}");
@@ -787,9 +787,9 @@ fn clause_run_observation_limit_is_one_stage_limit_item_naming_its_setting() {
         .unwrap();
         run_file_with_limits(
             &path.join("request.json"),
-            RunLimits {
+            CommandRunLimits {
                 dependent_bytes: 8_000_000,
-                ..RunLimits::default()
+                ..CommandRunLimits::default()
             },
         )
     };
@@ -1358,13 +1358,13 @@ fn clause_run_command_honors_caller_byte_ceilings() {
     .map(|file| std::fs::metadata(path.join(file)).unwrap().len() as usize)
     .sum::<usize>();
     let invoke = |option: &str, limit: usize| {
-        let defaults = RunLimits::default();
+        let defaults = CommandRunLimits::default();
         let limits = match option {
-            "--dependent-bytes" => RunLimits {
+            "--dependent-bytes" => CommandRunLimits {
                 dependent_bytes: limit,
                 ..defaults
             },
-            _ => RunLimits {
+            _ => CommandRunLimits {
                 request_bytes: limit,
                 ..defaults
             },
@@ -1594,10 +1594,7 @@ fn run_report_separates_check_evidence_from_replay_evidence() {
     assert!(
         matches!(
             read(&relabelled),
-            Err(fsl_replay::spine::NativeRunReadError::Invalid {
-                member: "disposition.refusal",
-                ..
-            })
+            Err(fsl_replay::spine::NativeRunReadError::Invalid(located)) if located.at == "disposition.refusal"
         ),
         "a compile stage cannot carry an executed result"
     );
@@ -1615,10 +1612,7 @@ fn run_report_separates_check_evidence_from_replay_evidence() {
     assert!(
         matches!(
             promoted,
-            Err(fsl_replay::spine::NativeRunReadError::Invalid {
-                member: "disposition.refusal",
-                ..
-            })
+            Err(fsl_replay::spine::NativeRunReadError::Invalid(ref located)) if located.at == "disposition.refusal"
         ),
         "a check pass cannot stand for an unexecuted replay: {promoted:?}"
     );

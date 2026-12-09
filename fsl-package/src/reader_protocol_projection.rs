@@ -25,12 +25,11 @@ use filament_checked::node::{
     Arithmetic, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, IntegerDivisionOperator,
     NodeKind, OrderedKind, RecordField, RecordSlot, Visit,
 };
-use filament_contract_model::{
-    CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
-    OperationModeKind,
-};
 #[cfg(test)]
 use filament_contract_model::CheckedBodyLocationOrigin;
+use filament_contract_model::{
+    CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, OperationModeKind,
+};
 use filament_exact::{
     admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, ScalarLimits, TextPayload,
     Timestamp, Uuid, Value, ValueType,
@@ -8185,7 +8184,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             fsl_foundation::SourceIdentity::new("agent-ix", "test:population-projection"),
             "population.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
         assert_eq!(parsed.diagnostics(), []);

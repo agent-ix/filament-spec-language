@@ -759,7 +759,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("binder-spans", "u"),
             "u.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         let built = crate::dispatch::build_unit(&parsed).expect("S2 builds the unit");

@@ -50,7 +50,6 @@ fn config_snapshot(value: i64) -> Vec<u8> {
     .to_string()
     .into_bytes()
 }
-
 fn relation_request(ws: &Workspace) -> std::path::PathBuf {
     relation_request_with_binding(ws, true)
 }
@@ -436,38 +435,4 @@ fn unbound_relation_parameter_extent_matches_package_route() {
     );
     assert_eq!(package_contract["record"], source_contract["record"]);
     assert_eq!(package.exit, source.exit);
-}
-
-/// The names the pending note of a relation operation-contract item gives for
-/// the fact its package lacks: these reach the wire as written.
-#[test]
-fn a_missing_relation_fact_keeps_its_note_text() {
-    use fsl_analyze::analyze::document::OperationContractFact as Fact;
-    for (fact, note) in [
-        (Fact::RelationModelInputOwner, "relation model input owner"),
-        (Fact::AbstractionBindings, "abstraction bindings"),
-        (Fact::RelationExecutionOrder, "relation execution order"),
-        (
-            Fact::SourceOwnedOperationContractRecord,
-            "source-owned operation-contract record",
-        ),
-        (
-            Fact::EffectiveOperationContractOwner,
-            "effective operation-contract owner",
-        ),
-        (
-            Fact::RelationOperationDeclaringType,
-            "relation operation declaring type",
-        ),
-        (
-            Fact::RelationOperationSignature,
-            "relation operation signature",
-        ),
-        (
-            Fact::RelationOperationContractExtent,
-            "relation operation-contract extent",
-        ),
-    ] {
-        assert_eq!(fact.fact(), note);
-    }
 }

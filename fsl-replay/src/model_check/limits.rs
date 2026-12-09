@@ -5,6 +5,7 @@
 use filament_exact::{LimitKind, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::ExplorationLimits;
+use fsl_foundation::setting::{Setting, SettingLimits};
 use ix_trace_rs::implements;
 
 use crate::limits::statistical_limits::StatisticalLimit;
@@ -167,6 +168,48 @@ impl ExactProbLimits {
             | ExactProbLimit::MaxCandidates
             | ExactProbLimit::Cancelled => None,
         }
+    }
+}
+
+impl SettingLimits for ExactProbLimits {
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        vec![
+            (
+                Setting::ExactProbMaxStates,
+                u64::try_from(self.model.limits.max_states).unwrap_or(u64::MAX),
+            ),
+            (
+                Setting::ExactProbMaxTransitions,
+                u64::try_from(self.model.limits.max_transitions).unwrap_or(u64::MAX),
+            ),
+            (
+                Setting::ExactProbMaxAutomatonStates,
+                self.model.max_automaton_states,
+            ),
+            (Setting::ExactProbMaxRationalBits, self.max_rational_bits),
+            (
+                Setting::ExactProbMaxPolicyIterations,
+                self.max_policy_iterations,
+            ),
+        ]
+    }
+
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        match setting {
+            Setting::ExactProbMaxStates => {
+                self.model.limits.max_states = usize::try_from(bound).unwrap_or(usize::MAX);
+            }
+            Setting::ExactProbMaxTransitions => {
+                self.model.limits.max_transitions = usize::try_from(bound).unwrap_or(usize::MAX);
+            }
+            Setting::ExactProbMaxAutomatonStates => {
+                self.model.max_automaton_states = bound;
+            }
+            Setting::ExactProbMaxRationalBits => self.max_rational_bits = bound,
+            Setting::ExactProbMaxPolicyIterations => self.max_policy_iterations = bound,
+            _ => return false,
+        }
+        true
     }
 }
 

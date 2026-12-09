@@ -93,7 +93,7 @@ fn package() -> CheckedPackage {
         source,
         "stack_safe_value.native",
         bytes,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

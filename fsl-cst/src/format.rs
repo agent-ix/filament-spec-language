@@ -539,7 +539,7 @@ mod tests {
             },
             "format.quire",
             text.as_bytes(),
-            crate::Limits::default(),
+            crate::SyntaxLimits::default(),
         )
         .expect("the source reads")
     }

@@ -11,15 +11,15 @@ pub use key::{
     TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskProductKeyRefusal,
     TaskSchedulerControl,
 };
+pub(crate) use wire::same_source_transition;
 pub(crate) use wire::{
     action_name, child, member, refuse, source_transition, source_transition_wire, WireResources,
     ACTIONS,
 };
 pub use wire::{
-    TaskProductReferenceError, TaskProductShapeReason,
-    TaskProductShapeRefusal, TaskProductWireError,
+    TaskProductReferenceError, TaskProductShapeReason, TaskProductShapeRefusal,
+    TaskProductWireError,
 };
-pub(crate) use wire::same_source_transition;
 
 /// A checked arrival rule copied into the FR-418 task-product certificate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

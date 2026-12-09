@@ -199,28 +199,28 @@ fn a_driver_serializes_each_reached_parse_limit() {
     let cases = [
         (
             "source_bytes",
-            fsl_cst::Limits {
+            fsl_cst::SyntaxLimits {
                 source_bytes: 0,
                 ..defaults
             },
         ),
         (
             "tokens",
-            fsl_cst::Limits {
+            fsl_cst::SyntaxLimits {
                 tokens: 0,
                 ..defaults
             },
         ),
         (
             "nodes",
-            fsl_cst::Limits {
+            fsl_cst::SyntaxLimits {
                 nodes: 0,
                 ..defaults
             },
         ),
         (
             "work_units",
-            fsl_cst::Limits {
+            fsl_cst::SyntaxLimits {
                 work_units: 0,
                 ..defaults
             },

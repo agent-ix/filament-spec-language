@@ -18,7 +18,7 @@ fn population_collection_package() -> (
         fsl_foundation::SourceIdentity::new("test", "bare-call-types"),
         "bare-call-types.native",
         source_text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source unit parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

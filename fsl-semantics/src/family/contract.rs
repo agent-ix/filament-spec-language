@@ -133,7 +133,7 @@ impl ScopeStack {
 /// the mechanism is exercised directly against tight fixtures
 /// (`fsl-eval/src/value/expression/family.rs`'s `family_contract_tests`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct StageLimits {
+pub(crate) struct FamilyContractStageLimits {
     /// Maximum length-prefixed preimage byte count for one checked
     /// declaration.
     pub(crate) input_bytes: u64,
@@ -152,7 +152,7 @@ pub(crate) struct StageLimits {
 pub struct CheckContext<'a, D> {
     declarations: &'a D,
     source_owner: Option<fsl_foundation::source::provenance::RawSourceRef>,
-    limits: StageLimits,
+    limits: FamilyContractStageLimits,
     pub(crate) meter: &'a mut Meter,
     pub(crate) diagnostics: &'a mut DiagnosticSink,
     pub(crate) scopes: &'a mut ScopeStack,
@@ -161,7 +161,7 @@ pub struct CheckContext<'a, D> {
 impl<'a, D> CheckContext<'a, D> {
     pub(crate) fn new(
         declarations: &'a D,
-        limits: StageLimits,
+        limits: FamilyContractStageLimits,
         meter: &'a mut Meter,
         diagnostics: &'a mut DiagnosticSink,
         scopes: &'a mut ScopeStack,
@@ -207,12 +207,12 @@ impl<'a, D> CheckContext<'a, D> {
     }
 
     /// Read-only stage-entry limits.
-    pub(crate) fn limits(&self) -> StageLimits {
+    pub(crate) fn limits(&self) -> FamilyContractStageLimits {
         self.limits
     }
 
     /// Refuse `amount` (a declaration's own preimage byte length,
-    /// `StageLimits`'s own doc) once it exceeds `limits.input_bytes`
+    /// `FamilyContractStageLimits`'s own doc) once it exceeds `limits.input_bytes`
     /// (restoring the deleted `input_bytes` field with a real
     /// consumer).
     pub(crate) fn check_input_bytes(&self, amount: u64) -> Result<(), LimitExceeded> {

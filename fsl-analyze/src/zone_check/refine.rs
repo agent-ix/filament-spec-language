@@ -352,6 +352,11 @@ fn check_refinement_with_time_source<'a, S>(
             &[],
             request.limits,
             cancel,
+            fsl_foundation::budget::Budget::from_settings(
+                &request.limits,
+                timed.system().meter_limits(),
+                cancel,
+            ),
         );
         if let Some(auxiliary_timed) = &auxiliary_timed {
             run.include_auxiliary_timed(auxiliary_timed);

@@ -40,17 +40,13 @@ use super::{
 };
 use crate::model_check::replay::{ModelTraceEnd, ModelTraceRun};
 use crate::model_check::trace_engine::evaluate_model_trace;
+use crate::shared_wire::LocatedReason;
 
 /// A run the package route reads no verdict for, and why.
 #[derive(Debug)]
 pub enum PackageSelectionNotRead {
     /// A selection the package adapter cannot read.
-    Selection {
-        /// The request member.
-        member: &'static str,
-        /// The owning reader's reason.
-        reason: String,
-    },
+    Selection(LocatedReason),
     /// The package holds no projection of an operation the clause names, so
     /// the package route cannot run it (`unknown_required_feature` /
     /// `unsupported-feature`).
@@ -64,6 +60,13 @@ pub enum PackageSelectionNotRead {
     Run(Box<super::RunRefusal>),
     /// Attribution is unavailable beside the original evaluated result.
     Attribution(Box<super::package_window::PackageAtomAttributionFailure>),
+}
+
+impl PackageSelectionNotRead {
+    /// A selection member refused for `reason`.
+    pub(crate) fn selection(member: &str, reason: impl Into<String>) -> Self {
+        Self::Selection(LocatedReason::new(member, reason))
+    }
 }
 
 /// FR-330: one temporal clause a checked package carries, run over snapshots
@@ -552,10 +555,10 @@ fn run_model(
         max_candidates,
     } = trace
     else {
-        return Err(PackageSelectionNotRead::Selection {
-            member: "clause.selection.trace",
-            reason: "a model trace is required".to_owned(),
-        });
+        return Err(PackageSelectionNotRead::selection(
+            "clause.selection.trace",
+            "a model trace is required",
+        ));
     };
     let mut admitted = AdmissionUsage::default();
     let stopped = |disposition, admitted| {
@@ -776,12 +779,12 @@ pub(super) fn decisive_over(
         position: atom.atom.index(),
     };
     let evaluation = if let Some(owner) = context.native_join_budget.as_ref() {
-        let mut budget = owner
-            .lock()
-            .map_err(|_| PackageSelectionNotRead::Selection {
-                member: "clause.selection.native_join_budget",
-                reason: "the caller's original native join budget is unavailable".to_owned(),
-            })?;
+        let mut budget = owner.lock().map_err(|_| {
+            PackageSelectionNotRead::selection(
+                "clause.selection.native_join_budget",
+                "the caller's original native join budget is unavailable",
+            )
+        })?;
         context
             .package
             .evaluate_holds_traced_for_use(

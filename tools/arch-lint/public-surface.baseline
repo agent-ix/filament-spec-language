@@ -859,11 +859,8 @@ baseline	fsl-analyze	field	analyze::StateGraphItemTarget::key
 origin	fsl-analyze	field	analyze::StateGraphItemTarget::method
 baseline	fsl-analyze	field	analyze::StateGraphItemTarget::method
 origin	fsl-analyze	field	analyze::clause_item::ClauseLimits::limits
-baseline	fsl-analyze	field	analyze::clause_item::ClauseLimits::limits
 origin	fsl-analyze	field	analyze::clause_item::ClauseLimits::max_candidates
-baseline	fsl-analyze	field	analyze::clause_item::ClauseLimits::max_candidates
 origin	fsl-analyze	field	analyze::clause_item::ClauseLimits::max_depth
-baseline	fsl-analyze	field	analyze::clause_item::ClauseLimits::max_depth
 origin	fsl-analyze	field	analyze::document::AbstractSubjectSelection::identity
 baseline	fsl-analyze	field	analyze::document::AbstractSubjectSelection::identity
 origin	fsl-analyze	field	analyze::document::AbstractSubjectSelection::initial_states
@@ -4201,7 +4198,6 @@ baseline	fsl-analyze	reexport	analyze::CLAUSE_TRANSCRIPT
 origin	fsl-analyze	reexport	analyze::ClaimRefusal
 baseline	fsl-analyze	reexport	analyze::ClaimRefusal
 origin	fsl-analyze	reexport	analyze::ClauseLimits
-baseline	fsl-analyze	reexport	analyze::ClauseLimits
 origin	fsl-analyze	reexport	analyze::ClauseSubject
 baseline	fsl-analyze	reexport	analyze::ClauseSubject
 origin	fsl-analyze	reexport	analyze::CompositionItem
@@ -5048,7 +5044,6 @@ baseline	fsl-analyze	struct	analyze::Spelled
 origin	fsl-analyze	struct	analyze::StateGraphItemTarget
 baseline	fsl-analyze	struct	analyze::StateGraphItemTarget
 origin	fsl-analyze	struct	analyze::clause_item::ClauseLimits
-baseline	fsl-analyze	struct	analyze::clause_item::ClauseLimits
 origin	fsl-analyze	struct	analyze::clause_item::ClauseSubject
 baseline	fsl-analyze	struct	analyze::clause_item::ClauseSubject
 origin	fsl-analyze	struct	analyze::clause_item::PackageClauseSubject
@@ -8235,9 +8230,7 @@ baseline	fsl-command	field	command::RunError::cause
 origin	fsl-command	field	command::RunError::sources
 baseline	fsl-command	field	command::RunError::sources
 origin	fsl-command	field	command::RunLimits::dependent_bytes
-baseline	fsl-command	field	command::RunLimits::dependent_bytes
 origin	fsl-command	field	command::RunLimits::request_bytes
-baseline	fsl-command	field	command::RunLimits::request_bytes
 origin	fsl-command	field	command::RunResult::exit_code
 baseline	fsl-command	field	command::RunResult::exit_code
 origin	fsl-command	field	command::RunResult::outcome
@@ -8585,9 +8578,7 @@ baseline	fsl-command	field	command::wire::model_based_test_result::Root::node
 origin	fsl-command	field	command::wire::model_based_test_result::Root::path
 baseline	fsl-command	field	command::wire::model_based_test_result::Root::path
 origin	fsl-command	field	command::wire::model_based_test_result::RunLimits::max_cases
-baseline	fsl-command	field	command::wire::model_based_test_result::RunLimits::max_cases
 origin	fsl-command	field	command::wire::model_based_test_result::RunLimits::max_trace_length
-baseline	fsl-command	field	command::wire::model_based_test_result::RunLimits::max_trace_length
 origin	fsl-command	field	command::wire::model_based_test_result::SizeBounded::measures
 baseline	fsl-command	field	command::wire::model_based_test_result::SizeBounded::measures
 origin	fsl-command	field	command::wire::model_based_test_result::SizeBounded::root
@@ -9716,7 +9707,6 @@ baseline	fsl-command	struct	command::wire::model_based_test_result::Retained
 origin	fsl-command	struct	command::wire::model_based_test_result::Root
 baseline	fsl-command	struct	command::wire::model_based_test_result::Root
 origin	fsl-command	struct	command::wire::model_based_test_result::RunLimits
-baseline	fsl-command	struct	command::wire::model_based_test_result::RunLimits
 origin	fsl-command	struct	command::wire::model_based_test_result::SizeBounded
 baseline	fsl-command	struct	command::wire::model_based_test_result::SizeBounded
 origin	fsl-command	struct	command::wire::model_based_test_result::Skipped
@@ -10584,9 +10574,7 @@ baseline	fsl-cst	field	lexer::DeclaredLanguage::language
 origin	fsl-cst	field	lexer::DeclaredLanguage::span
 baseline	fsl-cst	field	lexer::DeclaredLanguage::span
 origin	fsl-cst	field	lexer::Limits::diagnostics
-baseline	fsl-cst	field	lexer::Limits::diagnostics
 origin	fsl-cst	field	lexer::Limits::work_units
-baseline	fsl-cst	field	lexer::Limits::work_units
 origin	fsl-cst	field	lexer::Token::kind
 baseline	fsl-cst	field	lexer::Token::kind
 origin	fsl-cst	field	lexer::Token::span
@@ -10686,13 +10674,9 @@ baseline	fsl-cst	method	format::FormatRefusal::code
 origin	fsl-cst	method	format::FormatRefusal::diagnostic
 baseline	fsl-cst	method	format::FormatRefusal::diagnostic
 origin	fsl-cst	method	lexer::Limits::with_diagnostics
-baseline	fsl-cst	method	lexer::Limits::with_diagnostics
 origin	fsl-cst	method	lexer::Limits::with_nodes
-baseline	fsl-cst	method	lexer::Limits::with_nodes
 origin	fsl-cst	method	lexer::Limits::with_tokens
-baseline	fsl-cst	method	lexer::Limits::with_tokens
 origin	fsl-cst	method	lexer::Limits::with_work_units
-baseline	fsl-cst	method	lexer::Limits::with_work_units
 origin	fsl-cst	method	token::Kind::historical
 baseline	fsl-cst	method	token::Kind::historical
 origin	fsl-cst	module	cst
@@ -10758,17 +10742,11 @@ baseline	fsl-cst	reexport	HostCause::code
 origin	fsl-cst	reexport	HostCause::tag
 baseline	fsl-cst	reexport	HostCause::tag
 origin	fsl-cst	reexport	Limits::diagnostics
-baseline	fsl-cst	reexport	Limits::diagnostics
 origin	fsl-cst	reexport	Limits::with_diagnostics
-baseline	fsl-cst	reexport	Limits::with_diagnostics
 origin	fsl-cst	reexport	Limits::with_nodes
-baseline	fsl-cst	reexport	Limits::with_nodes
 origin	fsl-cst	reexport	Limits::with_tokens
-baseline	fsl-cst	reexport	Limits::with_tokens
 origin	fsl-cst	reexport	Limits::with_work_units
-baseline	fsl-cst	reexport	Limits::with_work_units
 origin	fsl-cst	reexport	Limits::work_units
-baseline	fsl-cst	reexport	Limits::work_units
 origin	fsl-cst	reexport	LosslessCst::ancestor_productions
 baseline	fsl-cst	reexport	LosslessCst::ancestor_productions
 origin	fsl-cst	reexport	LosslessCst::node_covering
@@ -40436,15 +40414,10 @@ baseline	fsl-replay	field	spine::clause::clause_state::Advance::decided
 origin	fsl-replay	field	spine::clause::clause_state::Advance::report
 baseline	fsl-replay	field	spine::clause::clause_state::Advance::report
 origin	fsl-replay	field	spine::clause::clause_state::ClauseLimits::accounting
-baseline	fsl-replay	field	spine::clause::clause_state::ClauseLimits::accounting
 origin	fsl-replay	field	spine::clause::clause_state::ClauseLimits::covered_positions
-baseline	fsl-replay	field	spine::clause::clause_state::ClauseLimits::covered_positions
 origin	fsl-replay	field	spine::clause::clause_state::ClauseLimits::max_window_values
-baseline	fsl-replay	field	spine::clause::clause_state::ClauseLimits::max_window_values
 origin	fsl-replay	field	spine::clause::clause_state::ClauseLimits::model
-baseline	fsl-replay	field	spine::clause::clause_state::ClauseLimits::model
 origin	fsl-replay	field	spine::clause::clause_state::ClauseLimits::observation
-baseline	fsl-replay	field	spine::clause::clause_state::ClauseLimits::observation
 origin	fsl-replay	field	spine::clause::clause_state::ClauseOpen::authentication
 baseline	fsl-replay	field	spine::clause::clause_state::ClauseOpen::authentication
 origin	fsl-replay	field	spine::clause::clause_state::ClauseOpen::binding
@@ -40899,11 +40872,8 @@ baseline	fsl-replay	field	spine::lifecycle::FrontEndFailurePayload::parsed
 origin	fsl-replay	field	spine::lifecycle::FrontEndFailurePayload::protocol_results
 baseline	fsl-replay	field	spine::lifecycle::FrontEndFailurePayload::protocol_results
 origin	fsl-replay	field	spine::lifecycle::PackageLimits::output_bytes
-baseline	fsl-replay	field	spine::lifecycle::PackageLimits::output_bytes
 origin	fsl-replay	field	spine::lifecycle::PackageLimits::use_location_storage
-baseline	fsl-replay	field	spine::lifecycle::PackageLimits::use_location_storage
 origin	fsl-replay	field	spine::lifecycle::PackageLimits::use_location_work_units
-baseline	fsl-replay	field	spine::lifecycle::PackageLimits::use_location_work_units
 origin	fsl-replay	field	spine::lifecycle::ParseReport::bytes
 baseline	fsl-replay	field	spine::lifecycle::ParseReport::bytes
 origin	fsl-replay	field	spine::lifecycle::ParseReport::limits
@@ -45666,12 +45636,10 @@ origin	fsl-replay	method	spine::lifecycle::CheckedUnit::type_report
 baseline	fsl-replay	method	spine::lifecycle::CheckedUnit::type_report
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::build_provenance
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::build_provenance
-baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::context	replaces	fsl-replay	method	admitted::AdmittedCompilation::context
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::emission
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::emission
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::evidence
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::evidence
-baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::into_parts	replaces	fsl-replay	method	admitted::AdmittedCompilation::into_parts
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::package
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::package
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::sources
@@ -45681,9 +45649,7 @@ baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::static_subject
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::temporal_binding_rows
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::temporal_binding_rows
 origin	fsl-replay	method	spine::lifecycle::PackageLimits::emit
-baseline	fsl-replay	method	spine::lifecycle::PackageLimits::emit
 origin	fsl-replay	method	spine::lifecycle::PackageLimits::with_output_bytes
-baseline	fsl-replay	method	spine::lifecycle::PackageLimits::with_output_bytes
 origin	fsl-replay	method	spine::lifecycle::ParsedUnitSource::protocol_results
 baseline	fsl-replay	method	spine::lifecycle::ParsedUnitSource::protocol_results
 origin	fsl-replay	method	spine::lifecycle::ParsedUnitSource::source
@@ -54180,7 +54146,6 @@ origin	fsl-replay	reexport	spine::clause::CallValue::Reference
 origin	fsl-replay	reexport	spine::clause::CallValue::Written
 origin	fsl-replay	reexport	spine::clause::CallValue::form
 origin	fsl-replay	reexport	spine::clause::ClauseLimits
-baseline	fsl-replay	reexport	spine::clause::ClauseLimits
 origin	fsl-replay	reexport	spine::clause::ClauseMark
 baseline	fsl-replay	reexport	spine::clause::ClauseMark
 origin	fsl-replay	reexport	spine::clause::ClauseOpen
@@ -55659,7 +55624,6 @@ baseline	fsl-replay	struct	spine::clause::clause_state::AdmittedPosition
 origin	fsl-replay	struct	spine::clause::clause_state::Advance
 baseline	fsl-replay	struct	spine::clause::clause_state::Advance
 origin	fsl-replay	struct	spine::clause::clause_state::ClauseLimits
-baseline	fsl-replay	struct	spine::clause::clause_state::ClauseLimits
 origin	fsl-replay	struct	spine::clause::clause_state::ClauseMark
 baseline	fsl-replay	struct	spine::clause::clause_state::ClauseMark
 origin	fsl-replay	struct	spine::clause::clause_state::ClauseOpen
@@ -55778,7 +55742,6 @@ baseline	fsl-replay	struct	spine::lifecycle::EmittedUnit
 origin	fsl-replay	struct	spine::lifecycle::FrontEndFailurePayload
 baseline	fsl-replay	struct	spine::lifecycle::FrontEndFailurePayload
 origin	fsl-replay	struct	spine::lifecycle::PackageLimits
-baseline	fsl-replay	struct	spine::lifecycle::PackageLimits
 origin	fsl-replay	struct	spine::lifecycle::ParseReport
 baseline	fsl-replay	struct	spine::lifecycle::ParseReport
 origin	fsl-replay	struct	spine::lifecycle::ParseRequest
@@ -64849,13 +64812,9 @@ baseline	fsl-semantics	field	library::bundle::ExtensionDefinitionSource::exact_b
 origin	fsl-semantics	field	library::bundle::ExtensionDefinitionSource::identity
 baseline	fsl-semantics	field	library::bundle::ExtensionDefinitionSource::identity
 origin	fsl-semantics	field	library::bundle::PackageLimits::artifact_bytes
-baseline	fsl-semantics	field	library::bundle::PackageLimits::artifact_bytes
 origin	fsl-semantics	field	library::bundle::PackageLimits::definitions
-baseline	fsl-semantics	field	library::bundle::PackageLimits::definitions
 origin	fsl-semantics	field	library::bundle::PackageLimits::dependency_edges
-baseline	fsl-semantics	field	library::bundle::PackageLimits::dependency_edges
 origin	fsl-semantics	field	library::bundle::PackageLimits::single_artifact_bytes
-baseline	fsl-semantics	field	library::bundle::PackageLimits::single_artifact_bytes
 origin	fsl-semantics	field	library::extension::Clause::name
 baseline	fsl-semantics	field	library::extension::Clause::name
 origin	fsl-semantics	field	library::extension::Clause::type_ref
@@ -68825,11 +68784,8 @@ baseline	fsl-semantics	method	library::bundle::LinkedBundle::limits
 origin	fsl-semantics	method	library::bundle::PackageLimitKind::setting
 baseline	fsl-semantics	method	library::bundle::PackageLimitKind::setting
 origin	fsl-semantics	method	library::bundle::PackageLimits::with_artifact_bytes
-baseline	fsl-semantics	method	library::bundle::PackageLimits::with_artifact_bytes
 origin	fsl-semantics	method	library::bundle::PackageLimits::with_dependency_edges
-baseline	fsl-semantics	method	library::bundle::PackageLimits::with_dependency_edges
 origin	fsl-semantics	method	library::bundle::PackageLimits::with_single_artifact_bytes
-baseline	fsl-semantics	method	library::bundle::PackageLimits::with_single_artifact_bytes
 origin	fsl-semantics	method	library::bundle::ResolutionCause::as_str
 baseline	fsl-semantics	method	library::bundle::ResolutionCause::as_str
 origin	fsl-semantics	method	library::bundle::ResolutionCause::is_cause_of
@@ -77520,5 +77476,47 @@ origin	fsl-string-edge	variant	error::Error::RulesMalformed
 baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
-# origin fingerprint: 0x086f2a655d39ebaa
-# active fingerprint: 0x57ccce5b4c62c4ba
+baseline	fsl-analyze	field	analyze::clause_item::ClauseExplorationLimits::limits	replaces	fsl-analyze	field	analyze::clause_item::ClauseLimits::limits
+baseline	fsl-analyze	field	analyze::clause_item::ClauseExplorationLimits::max_candidates	replaces	fsl-analyze	field	analyze::clause_item::ClauseLimits::max_candidates
+baseline	fsl-analyze	field	analyze::clause_item::ClauseExplorationLimits::max_depth	replaces	fsl-analyze	field	analyze::clause_item::ClauseLimits::max_depth
+baseline	fsl-analyze	reexport	analyze::ClauseExplorationLimits	replaces	fsl-analyze	reexport	analyze::ClauseLimits
+baseline	fsl-analyze	struct	analyze::clause_item::ClauseExplorationLimits	replaces	fsl-analyze	struct	analyze::clause_item::ClauseLimits
+baseline	fsl-command	field	command::CommandRunLimits::dependent_bytes	replaces	fsl-command	field	command::RunLimits::dependent_bytes
+baseline	fsl-command	field	command::CommandRunLimits::request_bytes	replaces	fsl-command	field	command::RunLimits::request_bytes
+baseline	fsl-command	field	command::wire::model_based_test_result::ModelBasedTestRequestLimits::max_cases	replaces	fsl-command	field	command::wire::model_based_test_result::RunLimits::max_cases
+baseline	fsl-command	field	command::wire::model_based_test_result::ModelBasedTestRequestLimits::max_trace_length	replaces	fsl-command	field	command::wire::model_based_test_result::RunLimits::max_trace_length
+baseline	fsl-command	struct	command::wire::model_based_test_result::ModelBasedTestRequestLimits	replaces	fsl-command	struct	command::wire::model_based_test_result::RunLimits
+baseline	fsl-cst	field	lexer::SyntaxLimits::diagnostics	replaces	fsl-cst	field	lexer::Limits::diagnostics
+baseline	fsl-cst	field	lexer::SyntaxLimits::work_units	replaces	fsl-cst	field	lexer::Limits::work_units
+baseline	fsl-cst	method	lexer::SyntaxLimits::with_diagnostics	replaces	fsl-cst	method	lexer::Limits::with_diagnostics
+baseline	fsl-cst	method	lexer::SyntaxLimits::with_nodes	replaces	fsl-cst	method	lexer::Limits::with_nodes
+baseline	fsl-cst	method	lexer::SyntaxLimits::with_tokens	replaces	fsl-cst	method	lexer::Limits::with_tokens
+baseline	fsl-cst	method	lexer::SyntaxLimits::with_work_units	replaces	fsl-cst	method	lexer::Limits::with_work_units
+baseline	fsl-cst	reexport	SyntaxLimits::diagnostics	replaces	fsl-cst	reexport	Limits::diagnostics
+baseline	fsl-cst	reexport	SyntaxLimits::with_diagnostics	replaces	fsl-cst	reexport	Limits::with_diagnostics
+baseline	fsl-cst	reexport	SyntaxLimits::with_nodes	replaces	fsl-cst	reexport	Limits::with_nodes
+baseline	fsl-cst	reexport	SyntaxLimits::with_tokens	replaces	fsl-cst	reexport	Limits::with_tokens
+baseline	fsl-cst	reexport	SyntaxLimits::with_work_units	replaces	fsl-cst	reexport	Limits::with_work_units
+baseline	fsl-cst	reexport	SyntaxLimits::work_units	replaces	fsl-cst	reexport	Limits::work_units
+baseline	fsl-replay	field	spine::clause::clause_state::CarriedClauseLimits::accounting	replaces	fsl-replay	field	spine::clause::clause_state::ClauseLimits::accounting
+baseline	fsl-replay	field	spine::clause::clause_state::CarriedClauseLimits::covered_positions	replaces	fsl-replay	field	spine::clause::clause_state::ClauseLimits::covered_positions
+baseline	fsl-replay	field	spine::clause::clause_state::CarriedClauseLimits::max_window_values	replaces	fsl-replay	field	spine::clause::clause_state::ClauseLimits::max_window_values
+baseline	fsl-replay	field	spine::clause::clause_state::CarriedClauseLimits::model	replaces	fsl-replay	field	spine::clause::clause_state::ClauseLimits::model
+baseline	fsl-replay	field	spine::clause::clause_state::CarriedClauseLimits::observation	replaces	fsl-replay	field	spine::clause::clause_state::ClauseLimits::observation
+baseline	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::output_bytes	replaces	fsl-replay	field	spine::lifecycle::PackageLimits::output_bytes
+baseline	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::use_location_storage	replaces	fsl-replay	field	spine::lifecycle::PackageLimits::use_location_storage
+baseline	fsl-replay	field	spine::lifecycle::PackageEmissionLimits::use_location_work_units	replaces	fsl-replay	field	spine::lifecycle::PackageLimits::use_location_work_units
+baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::context	replaces	fsl-replay	method	admitted::AdmittedCompilation::context
+baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::into_parts	replaces	fsl-replay	method	admitted::AdmittedCompilation::into_parts
+baseline	fsl-replay	method	spine::lifecycle::PackageEmissionLimits::emit	replaces	fsl-replay	method	spine::lifecycle::PackageLimits::emit
+baseline	fsl-replay	method	spine::lifecycle::PackageEmissionLimits::with_output_bytes	replaces	fsl-replay	method	spine::lifecycle::PackageLimits::with_output_bytes
+baseline	fsl-replay	reexport	spine::clause::CarriedClauseLimits	replaces	fsl-replay	reexport	spine::clause::ClauseLimits
+baseline	fsl-replay	struct	spine::clause::clause_state::CarriedClauseLimits	replaces	fsl-replay	struct	spine::clause::clause_state::ClauseLimits
+baseline	fsl-replay	struct	spine::lifecycle::PackageEmissionLimits	replaces	fsl-replay	struct	spine::lifecycle::PackageLimits
+baseline	fsl-semantics	field	library::bundle::ResolvedPackageLimits::artifact_bytes	replaces	fsl-semantics	field	library::bundle::PackageLimits::artifact_bytes
+baseline	fsl-semantics	field	library::bundle::ResolvedPackageLimits::definitions	replaces	fsl-semantics	field	library::bundle::PackageLimits::definitions
+baseline	fsl-semantics	field	library::bundle::ResolvedPackageLimits::dependency_edges	replaces	fsl-semantics	field	library::bundle::PackageLimits::dependency_edges
+baseline	fsl-semantics	field	library::bundle::ResolvedPackageLimits::single_artifact_bytes	replaces	fsl-semantics	field	library::bundle::PackageLimits::single_artifact_bytes
+baseline	fsl-semantics	method	library::bundle::ResolvedPackageLimits::with_artifact_bytes	replaces	fsl-semantics	method	library::bundle::PackageLimits::with_artifact_bytes
+baseline	fsl-semantics	method	library::bundle::ResolvedPackageLimits::with_dependency_edges	replaces	fsl-semantics	method	library::bundle::PackageLimits::with_dependency_edges
+baseline	fsl-semantics	method	library::bundle::ResolvedPackageLimits::with_single_artifact_bytes	replaces	fsl-semantics	method	library::bundle::PackageLimits::with_single_artifact_bytes

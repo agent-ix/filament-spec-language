@@ -158,7 +158,7 @@ fn a_channel_emits_only_its_declared_connection_reference() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:protocol-connection"),
         "protocol.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1414,7 +1414,7 @@ fn a_related_clause_carries_its_relationship_and_both_ends_into_the_package() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:related-by-package"),
         "protocol.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

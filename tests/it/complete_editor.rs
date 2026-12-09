@@ -4,7 +4,7 @@ use filament_spec_language::complete::{
     self, analyze_document, format_document, DocumentBinding, SourceEdit,
 };
 use fsl_cst::{
-    parse, CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, Limits, TokenClass,
+    parse, CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, SyntaxLimits, TokenClass,
 };
 use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::selection::ProfileCatalog;
@@ -61,7 +61,7 @@ fn the_header_profile_catalog_admits_the_temporal_layer() {
         "temporal.native",
         source,
         &catalog,
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("the source is readable");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -88,7 +88,7 @@ fn one_complete_parser_handles_repeated_profile_checked_inputs() {
                 "reused.native",
                 source.as_bytes(),
                 &catalog,
-                Limits::default(),
+                SyntaxLimits::default(),
             )
             .expect("valid source parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -105,7 +105,7 @@ fn formatting_is_idempotent_and_preserves_semantic_tokens() {
         identity(),
         "editor.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -114,7 +114,7 @@ fn formatting_is_idempotent_and_preserves_semantic_tokens() {
         &parsed,
         binding(&profile),
         &catalog,
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert_eq!(first.edits.len(), 1);
@@ -123,7 +123,7 @@ fn formatting_is_idempotent_and_preserves_semantic_tokens() {
         &parsed,
         identity(),
         &first.edits,
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert!(formatted.is_admissible(), "{:?}", formatted.diagnostics());
@@ -136,7 +136,7 @@ fn formatting_is_idempotent_and_preserves_semantic_tokens() {
         &formatted,
         binding(&profile),
         &catalog,
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert!(second.edits.is_empty());
@@ -152,7 +152,7 @@ fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
         identity(),
         "editor.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let seed = format_document(
@@ -160,7 +160,7 @@ fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
         &ugly,
         binding(&profile),
         &catalog,
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let canonical = seed.edits[0].replacement.clone();
@@ -175,7 +175,7 @@ fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
             identity(),
             "editor.native",
             source.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap();
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -184,7 +184,7 @@ fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
             &parsed,
             binding(&profile),
             &catalog,
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap();
         let formatted = complete::apply_edits(
@@ -192,7 +192,7 @@ fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
             &parsed,
             identity(),
             &response.edits,
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap();
         for mapping in response.correspondence {
@@ -214,7 +214,7 @@ fn incremental_and_full_reparse_publish_identical_language_outputs() {
         identity(),
         "editor.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let record = source.find("record Reading").unwrap();
@@ -229,7 +229,7 @@ fn incremental_and_full_reparse_publish_identical_language_outputs() {
             },
             replacement: " ".into(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert!(incremental.is_incremental_result());
@@ -238,7 +238,7 @@ fn incremental_and_full_reparse_publish_identical_language_outputs() {
         identity(),
         "editor.native",
         incremental.source().text().as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert_eq!(
@@ -276,7 +276,7 @@ fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
         identity(),
         "editor.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let record = source.find("record Reading").unwrap();
@@ -292,7 +292,7 @@ fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
                 },
                 replacement: replacement.into(),
             },
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap();
         assert!(!edited.is_incremental_result());
@@ -301,7 +301,7 @@ fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
             identity(),
             "editor.native",
             edited.source().text().as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap();
         assert_eq!(
@@ -321,23 +321,23 @@ fn lowered_parse_limits_force_full_incremental_validation() {
         identity(),
         "editor.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let record = source.find("record Reading").unwrap();
     for (_case, limits) in [
         (
             "node-limit",
-            Limits {
+            SyntaxLimits {
                 nodes: 1,
-                ..Limits::default()
+                ..SyntaxLimits::default()
             },
         ),
         (
             "token-limit",
-            Limits {
+            SyntaxLimits {
                 tokens: 1,
-                ..Limits::default()
+                ..SyntaxLimits::default()
             },
         ),
     ] {
@@ -381,7 +381,7 @@ fn stale_profile_and_cancelled_editor_requests_are_typed() {
         identity(),
         "editor.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let mut stale = binding(&profile);
@@ -402,7 +402,7 @@ fn stale_profile_and_cancelled_editor_requests_are_typed() {
         &parsed,
         wrong_profile,
         &catalog,
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap_err();
     assert_eq!(
@@ -428,7 +428,7 @@ fn formatter_reparse_uses_the_callers_explicit_limits() {
         identity(),
         "editor.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -437,9 +437,9 @@ fn formatter_reparse_uses_the_callers_explicit_limits() {
         &parsed,
         binding(&profile),
         &catalog,
-        Limits {
+        SyntaxLimits {
             source_bytes: source.len(),
-            ..Limits::default()
+            ..SyntaxLimits::default()
         },
     )
     .unwrap_err();
@@ -474,7 +474,7 @@ fn every_catalog_aware_editor_path_refuses_the_exact_failing_profile_selection()
         identity(),
         "editor.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -506,7 +506,7 @@ fn every_catalog_aware_editor_path_refuses_the_exact_failing_profile_selection()
             &parsed,
             binding(&profile),
             &catalog,
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap_err()
         .as_ref(),
@@ -527,7 +527,7 @@ fn every_catalog_aware_editor_path_refuses_the_exact_failing_profile_selection()
             identity(),
             edit.clone(),
             &catalog,
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap_err()
         .as_ref(),
@@ -539,7 +539,7 @@ fn every_catalog_aware_editor_path_refuses_the_exact_failing_profile_selection()
             identity(),
             edit,
             &catalog,
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap_err()
         .as_ref(),
@@ -562,7 +562,7 @@ fn formatter_checks_trailing_comment_and_newline_capacity_before_append() {
             identity(),
             "editor.native",
             source.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap();
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -571,13 +571,13 @@ fn formatter_checks_trailing_comment_and_newline_capacity_before_append() {
             &parsed,
             binding(&profile),
             &catalog,
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap();
         let formatted = &unrestricted.edits[0].replacement;
-        let exact = Limits {
+        let exact = SyntaxLimits {
             source_bytes: formatted.len(),
-            ..Limits::default()
+            ..SyntaxLimits::default()
         };
         let exact_response = format_document(
             &complete::CompleteParser::new(),
@@ -597,9 +597,9 @@ fn formatter_checks_trailing_comment_and_newline_capacity_before_append() {
             &parsed,
             binding(&profile),
             &catalog,
-            Limits {
+            SyntaxLimits {
                 source_bytes: formatted.len() - 1,
-                ..Limits::default()
+                ..SyntaxLimits::default()
             },
         )
         .unwrap_err();

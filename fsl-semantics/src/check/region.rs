@@ -1069,7 +1069,7 @@ mod tests {
                     SourceIdentity::new("a", "slash"),
                     "slash.fsl",
                     source.as_bytes(),
-                    fsl_cst::Limits::default(),
+                    fsl_cst::SyntaxLimits::default(),
                 )
                 .expect("the slash source parses");
                 assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

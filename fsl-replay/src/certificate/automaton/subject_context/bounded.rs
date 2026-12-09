@@ -343,7 +343,10 @@ impl Bounded {
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-338-AC-5")]
     #[implements("FR-259-AC-7")]
-    pub(crate) fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BoundedState), KeyRefusal> {
+    pub(crate) fn admit(
+        &self,
+        octets: &[u8],
+    ) -> Result<(AutomatonStateKey, BoundedState), KeyRefusal> {
         let document =
             filament_canonical::read(octets, self.max_bytes).map_err(|_| KeyRefusal::Malformed)?;
         if canonical(document.root(), self.max_bytes)? != octets {

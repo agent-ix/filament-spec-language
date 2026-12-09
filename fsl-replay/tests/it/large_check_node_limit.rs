@@ -7,7 +7,7 @@ use filament_exact::NodeKey;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::{LimitKind, StageFailure};
 use fsl_foundation::Setting;
-use fsl_replay::spine::{self, PackageLimits, ParseRequest, SpineLimits};
+use fsl_replay::spine::{self, PackageEmissionLimits, ParseRequest, SpineLimits};
 use fsl_replay::{DependencyInput, SourceIdentity};
 use ix_trace_rs::trace;
 
@@ -136,7 +136,7 @@ fn a_100000_term_package_and_node_keys_match_on_512kib_and_8mib_stacks() {
                 limits.checking = CheckingLimits::new(NODE_COUNT)
                     .with_input_bytes(1 << 40)
                     .with_work_budget(1 << 42);
-                limits.package = PackageLimits::default().with_output_bytes(1 << 30);
+                limits.package = PackageEmissionLimits::default().with_output_bytes(1 << 30);
 
                 let parsed = spine::parse(
                     &ParseRequest {

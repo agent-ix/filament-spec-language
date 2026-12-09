@@ -229,7 +229,7 @@ pub(super) fn with_checking<R>(
 
     use super::super::family::fixtures::{empty_scope, root_location, SCALAR_LIMITS_UNLIMITED};
     use super::{Checking, ClauseDeclarations, ClauseOperation, StateClauseDeclaration};
-    use crate::family::{CheckContext, DiagnosticSink, ScopeStack, StageLimits};
+    use crate::family::{CheckContext, DiagnosticSink, ScopeStack, FamilyContractStageLimits};
 
     let scope = empty_scope();
     let signatures = Default::default();
@@ -301,7 +301,7 @@ pub(super) fn with_checking<R>(
     let mut scopes = ScopeStack::default();
     let mut cx = CheckContext::new(
         &declarations,
-        StageLimits {
+        FamilyContractStageLimits {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         },

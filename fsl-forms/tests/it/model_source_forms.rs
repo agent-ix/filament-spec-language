@@ -2,7 +2,7 @@
 //! FR-300/301 source prerequisites through the real S1/S2 boundaries.
 
 use filament_semantic_value::absence::AbsenceMode;
-use fsl_cst::{Limits, ParsedSource};
+use fsl_cst::{SyntaxLimits, ParsedSource};
 use fsl_forms::{build_unit, DeclarationForm, ExprNode, FunctionDeclaration, TypeFormHead};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
@@ -19,7 +19,7 @@ fn parse(declaration: &str) -> (String, ParsedSource) {
         SourceIdentity::new("test", "model-source"),
         "model-source.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("valid source metadata");
     assert_eq!(parsed.source().identity().identity, "model-source");

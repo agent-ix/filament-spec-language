@@ -271,7 +271,7 @@ pub struct PlannerResult {
     /// The item's role and node.
     pub item: (ItemRole, NodeKey),
     /// The complete FR-492 request that produced this result.
-    pub request: Value,
+    pub(crate) request: Value,
     /// The FR-360 label.
     pub value: PlannerValue,
     /// The item's cause, on every label but `proved`.

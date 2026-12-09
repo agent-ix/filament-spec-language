@@ -165,7 +165,7 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
                 SourceIdentity::new("state-core-tests", "original:complete-division"),
                 "complete-division.native",
                 source.as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .expect("the complete-value source parses");
             assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

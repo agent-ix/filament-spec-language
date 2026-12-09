@@ -180,7 +180,7 @@ fn refuses_at(value: &Value, expected: &str) {
         .err()
         .expect("the malformed row refuses");
     match error {
-        NativeRunReadError::Invalid { member, .. } => assert_eq!(member, expected),
+        NativeRunReadError::Invalid(located) => assert_eq!(located.at, expected),
         NativeRunReadError::MalformedMember { member, .. } => assert_eq!(member, expected),
         other => panic!("expected a located refusal at {expected}, got {other}"),
     }

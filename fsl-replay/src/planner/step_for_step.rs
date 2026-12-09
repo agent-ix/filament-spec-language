@@ -93,7 +93,7 @@ impl From<StepForStep> for Wire {
 
 /// A written step-for-step fact whose members contradict each other.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ContradictoryFact {
+pub(crate) enum ContradictoryFact {
     /// A fact that holds gives a reason it does not.
     #[error("a holding fact carries no reason")]
     HoldingWithReason,

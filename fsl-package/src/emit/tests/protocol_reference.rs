@@ -150,7 +150,7 @@ fn a_later_attempt_protocol_lowers_after_an_earlier_refusal() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-1497"),
         "program.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the two declarations");
     let raw = parsed.source().reference().clone();

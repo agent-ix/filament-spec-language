@@ -18,7 +18,7 @@ use filament_exact::{
 };
 use filament_semantic_value::enumeration::{compare_enum, EnumValue};
 use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
-use fsl_cst::{Limits, ParsedSource};
+use fsl_cst::{SyntaxLimits, ParsedSource};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
@@ -176,7 +176,7 @@ fn parse(text: &str) -> ParsedSource {
         },
         "tc-186.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap()
 }

@@ -56,7 +56,10 @@ pub fn construction_fault_identifier(
 /// Why a composite value is not constructed or a field not read.
 #[derive(Debug, thiserror::Error)]
 #[error("{}", self.invariant())]
-pub enum CompositeFault {
+pub struct CompositeFault(CompositeFaultKind);
+
+#[derive(Debug)]
+enum CompositeFaultKind {
     /// A tuple or record construction was refused.
     Construction {
         /// Which construction.
@@ -85,26 +88,45 @@ pub enum CompositeFault {
 }
 
 impl CompositeFault {
+    fn construction(site: ConstructionSite, refusal: ConstructionRefusal) -> Self {
+        Self(CompositeFaultKind::Construction {
+            site,
+            refusal: Box::new(refusal),
+        })
+    }
+
+    fn new(kind: CompositeFaultKind) -> Self {
+        Self(kind)
+    }
+
     /// The fault identifier.
     #[must_use]
     pub fn invariant(&self) -> &'static str {
         match self {
-            Self::Construction { site, refusal } => construction_fault_identifier(*site, refusal),
-            Self::RecordDeclarationUnresolved => "record-declaration-unresolved",
-            Self::RecordPresentValueMissing => "record-present-value-missing",
-            Self::FieldCompositeValueExpected => "field-composite-value-expected",
-            Self::FieldSlotUnresolved => "field-slot-unresolved",
-            Self::FieldOptionPayloadRejected => "field-option-payload-rejected",
-            Self::FieldOptionPayloadAdmissionAllocationDenied => {
+            Self(CompositeFaultKind::Construction { site, refusal }) => {
+                construction_fault_identifier(*site, refusal)
+            }
+            Self(CompositeFaultKind::RecordDeclarationUnresolved) => {
+                "record-declaration-unresolved"
+            }
+            Self(CompositeFaultKind::RecordPresentValueMissing) => "record-present-value-missing",
+            Self(CompositeFaultKind::FieldCompositeValueExpected) => {
+                "field-composite-value-expected"
+            }
+            Self(CompositeFaultKind::FieldSlotUnresolved) => "field-slot-unresolved",
+            Self(CompositeFaultKind::FieldOptionPayloadRejected) => "field-option-payload-rejected",
+            Self(CompositeFaultKind::FieldOptionPayloadAdmissionAllocationDenied) => {
                 "field-option-payload-admission-allocation-denied"
             }
-            Self::FieldOptionPayloadAdmissionCapacityOverflow => {
+            Self(CompositeFaultKind::FieldOptionPayloadAdmissionCapacityOverflow) => {
                 "field-option-payload-admission-capacity-overflow"
             }
-            Self::FieldOptionPayloadAdmissionContractBroken => {
+            Self(CompositeFaultKind::FieldOptionPayloadAdmissionContractBroken) => {
                 "field-option-payload-admission-contract-broken"
             }
-            Self::FieldProjectionShapeInvalid => "field-projection-shape-invalid",
+            Self(CompositeFaultKind::FieldProjectionShapeInvalid) => {
+                "field-projection-shape-invalid"
+            }
         }
     }
 }
@@ -127,10 +149,7 @@ pub fn construct_tuple(
 ) -> Result<Value, CompositeFault> {
     types
         .tuple(declaration.clone(), arguments)
-        .map_err(|refusal| CompositeFault::Construction {
-            site: ConstructionSite::Tuple,
-            refusal: Box::new(refusal),
-        })
+        .map_err(|refusal| CompositeFault::construction(ConstructionSite::Tuple, refusal))
 }
 
 /// The number of `slots` that hold an operand value.
@@ -160,27 +179,24 @@ pub fn construct_record<C>(
         .composite(declaration.clone())
         .map(|declaration| declaration.shape())
     else {
-        return Err(CompositeFault::RecordDeclarationUnresolved);
+        return Err(CompositeFault::new(
+            CompositeFaultKind::RecordDeclarationUnresolved,
+        ));
     };
     let mut fields = Vec::with_capacity(slots.len());
     for (slot, field) in slots.iter().zip(declared) {
         let value = match slot {
             RecordSlot::Absent => FieldValue::Absent,
             RecordSlot::Null => FieldValue::Null,
-            RecordSlot::Present(_) => FieldValue::Present(
-                values
-                    .next()
-                    .ok_or(CompositeFault::RecordPresentValueMissing)?,
-            ),
+            RecordSlot::Present(_) => FieldValue::Present(values.next().ok_or(
+                CompositeFault::new(CompositeFaultKind::RecordPresentValueMissing),
+            )?),
         };
         fields.push((field.name(), value));
     }
     types
         .record(declaration.clone(), fields)
-        .map_err(|refusal| CompositeFault::Construction {
-            site: ConstructionSite::Record,
-            refusal: Box::new(refusal),
-        })
+        .map_err(|refusal| CompositeFault::construction(ConstructionSite::Record, refusal))
 }
 
 /// A field read: the record read, the slot position and the value the read
@@ -210,14 +226,16 @@ pub fn read_field(
     value_type: &ValueType,
 ) -> Result<FieldRead, CompositeFault> {
     let Value::Composite(composite) = record else {
-        return Err(CompositeFault::FieldCompositeValueExpected);
+        return Err(CompositeFault::new(
+            CompositeFaultKind::FieldCompositeValueExpected,
+        ));
     };
     let index = slot_of(composite.declaration().clone(), field)
-        .ok_or(CompositeFault::FieldSlotUnresolved)?;
+        .ok_or(CompositeFault::new(CompositeFaultKind::FieldSlotUnresolved))?;
     let slot = composite
         .slots()
         .get(index)
-        .ok_or(CompositeFault::FieldSlotUnresolved)?;
+        .ok_or(CompositeFault::new(CompositeFaultKind::FieldSlotUnresolved))?;
     let value = project(types, slot, optional, value_type, false)?;
     Ok(FieldRead {
         composite,
@@ -259,21 +277,27 @@ pub fn project(
                     (**payload).clone(),
                     Some(value.clone()),
                 )),
-                Ok(false) => Err(CompositeFault::FieldOptionPayloadRejected),
-                Err(EnvironmentFailure::Allocation(_)) => {
-                    Err(CompositeFault::FieldOptionPayloadAdmissionAllocationDenied)
-                }
-                Err(EnvironmentFailure::Capacity(_)) => {
-                    Err(CompositeFault::FieldOptionPayloadAdmissionCapacityOverflow)
-                }
+                Ok(false) => Err(CompositeFault::new(
+                    CompositeFaultKind::FieldOptionPayloadRejected,
+                )),
+                Err(EnvironmentFailure::Allocation(_)) => Err(CompositeFault::new(
+                    CompositeFaultKind::FieldOptionPayloadAdmissionAllocationDenied,
+                )),
+                Err(EnvironmentFailure::Capacity(_)) => Err(CompositeFault::new(
+                    CompositeFaultKind::FieldOptionPayloadAdmissionCapacityOverflow,
+                )),
                 Err(EnvironmentFailure::Limit(_) | EnvironmentFailure::Refused(_)) => {
-                    Err(CompositeFault::FieldOptionPayloadAdmissionContractBroken)
+                    Err(CompositeFault::new(
+                        CompositeFaultKind::FieldOptionPayloadAdmissionContractBroken,
+                    ))
                 }
             }
         }
         (FieldValue::Absent | FieldValue::Null, true, ValueType::Option(payload)) => {
             Ok(OptionValue::none((**payload).clone()))
         }
-        _ => Err(CompositeFault::FieldProjectionShapeInvalid),
+        _ => Err(CompositeFault::new(
+            CompositeFaultKind::FieldProjectionShapeInvalid,
+        )),
     }
 }

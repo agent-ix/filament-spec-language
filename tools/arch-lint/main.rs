@@ -52,6 +52,7 @@ fn usage() -> Error {
          arch-lint crate-split <plan-file> --fsl <path> [--print-surface]\n\
          arch-lint size-ratchet --fsl <path>\n\
          arch-lint panic-ratchet --fsl <path> [--snapshot]\n\
+         arch-lint duplicate-limits --fsl <path>\n\
          arch-lint public-surface --fsl <path> [--snapshot]\n\
          arch-lint discarded-error-ratchet --fsl <path>\n\
          arch-lint trace-ids --fsl <path>\n\
@@ -552,6 +553,22 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             arch_lint::discarded_error_ratchet::run(&root)
                 .map_err(|message| Error::new(Code::SizeRatchet, message))
         }
+        "duplicate-limits" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            let check = || arch_lint::duplicate_limits::run(&root);
+            let (report, passed) = if arch_lint::workspace::has_shared_index(&root) {
+                check().map_err(|error| Error::new(Code::DuplicateLimits, error.to_string()))?
+            } else {
+                arch_lint::workspace::with_shared_walk(&root, |_| check())
+                    .map_err(|error| Error::new(Code::SourceParse, error.to_string()))?
+                    .map_err(|error| Error::new(Code::DuplicateLimits, error.to_string()))?
+            };
+            Ok((report, passed))
+        }
         _ => Err(usage()),
     }
 }
@@ -675,6 +692,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .map(str::to_owned)
             .collect(),
         vec!["panic-ratchet", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["duplicate-limits", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
             .collect(),
