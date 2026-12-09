@@ -1,13 +1,208 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The semantic adapter for native refinement transfer (ADR-043).
 
+use filament_exact::ValueType;
 use filament_semantic_value::fairness::FairnessConstraint;
+use fsl_foundation::Code;
 use fsl_replay::planner::{read_premise_item, read_result_entry, EntryOrigin, ItemKey};
 use fsl_replay::planner::{strength_implies, PlannerValue, StepArm, StepForStep, StepRow};
 use fsl_replay::{Certification, ItemLabel};
-use fsl_semantics::check::{CheckedRefinement, StepClass, StepTarget};
+use fsl_semantics::check::{
+    AbstractSide, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode, TemporalProfile,
+};
 use ix_trace_rs::implements;
 use serde_json::Value;
+
+/// Checked declarations selected for one refinement transfer.
+pub struct SelectedTransfer<'g> {
+    /// The selected checked refinement.
+    pub refinement: &'g CheckedRefinement,
+    /// Selected temporal clauses, in request order.
+    pub clauses: Vec<&'g TemporalClauseNode>,
+}
+
+/// A refused checked refinement-transfer selection.
+pub struct TransferSelectionRefusal {
+    /// The selection stage.
+    pub stage: &'static str,
+    /// The request member at fault.
+    pub member: String,
+    /// Stable refusal cause.
+    pub cause: &'static str,
+    /// Catalogued diagnostic code.
+    pub code: Code,
+    /// Human-readable refusal message.
+    pub message: String,
+    /// Structured refusal details.
+    pub details: serde_json::Map<String, Value>,
+}
+
+fn selection_refusal(
+    member: impl Into<String>,
+    cause: &'static str,
+    code: Code,
+    message: impl Into<String>,
+) -> TransferSelectionRefusal {
+    TransferSelectionRefusal {
+        stage: "select",
+        member: member.into(),
+        cause,
+        code,
+        message: message.into(),
+        details: serde_json::Map::new(),
+    }
+}
+
+/// Resolve the models, refinement, and temporal claims for a transfer request.
+#[implements("FR-1031-AC-2", "FR-1031-AC-3", "FR-1031-AC-5")]
+pub fn select_transfer<'g>(
+    graph: &'g fsl_semantics::CheckedGraph,
+    abstract_model: &str,
+    concrete_model: &str,
+    refinement_name: &str,
+    clause_names: &[String],
+) -> Result<SelectedTransfer<'g>, TransferSelectionRefusal> {
+    for (side, model) in [("abstract", abstract_model), ("concrete", concrete_model)] {
+        if graph.model_package_identity(model).is_none() {
+            return Err(selection_refusal(
+                format!("/refinement_transfer/{side}/model"),
+                "missing-name",
+                Code::MissingDeclaration,
+                format!("no declaration named {model}"),
+            ));
+        }
+    }
+    let refinement = graph
+        .refinements()
+        .iter()
+        .find(|refinement| refinement.name() == refinement_name)
+        .ok_or_else(|| {
+            selection_refusal(
+                "/refinement_transfer/refinement",
+                "missing-name",
+                Code::MissingDeclaration,
+                format!("no declaration named {refinement_name}"),
+            )
+        })?;
+    let named = clause_names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let pointer = format!("/refinement_transfer/clauses/{index}");
+            match graph
+                .temporal_clauses()
+                .iter()
+                .find(|node| node.clause().name() == name)
+            {
+                Some(node) => Ok(Some(node)),
+                None if declaration_kind(graph, name).is_some() => Ok(None),
+                None => Err(selection_refusal(
+                    pointer,
+                    "missing-name",
+                    Code::MissingDeclaration,
+                    format!("no declaration named {name}"),
+                )),
+            }
+        })
+        .collect::<Result<Vec<_>, TransferSelectionRefusal>>()?;
+    let declared_abstract = match refinement.abstract_side() {
+        AbstractSide::Model => refinement.abstract_model().to_owned(),
+        AbstractSide::Protocol { clause, .. } => {
+            format!("{}::{clause}", refinement.abstract_model())
+        }
+    };
+    for (side, selected, declared) in [
+        ("abstract", abstract_model, declared_abstract.as_str()),
+        ("concrete", concrete_model, refinement.concrete_model()),
+    ] {
+        if selected != declared {
+            let member = format!("/refinement_transfer/{side}/model");
+            let mut refusal = selection_refusal(
+                member,
+                "invalid-value",
+                Code::InvalidRuntimeInput,
+                format!("selected model is {selected}, but refinement declares {declared}"),
+            );
+            refusal.details = serde_json::Map::from_iter([
+                ("declared".to_owned(), serde_json::json!(declared)),
+                ("given".to_owned(), serde_json::json!(selected)),
+            ]);
+            return Err(refusal);
+        }
+    }
+    let mut clauses = Vec::with_capacity(named.len());
+    for (index, (name, node)) in clause_names.iter().zip(named).enumerate() {
+        let pointer = format!("/refinement_transfer/clauses/{index}");
+        let Some(node) = node else {
+            let kind = declaration_kind(graph, name).unwrap_or("declaration");
+            return Err(selection_refusal(
+                pointer,
+                "type-mismatch",
+                Code::IllTyped,
+                format!("{kind} is not an infinite-trace temporal clause"),
+            ));
+        };
+        let profile = node.clause().profile();
+        if profile != TemporalProfile::InfiniteTrace {
+            return Err(selection_refusal(
+                pointer,
+                "type-mismatch",
+                Code::IllTyped,
+                format!(
+                    "temporal clause with profile {} is not an infinite-trace clause",
+                    profile.identity()
+                ),
+            ));
+        }
+        clauses.push(node);
+    }
+    let abstract_package = &refinement.abstract_model_selection().identity;
+    for (index, node) in clauses.iter().enumerate() {
+        let over_abstract = matches!(
+            &node.clause().over().1,
+            ValueType::Reference(object) if object.original().package() == abstract_package
+        );
+        if !over_abstract {
+            return Err(selection_refusal(
+                format!("/refinement_transfer/clauses/{index}"),
+                "invalid-value",
+                Code::InvalidRuntimeInput,
+                format!(
+                    "clause {} is not over the abstract model {abstract_package}",
+                    node.clause().name()
+                ),
+            ));
+        }
+    }
+    Ok(SelectedTransfer {
+        refinement,
+        clauses,
+    })
+}
+
+fn declaration_kind(graph: &fsl_semantics::CheckedGraph, name: &str) -> Option<&'static str> {
+    if graph.state_clause(name).is_some() {
+        Some("state clause")
+    } else if graph.protocol(name).is_some() {
+        Some("protocol clause")
+    } else if graph
+        .hyper_clauses()
+        .iter()
+        .any(|clause| clause.name() == name)
+        || graph
+            .finite_hyper_clauses()
+            .iter()
+            .any(|clause| clause.name() == name)
+    {
+        Some("hyper clause")
+    } else {
+        graph
+            .temporal_clauses()
+            .iter()
+            .any(|node| node.clause().name() == name)
+            .then_some("temporal clause")
+    }
+}
 
 /// A supplied transfer premise and its selected slot value.
 #[derive(Clone, Debug, Eq, PartialEq)]
