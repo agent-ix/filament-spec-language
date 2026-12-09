@@ -82,7 +82,7 @@ pub(super) fn recheck_protocol(
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|node| node.identity() == *key.node() && node.claim() == key.origin())
+        .find(|node| node.identity() == key.node() && node.claim() == key.origin())
     else {
         return refused("evaluator_unsupported", "clause-not-selectable");
     };

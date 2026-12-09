@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use filament_checked::model::capability::Capability;
+use filament_checked::model::state_clause::CheckedStateClause;
 use fsl_analyze::analyze::Engines;
 use fsl_cst::token::Kind;
 use fsl_foundation::source::provenance::{InvalidProvenance, RawSourceRef};
@@ -20,7 +21,6 @@ use fsl_route::routing::RouteDisposition;
 use fsl_route::{
     BackendDescriptor, Candidate, CandidateOutcome, ItemEvidence, RegistrationRefusal, Registry,
 };
-use fsl_semantics::check::CheckedStateClause;
 use fsl_semantics::value::{HeaderLayer, WitnessKind, WitnessRequest};
 use logos::Logos;
 use serde::{Deserialize, Serialize};
