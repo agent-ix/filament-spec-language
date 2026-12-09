@@ -411,6 +411,20 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
         self.states.len()
     }
 
+    /// Capacity available to a producer-owned append-only state store.
+    pub(crate) fn state_capacity(&self) -> usize {
+        self.states.capacity()
+    }
+
+    /// Reserve the producer's next `additional` state slots.
+    pub(crate) fn reserve_store_states(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), std::collections::TryReserveError> {
+        self.states.try_reserve_exact(additional)?;
+        self.outgoing.try_reserve_exact(additional)
+    }
+
     /// Number of stored edges.
     pub(crate) fn edge_count(&self) -> usize {
         self.edges.len()

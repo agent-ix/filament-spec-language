@@ -8,7 +8,7 @@ use fsl_eval::simulation::model::{
     ModelKeyBudget, ModelKeyError, ModelKeyExpansionError, UndecidedSuccessor,
 };
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use filament_checked::model::task::Workload;
 use filament_exact::{
@@ -29,6 +29,7 @@ use fsl_replay::ModelCheckLimit;
 use fsl_semantics::check::CheckedPredicate;
 use ix_trace_rs::implements;
 
+use super::digital::source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
 use super::plan::{Plan, PlanFault, Reads};
 use super::{
     Accumulator, FairnessOperationIdentity, PathStep, Pending, ProbBuild, ProbEdge, ProbKey,
@@ -356,8 +357,8 @@ fn build_configured(
         max_transitions: limits.limits.max_transitions,
         cancel,
         nodes: Product::default(),
-        index: BTreeMap::new(),
-        pending_keys: BTreeSet::new(),
+        index: SourceMap::new(false),
+        pending_keys: SourceSet::new(false),
         readings: BTreeMap::new(),
         queue: VecDeque::new(),
         fairness_operations: claim
@@ -777,9 +778,9 @@ struct Builder<'r, 'c, 'p, 'k> {
     max_transitions: usize,
     cancel: &'r Cancel,
     nodes: Product,
-    index: BTreeMap<ProbKey, usize>,
+    index: SourceMap<ProbKey, usize>,
     /// Distinct new keys already reserved by this expansion's planned edges.
-    pending_keys: BTreeSet<ProbKey>,
+    pending_keys: SourceSet<ProbKey>,
     /// The predicates' truths at a model state, by binding and state key.
     readings: BTreeMap<usize, BTreeMap<Vec<u8>, Vec<bool>>>,
     queue: VecDeque<usize>,
@@ -1196,14 +1197,23 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn admit_state(&mut self, key: &ProbKey) -> Step<()> {
-        if !self.index.contains_key(key) && !self.pending_keys.contains(key) {
-            if self.nodes.len().saturating_add(self.pending_keys.len()) >= self.max_states {
+        match state_admission(
+            self.index.contains(key),
+            self.pending_keys.contains(key),
+            self.nodes.len(),
+            self.pending_keys.len(),
+            self.max_states,
+        ) {
+            StateAdmission::Existing | StateAdmission::Pending => {}
+            StateAdmission::AtLimit => {
                 return Err(Self::stopped(
                     ModelCheckLimit::ExactProbMaxStates,
                     self.max_states,
                 ));
             }
-            self.pending_keys.insert(key.clone());
+            StateAdmission::New => {
+                self.pending_keys.insert_plain(key.clone(), ());
+            }
         }
         Ok(())
     }
@@ -1236,14 +1246,21 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn admit_partial_state(&mut self, key: &ProbKey) -> Step<bool> {
-        if self.index.contains_key(key) || self.pending_keys.contains(key) {
-            return Ok(true);
+        match state_admission(
+            self.index.contains(key),
+            self.pending_keys.contains(key),
+            self.nodes.len(),
+            self.pending_keys.len(),
+            self.max_states,
+        ) {
+            StateAdmission::Existing | StateAdmission::Pending => return Ok(true),
+            StateAdmission::AtLimit => {
+                self.partial = true;
+                return Ok(false);
+            }
+            StateAdmission::New => {}
         }
-        if self.nodes.len().saturating_add(self.pending_keys.len()) >= self.max_states {
-            self.partial = true;
-            return Ok(false);
-        }
-        self.pending_keys.insert(key.clone());
+        self.pending_keys.insert_plain(key.clone(), ());
         Ok(true)
     }
 
@@ -1286,8 +1303,8 @@ impl Builder<'_, '_, '_, '_> {
                 .saturating_add(std::mem::size_of::<Node>())
                 .saturating_add(std::mem::size_of::<usize>()),
         )?;
-        self.index.insert(key.clone(), id);
-        self.pending_keys.remove(&key);
+        self.index.insert_plain(key.clone(), id);
+        self.pending_keys.remove_plain(&key);
         self.nodes.push(Node {
             key,
             model: target.model,
@@ -1816,7 +1833,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn expand(&mut self, at: usize) -> Step<()> {
-        self.pending_keys.clear();
+        self.pending_keys.clear_plain();
         // A full transition prefix never constructs another successor relation.
         self.admit_edge(0)?;
         let planned = match self.nodes[at].resolution.take() {

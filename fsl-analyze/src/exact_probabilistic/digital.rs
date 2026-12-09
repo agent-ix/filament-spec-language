@@ -19,6 +19,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use crate::model_check::{ProductStateId, RetainedGraph};
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::task::Workload;
 use filament_exact::{
@@ -47,9 +48,10 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
-use num_traits::{One, ToPrimitive, Zero};
+use num_traits::{ToPrimitive, Zero};
 use serde_json::{json, Value as JsonValue};
 
+use super::digital_grid;
 use super::region::Region;
 use super::residual::{self, Residual};
 use super::unbounded::{maximal_end_components_from, same_action, Choice, Graph};
@@ -465,7 +467,7 @@ fn configured_with_starts<'s, 'a, 'c>(
         max_transitions: limits.model.limits.max_transitions,
         cancel,
         locals: SourceMap::new(false),
-        nodes: Vec::new(),
+        nodes: DigitalNodes::new(),
         index: SourceMap::new(false),
         pending_keys: SourceSet::new(false),
         readings: BTreeMap::new(),
@@ -1915,8 +1917,7 @@ fn scale_of_in(
         }
     }
     drop(note);
-    let mut scale = BigInt::one();
-    for denominator in &denominators {
+    let scale = digital_grid::common_scale(denominators, |scale, denominator| {
         if let Some(budget) = admission.as_deref_mut() {
             let bits = scale.bits().saturating_add(denominator.bits()).max(1);
             budget
@@ -1924,8 +1925,8 @@ fn scale_of_in(
                 .and_then(|()| budget.reserve_storage(bits.saturating_mul(8).div_ceil(8)))
                 .map_err(|_| source_admission_refusal(budget.refusal(ModelKeyError::Denied)))?;
         }
-        scale = scale.lcm(denominator);
-    }
+        Ok::<(), ProductRefusal>(())
+    })?;
     let scale = scale
         .to_u64()
         .filter(|scale| *scale > 0)
@@ -2210,11 +2211,7 @@ fn caps_of_in(
         .places()
         .iter()
         .map(|place| {
-            largest
-                .get(place.clock().index())
-                .copied()
-                .unwrap_or(0)
-                .checked_add(1)
+            digital_grid::integer_cap(largest.get(place.clock().index()).copied().unwrap_or(0))
                 .ok_or_else(|| fault("cap-fits-u64"))
         })
         .collect()
@@ -2317,6 +2314,72 @@ struct Node {
     parent: Option<(usize, Option<TraceStep>)>,
     initial: u32,
     resolution: Option<Resolution>,
+}
+
+/// The digital producer stores states in the shared retained graph. Its own
+/// key and traversal metadata remain in each node payload.
+struct DigitalNodes(RetainedGraph<Node, (), (), ()>);
+
+impl DigitalNodes {
+    fn new() -> Self {
+        Self(RetainedGraph::store())
+    }
+    fn len(&self) -> usize {
+        self.0.state_count()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn capacity(&self) -> usize {
+        self.0.state_capacity()
+    }
+    fn get(&self, at: usize) -> Option<&Node> {
+        (at < self.len()).then(|| self.0.payload(ProductStateId::from_index(at)))
+    }
+    fn iter(&self) -> impl Iterator<Item = &Node> {
+        (0..self.len()).map(|at| self.0.payload(ProductStateId::from_index(at)))
+    }
+    fn push(&mut self, node: Node) {
+        self.0.push_state(node, ());
+    }
+    fn reserve_exact(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), std::collections::TryReserveError> {
+        self.0.reserve_store_states(additional)
+    }
+    fn into_iter(self) -> std::vec::IntoIter<Node> {
+        self.0.into_store().0.into_iter()
+    }
+}
+
+impl Default for DigitalNodes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<'a> IntoIterator for &'a DigitalNodes {
+    type Item = &'a Node;
+    type IntoIter = Box<dyn Iterator<Item = &'a Node> + 'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Box::new(self.iter())
+    }
+}
+
+impl std::ops::Index<usize> for DigitalNodes {
+    type Output = Node;
+    fn index(&self, at: usize) -> &Node {
+        self.0.payload(ProductStateId::from_index(at))
+    }
+}
+
+impl std::ops::IndexMut<usize> for DigitalNodes {
+    fn index_mut(&mut self, at: usize) -> &mut Node {
+        self.0.payload_mut(ProductStateId::from_index(at))
+    }
 }
 
 struct Target {
@@ -2480,8 +2543,8 @@ type SourceCapacity<'a, E> = Option<(
     &'a mut dyn FnMut(ModelKeyError) -> E,
 )>;
 
-mod source_collections;
-use source_collections::{SourceMap, SourceSet};
+pub(super) mod source_collections;
+use source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
 
 struct Builder<'r, 'a, 'c> {
     claim: &'c CheckedProbabilisticClaim,
@@ -2507,7 +2570,7 @@ struct Builder<'r, 'a, 'c> {
     max_transitions: usize,
     cancel: &'r Cancel,
     locals: SourceMap<Vec<u8>, Rc<Local>>,
-    nodes: Vec<Node>,
+    nodes: DigitalNodes,
     index: SourceMap<ProbKey, usize>,
     pending_keys: SourceSet<ProbKey>,
     readings: BTreeMap<(usize, Vec<u8>), Vec<fsl_eval::simulation::model::TimedReading>>,
@@ -3237,6 +3300,61 @@ impl<'c> Builder<'_, '_, 'c> {
                 Self::admission_error(admission.borrow_mut().refusal(error))
             })),
         )
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn reserve_node_capacity(
+        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        nodes: &mut DigitalNodes,
+        additional: usize,
+    ) -> Step<()> {
+        let Some(admission) = admission else {
+            return Ok(());
+        };
+        {
+            let mut admission = admission.borrow_mut();
+            admission
+                .work(1)
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+        }
+        let needed = nodes.len().checked_add(additional);
+        let Some(needed) = needed else {
+            let mut admission = admission.borrow_mut();
+            return Err(Self::admission_error(
+                admission.refusal(ModelKeyError::SizeOverflow),
+            ));
+        };
+        if needed > nodes.capacity() {
+            let target = nodes
+                .capacity()
+                .checked_mul(2)
+                .map_or(needed, |doubled| needed.max(doubled));
+            let bytes = target.checked_mul(std::mem::size_of::<Node>());
+            let Some(bytes_u64) = bytes.and_then(|bytes| u64::try_from(bytes).ok()) else {
+                let mut admission = admission.borrow_mut();
+                return Err(Self::admission_error(
+                    admission.refusal(ModelKeyError::SizeOverflow),
+                ));
+            };
+            {
+                let mut admission = admission.borrow_mut();
+                admission
+                    .work(bytes_u64)
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                admission
+                    .reserve_storage(bytes_u64)
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+            }
+            nodes.reserve_exact(target - nodes.len()).map_err(|_| {
+                let mut admission = admission.borrow_mut();
+                Self::admission_error(admission.refusal(ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                        requested: bytes.unwrap_or(usize::MAX),
+                    },
+                )))
+            })?;
+        }
+        Ok(())
     }
 
     /// The same requested-layout operation for the existing heterogeneous
@@ -4329,20 +4447,20 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let clocks: Vec<u64> = if self.caller_admission.is_some() {
             let mut clocks = self.source_buffer(state.clocks.len().min(self.caps.len()))?;
-            clocks.extend(state.clocks.iter().zip(&self.caps).map(|(value, cap)| {
-                if value < cap {
-                    value + 1
-                } else {
-                    *value
-                }
-            }));
+            clocks.extend(
+                state
+                    .clocks
+                    .iter()
+                    .zip(&self.caps)
+                    .map(|(value, cap)| digital_grid::tick(*value, *cap)),
+            );
             clocks
         } else {
             state
                 .clocks
                 .iter()
                 .zip(&self.caps)
-                .map(|(value, cap)| if value < cap { value + 1 } else { *value })
+                .map(|(value, cap)| digital_grid::tick(*value, *cap))
                 .collect()
         };
         let valuation = self.valuation(&clocks)?;
@@ -5728,7 +5846,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 .as_ref()
                 .is_some_and(|residual| residual.decided().is_some())
             || target.state.tail == Tail::IdleEntry;
-        Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut self.nodes, 1)?;
+        Self::reserve_node_capacity(self.caller_admission.as_ref(), &mut self.nodes, 1)?;
         let admission = self.caller_admission.as_ref();
         self.pending_keys
             .remove_by(&target.key, admission, &mut |left, right| {
@@ -5762,30 +5880,37 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-877-AC-10", "FR-204-AC-45")]
     fn admit_state(&mut self, key: &ProbKey) -> Step<()> {
         let admission = self.caller_admission.as_ref();
-        if self
+        let known = self
             .index
             .get_by(key, &mut |left, right| {
                 Self::source_keys_compare(admission, left, right)
             })?
-            .is_some()
-            || self
-                .pending_keys
-                .get_by(key, &mut |left, right| {
-                    Self::source_keys_compare(admission, left, right)
-                })?
-                .is_some()
-        {
-            return Ok(());
-        }
-        if self.nodes.len().saturating_add(self.pending_keys.len()) >= self.max_states {
-            if matches!(self.form, Form::MeanTime { .. }) && !self.nodes.is_empty() {
-                self.partial = true;
-                return Ok(());
+            .is_some();
+        let pending = self
+            .pending_keys
+            .get_by(key, &mut |left, right| {
+                Self::source_keys_compare(admission, left, right)
+            })?
+            .is_some();
+        match state_admission(
+            known,
+            pending,
+            self.nodes.len(),
+            self.pending_keys.len(),
+            self.max_states,
+        ) {
+            StateAdmission::Existing | StateAdmission::Pending => return Ok(()),
+            StateAdmission::AtLimit => {
+                if matches!(self.form, Form::MeanTime { .. }) && !self.nodes.is_empty() {
+                    self.partial = true;
+                    return Ok(());
+                }
+                return Err(Self::stopped(
+                    ModelCheckLimit::ExactProbMaxStates,
+                    self.max_states,
+                ));
             }
-            return Err(Self::stopped(
-                ModelCheckLimit::ExactProbMaxStates,
-                self.max_states,
-            ));
+            StateAdmission::New => {}
         }
         if self.symbolic_elapsed || self.lattice_probe {
             let bytes = u64::try_from(key.model.len())
@@ -8614,7 +8739,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         .clocks
                         .iter()
                         .zip(&self.caps)
-                        .map(|(value, cap)| value.saturating_add(first).min(*cap))
+                        .map(|(value, cap)| digital_grid::advance(*value, first, *cap))
                         .collect();
                     let mut edge = self.delay_move(DelayMove {
                         at,
