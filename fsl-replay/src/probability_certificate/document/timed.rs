@@ -4308,7 +4308,62 @@ fn enumerate_digital_deadline(
     if matches!(watch, Watch::Residual { .. }) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    include!("enumerate_digital_initial_state.rs");
+    let caps = place_caps(timed, key_scale)?;
+    let mut initial = match starts {
+        Some(states) => states.to_vec(),
+        None => timed.initial()?,
+    };
+    if initial.len() != 1 {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let state = initial.pop().ok_or(ProbabilityDocumentError::Unsupported)?;
+    let (phase, elapsed) = match watch {
+        Watch::Window(window) => window.first(system, binding, state.discrete(), cancel)?,
+        _ => watch.observe(
+            system,
+            binding,
+            state.discrete(),
+            watch.start(),
+            0,
+            deadline,
+            false,
+            cancel,
+        )?,
+    };
+    let first = RegionState {
+        timed: state,
+        elapsed,
+        phase,
+        tail: DigitalTail::Running,
+        tied: Vec::new(),
+    };
+    let first_key = digital_key(
+        system,
+        timed,
+        binding,
+        &first,
+        &caps,
+        key_scale,
+        deadline,
+        Some(&mut window::Arithmetic {
+            limits,
+            meter,
+            storage,
+            cancel,
+        }),
+    )?;
+    reserve_storage(
+        storage,
+        first_key
+            .as_bytes()
+            .len()
+            .saturating_add(std::mem::size_of::<(ProbabilityProductKey, RegionState)>()),
+        limits,
+    )?;
+    let mut pending = VecDeque::from([first_key.clone()]);
+    let mut reached = BTreeMap::from([(first_key.clone(), first)]);
+    let mut states = BTreeMap::new();
+    let mut scheduler_actions = BTreeMap::new();
     let mut edges = 0_u64;
     while let Some(key) = pending.pop_front() {
         charge_work(meter, cancel, 1)?;
@@ -4332,30 +4387,7 @@ fn enumerate_digital_deadline(
             }
             // FR-920: a decided window state is terminal with its payoff; an
             // open one keeps its time-lock value for the lock pre-pass.
-            if window::undefined_payoff(
-                keyed,
-                &mut window::Arithmetic {
-                    limits,
-                    meter,
-                    storage,
-                    cancel,
-                },
-            )? {
-                // No value: the item reads an undefined fraction here, which
-                // only the undefined-path replay accepts.
-                window.undefined.borrow_mut().insert(key.clone());
-                insert_checker_state(
-                    key,
-                    CheckerState {
-                        terminal: Some(false),
-                        choices: Vec::new(),
-                    },
-                    &mut states,
-                    storage,
-                    limits,
-                )?;
-                continue;
-            }
+            include!("enumerate_digital_undefined_window.rs");
             if let Some((value, accepting)) = window::settled(
                 keyed,
                 &mut window::Arithmetic {

@@ -5972,6 +5972,32 @@ fn claim_terminal(
 #[implements("FSpec-FR-331-AC-87")]
 #[implements("FR-531-AC-30")]
 #[implements("FR-621-AC-42")]
+enum Overlay {
+    Accounting(
+        Box<
+            Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
+    ),
+    RecordingIdentity(fsl_replay::ConformanceRecordingIdentity),
+    Clause(
+        Option<ObjectReference>,
+        Option<fsl_replay::NonZeno>,
+        Option<fsl_replay::ReferenceOutput>,
+    ),
+    ConsumingUse(
+        Box<fsl_package::occurrence_source::UseSourceRefusal>,
+        OccurrenceKey,
+    ),
+    Refinement(
+        Option<serde_json::Value>,
+        Option<fsl_replay::ReferenceOutput>,
+        Option<fsl_replay::RetainedRefinementTraceSettlement>,
+    ),
+}
+
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -5979,8 +6005,6 @@ fn settle(
     report: EngineReport,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
-    include!("analyze_settlement_overlay.rs");
-
     // Unwrap report decorators iteratively to avoid one large stack frame per
     // adapter layer.
     let mut overlays = Vec::new();

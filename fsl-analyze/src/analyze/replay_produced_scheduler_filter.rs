@@ -1,3 +1,4 @@
+{
     if monitor.is_some() || measure {
         // A finite-horizon policy only needs entries for represented choices.
         // The unbounded producer retains its continuation policy contract.
@@ -11,3 +12,4 @@
         }
         scheduler.retain(|(key, _)| used.contains(key) || residual_used.contains(key));
     }
+}
