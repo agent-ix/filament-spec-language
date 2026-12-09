@@ -62,7 +62,7 @@ pub(crate) fn run(unit: &str, with_model: bool, member: (&str, Value)) -> (u8, V
 
 /// [`run`] over the model document `model` in place of the spine model when
 /// one is given.
-pub(crate) fn run_with(
+fn run_with(
     unit: &str,
     with_model: bool,
     member: (&str, Value),
@@ -1872,8 +1872,10 @@ fn a_tl_lowering_request_selects_its_correspondence() {
 #[trace("TC-2601", "FR-931-AC-20")]
 fn a_tl_lowering_result_is_written_and_strictly_read() {
     use crate::support::route_result::{assert_route_refusals, canonical, read_back};
+    use fsl_analyze::tl_lowering_result::{
+        read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord,
+    };
     use fsl_analyze::tl_lowering_result::{Classification, Dimension, Fragment};
-    use fsl_analyze::tl_lowering_result::{read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord};
     use fsl_replay::spine::{NativeRunLimits, NativeRunReadError};
 
     let unit = low(EVENT_POSITION, LOW_BODY);
@@ -1962,7 +1964,9 @@ fn a_tl_lowering_result_is_written_and_strictly_read() {
 #[trace("TC-2601", "FR-931-AC-20")]
 fn a_cross_evaluation_result_is_written_and_strictly_read() {
     use crate::support::route_result::read_back;
-    use fsl_analyze::tl_lowering_result::{read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord};
+    use fsl_analyze::tl_lowering_result::{
+        read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord,
+    };
 
     let (code, value) = cross_from(&bump_low(), &["a", "b"], true, 2);
     assert_eq!(code, 0, "{value}");
@@ -3300,11 +3304,11 @@ fn a_work_budget_stop_during_enumeration_exits_incomplete() {
         else {
             panic!("a valuation: {:?}", report.disposition);
         };
-        fsl_command::command::tl_record(
+        fsl_analyze::tl_adapter::record(
             valuation,
             &unit,
             None,
-            &fsl_command::command::AtomMapping::default(),
+            &fsl_analyze::tl_adapter::AtomMapping::default(),
         )
         .expect("the clause lowers")
     };
@@ -3570,7 +3574,7 @@ fn case_binders_print_under_their_declared_names_without_a_model_read() {
 
 /// The `Low` unit with `declarations` before its clause and `leaf` under
 /// `always`.
-pub(crate) fn declaring_low(declarations: &str, leaf: &str) -> String {
+fn declaring_low(declarations: &str, leaf: &str) -> String {
     shape_low(leaf).replacen("union Shape", &format!("{declarations}\nunion Shape"), 1)
 }
 
@@ -3618,14 +3622,14 @@ fn a_seq_source_inside_a_clause_emits_a_package_the_strict_read_admits() {
 }
 
 /// The units the model's alias `D` needs.
-pub(crate) const MS_UNITS: &str =
+const MS_UNITS: &str =
     "dimension Time;\nunit s : Time = rational(1, 1);\nunit ms : Time = rational(1, 1000) * s;\n";
 
 /// The spine model with `ConfigVersion` also holding `xs: Sequence<Digit>[0, 4]`
 /// (FR-931-AC-16's fixture, `Digit` being `Int[0, 9]`) and `ds: Sequence<D>[0, 2]`
 /// with `D` an alias of the unit `ms`, and the scalars `Quad` (`Int[0, 4]`) and
 /// `Total` (`Int[0, 36]`).
-pub(crate) fn model_with_xs() -> Vec<u8> {
+fn model_with_xs() -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("examples/config-version/model.semantic-ir.json");
     let mut model: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -4840,8 +4844,7 @@ fn assert_window_support(window: &fsl_replay::spine::FiniteWindowReportView, lab
             assert_eq!(support.len(), labels.len());
             for ((position, atom_index), label) in support.zip(labels) {
                 assert_eq!(position, 1);
-                let atom =
-                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
+                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom_index);
                 assert_eq!(
                     report.atom_names.get(&atom).map(String::as_str),
                     Some(*label)
@@ -4910,7 +4913,7 @@ fn package_window_adapter_controls(
         key.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
     );
-    let (source_clause, _facts) = model
+    let (source_clause, clause) = model
         .temporal_run_clause_with_source(&claim, limits.checking.nodes())
         .unwrap();
     let source_identity = SourceIdentity::new("agent-ix", "test:s1-16:unit.native");
@@ -5001,7 +5004,7 @@ fn package_window_adapter_controls(
         scope: replay::ProgressClosure::Closed,
         execution: replay::ProgressClosure::Closed,
     };
-    let parameters = if source_clause.profile().identity() == EVENT_POSITION {
+    let parameters = if clause.profile().identity() == EVENT_POSITION {
         fsl_package::ClockConfiguration::EventPosition {
             sequence_authority: "pulse-sequence".into(),
         }
@@ -5011,11 +5014,11 @@ fn package_window_adapter_controls(
         }
     };
     let binding = replay::TraceBinding {
-        profile: source_clause.profile().identity().to_owned(),
+        profile: clause.profile().identity().to_owned(),
         clock_name: "sensor".to_owned(),
         parameters,
     };
-    let trace = if source_clause.profile().identity() == EVENT_POSITION {
+    let trace = if clause.profile().identity() == EVENT_POSITION {
         replay::TraceInput::Progressed {
             trace: positions.to_vec(),
             progress,

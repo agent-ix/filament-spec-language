@@ -100,7 +100,7 @@ pub(super) fn run_selected_bytes(
 fn run_document(
     directory: &Path,
     bytes: &[u8],
-    document: crate::unique_json::Deep,
+    document: fsl_foundation::unique_json::Deep,
     limits: CommandRunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<Option<RunResult>> {
@@ -306,11 +306,12 @@ pub(super) fn check_selected(bytes: &[u8], selection: ExportSelection) -> Result
 /// Admit the raw tree before any selection or dependent file is inspected.
 /// The shared reader preserves duplicate names until it can refuse them;
 /// the typed envelope rejects additional top-level members.
-pub(super) fn admitted_document(bytes: &[u8]) -> Result<crate::unique_json::Deep> {
-    let document = crate::unique_json::read(bytes).map_err(|error| RunCause::ClauseRequest {
-        member: "request".to_owned(),
-        reason: error.to_string(),
-    })?;
+pub(super) fn admitted_document(bytes: &[u8]) -> Result<fsl_foundation::unique_json::Deep> {
+    let document =
+        fsl_foundation::unique_json::read(bytes).map_err(|error| RunCause::ClauseRequest {
+            member: "request".to_owned(),
+            reason: error.to_string(),
+        })?;
     if document.get("format").and_then(Value::as_str)
         == Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
     {

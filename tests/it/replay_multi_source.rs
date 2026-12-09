@@ -135,12 +135,16 @@ fn positive_multi_unit_package() -> Vec<u8> {
     )
     .unwrap()
     .into_value();
-    spine::package(&checked[0], spine::PackageEmissionLimits::default(), &Cancel::new())
-        .unwrap()
-        .into_value()
-        .package()
-        .bytes()
-        .to_vec()
+    spine::package(
+        &checked[0],
+        spine::PackageEmissionLimits::default(),
+        &Cancel::new(),
+    )
+    .unwrap()
+    .into_value()
+    .package()
+    .bytes()
+    .to_vec()
 }
 
 fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWire {

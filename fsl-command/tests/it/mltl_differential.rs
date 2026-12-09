@@ -207,19 +207,19 @@ fn a_mis_mapped_atom_is_a_correspondence_loss() {
     else {
         panic!("a valuation: {:?}", report.disposition);
     };
-    let faithful = fsl_command::command::tl_record(
+    let faithful = fsl_analyze::tl_adapter::record(
         valuation,
         unit,
         None,
-        &fsl_command::command::AtomMapping::default(),
+        &fsl_analyze::tl_adapter::AtomMapping::default(),
     )
     .expect("the clause lowers");
     assert_eq!(faithful.exit_code, 0, "{}", json_of(&faithful.record));
     assert_eq!(json_of(&faithful.record)["cross_evaluation"]["agree"], true);
 
-    let mut mapping = fsl_command::command::AtomMapping::default();
+    let mut mapping = fsl_analyze::tl_adapter::AtomMapping::default();
     mapping.negated.insert("p0".to_owned());
-    let mismapped = fsl_command::command::tl_record(valuation, unit, None, &mapping)
+    let mismapped = fsl_analyze::tl_adapter::record(valuation, unit, None, &mapping)
         .expect("the clause lowers");
     assert_eq!(mismapped.exit_code, 30, "{}", json_of(&mismapped.record));
     let cross = &json_of(&mismapped.record)["cross_evaluation"];
@@ -334,21 +334,21 @@ fn a_wrong_lowered_profile_is_a_classification_loss() {
     };
     let native = json!({"correspondence": "mltl.closed-trace/v1", "fragment": "bounded-future"});
 
-    let faithful = fsl_command::command::tl_record(
+    let faithful = fsl_analyze::tl_adapter::record(
         valuation,
         unit,
         None,
-        &fsl_command::command::AtomMapping::default(),
+        &fsl_analyze::tl_adapter::AtomMapping::default(),
     )
     .expect("the clause lowers");
     assert_eq!(faithful.exit_code, 0, "{}", json_of(&faithful.record));
     assert_eq!(json_of(&faithful.record)["classification"], native);
 
-    let mapping = fsl_command::command::AtomMapping {
+    let mapping = fsl_analyze::tl_adapter::AtomMapping {
         lowered_correspondence: Some("mltl.origin-complete-history/v1".to_owned()),
-        ..fsl_command::command::AtomMapping::default()
+        ..fsl_analyze::tl_adapter::AtomMapping::default()
     };
-    let lost = fsl_command::command::tl_record(valuation, unit, None, &mapping)
+    let lost = fsl_analyze::tl_adapter::record(valuation, unit, None, &mapping)
         .expect("the clause lowers");
     assert_eq!(lost.exit_code, 30, "{}", json_of(&lost.record));
     assert_eq!(
@@ -370,7 +370,9 @@ fn a_wrong_lowered_profile_is_a_classification_loss() {
         tl_lowering: lost.record,
     };
     let value = serde_json::to_value(&document).expect("the document writes");
-    let read = crate::support::route_result::read_back::<fsl_analyze::tl_lowering_result::TlLoweringDocument>(
+    let read = crate::support::route_result::read_back::<
+        fsl_analyze::tl_lowering_result::TlLoweringDocument,
+    >(
         &value,
         fsl_analyze::tl_lowering_result::read_tl_lowering_result,
     );
@@ -694,11 +696,11 @@ fn a_mis_mapped_atom_over_a_lasso_is_a_correspondence_loss() {
     else {
         panic!("a valuation: {:?}", report.disposition);
     };
-    let faithful = fsl_command::command::tl_record(
+    let faithful = fsl_analyze::tl_adapter::record(
         valuation,
         &unit,
         None,
-        &fsl_command::command::AtomMapping::default(),
+        &fsl_analyze::tl_adapter::AtomMapping::default(),
     )
     .expect("the clause lowers");
     assert_eq!(faithful.exit_code, 0, "{}", json_of(&faithful.record));
@@ -708,9 +710,9 @@ fn a_mis_mapped_atom_over_a_lasso_is_a_correspondence_loss() {
     );
     assert_eq!(json_of(&faithful.record)["cross_evaluation"]["agree"], true);
 
-    let mut mapping = fsl_command::command::AtomMapping::default();
+    let mut mapping = fsl_analyze::tl_adapter::AtomMapping::default();
     mapping.negated.insert("p0".to_owned());
-    let mismapped = fsl_command::command::tl_record(valuation, &unit, None, &mapping)
+    let mismapped = fsl_analyze::tl_adapter::record(valuation, &unit, None, &mapping)
         .expect("the clause lowers");
     assert_eq!(mismapped.exit_code, 30, "{}", json_of(&mismapped.record));
     let cross = &json_of(&mismapped.record)["cross_evaluation"];

@@ -284,7 +284,11 @@ fn emission_cancellation_at_its_first_charge_produces_no_package() {
     let checked = checked();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancellation = at_charge(1, cause);
-        let result = spine::package(&checked, PackageEmissionLimits::default(), &cancellation.handle);
+        let result = spine::package(
+            &checked,
+            PackageEmissionLimits::default(),
+            &cancellation.handle,
+        );
         assert!(
             matches!(result, Err(StageFailure::Cancelled(found)) if found == cause),
             "{result:?}"

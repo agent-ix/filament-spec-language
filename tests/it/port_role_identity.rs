@@ -172,7 +172,7 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
             .through_original_operation(),
     )
     .expect("the checked unit emits");
-    let read = crate::package_inputs::read_back(emitted.package().bytes(), &[bytes.as_slice()]);
+    let read = crate::emit_checked_v2::read_back(emitted.package().bytes(), &[bytes.as_slice()]);
     let schemas = fsl_package::protocol_occurrence_schemas_from_read(&read)
         .expect("read-back occurrence schema");
     let in_process = checked

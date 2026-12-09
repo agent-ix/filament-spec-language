@@ -253,7 +253,7 @@ pub(super) fn selection(lowering: &TlLowering) -> Value {
     json!({"selection": {"temporal": temporal}, "observations": observations})
 }
 
-pub use fsl_analyze::tl_adapter::{record, AtomMapping, TlLoweringError, TlRecord};
+use fsl_analyze::tl_adapter::{AtomMapping, TlLoweringError, TlRecord};
 
 fn trace_form(lowering: &TlLowering) -> fsl_analyze::tl_adapter::TraceForm {
     match lowering.cross.as_ref() {

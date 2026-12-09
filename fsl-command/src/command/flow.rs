@@ -22,7 +22,7 @@ pub enum FlowAnalyzeError {
     #[error("cannot prepare generated flow analysis: {0}")]
     Io(#[from] std::io::Error),
     /// The flow report could not be lowered or its generated request failed.
-    #[error("flow analysis failed: {0}")]
+    #[error("native flow analysis failed: {0}")]
     Native(Box<super::RunError>),
 }
 

@@ -104,6 +104,7 @@ impl CandidateMeter {
         }
     }
 
+    #[implements("FR-1010-AC-3")]
     fn check_deadline(&self) -> Result<(), HybridCandidateStop> {
         if self.deadline_ms.is_some_and(|limit| {
             u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX) >= limit
@@ -114,6 +115,7 @@ impl CandidateMeter {
         }
     }
 
+    #[implements("FR-1011-AC-1")]
     fn charge_work(&mut self) -> Result<(), HybridCandidateStop> {
         self.check_deadline()?;
         if self.counts.work >= self.max_work {
@@ -126,6 +128,7 @@ impl CandidateMeter {
         Ok(())
     }
 
+    #[implements("FR-1011-AC-1")]
     fn admit_state(&mut self) -> Result<(), HybridCandidateStop> {
         self.check_deadline()?;
         if self.counts.states >= self.max_states {
@@ -613,6 +616,7 @@ fn equality_value(expression: &ExpressionForm, variable: &str) -> Option<Rationa
     find(expression.expression.root(), variable)
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn invariant_bound(expression: &ExpressionForm, variable: &str, upper: bool) -> Option<Rational> {
     fn find(root: fsl_forms::ExprRef<'_>, variable: &str, upper: bool) -> Option<Rational> {
         let ExprNode::Binary {
@@ -646,10 +650,12 @@ fn invariant_bound(expression: &ExpressionForm, variable: &str, upper: bool) -> 
     find(expression.expression.root(), variable, upper)
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn exact_literal(expression: &ExpressionForm) -> Option<Rational> {
     exact_literal_ref(expression.expression.root())
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn exact_literal_ref(expression: fsl_forms::ExprRef<'_>) -> Option<Rational> {
     match expression.node() {
         ExprNode::Integer(value) => Some(Rational::from_integer(value.clone())),
@@ -661,6 +667,7 @@ fn exact_literal_ref(expression: fsl_forms::ExprRef<'_>) -> Option<Rational> {
     }
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn expression_name(expression: fsl_forms::ExprRef<'_>) -> Option<&str> {
     match expression.node() {
         ExprNode::Name(name) => Some(name.name.as_str()),

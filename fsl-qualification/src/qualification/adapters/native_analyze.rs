@@ -40,7 +40,7 @@ fn execute_selected(
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
     package_allowed: bool,
 ) -> Result<Execution, Failure> {
-    let document = fsl_command::unique_json::read(bytes)
+    let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
     let request = super::object(&document["request"], "/request")?;
     let source = request.contains_key("program");
@@ -87,8 +87,8 @@ fn execute_selected(
             .to_bytes()
             .map_err(|error| Failure::decode("", error.to_string())),
     }?;
-    let actual =
-        fsl_command::unique_json::read(&bytes).map_err(|message| Failure::decode("", message))?;
+    let actual = fsl_foundation::unique_json::read(&bytes)
+        .map_err(|message| Failure::decode("", message))?;
     let category_name = actual.get("category").and_then(serde_json::Value::as_str);
     let category = filament_semantic_value::catalog::Category::ALL
         .into_iter()

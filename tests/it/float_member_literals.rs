@@ -44,12 +44,12 @@ fn post(expression: &str) -> String {
 fn admitted(items: &str) -> Value {
     let document = model();
     let documents = [document.as_slice()];
-    let bytes = crate::package_inputs::producer_bytes(
+    let bytes = crate::emit_checked_v2::producer_bytes(
         Path::new("float-member.native"),
         &format!("{HEADER}{items}"),
         &documents,
     );
-    crate::package_inputs::read_back(&bytes, &documents);
+    crate::emit_checked_v2::read_back(&bytes, &documents);
     serde_json::from_slice(&bytes).expect("the package is JSON")
 }
 

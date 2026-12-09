@@ -249,7 +249,7 @@ pub enum TlLoweringError {
         identity: String,
     },
     /// A checked package failed a reader-side temporal conversion invariant.
-    #[error("checked package temporal conversion: {0}")]
+    #[error("{0}")]
     PackageInvariant(String),
     /// An atom label could not be printed.
     #[error(transparent)]

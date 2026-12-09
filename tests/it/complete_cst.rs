@@ -3,7 +3,7 @@
 //! apply_edits}`). The layer-1-only CST construction/recovery tests that used to
 //! live here moved to `fsl-cst/tests/it/complete_cst.rs`.
 use filament_spec_language::complete::{self, SourceEdit};
-use fsl_cst::{CompleteCause, CompleteCode, HostCause, SyntaxLimits, SourceChange};
+use fsl_cst::{CompleteCause, CompleteCode, HostCause, SourceChange, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 

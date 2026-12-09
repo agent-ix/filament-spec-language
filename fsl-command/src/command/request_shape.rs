@@ -743,7 +743,7 @@ fn envelope_defect(
     document
         .keys()
         .any(|name| !matches!(name.as_str(), "format" | "request"))
-        || (whole_document && crate::unique_json::read(bytes).is_err())
+        || (whole_document && fsl_foundation::unique_json::read(bytes).is_err())
         || repeats_a_name(bytes)
         || document
             .get("request")

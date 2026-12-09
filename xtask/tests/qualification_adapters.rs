@@ -267,7 +267,7 @@ fn native_outcome_assessment_preserves_fifty_thousand_deep_oracle_on_a_bounded_s
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             use filament_semantic_value::catalog::Category;
-            use fsl_command::unique_json::{self, Deep};
+            use fsl_foundation::unique_json::{self, Deep};
             use fsl_replay::{
                 BackendId, Operation, OutcomeDocument, OutcomeItem, RequestIndex, TerminalRecord,
                 UnavailabilityCause,

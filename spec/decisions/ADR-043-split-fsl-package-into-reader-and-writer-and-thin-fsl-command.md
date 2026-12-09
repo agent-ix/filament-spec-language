@@ -132,13 +132,12 @@ By owner, the production lines are:
 | Flow-report intake | 1,300 | `command/flow.rs` |
 | Refinement transfer route | 1,100 | `command/transfer.rs` |
 | Replay request reader | 1,100 | `replay_request.rs` |
-| Package-input producer | 800 | `package_inputs.rs` |
+| Package-input producer | 800 | `emit_checked_v2.rs` |
 
-`lib.rs` previously named `fsl_inspect::CATALOG_PAIRS` and `render_sources`.
-QSL-4443 moves source rendering to the driver and keeps `fsl-inspect` only as
-a test dependency; command diagnostic pairing no longer includes inspection
-refusals because command does not perform inspection. `filament-mltl` is a
-normal dependency with no `filament_mltl` path in `fsl-command/src`.
+`lib.rs:50` names `fsl_inspect::CATALOG_PAIRS` (FR-286) and `:58`
+`render_sources`; the ADR-011 command row ratifies this `fsl-inspect` edge
+(QSL-4180). `filament-mltl` is a normal dependency with no `filament_mltl`
+path in `fsl-command/src`.
 
 ## Decision
 
@@ -344,18 +343,15 @@ the command's own pipeline is orchestration and stays.
 | `command/flow.rs` | 1,318 | facts-to-model lowering (`validate_report` to `rule_tuples`) names no analyze type; `analyze_flow_report` and `run_generated` run the generated source through `native-analyze/1` | the lowering goes to `fsl-model-intake`; the run stays |
 | `replay_request.rs` | 1,090 | the replay request decoder | stays, the one replay decoder; QSL-4427 deletes the `fsl-replay` copies |
 | `unique_json.rs` | 293 | no workspace dependency; xtask calls it from 34 files | `fsl-foundation`, the one strict JSON intake |
-| `package_inputs.rs` | 805 | compile inputs used by `checked_handoff` and `command.rs`, and a CLI shim | stays, renamed `package_inputs` |
+| `emit_checked_v2.rs` | 805 | compile inputs used by `checked_handoff` and `command.rs`, and a CLI shim | stays, renamed `package_inputs` |
 
 The adapters add about 6,000 lines to `fsl-analyze`, whose A3 total ADR-040
 estimates at 94,800; the result stays near ADR-039's 100,000-line target and
 is re-measured in the move.
 
-QSL-4443 amends the prior disposition of the `fsl-inspect` edge. The driver
-owns `render_sources`; `fsl-command` has no normal dependency on
-`fsl-inspect` and keeps only its test-only adapter support. The driver keeps
-its direct dependency because it renders command outcomes at the CLI
-boundary. Command diagnostic pairing no longer includes inspection refusal
-types.
+The `fsl-inspect` edge stays: ADR-011 ratifies it for `CATALOG_PAIRS` and
+`render_sources`, and moving both out would only move the same edge to
+another crate.
 
 After the moves `fsl-command` holds about 38,000 production lines and drops
 `olean-export`, `tl-syntax`, `tl-mltl` and the unused `filament-mltl` from its
@@ -413,7 +409,7 @@ unless named.
 | Checker reads without the writer | `layering.toml` row for `fsl-replay-certificate-check` lists `fsl-package-read` and `fsl-package-base` and not `fsl-package-write` or `fsl-package`; `arch-lint layering` refuses the edge. FR-1051 classes the writer and the facade producer, so `arch-lint trusted-base` refuses a checker reference to them |
 | Facade adds nothing | `fsl-package/src/lib.rs` holds only `pub use` lines; `package-root-surface.txt` lists every public path and does not change during the split |
 | One emit entry point | the public-surface ratchet (QSL-4430) counts public `emit*` functions in `fsl-package-write`; the count only falls, to 3 |
-| fsl-command stays the edge | its `layering.toml` row drops `olean-export`, `filament-mltl`, `fsl-inspect` and the TL crates as the moves land; the size ratchet (QSL-4399) holds `command.rs` and the crate total at their new values |
+| fsl-command stays the edge | its `layering.toml` row drops `olean-export`, `filament-mltl` and the TL crates as the moves land; the size ratchet (QSL-4399) holds `command.rs` and the crate total at their new values |
 | One strict JSON reader | an arch-lint rule refuses `serde_json::from_slice` on request files outside `fsl_foundation::unique_json` |
 
 ## Consequences

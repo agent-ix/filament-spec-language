@@ -334,6 +334,7 @@ fn initial_modes(model: &HybridForm) -> Option<Vec<usize>> {
     }
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn checked_term_text(
     term: &fsl_semantics::check::HybridTerm,
     model: &fsl_semantics::check::CheckedHybridModel,

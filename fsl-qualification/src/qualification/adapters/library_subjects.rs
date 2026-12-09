@@ -273,7 +273,7 @@ fn prove(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure>
         members.insert("exit_code".to_owned(), json!(exit_code));
     }
     Ok(Execution {
-        actual: fsl_command::unique_json::Deep::new(actual),
+        actual: fsl_foundation::unique_json::Deep::new(actual),
         bytes: Some(encoded),
         partition: Partition::Result,
     })

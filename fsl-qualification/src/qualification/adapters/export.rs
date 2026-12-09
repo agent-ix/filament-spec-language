@@ -2,7 +2,7 @@
 //! The `language/export` subject: one listed `native-run/1` request carrying
 //! an `export` member, executed through the public explicit-export route.
 
-use fsl_command::command::{self, ExportSelection, RequestOverrides, CommandRunLimits};
+use fsl_command::command::{self, CommandRunLimits, ExportSelection, RequestOverrides};
 use fsl_foundation::SettingName;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ pub(super) fn execute(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execut
                     "export requires one native-run/1 request with an export member",
                 )
             })?;
-    let document = fsl_command::unique_json::read(bytes)
+    let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
     super::object(&document["request"], "/request")?;
     if document["request"].get("export").is_none() {

@@ -74,7 +74,7 @@ pub struct GenerateKaniContext {
 pub struct GenerateRequest {
     /// The original closed request object, retained only by the FSL lifecycle
     /// while it admits the selected files.
-    document: crate::unique_json::Deep,
+    document: fsl_foundation::unique_json::Deep,
     /// Request items in their admitted order.
     pub items: Vec<GenerateRequestItem>,
     request_limits: RequestGenerateLimits,
@@ -2246,10 +2246,11 @@ impl GenerateRequest {
                 message: cause.to_string(),
             },
         )?;
-        let document = crate::unique_json::read(bytes).map_err(|error| GenerateAdmissionError {
-            pointer: String::new(),
-            message: error.to_string(),
-        })?;
+        let document =
+            fsl_foundation::unique_json::read(bytes).map_err(|error| GenerateAdmissionError {
+                pointer: String::new(),
+                message: error.to_string(),
+            })?;
         Self::admit(document.into_inner())
     }
 
@@ -2263,7 +2264,7 @@ impl GenerateRequest {
     #[implements("FSpec-FR-834-AC-20")]
     #[implements("FR-964-AC-6", "FSpec-FR-520-AC-21")]
     pub fn admit(document: Value) -> Result<Self, GenerateAdmissionError> {
-        let document = crate::unique_json::Deep::new(document);
+        let document = fsl_foundation::unique_json::Deep::new(document);
         let invalid = |pointer: &str, message: &str| GenerateAdmissionError {
             pointer: pointer.to_owned(),
             message: message.to_owned(),
@@ -2445,7 +2446,7 @@ impl GenerateRequest {
         })
     }
 
-    pub(super) fn admission_document(&self) -> crate::unique_json::Deep {
+    pub(super) fn admission_document(&self) -> fsl_foundation::unique_json::Deep {
         let mut document = self.document.clone();
         if let Some(envelope) = document.as_object_mut() {
             envelope.insert(

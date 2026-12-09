@@ -405,7 +405,7 @@ pub(super) fn run_bytes(
                 plan: plan.plan.name.clone(),
                 document: if plan_request.emit {
                     Some(
-                        crate::unique_json::read(&write_verification_plan(plan)?)
+                        fsl_foundation::unique_json::read(&write_verification_plan(plan)?)
                             .map_err(|message| {
                                 RunCause::Output(serde_json::Error::io(std::io::Error::other(
                                     message,

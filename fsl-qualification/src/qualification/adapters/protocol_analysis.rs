@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Corpus projection of one public native protocol-analysis outcome item.
 
-use fsl_command::unique_json::Deep;
+use fsl_foundation::unique_json::Deep;
 use fsl_foundation::wire_format::WireFormat;
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -27,7 +27,7 @@ pub(super) fn execute(
 ) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(inputs, WireFormat::AnalyzeRequest)?
         .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/1 request"))?;
-    let document = fsl_command::unique_json::read(bytes)
+    let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
     let items = super::array(&document["request"]["items"], "/request/items")?;
     let [item] = items else {

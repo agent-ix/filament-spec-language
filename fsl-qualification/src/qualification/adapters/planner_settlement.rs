@@ -2,8 +2,8 @@
 //! Full planner requests settled by the host's original admitted operation.
 
 use fsl_analyze::analyze::document::CompositionSettlementRefusal;
-use fsl_command::command::{RunCause, CommandRunLimits};
-use fsl_command::unique_json::Deep;
+use fsl_command::command::{CommandRunLimits, RunCause};
+use fsl_foundation::unique_json::Deep;
 use fsl_replay::planner::{Budget, DischargeSource, PlannerResult, ReadLimits};
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -61,7 +61,7 @@ pub(super) fn execute(
         fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
     )?
     .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/1 context"))?;
-    let context = fsl_command::unique_json::read(bytes)
+    let context = fsl_foundation::unique_json::read(bytes)
         .map_err(|error| Failure::decode("/request", error))?;
     let items = super::array(&context["request"]["items"], "/request/items")?;
     let [item] = items else {
@@ -81,7 +81,7 @@ pub(super) fn execute(
         if listed.kind != InputKind::Input {
             continue;
         }
-        let offered = fsl_command::unique_json::read(content)
+        let offered = fsl_foundation::unique_json::read(content)
             .map_err(|error| Failure::decode(&listed.path, error))?;
         if offered["format"] == fsl_replay::planner::FORMAT {
             if settlement.replace(content.as_slice()).is_some() {

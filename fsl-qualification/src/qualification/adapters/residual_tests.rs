@@ -185,13 +185,13 @@ fn comparison(
                 .collect(),
         },
         expected: Expected::Value {
-            value: fsl_command::unique_json::Deep::new(expected),
+            value: fsl_foundation::unique_json::Deep::new(expected),
         },
     };
     let (report, _) = crate::qualification::settle_execution(
         &vector,
         Ok(Execution {
-            actual: fsl_command::unique_json::Deep::new(actual),
+            actual: fsl_foundation::unique_json::Deep::new(actual),
             bytes: None,
             partition: Partition::Result,
         }),

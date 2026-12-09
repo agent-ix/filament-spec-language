@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual recording rows after native host validation and shared strict reading.
 
-use fsl_command::unique_json::Deep;
+use fsl_foundation::unique_json::Deep;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::{OutcomeDocumentRead, OutcomeReadError, RecordingResultCause};
