@@ -1836,8 +1836,8 @@ mod fields_read_tests {
     }
 
     /// A field under 100,000 nested `flatten`s and `map` sources is read on a
-    /// 512 KiB stack; `CheckedClockWritten` drops without recursion, so the test leaves
-    /// it to drop at the end.
+    /// 512 KiB stack. The provider's `CheckedClockWritten` has no stack-safe
+    /// drop, so the test forgets it instead of dropping it.
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn fields_read_takes_a_100000_deep_write_on_a_small_stack() {
@@ -1861,6 +1861,7 @@ mod fields_read_tests {
                 let mut read = Vec::new();
                 fields_read(&written, &mut read);
                 assert_eq!(read, ["deep"]);
+                std::mem::forget(written);
             })
             .expect("the thread starts")
             .join()
