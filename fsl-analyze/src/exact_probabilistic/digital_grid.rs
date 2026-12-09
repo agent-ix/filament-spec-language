@@ -77,13 +77,14 @@ mod tests {
             unit,
             Rational::new(Integer::one(), Integer::from(12_u64)).unwrap()
         );
+        let cap = rational_cap(&Rational::from_integer(Integer::from(2_u64)), &unit);
         assert_eq!(
-            rational_cap(&Rational::from_integer(Integer::from(2_u64)), &unit),
+            cap,
             Rational::new(Integer::from(25_u64), Integer::from(12_u64)).unwrap()
         );
         assert_eq!(
-            cap_rational(&Rational::from_integer(Integer::from(3_u64)), &unit),
-            Rational::new(Integer::from(25_u64), Integer::from(12_u64)).unwrap()
+            cap_rational(&Rational::from_integer(Integer::from(3_u64)), &cap),
+            cap
         );
         assert_eq!(integer_cap(4), Some(5));
         assert_eq!(tick(4, 5), 5);
