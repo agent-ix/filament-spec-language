@@ -1452,7 +1452,7 @@ fn read_predicate_in_scope(
     over: Option<&ObjectReference>,
     cancel: Option<&Cancel>,
 ) -> Result<PredicateReading, ReplayRefusal> {
-    let (from, target) = slot.claim.node_predicates();
+    let (from, target) = fsl_semantics::source::node_predicates(slot.claim.form());
     let predicate = match slot.role {
         PredicateRole::From => from,
         PredicateRole::Target => Some(target),
