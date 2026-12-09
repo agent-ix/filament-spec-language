@@ -12,7 +12,7 @@ use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
 
-use crate::check::SourceOwner;
+use crate::value::identity::{ModelOwner, Owner, SourceOwner};
 use crate::model::clock_reference::identity::DeclarationScope;
 use crate::model::clock_reference::identity::PlaceTemplate;
 use crate::CheckedGraph as SourceCheckedGraph;
@@ -234,7 +234,7 @@ impl SourceDeclarations {
         let composites: Vec<_> = composites.into_iter().collect();
         let mut facts = Vec::new();
         for node in graph.semantic_graph().nodes() {
-            let Some(crate::check::Owner::Source(owner)) = node.owner() else {
+            let Some(Owner::Source(owner)) = node.owner() else {
                 continue;
             };
             let Some(name) = node.declaration() else {
@@ -254,7 +254,7 @@ impl SourceDeclarations {
             let Some(node) = graph.semantic_graph().node(key.clone()) else {
                 return Err(fault("checked-composite-has-a-declaration-node"));
             };
-            let (Some(crate::check::Owner::Source(owner)), Some(name)) =
+            let (Some(Owner::Source(owner)), Some(name)) =
                 (node.owner(), node.declaration())
             else {
                 continue;
@@ -269,7 +269,7 @@ impl SourceDeclarations {
         let mut result = Self::from_facts(facts)?;
         result =
             result.with_model_declarations(graph.semantic_graph().nodes().filter_map(|node| {
-                let Some(crate::check::Owner::Model(owner)) = node.owner() else {
+                let Some(Owner::Model(owner)) = node.owner() else {
                     return None;
                 };
                 Some((

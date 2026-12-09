@@ -6,7 +6,7 @@
 use filament_exact::{NodeKey, PathSegment};
 use ix_trace_rs::trace;
 
-use crate::check::node_key::NodeTag;
+use crate::value::identity::NodeTag;
 use crate::check::{
     builtin_boolean_type_key, builtin_integer_type_key, builtin_rational_type_key,
     builtin_string_type_key, builtin_text_type_key, clock_place_node_key, derived_node_key,

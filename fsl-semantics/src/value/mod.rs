@@ -124,6 +124,7 @@ pub(crate) mod definition;
 mod diagnostics_catalog;
 pub mod enumeration;
 pub mod environment_stage;
+pub mod identity;
 pub mod layer;
 pub(crate) mod member;
 pub mod model_query;
