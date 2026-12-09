@@ -270,6 +270,8 @@ pub struct Conclusion {
 pub struct PlannerResult {
     /// The item's role and node.
     pub item: (ItemRole, NodeKey),
+    /// The complete FR-492 request that produced this result.
+    pub request: Value,
     /// The FR-360 label.
     pub value: PlannerValue,
     /// The item's cause, on every label but `proved`.
@@ -385,7 +387,7 @@ pub(crate) fn settle_declared_under(
 }
 
 /// Settle `declaration` from `request`.
-#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+#[implements("FSpec-FR-492-AC-19", "FSpec-FR-492-AC-20", "FR-620-AC-21")]
 pub(crate) fn settle_declared(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
@@ -415,6 +417,7 @@ pub(crate) fn settle_declared(
     {
         return Ok(PlannerResult {
             item,
+            request: request.result_request()?,
             value: PlannerValue::Inconclusive,
             cause: Some(
                 PlannerCause::Inconclusive(InconclusiveCause::TransferNotPreserving {
@@ -440,6 +443,7 @@ pub(crate) fn settle_declared(
         if u64::try_from(index).unwrap_or(u64::MAX) >= max_work {
             return Ok(PlannerResult {
                 item,
+                request: request.result_request()?,
                 value: PlannerValue::Incomplete,
                 cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
                 certification: None,
@@ -465,6 +469,7 @@ pub(crate) fn settle_declared(
         (value == PlannerValue::Proved).then(|| conclusion(declaration, request, &slots));
     Ok(PlannerResult {
         item,
+        request: request.result_request()?,
         value,
         cause,
         certification,
@@ -1005,6 +1010,7 @@ impl PlannerResult {
     /// # Errors
     ///
     /// [`KeyWireError`] when a member cannot be written.
+    #[implements("FSpec-FR-492-AC-20")]
     pub fn to_wire(&self) -> Result<Value, KeyWireError> {
         let mut result = Map::new();
         result.insert(
@@ -1015,6 +1021,7 @@ impl PlannerResult {
             "item".to_owned(),
             json!({"role": self.item.0.as_str(), "node": node_value(&self.item.1)?}),
         );
+        result.insert("request".to_owned(), self.request.clone());
         result.insert("value".to_owned(), json!(self.value.as_str()));
         result.insert("basis".to_owned(), json!(self.value.basis().as_str()));
         if let Some(cause) = &self.cause {
