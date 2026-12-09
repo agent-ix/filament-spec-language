@@ -22,7 +22,6 @@ pub(crate) mod support;
 
 #[path = "check_imports_root.rs"]
 mod check_imports;
-mod compile_command;
 mod compile_package_output;
 mod compound_quantity_types;
 mod control_node_lowered_type;
