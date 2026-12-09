@@ -68,7 +68,7 @@ fn positive_rational(text: &str) -> bool {
 ///
 /// [`OptionRefusal`] naming that option and value.
 #[ix_trace_rs::string_edge]
-pub fn check(options: &BTreeMap<String, String>) -> Result<(), OptionRefusal> {
+pub(crate) fn check(options: &BTreeMap<String, String>) -> Result<(), OptionRefusal> {
     for (option, value) in options {
         let admitted = match option.as_str() {
             "precision_bits" => integer_in(value, PRECISION_BITS.0, PRECISION_BITS.1),
@@ -89,7 +89,7 @@ pub fn check(options: &BTreeMap<String, String>) -> Result<(), OptionRefusal> {
 /// The method settings of one request, each option read with its published
 /// default when absent.
 #[derive(Clone, Debug)]
-pub struct Settings {
+pub(crate) struct Settings {
     /// `precision_bits`: every enclosure bound is a multiple of `2^-bits`.
     pub bits: u32,
     /// `step`: the flowpipe's initial time step.
@@ -119,7 +119,7 @@ fn rational_of(text: &str) -> filament_exact::Rational {
 
 impl Settings {
     /// The settings of `options`, which `check` admitted.
-    pub fn read(options: &BTreeMap<String, String>) -> Self {
+    pub(crate) fn read(options: &BTreeMap<String, String>) -> Self {
         let value = |name: &str| {
             options.get(name).map_or_else(
                 || {
