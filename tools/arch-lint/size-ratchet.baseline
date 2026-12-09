@@ -235,6 +235,7 @@ origin	function	fsl-replay/src/model_check/finite_hyper_replay/checked_body/scal
 origin	function	fsl-replay/src/model_check/finite_hyper_replay/checked_body/values.rs	apply#1	506
 origin	function	fsl-replay/src/model_check/refinement_replay.rs	replay_lasso#1	561
 origin	function	fsl-replay/src/model_check/refinement_replay.rs	settle_positions#1	303
+origin	function	fsl-replay/src/outcome.rs	terminal_item_with_basis#1	365
 origin	function	fsl-replay/src/outcome/counterexample.rs	read_document_with#1	470
 origin	function	fsl-replay/src/planner/compose.rs	settle_fixed_point#1	318
 origin	function	fsl-replay/src/planner/entry.rs	read_task_search#1	309
