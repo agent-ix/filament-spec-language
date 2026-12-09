@@ -193,6 +193,7 @@ fn is_string(ty: &syn::Type) -> bool {
 }
 
 /// Whether `fields` are exactly one string location and one string reason.
+#[implements("FR-1067-AC-2")]
 fn located_reason(fields: &syn::Fields) -> bool {
     let syn::Fields::Named(named) = fields else {
         return false;
@@ -223,6 +224,7 @@ fn located_reason(fields: &syn::Fields) -> bool {
 }
 
 /// The rule 1 sites of one item.
+#[implements("FR-1067-AC-2")]
 fn shapes_of(rules: &Rules<'_>, file: &str, item: &syn::Item, out: &mut Vec<Shape>) {
     match item {
         syn::Item::Struct(item)
@@ -528,7 +530,19 @@ pub fn scan(root: &Path, policy: &Policy, members: &[Member], rules: &Rules<'_>)
 pub fn run(root: &Path) -> Result<(String, bool)> {
     let root = fs::canonicalize(root).map_err(|error| Error::io(root, error))?;
     let policy = Policy::load(&root)?;
-    let scan = scan(&root, &policy, &workspace_members(&root)?, &RULES)?;
+    Ok(report(&scan(
+        &root,
+        &policy,
+        &workspace_members(&root)?,
+        &RULES,
+    )?))
+}
+
+/// The report of one scan and whether it passed. Every rule 1 site and every
+/// rule 2 arm is a finding: no baseline excuses one.
+#[implements("FR-1067-AC-3")]
+#[must_use]
+pub fn report(scan: &Scan) -> (String, bool) {
     let mut report = format!(
         "FR-1067 read errors: {} production packages, {} files\n",
         scan.packages.len(),
@@ -552,5 +566,5 @@ pub fn run(root: &Path) -> Result<(String, bool)> {
     } else {
         "  FAIL\n"
     });
-    Ok((report, passed))
+    (report, passed)
 }

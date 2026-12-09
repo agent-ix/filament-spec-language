@@ -4,7 +4,7 @@
 use std::{fs, path::Path, process::Command};
 
 use arch_lint::layering::Policy;
-use arch_lint::read_errors::{scan, Member, Rules, Scan};
+use arch_lint::read_errors::{report, scan, Member, Rules, Scan};
 use ix_trace_rs::trace;
 
 const RULES: Rules<'static> = Rules {
@@ -107,6 +107,14 @@ fn a_site_is_reported_and_no_baseline_file_allows_it() {
     assert_eq!(found.shapes.len(), 1);
     assert_eq!(found.shapes[0].file, "src/lib.rs");
     assert_eq!(found.shapes[0].item, "R");
+    let (text, passed) = report(&found);
+    assert!(!passed, "{text}");
+    assert!(
+        text.contains("src/lib.rs:2: `R` is only a location and a reason"),
+        "{text}"
+    );
+    assert!(text.ends_with("  FAIL\n"), "{text}");
+    assert!(report(&scanned("pub struct Quiet;")).1);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     assert!(!root
         .join("tools/arch-lint/located-reason.baseline")
