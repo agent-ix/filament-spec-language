@@ -193,7 +193,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
 
     let observations = AdmittedObservations {
         usage: Default::default(),
-        clause: clause.identity(),
+        clause: clause.identity().clone(),
         current: Some(Observation {
             identity: DocumentRef {
                 authority: "test".to_owned(),
@@ -210,7 +210,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
                 NodeKey::new("test", vec![PathSegment::Text("root".to_owned())], 9)
                     .expect("universe root key"),
             ),
-            clause.context(),
+            clause.context().clone(),
             ObjectId::new("p1".to_owned()).expect("object id"),
         ),
         self_population: None,
@@ -296,7 +296,7 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
     let selection = EntrySelection::clause(crate::common::name("TankLevel"));
     let graph = package.graph();
     let clause = graph.state_clause("TankLevel").expect("the clause checks");
-    let mut pending = vec![clause.body()];
+    let mut pending = vec![clause.body().root()];
     let only = loop {
         let node = pending.pop().expect("the only query is in the clause");
         if matches!(

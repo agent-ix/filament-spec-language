@@ -225,7 +225,7 @@ impl Jit {
                     let Some(clause) = graph.state_clause(&name_string) else {
                         continue;
                     };
-                    let body = clause.body();
+                    let body = clause.body().root();
                     match fsl_eval::execution::coverage::first_outside_body(
                         graph,
                         &[],
@@ -265,7 +265,7 @@ impl Jit {
                 let Some(callable) = graph.callable(&name_string) else {
                     continue;
                 };
-                let Some(index) = compiler.index_of(&callable.identity) else {
+                let Some(index) = compiler.index_of(callable.identity()) else {
                     return Err(fault("jit-callable-without-index"));
                 };
                 match compiler.entry(index) {
@@ -298,15 +298,15 @@ impl Jit {
             compiled.insert(
                 name,
                 Compiled {
-                    entry: machine.entry(entry.id, callable.parameters.len(), entry.signature),
+                    entry: machine.entry(entry.id, callable.parameters().len(), entry.signature),
                     parameters: callable
-                        .parameters
+                        .parameters()
                         .iter()
                         .map(|(_, ty)| register_kind(ty))
                         .collect(),
                     result_is_boolean: entry.result_is_boolean,
                     result_is_integer: entry.result_is_integer,
-                    site: function.body.location().clone(),
+                    site: function.body().location().clone(),
                 },
             );
         }
@@ -332,7 +332,7 @@ impl Jit {
                         .collect(),
                     result_is_boolean: entry.result_is_boolean,
                     result_is_integer: entry.result_is_integer,
-                    site: clause.body().location().clone(),
+                    site: clause.body().root().location().clone(),
                 },
             );
         }
@@ -460,7 +460,7 @@ impl PreparedEntries for PreparedJit<'_> {
         let checked_clause = graph
             .state_clause(&clause.render_double_colon())
             .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
-        if input.clause != checked_clause.identity() {
+        if input.clause != *checked_clause.identity() {
             return Err(InputRefusal::ObservationsMismatch.into());
         }
         let mut clause_arguments = Vec::with_capacity(checked_clause.parameters().len());
@@ -547,7 +547,7 @@ impl PreparedEntries for PreparedJit<'_> {
     #[implements("FR-279-AC-6")]
     fn evaluate_expression(
         &self,
-        _expression: &fsl_semantics::check::CheckedExpression,
+        _expression: &fsl_semantics::ExpressionRecord,
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
@@ -662,7 +662,7 @@ impl<'p> PreparedJit<'p> {
             return Err(InputRefusal::UnknownFunction(function.render_double_colon()).into());
         };
         admit_arguments(
-            callable.parameters,
+            callable.parameters(),
             arguments,
             environment,
             graph.scope().types(),

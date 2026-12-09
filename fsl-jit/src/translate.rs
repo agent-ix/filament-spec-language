@@ -21,6 +21,7 @@ use filament_checked::node::{
     Arithmetic, Connective, IntegerDivisionOperator, NodeKind, OrderedKind, RecordField,
     RecordSlot, Visit,
 };
+use filament_checked::CheckedNode;
 use filament_exact::{
     ArithmeticOperator, CardinalityBound, CollectionKind, CollectionType, DecimalType,
     DivisionMember, DivisionProfile, Integer, IntegerDomain, IntegerInterval, Meter,
@@ -31,7 +32,6 @@ use filament_semantic_value::declaration::CheckedEquality;
 use filament_semantic_value::declaration::EqualityOperand;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::{PrepareFailure, PrepareMeter};
-use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -464,7 +464,10 @@ struct Emitter<'a, 'b, 'm> {
     slots: HashMap<usize, (Clif, Ty)>,
     evaluation_frames: Vec<EvaluationFrame>,
     resume_states: HashMap<(filament_checked::node::NodeId, EvaluationStateKind), Clif>,
-    resume_prepared: HashSet<(filament_checked::node::NodeId, filament_checked::node::NodeId)>,
+    resume_prepared: HashSet<(
+        filament_checked::node::NodeId,
+        filament_checked::node::NodeId,
+    )>,
     /// Direct child values supplied by a suspended parent continuation.
     resume_values: Vec<(filament_checked::node::NodeId, Clif, Ty, bool)>,
     last_emitted: Option<(filament_checked::node::NodeId, bool)>,
@@ -769,7 +772,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 return Err(fault("jit-function-index").into());
             };
             let mut calls = Vec::new();
-            let mut body_pending = vec![function.body];
+            let mut body_pending = vec![function.body()];
             while let Some(node) = body_pending.pop() {
                 self.meter.charge_node()?;
                 if let NodeKind::Call {
@@ -869,27 +872,28 @@ impl<'a, 'm> Compiler<'a, 'm> {
             self.state.insert(index, State::Unsupported);
             return Ok(None);
         };
-        let outside = first_outside_body(graph, callable.parameters, function.body, self.coverage)
-            .map_err(|fault| Failure::Prepare(PrepareFailure::Fault(fault)))?;
+        let outside =
+            first_outside_body(graph, callable.parameters(), function.body(), self.coverage)
+                .map_err(|fault| Failure::Prepare(PrepareFailure::Fault(fault)))?;
         if let Some(outside) = outside {
             self.state.insert(index, State::Unsupported);
             return Err(Failure::Unsupported(outside));
         }
         let parameters: Vec<Option<Ty>> = callable
-            .parameters
+            .parameters()
             .iter()
             .map(|(_, t)| type_of(t))
             .collect();
-        let Some(result_ty) = type_of(function.body.value_type()) else {
+        let Some(result_ty) = type_of(function.body().value_type()) else {
             self.state.insert(index, State::Unsupported);
-            return Err(Failure::Unsupported(untranslated(function.body)));
+            return Err(Failure::Unsupported(untranslated(function.body())));
         };
         let recursive = self.recursive_group.contains_key(&index);
         let id = self.declare_function(index, recursive)?;
         self.state.insert(index, State::Declared(id, result_ty));
         // Keep this source-order walk iterative; an acyclic call chain has no
         // backend depth limit and must not consume the compiler's host stack.
-        let mut pending = vec![function.body];
+        let mut pending = vec![function.body()];
         let mut calls = Vec::new();
         while let Some(node) = pending.pop() {
             if let NodeKind::Call {
@@ -905,7 +909,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             id,
             result_ty,
             parameters,
-            body: function.body,
+            body: function.body(),
             calls,
             next_call: 0,
         }))
@@ -924,7 +928,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
 
     fn placeholder(&self, index: usize) -> Failure {
         match self.graph.function_state(index) {
-            Some(function) => Failure::Unsupported(untranslated(function.body)),
+            Some(function) => Failure::Unsupported(untranslated(function.body())),
             None => fault("jit-function-index").into(),
         }
     }
@@ -1145,7 +1149,7 @@ impl Emitter<'_, '_, '_> {
         let Some((_, parameter_type)) = self
             .graph
             .function_state(*function)
-            .and_then(|function| function.parameters.get(position))
+            .and_then(|function| function.parameters().get(position))
         else {
             return Err(fault("jit-call-parameter-present").into());
         };
@@ -1449,7 +1453,10 @@ impl Emitter<'_, '_, '_> {
         current_ty: Ty,
         captured_slots: &[(usize, usize, Ty)],
         captured_states: &[(filament_checked::node::NodeId, EvaluationStateKind, usize)],
-        prepared_children: &[(filament_checked::node::NodeId, filament_checked::node::NodeId)],
+        prepared_children: &[(
+            filament_checked::node::NodeId,
+            filament_checked::node::NodeId,
+        )],
         parent_callback: Option<FuncId>,
         outermost: bool,
     ) -> Result<FuncId, Failure> {
