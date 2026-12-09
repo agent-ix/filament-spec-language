@@ -12,6 +12,7 @@
 //! (`crate::counter`'s document) and FR-126-AC-4's `test/health`, written
 //! here.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -28,7 +29,7 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_package::CheckedPackage;
 use fsl_replay::TemporalCounterexample;
-use fsl_semantics::check::CheckedTemporalClause;
+
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};

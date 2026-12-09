@@ -11,6 +11,7 @@
 //! The suite also replays selected witnesses through FR-170. It does not
 //! cover the terminal record each outcome settles to (FR-169).
 
+use filament_checked::model::state_graph::StateGraphForm;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -36,7 +37,7 @@ use fsl_replay::{
 };
 
 static SPILL_TEST_LOCK: Mutex<()> = Mutex::new(());
-use fsl_semantics::check::{PredicateRole, StateGraphForm};
+use fsl_semantics::check::{PredicateRole};
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;

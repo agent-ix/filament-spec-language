@@ -5,15 +5,16 @@
 //! here; what they decide over the timed states is
 //! [`super::state_graph_zones`]'s.
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::CheckedStatePredicate;
+use filament_checked::model::state_graph::StateGraphForm;
 use std::collections::VecDeque;
 
 use filament_exact::{Cancel, ObjectReference};
 use fsl_eval::simulation::model::{ModelSystem, PredicateReading, TimedSystem};
 use fsl_eval::simulation::ConstraintValue;
 use fsl_replay::{ModelPath, ModelStep};
-use fsl_semantics::check::{
-    CheckedStateGraphClaim, CheckedStatePredicate, PredicateRole, StateGraphForm,
-};
+use fsl_semantics::check::{PredicateRole};
 use ix_trace_rs::implements;
 
 use super::search::{TimedStateGraph, ZoneCheckLimits, ZoneCheckRefusal};

@@ -2,6 +2,7 @@
 //! FR-239 (TC-694, TC-710) and FR-241's finite paths (TC-696): EN-6's
 //! symbolic zone search over the timed fixtures of `crate::timed_world`.
 
+use filament_checked::model::temporal::FormulaNode;
 use crate::zone_support::exact;
 use std::collections::BTreeSet;
 
@@ -24,7 +25,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::FormulaNode;
+
 use ix_trace_rs::trace;
 
 use crate::timed_world::{document, world, World, DENSE};

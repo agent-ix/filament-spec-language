@@ -13,6 +13,7 @@
 //! undefined or refused reading of it. Each instance keeps the witness of
 //! the lowest walk index that found one and reads no later walk.
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,7 +33,7 @@ use fsl_eval::simulation::{
 use fsl_replay::{
     GraphWitness, ModelCheckLimit, ModelCheckLimits, ModelPath, ModelStep, WitnessSource,
 };
-use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole};
+use fsl_semantics::check::{PredicateRole};
 
 use super::{
     budget_is_ceiling, cancelled, expansion_stop, fault, sampler, step_ceiling, stopped,

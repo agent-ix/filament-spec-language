@@ -322,7 +322,7 @@ struct SingleControl<'a, 'capture> {
 #[implements("FR-621-AC-37")]
 fn single(
     package: &fsl_package::CheckedPackage,
-    clause: &fsl_semantics::check::CheckedHyperClause,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
     evaluator_clause: &filament_checked::model::hyper::CheckedHyperClause,
     simulation: ModelSimulationRequest<'_>,
     system: &ModelSystem<'_>,
@@ -543,7 +543,7 @@ fn single(
 /// object parameter, `None` when the key names no instance of `system`.
 #[implements("FR-621-AC-24", "FR-628-AC-4")]
 fn item_binding(
-    clause: &fsl_semantics::check::CheckedHyperClause,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
     system: &ModelSystem<'_>,
     instance: &[(String, String)],
 ) -> Option<Option<fsl_replay::StateGraphInstance>> {
@@ -984,7 +984,7 @@ struct ReplayEnvelope<'r, 'a> {
     limits: AnalyzeLimits,
     form: &'r TemporalItem,
     simulation: &'r ModelSimulationRequest<'a>,
-    clause: &'r fsl_semantics::check::CheckedHyperClause,
+    clause: &'r filament_checked::model::hyper::CheckedHyperClause,
     document: &'r serde_json::Value,
 }
 

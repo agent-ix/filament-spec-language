@@ -12,6 +12,8 @@
 //! FR-125-AC-9 is covered only for the written binding: its reads and the
 //! key-alone instance identity are not asserted here.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -39,7 +41,7 @@ use fsl_replay::{check_closure, ClosureCertificate, ClosureRefusal};
 use fsl_replay::{settle_existential, ProductClosureRequest, ResultLabel, StateGraphMethod};
 use fsl_replay::{CounterexampleKind, ModelCheckItem, ModelCheckLimits};
 use fsl_replay::{ModelCheckOutcome, UndecidedCause};
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
+
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -2152,7 +2154,7 @@ impl World {
 }
 
 /// The `holds(true)` atom of `node`'s formula.
-fn holds_atom(node: &fsl_semantics::check::TemporalClauseNode) -> FormulaNodeId {
+fn holds_atom(node: &filament_checked::model::temporal::CheckedTemporalClauseNode) -> FormulaNodeId {
     let formula = node.clause().formula();
     let index = (0..formula.nodes().len())
         .find(|index| matches!(formula.nodes()[*index], FormulaNode::Holds { .. }))

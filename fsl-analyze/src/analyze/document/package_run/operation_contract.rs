@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940: generated operation-contract claims owned by package forms.
 
+use filament_checked::model::operation::OperationLookup;
 use std::collections::BTreeSet;
 
 use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedOccurrenceRole, CheckedTerm};
@@ -20,7 +21,7 @@ pub use fact::OperationContractFact;
 
 use fsl_route::request::ExtentClassification;
 use fsl_semantics::model::observation::DocumentRef;
-use fsl_semantics::model::operation::OperationLookup;
+
 use ix_trace_rs::implements;
 use simulation::{simulation_facts, SimulationFacts};
 

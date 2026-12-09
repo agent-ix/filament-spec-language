@@ -3,6 +3,8 @@
 //! run, and each formula and measure is read from its positions by the
 //! reference evaluator (ADR-038 RL-1).
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
@@ -26,7 +28,7 @@ use fsl_eval::temporal::{
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_replay::statistical::{IdleTailReason, IdleTailUndecided, MeasureValue};
 use fsl_replay::{ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite};
-use fsl_semantics::check::{CheckedPredicate, CheckedTemporalFormula, FormulaNode, UnaryTemporal};
+use fsl_semantics::check::{CheckedPredicate, CheckedTemporalFormula};
 use ix_trace_rs::implements;
 
 use super::idle_clock::{activated_reading, monotone, settled_over, Monotone};

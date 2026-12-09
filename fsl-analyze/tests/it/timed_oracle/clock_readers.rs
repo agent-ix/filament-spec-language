@@ -12,6 +12,8 @@
 //! window start, the run end and the idle-tail rules are the ones that ship.
 //! The expected values are the step 2 design note's, derived by hand.
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::timed::CheckedClockConstraint;
 use std::collections::BTreeMap;
 
 use filament_checked::model::task::ClockOp;
@@ -30,10 +32,7 @@ use fsl_replay::statistical::{
     StatisticalMethod, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
     StatisticalVerdict, TimedSampling, WitnessReplay,
 };
-use fsl_semantics::check::{
-    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClockConstraint, Event,
-    FormulaNode, FractionMeasure, ProbForm,
-};
+use fsl_semantics::check::{BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, FractionMeasure, ProbForm};
 use ix_trace_rs::trace;
 
 use super::clock_predicate::{body, document};
@@ -169,8 +168,8 @@ fn phases(world: &World) -> (CheckedPredicate, CheckedPredicate) {
 }
 
 /// `x op bound ms` on the call's clock, its only clock place.
-fn x(op: ClockOp, bound: Rational) -> ClockConstraint {
-    ClockConstraint::from_parts(
+fn x(op: ClockOp, bound: Rational) -> CheckedClockConstraint {
+    CheckedClockConstraint::from_parts(
         ClockId::from_index(0),
         Vec::new(),
         Vec::new(),

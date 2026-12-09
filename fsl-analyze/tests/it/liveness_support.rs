@@ -18,6 +18,7 @@
 //! `example_units`. Not covered here: the `holds` atoms are read through the
 //! test's own [`Letters`]; the lasso's replay is FR-128's.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_exact::{Cancel, ScalarLimits};
@@ -31,7 +32,7 @@ use fsl_replay::{
     ModelCheckLimits, ModelCheckOutcome, ProofCertificate, SmtEncodingLimits,
     TemporalCertificateCheck, TemporalCounterexample,
 };
-use fsl_semantics::check::CheckedTemporalClause;
+
 use fsl_semantics::model::observation::DocumentRef;
 
 use crate::counter::{clause_text, key, subject, unit_text, value, Letters, CONTRACT, UNLIMITED};

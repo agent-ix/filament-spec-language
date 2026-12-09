@@ -3,13 +3,15 @@
 //! [`super::WindowShape::constants`] and [`super::WindowShape::source`]
 //! against the recursive bodies they replaced, and on a deep formula.
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TimedInterval;
 use fsl_foundation::source::Span;
-use fsl_semantics::check::{FormulaNode, UnaryTemporal};
+
 use ix_trace_rs::trace;
 
 use super::{residual, units, window_shape, Bounds, UndefinedRead, WindowShape};

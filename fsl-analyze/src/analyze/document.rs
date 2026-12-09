@@ -1868,13 +1868,13 @@ fn unknown_claim(index: RequestIndex, name: &str) -> ResolvedItem {
 fn sampling_refusal(
     index: RequestIndex,
     name: &str,
-    claim: &fsl_semantics::check::CheckedStateGraphClaim,
+    claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
     temporal: &TemporalSelection,
 ) -> Option<ResolvedItem> {
     let member = if temporal.witness_samples.is_some()
         && !matches!(
             claim.form(),
-            fsl_semantics::check::StateGraphForm::Possible { .. }
+            filament_checked::model::state_graph::StateGraphForm::Possible { .. }
         ) {
         "temporal.witness_samples"
     } else if temporal.seed.is_some() && temporal.seed_count().is_none() {

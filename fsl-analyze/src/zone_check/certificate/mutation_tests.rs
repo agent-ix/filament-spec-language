@@ -3,6 +3,7 @@
 //! `ZoneCertificate` values through a typed adapter because the zone wire
 //! reader does not read the `state_graph` member.
 
+use filament_checked::model::state_graph::StateGraphForm;
 use filament_exact::{Cancel, ValueType};
 use fsl_certificate_mutation::{
     check_typed_with_adapter, AllowedMutation, MutationCheckVerdict, MutationId, MutationKind,
@@ -14,7 +15,7 @@ use fsl_replay::{
     ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
-use fsl_semantics::check::StateGraphForm;
+
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

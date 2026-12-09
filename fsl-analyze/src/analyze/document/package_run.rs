@@ -1574,7 +1574,7 @@ fn with_package_settlement<R>(
 /// package, else the package's one model selection.
 fn owner_of_clause(
     package: &BarePackage<'_>,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
 ) -> Option<String> {
     match &clause.over().1 {
         filament_exact::ValueType::Reference(object_type) => {
@@ -1588,7 +1588,7 @@ fn owner_of_clause(
 /// package, else the package's one model selection.
 fn owner_of_graph(
     package: &BarePackage<'_>,
-    claim: &fsl_semantics::check::CheckedStateGraphClaim,
+    claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
 ) -> Option<String> {
     match claim.over() {
         Some(over) => Some(over.object.original().package().to_owned()),
@@ -4408,7 +4408,7 @@ fn reads_no_clocks(selection: &ItemSelection) -> bool {
 /// are population domains, which have a finite bound kind, and a package
 /// form is under the infinite-trace profile, whose formula domain makes the
 /// extent unbounded already, so they do not change it.
-fn clause_extent(clause: &fsl_semantics::check::CheckedTemporalClause) -> ExtentClassification {
+fn clause_extent(clause: &filament_checked::model::temporal::CheckedTemporalClause) -> ExtentClassification {
     let kinds = clause.claim().domain_kinds();
     if kinds.is_empty() {
         return ExtentClassification::Bounded;

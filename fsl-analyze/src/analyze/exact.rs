@@ -41,6 +41,8 @@ mod subject_shape;
 mod subsystem;
 mod undefined;
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::BTreeSet;
 
 use filament_checked::model::capability::Capability;
@@ -70,10 +72,7 @@ use fsl_replay::{
     ProbabilityWitnessReplay, ProbabilityWitnessStep, ReproducedProbabilityWitness,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::{
-    Bound, CheckedProbabilisticClaim, Event, FormulaNode, ProbForm, ProbScheduler, ReachTarget,
-    UnaryTemporal,
-};
+use fsl_semantics::check::{Bound, CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler, ReachTarget};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;

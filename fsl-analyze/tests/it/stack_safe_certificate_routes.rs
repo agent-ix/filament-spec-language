@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public proof and certificate entries over a checked, deeply nested clause.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::capability::Capability;
@@ -26,10 +30,7 @@ use fsl_replay::{
     ProofBasis, ProofCertificate, TemporalCertificateCheck, TerminalValue,
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
-use fsl_semantics::check::{
-    CheckedTemporalClause, FormulaNode, HybridFormula, HybridTerm, TemporalClauseNode,
-    UnaryTemporal,
-};
+use fsl_semantics::check::{HybridFormula, HybridTerm};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -195,7 +196,7 @@ fn not_chain(inner: &str) -> String {
     format!("{}{}{}", "not (".repeat(DEPTH), inner, ")".repeat(DEPTH))
 }
 
-fn assert_deep_atom(site: &TemporalClauseNode) {
+fn assert_deep_atom(site: &CheckedTemporalClauseNode) {
     let atom = site
         .clause()
         .formula()

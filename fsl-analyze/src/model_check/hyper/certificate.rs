@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer construction of hyper closure and fairness evidence.
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::hyper::HyperForm;
@@ -8,7 +9,7 @@ use fsl_eval::automaton::PropertyAutomaton;
 use fsl_eval::fairness::{Analysis, Constraint, EdgeLabel, Graph, Identity, Outcome, Strength};
 use fsl_eval::hyper::{ComponentStep, HyperFinding, HyperTransition, Property};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_semantics::check::CheckedHyperClause;
+
 use ix_trace_rs::implements;
 
 use fsl_replay::{

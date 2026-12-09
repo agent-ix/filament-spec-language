@@ -195,7 +195,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
     };
     if !matches!(
         timed.source().source,
-        fsl_semantics::source::TimeSourceKind::Dense
+        filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return unavailable();
     }

@@ -68,7 +68,7 @@ fn universal_parity(bound: u64, expected: &str) {
     let form = bare
         .hyper_clause_form(&occurrence)
         .expect("existing universal package form is readable");
-    let rebuilt = fsl_semantics::check::CheckedHyperClause::of_package_form(
+    let rebuilt = filament_checked::model::hyper::CheckedHyperClause::of_package_form(
         form,
         bare.world().expect("package world").types(),
         1_000_000,
@@ -91,7 +91,7 @@ fn universal_parity(bound: u64, expected: &str) {
         let form = bare
             .hyper_clause_form(&occurrence)
             .expect("the tight claim's form is readable");
-        fsl_semantics::check::CheckedHyperClause::of_package_form(
+        filament_checked::model::hyper::CheckedHyperClause::of_package_form(
             form,
             bare.world().expect("package world").types(),
             1_000_000,
@@ -422,9 +422,9 @@ fn check_universal_atoms_and_certificate<'a>(
     ws: &Workspace,
     bare: &'a BarePackage<'a>,
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    clause: &fsl_semantics::check::CheckedHyperClause,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
     holds: bool,
-    tight: Option<&fsl_semantics::check::CheckedHyperClause>,
+    tight: Option<&filament_checked::model::hyper::CheckedHyperClause>,
 ) {
     use crate::counter::UNLIMITED;
     use filament_exact::{Cancel, Meter, ValueType};
@@ -534,7 +534,7 @@ fn check_universal_atoms_and_certificate<'a>(
     for left in &states {
         for right in &states {
             for (index, formula) in clause.body().nodes().iter().enumerate() {
-                if !matches!(formula, fsl_semantics::check::FormulaNode::Holds { .. }) {
+                if !matches!(formula, filament_checked::model::temporal::FormulaNode::Holds { .. }) {
                     continue;
                 }
                 let evaluator_atom =

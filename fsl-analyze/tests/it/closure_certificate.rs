@@ -16,6 +16,7 @@
 //! vector alone; the missing-state rejections are checked over the Counter
 //! and carry no AC-2 tag.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_exact::{Cancel, CancelCause, ObjectReference, ScalarLimits};
@@ -39,7 +40,7 @@ use fsl_replay::{
     ProofBasis, ProofCertificate, ReachedLimit, ResultLabel, SettlementBasis,
     TemporalCertificateCheck, TerminalValue, Translation, UndecidedCause,
 };
-use fsl_semantics::check::CheckedTemporalClause;
+
 use ix_trace_rs::trace;
 
 use crate::counter::{

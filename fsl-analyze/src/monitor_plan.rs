@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-251/FR-252 tick-monitor plan production.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Integer as ExactInteger, NodeKey, Rational};
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -24,7 +25,7 @@ use filament_checked::node::NodeKind;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_semantics::check::{CheckedOperator, CheckedTemporalClause};
+use fsl_semantics::check::{CheckedOperator};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::CheckedGraph;
 use filament_checked::CheckedBody;

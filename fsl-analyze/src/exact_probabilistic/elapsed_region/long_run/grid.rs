@@ -68,7 +68,7 @@ pub(crate) fn derive(
             .reserve(
                 part.clocks()
                     .len()
-                    .saturating_mul(std::mem::size_of::<&fsl_semantics::check::ClockConstraint>()),
+                    .saturating_mul(std::mem::size_of::<&filament_checked::model::timed::CheckedClockConstraint>()),
             )
             .map_err(|_| denied(budget))?;
         constraints.extend(part.clocks());

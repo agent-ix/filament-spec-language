@@ -2434,7 +2434,7 @@ where
     };
     if !matches!(
         timed.source().source,
-        fsl_semantics::source::TimeSourceKind::Dense
+        filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return Err(Error::Product(ProductRefusal::TimedFormShape {
             span: claim.span,

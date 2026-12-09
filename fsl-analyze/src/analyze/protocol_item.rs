@@ -9,6 +9,7 @@
 //! subject are built inside its work, where they live as long as the run, its
 //! settlement and its replay.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use ix_trace_rs::implements;
 
 use filament_checked::model::capability::Capability;
@@ -30,7 +31,7 @@ use fsl_replay::{
 };
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
-use fsl_semantics::check::TemporalClauseNode;
+
 
 use super::clause_item::{
     clause_name, replay_wire, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
@@ -247,7 +248,7 @@ pub(super) fn protocol_clause_item<'a>(
     ) {
         return None;
     }
-    let node: Option<&'a TemporalClauseNode> = if model_subject_route.is_some() {
+    let node: Option<&'a CheckedTemporalClauseNode> = if model_subject_route.is_some() {
         None
     } else {
         match form.item_kind {
@@ -478,7 +479,7 @@ pub(super) fn protocol_clause_item<'a>(
     )
 }
 
-fn claim_for(node: Option<&TemporalClauseNode>, claim: &OccurrenceKey) -> OccurrenceKey {
+fn claim_for(node: Option<&CheckedTemporalClauseNode>, claim: &OccurrenceKey) -> OccurrenceKey {
     node.map_or_else(
         || claim.clone(),
         |node| OccurrenceKey::new(node.identity(), node.claim().clone()),
@@ -498,7 +499,7 @@ fn replay_protocol(
     inputs: &ReplayInputs<'_, '_>,
     trace: &ProtocolTraceSubject,
     protocol_name: &str,
-    node: Option<&TemporalClauseNode>,
+    node: Option<&CheckedTemporalClauseNode>,
     claim: &OccurrenceKey,
     model_subject_occurrence: Option<&OccurrenceKey>,
     payload: &TemporalCounterexample<ProtocolTransition>,

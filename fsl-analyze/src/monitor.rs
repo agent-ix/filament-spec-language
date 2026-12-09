@@ -4,6 +4,7 @@
 //! (ADR-029 OP-3, ADR-014 A-4), and reports one [`MonitorRecord`] per
 //! selected clause.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -25,7 +26,7 @@ use fsl_replay::spine::{
 use fsl_replay::{
     ClauseRunNotAnItem, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem, OutcomeStage,
 };
-use fsl_semantics::check::TemporalClauseNode;
+
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
@@ -633,7 +634,7 @@ impl Runs<'_> {
     }
 
     /// The temporal clause named `name`, when the package declares it.
-    fn node(&self, name: &str) -> Option<&TemporalClauseNode> {
+    fn node(&self, name: &str) -> Option<&CheckedTemporalClauseNode> {
         self.package
             .graph()
             .temporal_clauses()

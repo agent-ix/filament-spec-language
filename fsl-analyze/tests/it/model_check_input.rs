@@ -624,7 +624,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         })
         .collect::<Vec<_>>();
     let certificate =
-        |claim: &fsl_semantics::check::CheckedStateGraphClaim| fsl_replay::ZoneCertificate {
+        |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim| fsl_replay::ZoneCertificate {
             obligation: ItemObligation {
                 subject: (),
                 kind: ObligationKind::StateGraphAuthored(
@@ -648,7 +648,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
             refinement: None,
             task_product: None,
         };
-    let replay = |claim: &fsl_semantics::check::CheckedStateGraphClaim,
+    let replay = |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
                   certificate,
                   bytes: Option<u64>| {
         let occurrence = claim.occurrence().expect("occurrence").clone();

@@ -93,6 +93,7 @@
 //! from its `Enabled` finding, and a run that completes to its horizon
 //! settles `ReductionHorizon`.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use std::cell::{Cell, RefCell};
@@ -147,7 +148,7 @@ use fsl_replay::{
     Proviso, ReachedLimit, ReductionCause, RunStats, StepSite, TemporalCounterexample,
     UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::CheckedTemporalClause;
+
 use ix_trace_rs::implements;
 
 use super::ample::{Atoms, Por};

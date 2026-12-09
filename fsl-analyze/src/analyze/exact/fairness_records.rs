@@ -11,6 +11,8 @@
 //! declaration-key, identity and encoding step, and its storage per retained
 //! record. It does no round-based analysis.
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Identifier, Meter, NodeKey, NodePathIter};
@@ -21,10 +23,7 @@ use fsl_replay::{
     FairnessRecord, ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
     ProbabilityKeyAdmission,
 };
-use fsl_semantics::check::{
-    CheckedProbabilisticClaim, Event, FormulaNode, ProbForm, ProbScheduler, ReachTarget,
-    UnaryTemporal,
-};
+use fsl_semantics::check::{CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler, ReachTarget};
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;

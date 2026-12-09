@@ -15,6 +15,7 @@
 //! `t` in (0, 1) neither `zero` (needs `t = 0`) nor `one` (needs `t >= 1`)
 //! is enabled, and a later `first` at `t'` in [`t`, 1) leaves the same trap.
 
+use filament_checked::model::state_graph::StateGraphForm;
 use filament_exact::{Cancel, Integer, Rational, ValueType};
 use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
 use fsl_replay::{
@@ -23,7 +24,7 @@ use fsl_replay::{
     ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
-use fsl_semantics::check::StateGraphForm;
+
 use ix_trace_rs::trace;
 
 const TIMED: &str = "profile tt = \"filament.temporal.timed/v1\";\n";

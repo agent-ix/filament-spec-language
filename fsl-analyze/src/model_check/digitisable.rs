@@ -8,15 +8,18 @@
 //! interval) is checked before it, by [`super::digital`] and the
 //! state-graph item.
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::simulation::model::{SearchItem, TimedSystem, EN1_DIGITAL};
 use fsl_replay::{NotDigitisable, NotDigitisableRule};
-use fsl_semantics::check::{
-    CheckedStateGraphClaim, CheckedTemporalClause, FormulaNode, StateGraphForm, UnaryTemporal,
-};
+
 use ix_trace_rs::implements;
 
 /// One item the digital-clock route is asked to decide.

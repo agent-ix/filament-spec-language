@@ -2059,7 +2059,7 @@ use fsl_replay::spine::{
     ClauseTraceKind,
 };
 
-fn clause_node<'a>(world: &'a World, name: &str) -> &'a fsl_semantics::check::TemporalClauseNode {
+fn clause_node<'a>(world: &'a World, name: &str) -> &'a filament_checked::model::temporal::CheckedTemporalClauseNode {
     world
         .unit
         .package()
@@ -5120,7 +5120,7 @@ fn qsl_2750_atom(world: &World) -> u64 {
             .formula()
             .nodes()
             .iter()
-            .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Aggregate { .. }))
+            .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Aggregate { .. }))
             .expect("the real checked clause contains its aggregate atom"),
     )
     .unwrap()
@@ -5298,8 +5298,8 @@ fn qsl_2750_missing_marker_refusals_preserve_session_state() {
             .position(|node| {
                 !matches!(
                     node,
-                    fsl_semantics::check::FormulaNode::Holds { .. }
-                        | fsl_semantics::check::FormulaNode::Aggregate { .. }
+                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                        | filament_checked::model::temporal::FormulaNode::Aggregate { .. }
                 )
             })
             .expect("the surrounding always node is not an atom"),

@@ -41,6 +41,7 @@
 //! A witnessed instance carries its retained product's closure certificate;
 //! the core checks closure and replays witnesses during settlement.
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -68,7 +69,7 @@ use fsl_replay::{
     ModelCheckLimits, ModelLasso, ModelPath, ModelStep, OpenCause, ReachedLimit, RunEnd, RunStats,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite, WitnessSource, DEFAULT_WITNESS_SEED,
 };
-use fsl_semantics::check::CheckedHyperClause;
+
 use ix_trace_rs::implements;
 
 use super::{

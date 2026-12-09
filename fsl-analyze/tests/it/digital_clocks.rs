@@ -2058,8 +2058,8 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
         while chain.len() < expected_formula_nodes {
             let current = *chain.last().expect("the formula path starts at its root");
             let next = match nodes.get(current) {
-                Some(fsl_semantics::check::FormulaNode::Unary { operand, .. }) => operand.index(),
-                Some(fsl_semantics::check::FormulaNode::Binary { left, .. }) => left.index(),
+                Some(filament_checked::model::temporal::FormulaNode::Unary { operand, .. }) => operand.index(),
+                Some(filament_checked::model::temporal::FormulaNode::Binary { left, .. }) => left.index(),
                 other => panic!("{name} has a temporal node along its expected path: {other:?}"),
             };
             chain.push(next);

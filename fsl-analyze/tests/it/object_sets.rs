@@ -32,6 +32,7 @@
 //! - The package form of the library rows (state-graph and closure checkers,
 //!   product-closure checker, SMT encoders, plan policy).
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -58,7 +59,7 @@ use fsl_replay::{
     SmtEncodingRefusal, SmtQueryKind, StateGraphCertificate, StateGraphCertificateRequest,
     StateGraphOutcome,
 };
-use fsl_semantics::check::CheckedStateGraphClaim;
+
 use fsl_semantics::model::observation::{document_reference, AdmissionFailure, DocumentRef};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};

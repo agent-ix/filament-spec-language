@@ -4,6 +4,8 @@
 //! [`fsl_eval::simulation::model::en5_admission`]; the certificate checker
 //! establishes the same conditions with its own code.
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::BTreeSet;
 
 use filament_checked::model::probabilistic::DelayDistribution;
@@ -20,11 +22,7 @@ use fsl_eval::simulation::model::{
 use fsl_replay::{ModelCheckLimit, ProbabilityKeyAdmission};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
-use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedTemporalFormula,
-    ClaimActivation, Event, FormulaNode, FractionMeasure, ProbForm, ProbScheduler, ReachTarget,
-    UnaryTemporal,
-};
+use fsl_semantics::check::{Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler, ReachTarget};
 use ix_trace_rs::implements;
 use num_traits::Zero;
 
@@ -701,7 +699,7 @@ fn time_lock(
     if timed.timed_model().is_some_and(|model| {
         matches!(
             timed.source().source,
-            fsl_semantics::check::TimeSourceKind::Dense
+            filament_checked::model::temporal::TimeSourceKind::Dense
         ) && model.invariants().is_empty()
             && model.urgency().is_empty()
     }) {

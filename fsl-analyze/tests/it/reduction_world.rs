@@ -11,6 +11,7 @@
 //! clauses' `holds` atoms are read through the test's own letters, as
 //! `crate::model_world` notes.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -37,7 +38,7 @@ use fsl_replay::{
     WitnessPacket,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::CheckedTemporalClause;
+
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
