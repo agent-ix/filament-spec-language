@@ -1424,7 +1424,6 @@ fn intake_refusal_message(refusal: &UnitIntakeRefusal) -> String {
 /// A readable account of every assembler error in assembly order.
 fn assembly_message(refusal: &LocatedAssemblyRefusal) -> String {
     refusal
-        .pairs
         .iter()
         .map(|pair| assembly_error_message(&pair.first().cause))
         .collect::<Vec<_>>()
