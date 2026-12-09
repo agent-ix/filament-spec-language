@@ -658,30 +658,10 @@ fn every_scheduler(
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
-    let initial_values = product
-        .initial
-        .iter()
-        .filter_map(|(_, _, initial)| values.get(initial.index()).map(|value| (initial, value)))
-        .collect::<Vec<_>>();
-    if initial_values.len() != product.initial.len() || initial_values.is_empty() {
-        return if initial_values.is_empty() {
-            EngineReport::Exact(Box::new(ExactReport::NoInitialState))
-        } else {
-            broken()
-        };
-    }
-    let worst = match bound {
-        Bound::AtLeast(_) => initial_values
-            .iter()
-            .min_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
-        Bound::AtMost(_) => initial_values
-            .iter()
-            .max_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
-    };
-    let Some((initial, ExtRational::Finite(value))) =
-        worst.map(|(initial, value)| (*initial, *value))
-    else {
-        return broken();
+    let (initial, value) = match worst_initial_value(product, &values, bound) {
+        Err(()) => return EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
+        Ok(Some((initial, ExtRational::Finite(value)))) => (initial, value),
+        _ => return broken(),
     };
     let holds = match bound {
         Bound::AtLeast(threshold) => value >= threshold,
@@ -798,7 +778,7 @@ fn every_scheduler(
         }
         // A deterministic witness counts only when its induced chain is fair;
         // the fair extremum need not be attained by one (FR-411).
-        match deterministic_policy_is_fair(product, &policy, *initial) {
+        match deterministic_policy_is_fair(product, &policy, initial) {
             Ok(true) => {}
             Ok(false) => return not_yet(NOT_YET),
             Err(_) => return super::broken(),
@@ -823,7 +803,7 @@ fn every_scheduler(
     }
     // Only what the scheduler reaches belongs to the evidence.
     let mut reached = vec![false; product.states.len()];
-    let mut pending = vec![*initial];
+    let mut pending = vec![initial];
     reached[initial.index()] = true;
     while let Some(state) = pending.pop() {
         for edge in chain.outgoing(state) {
@@ -973,7 +953,7 @@ fn every_scheduler(
         Ok(key) => key,
         Err(error) => return document_failure(error, subject),
     };
-    let initial_state = match super::model_initial_state(system, product, *initial) {
+    let initial_state = match super::model_initial_state(system, product, initial) {
         Ok(Some(initial)) => initial,
         Ok(None) => return broken(),
         Err(stop) => {
@@ -1012,6 +992,40 @@ fn every_scheduler(
         subject,
         cancel,
     )
+}
+
+#[implements("FR-199-AC-6", "FR-203-AC-29", "FR-621-AC-37")]
+fn worst_initial_value<'a>(
+    product: &crate::exact_probabilistic::ProbProduct,
+    values: &'a [crate::exact_probabilistic::ExtRational],
+    bound: &fsl_semantics::check::Bound,
+) -> Result<
+    Option<(
+        crate::exact_probabilistic::ProbStateId,
+        &'a crate::exact_probabilistic::ExtRational,
+    )>,
+    (),
+> {
+    let initial_values = product
+        .initial
+        .iter()
+        .filter_map(|(_, _, initial)| values.get(initial.index()).map(|value| (initial, value)))
+        .collect::<Vec<_>>();
+    if initial_values.is_empty() {
+        return Err(());
+    }
+    if initial_values.len() != product.initial.len() {
+        return Ok(None);
+    }
+    let worst = match bound {
+        fsl_semantics::check::Bound::AtLeast(_) => initial_values
+            .iter()
+            .min_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
+        fsl_semantics::check::Bound::AtMost(_) => initial_values
+            .iter()
+            .max_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
+    };
+    Ok(worst.map(|(initial, value)| (**initial, *value)))
 }
 
 #[allow(clippy::too_many_arguments)]

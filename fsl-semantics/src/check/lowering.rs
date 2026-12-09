@@ -8669,22 +8669,7 @@ fn strongly_connected_metered(
     super::scc::components(edges, &mut meter).map_err(lowering_scc_error)
 }
 
-fn lowering_scc_error(error: super::scc::Error<SemanticCheckRefusal>) -> SemanticCheckRefusal {
-    use super::scc::Error;
-    match error {
-        Error::Meter(refusal) => refusal,
-        Error::InvalidSuccessor { .. } => {
-            unreachable!("lowering adjacency contains only validated member indices")
-        }
-        Error::Allocation(_) => fault(
-            &generated_location(),
-            KeyFault::StageFault(crate::fault::internal(
-                "S3",
-                "scc-work-buffer-allocation-failed",
-            )),
-        ),
-    }
-}
+include!("lowering/scc_error.rs");
 
 /// Whether `content` is a `compound_unit` scalar type. The form is the FR-322
 /// wire spelling the node was built with.
@@ -9776,25 +9761,7 @@ fn under_pre(mut node: CheckedNode<'_>) -> CheckedNode<'_> {
 }
 
 #[cfg(test)]
-mod scc_allocation_tests {
-    use super::{lowering_scc_error, SemanticCheckRefusal};
-
-    #[test]
-    fn scc_allocation_failure_returns_a_typed_check_fault() {
-        let mut allocation_probe = Vec::<u8>::new();
-        let allocation = allocation_probe
-            .try_reserve_exact(usize::MAX)
-            .expect_err("usize::MAX cannot be reserved");
-        let refusal = lowering_scc_error(
-            super::super::scc::Error::<SemanticCheckRefusal>::Allocation(allocation),
-        );
-
-        assert_eq!(
-            refusal.cause.code(),
-            fsl_foundation::diagnostic::Code::RuntimeInvariant
-        );
-    }
-}
+include!("lowering/scc_allocation_tests.rs");
 
 /// The bare scalar form the model package types `node` at, where `node` reads
 /// a floating model member.
