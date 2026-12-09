@@ -995,10 +995,10 @@ mod package_intake_tests {
         };
         let types = filament_semantic_value::declaration::TypeEnvironment::default();
         assert!(
-            fsl_semantics::check::CheckedTemporalClause::of_package_form(form.clone(), &types, 1)
+            filament_checked::model::temporal::CheckedTemporalClause::of_package_form(form.clone(), &types, 1)
                 .is_ok()
         );
-        let refusal = fsl_semantics::check::CheckedTemporalClause::of_package_form(form, &types, 0)
+        let refusal = filament_checked::model::temporal::CheckedTemporalClause::of_package_form(form, &types, 0)
             .expect_err("a real domain traversal exceeds its configured bound");
         let PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)) =
             &refusal
@@ -2463,7 +2463,7 @@ fn selects_only_timed_claims(
                         graph
                             .timed_models()
                             .iter()
-                            .any(|timed| timed.dimension(&over.object).is_some())
+                            .any(|timed| timed.dimension(&over.object()).is_some())
                     })
                 })
                 && !graph
@@ -2544,7 +2544,7 @@ fn admitted_exact_probability(
 /// route settles, aligned on a projection (`align skip`) or not and with or
 /// without a `match` block: its other forms and profiles settle `unsupported`
 /// there where the source settlement runs them.
-fn admitted_universal_hyper(hyper: &fsl_semantics::check::CheckedHyperClause) -> bool {
+fn admitted_universal_hyper(hyper: &filament_checked::model::hyper::CheckedHyperClause) -> bool {
     use filament_checked::model::hyper::HyperForm;
     use filament_checked::model::temporal::TemporalProfile;
     matches!(

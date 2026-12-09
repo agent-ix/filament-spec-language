@@ -534,9 +534,9 @@ impl CheckedHandoffSelection {
                 })?;
         let mut hyper_nodes = std::collections::BTreeSet::new();
         let mut hyper_wrappers = std::collections::BTreeSet::new();
-        for hyper in graph.hyper_clauses() {
+        for (hyper, hyper_facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
             let occurrence = hyper
-                .assembled_occurrence()
+                .occurrence()
                 .ok_or_else(|| Error::Unnameable {
                     what: format!("hyperproperty node of {}", hyper.name()),
                 })?;
@@ -582,8 +582,8 @@ impl CheckedHandoffSelection {
                     None if clocked => derived
                         .iter()
                         .find(|held| {
-                            held.declaration_span == hyper.span()
-                                && held.trace.as_deref() == Some(quantifier.variable.as_str())
+                            held.declaration_span == hyper_facts.span()
+                                && held.trace.as_deref() == Some(quantifier.variable())
                         })
                         .map(|held| {
                             clock_name().map(|clock_name| BindingRow {
@@ -595,7 +595,7 @@ impl CheckedHandoffSelection {
                     None => None,
                 };
                 traces.push(TraceRow {
-                    trace: text(&quantifier.variable),
+                    trace: text(quantifier.variable()),
                     binding,
                 });
             }
@@ -613,7 +613,7 @@ impl CheckedHandoffSelection {
         // (FR-517 "node counts").
         let clause_nodes: std::collections::BTreeSet<filament_exact::NodeKey> = clauses
             .iter()
-            .map(|clause| clause.identity())
+            .map(|clause| clause.identity().clone())
             .chain(
                 graph
                     .hybrid_claim_sites()

@@ -6,6 +6,8 @@
 //! every activation position. This module holds ADR-011's only edges to the
 //! TL crates.
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::BinaryTemporal;
@@ -16,7 +18,7 @@ use fsl_package::checked_views::{
     DirectionPresence as TlDirectionPresence, IntervalExtent as TlIntervalExtent,
 };
 use fsl_replay::spine::{TemporalValuation, TlClosure, TlSupport, TlTarget, TlUnmatched};
-use fsl_semantics::check::{FormulaNode, UnaryTemporal};
+
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -1687,7 +1689,6 @@ pub(super) fn lower_over_package(
                 .ok_or_else(|| fault("a formula operand is in range"))
         };
         let interval = package_interval(entry.interval.as_ref())?;
-        let span = fsl_foundation::Span { start: 0, end: 0 };
         let unary = |operator, interval| -> Result<FormulaNode> {
             Ok(FormulaNode::Unary {
                 operator,
@@ -1709,8 +1710,8 @@ pub(super) fn lower_over_package(
         nodes.push(match kind {
             FormulaOperation::True => FormulaNode::Constant(true),
             FormulaOperation::False => FormulaNode::Constant(false),
-            FormulaOperation::Holds => FormulaNode::Holds { span },
-            FormulaOperation::Aggregate => FormulaNode::Aggregate { span },
+            FormulaOperation::Holds => FormulaNode::Holds,
+            FormulaOperation::Aggregate => FormulaNode::Aggregate,
             FormulaOperation::Not => FormulaNode::Not(operand(0)?),
             FormulaOperation::And => FormulaNode::And(operand(0)?, operand(1)?),
             FormulaOperation::Or => FormulaNode::Or(operand(0)?, operand(1)?),
@@ -1873,7 +1874,7 @@ mod tests {
             .stack_size(512 * 1024)
             .spawn(|| {
                 use filament_checked::model::temporal::FormulaNodeId;
-                use fsl_semantics::check::FormulaNode;
+
                 let mut nodes = vec![FormulaNode::Holds {
                     span: fsl_foundation::Span { start: 0, end: 0 },
                 }];

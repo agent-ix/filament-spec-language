@@ -5324,8 +5324,9 @@ fn handoff_clock_selections(
         let name = graph
             .temporal_clauses()
             .iter()
-            .find(|node| node.clause().span() == selection.declaration_span)
-            .map(|node| node.clause().name().to_owned())
+            .zip(graph.temporal_clause_facts())
+            .find(|(_, facts)| facts.span() == selection.declaration_span)
+            .map(|(node, _)| node.clause().name().to_owned())
             .or_else(|| {
                 graph
                     .protocols()
@@ -5338,8 +5339,9 @@ fn handoff_clock_selections(
                 graph
                     .hyper_clauses()
                     .iter()
-                    .find(|hyper| hyper.span() == selection.declaration_span)
-                    .map(|hyper| hyper.name().to_owned())
+                    .zip(graph.hyper_clause_facts())
+                    .find(|(_, facts)| facts.span() == selection.declaration_span)
+                    .map(|(hyper, _)| hyper.name().to_owned())
             });
         let Some(name) = name else {
             let awaited = graph
