@@ -660,12 +660,12 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
         )
         .expect("the protocol checks");
         let capture = graph.protocols()[0]
-            .obligations
-            .captures
+            .obligations()
+            .captures()
             .iter()
-            .find(|capture| capture.name == "used")
+            .find(|capture| capture.name() == "used")
             .expect("the actual count capture");
-        let root = capture.initializer.root().location();
+        let root = capture.initializer().root().location();
         let origins = HashSet::from([&root.origin]);
         let applications = applications_at(&graph, &origins);
         let root_keys = applications.get(root).expect("the lowered count root");
@@ -701,7 +701,7 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
         let mut operand_forms = operands.iter().map(application_form).collect::<Vec<_>>();
         operand_forms.sort_unstable();
         assert_eq!(operand_forms, vec!["binary".to_owned(), "query".to_owned()]);
-        let positions = walk(capture.initializer.root());
+        let positions = walk(capture.initializer().root());
         let located_operands = operands
             .iter()
             .map(|operand| {
