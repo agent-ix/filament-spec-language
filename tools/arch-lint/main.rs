@@ -336,6 +336,12 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             }
             arch_lint::trace_ids::check(&root).map_err(|error| match error {
                 arch_lint::trace_ids::ScanError::Io { path, source } => Error::io(&path, source),
+                arch_lint::trace_ids::ScanError::Model(message) => {
+                    Error::new(Code::InvalidMetadata, message)
+                }
+                arch_lint::trace_ids::ScanError::Source(message) => {
+                    Error::new(Code::SourceParse, message)
+                }
                 arch_lint::trace_ids::ScanError::Dangling { .. } => {
                     unreachable!("check reports findings in its pass flag, not as an error")
                 }
