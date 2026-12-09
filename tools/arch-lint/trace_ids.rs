@@ -261,10 +261,11 @@ fn scan(workspace_root: &Path) -> Result<Vec<Finding>, ScanError> {
 }
 
 fn has_trace_marker(source: &str) -> bool {
-    source.contains("#[trace")
-        || source
-            .lines()
-            .any(|line| line.contains("#[") && line.contains("::trace"))
+    let compact: String = source
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    compact.contains("#[trace") || (compact.contains("#[") && compact.contains("::trace"))
 }
 
 #[cfg(test)]
@@ -315,6 +316,16 @@ mod tests {
             found[0].kind.message(),
             "path-qualified trace marker; use bare #[trace]"
         );
+    }
+
+    #[trace("FR-059-AC-21")]
+    #[test]
+    fn multiline_path_qualified_marker_reaches_the_production_scan_visitor() {
+        let source = "#[ix_trace_rs\n    ::trace(\"FR-1-AC-1\")] fn fixture() {}";
+        assert!(super::has_trace_marker(source));
+        let found = findings(source);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, FindingKind::Qualified);
     }
 
     #[trace("FR-059-AC-21")]
