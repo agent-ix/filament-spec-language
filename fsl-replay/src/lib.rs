@@ -308,7 +308,7 @@ pub use certificate::closed_form::outcome::{
     HighModeMiss, JobIterates, MissEvidence, TaskFixpoint,
 };
 pub use certificate::closed_form::recompute::{recompute, ClosedFormCheck, ClosedFormDisagreement};
-pub use certificate::closed_form::settle::{settle, settle_retaining};
+pub use certificate::closed_form::settle::settle;
 pub use certificate::closed_form::task_set::{
     Arrival, Criticality, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task, TaskSet,
     TaskSetRefusal, TimeMember, Wcet,

@@ -92,11 +92,6 @@ pub use native_wire::{
     NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
 };
 pub(crate) use native_wire::{
-    admit_native_protocol_charge, admit_native_protocol_json_ownership,
-    admit_recording_read_charge,
-    native_protocol_recording_root_matches,
-};
-pub(crate) use native_wire::{
     project_native_protocol_effective_text, project_native_protocol_recording_witness,
 };
 pub use task_product::replay_task_product_counterexample;

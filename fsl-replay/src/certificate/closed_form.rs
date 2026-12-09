@@ -11,5 +11,3 @@ pub(crate) mod outcome;
 pub(crate) mod recompute;
 pub(crate) mod settle;
 pub(crate) mod task_set;
-
-pub(crate) use settle::settle_retaining;
