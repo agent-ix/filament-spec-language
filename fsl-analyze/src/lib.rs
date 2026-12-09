@@ -148,6 +148,7 @@ pub mod statistical;
 pub mod step_simulation;
 pub mod task_admission;
 pub mod tie_rule;
+pub mod transfer_adapter;
 pub mod value_check;
 pub mod zone_check;
 
