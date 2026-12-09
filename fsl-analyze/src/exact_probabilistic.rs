@@ -52,6 +52,7 @@ mod reward_interval;
 mod route;
 mod rows;
 mod settle;
+pub(crate) mod store;
 mod tail;
 mod unbounded;
 mod window;

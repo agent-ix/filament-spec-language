@@ -31,6 +31,7 @@ use ix_trace_rs::implements;
 
 use super::digital::source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
 use super::plan::{Plan, PlanFault, Reads};
+use super::store::ProductStateStore;
 use super::{
     Accumulator, FairnessOperationIdentity, PathStep, Pending, ProbBuild, ProbEdge, ProbKey,
     ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal, ProductRequest,
@@ -433,7 +434,10 @@ pub(crate) fn automaton_refusal(error: AutomatonError) -> ProductRefusal {
 
 #[cfg(test)]
 mod tests {
-    use super::{lower_completion, plan_refusal, OmittedEdge, PlanFault, ProductRefusal};
+    use super::{
+        lower_completion, plan_refusal, Node, OmittedEdge, PlanFault, Product, ProductRefusal,
+        ProductStateStore,
+    };
     use crate::exact_probabilistic::{
         ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind,
     };
@@ -468,6 +472,16 @@ mod tests {
             panic!("a timed form shape refusal");
         };
         assert_eq!(claim, Some(key));
+    }
+
+    #[test]
+    #[trace("FR-196-AC-1")]
+    fn untimed_store_keeps_the_original_node_slot_charge() {
+        let store = Product::default();
+        assert_eq!(
+            ProductStateStore::reserved_bytes_per_state(&store),
+            std::mem::size_of::<Node>()
+        );
     }
 
     #[trace("FSpec-FR-412-AC-5")]
@@ -684,6 +698,20 @@ impl std::ops::Index<usize> for Product {
 impl std::ops::IndexMut<usize> for Product {
     fn index_mut(&mut self, index: usize) -> &mut Node {
         self.0.payload_mut(ProductStateId::from_index(index))
+    }
+}
+
+impl ProductStateStore<Node> for Product {
+    fn state_count(&self) -> usize {
+        self.len()
+    }
+
+    fn push_state(&mut self, node: Node) {
+        self.push(node);
+    }
+
+    fn reserved_bytes_per_state(&self) -> usize {
+        std::mem::size_of::<Node>()
     }
 }
 
@@ -1200,7 +1228,7 @@ impl Builder<'_, '_, '_, '_> {
         match state_admission(
             self.index.contains(key),
             self.pending_keys.contains(key),
-            self.nodes.len(),
+            ProductStateStore::state_count(&self.nodes),
             self.pending_keys.len(),
             self.max_states,
         ) {
@@ -1249,7 +1277,7 @@ impl Builder<'_, '_, '_, '_> {
         match state_admission(
             self.index.contains(key),
             self.pending_keys.contains(key),
-            self.nodes.len(),
+            ProductStateStore::state_count(&self.nodes),
             self.pending_keys.len(),
             self.max_states,
         ) {
@@ -1286,13 +1314,13 @@ impl Builder<'_, '_, '_, '_> {
         if let Some(known) = self.index.get(&key) {
             return Ok(*known);
         }
-        if self.nodes.len() >= self.max_states {
+        if ProductStateStore::state_count(&self.nodes) >= self.max_states {
             return Err(Self::stopped(
                 ModelCheckLimit::ExactProbMaxStates,
                 self.max_states,
             ));
         }
-        let id = self.nodes.len();
+        let id = ProductStateStore::state_count(&self.nodes);
         let initial = parent
             .map(|parent| self.nodes[parent].initial)
             .unwrap_or(initial);
@@ -1300,19 +1328,22 @@ impl Builder<'_, '_, '_, '_> {
             key.model
                 .len()
                 .saturating_add(std::mem::size_of::<ProbKey>())
-                .saturating_add(std::mem::size_of::<Node>())
+                .saturating_add(ProductStateStore::reserved_bytes_per_state(&self.nodes))
                 .saturating_add(std::mem::size_of::<usize>()),
         )?;
         self.index.insert_plain(key.clone(), id);
         self.pending_keys.remove_plain(&key);
-        self.nodes.push(Node {
-            key,
-            model: target.model,
-            truths: target.truths,
-            parent: parent.map(|parent| (parent, step)),
-            initial,
-            resolution: target.resolution,
-        });
+        ProductStateStore::push_state(
+            &mut self.nodes,
+            Node {
+                key,
+                model: target.model,
+                truths: target.truths,
+                parent: parent.map(|parent| (parent, step)),
+                initial,
+                resolution: target.resolution,
+            },
+        );
         if !self.is_decided(id) {
             self.queue.push_back(id);
         }

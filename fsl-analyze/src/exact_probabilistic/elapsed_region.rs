@@ -17,9 +17,9 @@ use serde_json::{json, Value as JsonValue};
 use crate::model_check::{walk_components, Walk};
 
 use super::{
-    configured, fault, lattice_undefined, one, zero, Builder, DState, DigitalNodes,
-    ExactProbLimits, Form, Halt, MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct,
-    ProductAction, ProductRefusal, SourceMap, SourceSet, TraceStep,
+    configured, fault, lattice_undefined, one, zero, Builder, DState, ExactProbLimits, Form, Halt,
+    MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction, ProductRefusal,
+    SourceMap, SourceSet, TraceStep,
 };
 
 type SourceKey = Vec<u8>;
@@ -987,7 +987,7 @@ impl SourceGraph {
             max_transitions,
             cancel,
             locals: SourceMap::new(caller_admission.is_some()),
-            nodes: DigitalNodes::new(),
+            nodes: Vec::new(),
             index: SourceMap::new(caller_admission.is_some()),
             pending_keys: SourceSet::new(caller_admission.is_some()),
             readings: BTreeMap::new(),
