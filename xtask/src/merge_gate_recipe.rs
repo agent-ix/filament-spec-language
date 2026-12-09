@@ -402,7 +402,7 @@ const SOURCE_CONSUMERS: &[ItFilter] = &[
         rule: ItRule::Fixed("extraction_request_refusals"),
     },
     ItFilter {
-        package: "filament-spec-language",
+        package: "fsl-command",
         rule: ItRule::Fixed("formal_source"),
     },
 ];
@@ -476,7 +476,7 @@ const PACKAGE_CONSUMERS: &[ItFilter] = &[
         rule: ItRule::Fixed("roundtrip"),
     },
     ItFilter {
-        package: "filament-spec-language",
+        package: "fsl-command",
         rule: ItRule::Fixed("run_items"),
     },
 ];
@@ -4627,6 +4627,9 @@ mod tests {
         if (package, filter) == ("fsl-eval", "checked_route_owner") {
             return "it_temporal";
         }
+        if (package, filter) == ("filament-spec-language", "bare_package") {
+            return "it_handoff";
+        }
         if package != "fsl-analyze" {
             return "it";
         }
@@ -5969,12 +5972,32 @@ mod tests {
                 };
                 // A module a root loads by `#[path]` from outside `tests/it`
                 // is routed by its own file's rules.
-                let Some(path) = [
-                    format!("{directory}/{module}.rs"),
-                    format!("{directory}/{module}/mod.rs"),
-                ]
-                .into_iter()
-                .find(|path| workspace_root().join(path).is_file()) else {
+                // `it_export` loads its `check_imports` from
+                // `check_imports_root.rs`, because `it` already has a file of
+                // the name; the file name decides which binary a change runs.
+                // The `it` binary's `bare_equality` is an alias of the
+                // helpers file under `checked-handoff`; the module file
+                // itself belongs to `it_handoff`.
+                if (package, target.as_str(), module.as_str())
+                    == ("filament-spec-language", "it", "bare_equality")
+                {
+                    continue;
+                }
+                let renamed = format!("{directory}/{module}_root.rs");
+                let candidates = if (package, target.as_str(), module.as_str())
+                    == ("fsl-command", "it_export", "check_imports")
+                {
+                    vec![renamed]
+                } else {
+                    vec![
+                        format!("{directory}/{module}.rs"),
+                        format!("{directory}/{module}/mod.rs"),
+                    ]
+                };
+                let Some(path) = candidates
+                    .into_iter()
+                    .find(|path| workspace_root().join(path).is_file())
+                else {
                     continue;
                 };
                 routed += 1;
