@@ -581,7 +581,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
                 .to_owned()
         })
         .collect();
-    let evaluator_clause = clause;
+    let evaluator_clause = &clause;
     let mut meter = filament_exact::Meter::new(fsl_replay::AccountingLimits::default().0);
     let window = fsl_eval::temporal::TimestampedTrace::admit_progressed(
         &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause),

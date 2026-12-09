@@ -1937,6 +1937,7 @@ fn the_populations_a_guard_names_join_the_clauses() {
             .sum::<usize>()
     };
     let populations = |package: &CheckedPackage| {
+        use fsl_semantics::source::NodeWalk;
         let node = &package.graph().temporal_clauses()[0];
         let mut named: Vec<String> = node
             .conditions()

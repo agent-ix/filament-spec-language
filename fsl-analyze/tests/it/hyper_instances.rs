@@ -945,12 +945,6 @@ fn run_single(
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
-            facts: world
-                .package
-                .graph()
-                .hyper_clause_facts()
-                .first()
-                .expect("the clause has facts"),
             evaluator_clause: &evaluator_clause,
             subject: subject(),
             letters: &letters,
@@ -1632,6 +1626,12 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
+            facts: world
+                .package
+                .graph()
+                .hyper_clause_facts()
+                .first()
+                .expect("the clause has facts"),
             evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
             letters: &letters,

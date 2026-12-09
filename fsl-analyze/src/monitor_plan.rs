@@ -618,7 +618,7 @@ mod tests {
         .into_value();
         let package = checked.package();
         assert_eq!(package.graph().dispatch_tables().len(), 1);
-        let root = package.graph().state_clause("c").expect("c").body().root();
+        let root = package.graph().state_clause("c").expect("c").body();
         call_closure(package, std::iter::once(root)).expect("the closure")
     }
 

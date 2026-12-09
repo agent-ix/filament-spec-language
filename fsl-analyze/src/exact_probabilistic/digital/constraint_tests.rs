@@ -7,11 +7,11 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
 use filament_exact::{Integer, Rational};
 use fsl_foundation::source::Span;
-use fsl_semantics::check::{QuantifiedFamily};
+use fsl_semantics::check::{QuantifiedFamily}; // 4f
 use ix_trace_rs::trace;
 
 fn part(label: usize, children: Vec<Vec<CheckedClockGuardPart>>) -> CheckedClockGuardPart {
-    let constraint = CheckedClockConstraint::from_parts(
+    let constraint = CheckedClockConstraint::from_parts( // 4f
         ClockId::from_index(label),
         Vec::new(),
         Vec::new(),
@@ -24,7 +24,7 @@ fn part(label: usize, children: Vec<Vec<CheckedClockGuardPart>>) -> CheckedClock
         },
         None,
     );
-    CheckedClockGuardPart::from_parts(
+    CheckedClockGuardPart::from_parts( // 4f
         None,
         Vec::new(),
         Vec::new(),

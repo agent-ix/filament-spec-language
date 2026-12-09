@@ -867,7 +867,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
     )));
     let types = bare.world().expect("the package world reads");
     assert!(matches!(
-        CheckedTemporalClause::of_package_form(form, types.types(), u64::MAX),
+        fsl_semantics::source::package_clause(form, types.types(), u64::MAX),
         Err(PackageClauseRefusal::Profile(TemporalProfile::Timed))
     ));
 }
@@ -1377,7 +1377,7 @@ fn admit_clause(
             declaration: operation.declaration().clone(),
         }),
         operations: graph.scope().operations().clone(),
-        named_populations: clause.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(clause),
     };
     admit_observations(
         graph.model_selections(),
@@ -1605,7 +1605,7 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
         if let filament_exact::ValueType::Reference(object) = &form.over.1 {
             form.populations = model.overlapping_populations(object.clone());
         }
-        let package = filament_checked::model::temporal::CheckedTemporalClause::of_package_form(
+        let (package, package_facts) = fsl_semantics::source::package_clause(
             form,
             world.types(),
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
@@ -1614,7 +1614,10 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
         // FSpec FR-322 "Clause declaration regions": the name row carries the
         // whole declaration's region, so every field, span included, is the
         // source form's (FR-850-AC-8).
-        assert_eq!(package.span(), source.clause().span());
+        assert_eq!(
+            package_facts.span(),
+            crate::fixture_ids::temporal_facts(handoff.compiled.checked().graph(), source).span()
+        );
         assert_eq!(
             format!("{package:?}"),
             format!("{:?}", source.clause()),
@@ -1672,7 +1675,7 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
         let form = bare
             .state_graph_claim_form(&occurrence)
             .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", source.name()));
-        let package = filament_checked::model::state_graph::CheckedStateGraphClaim::of_package_form(
+        let (package, package_facts) = fsl_semantics::source::package_state_graph_claim(
             form,
             world.types(),
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
@@ -1680,18 +1683,22 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
         .unwrap_or_else(|refusal| panic!("{}: {refusal}", source.name()));
         let name = source.name();
         assert_eq!(package.name(), name);
-        assert_eq!(package.span(), source.span(), "{name}");
+        assert_eq!(
+            package_facts.span(),
+            crate::fixture_ids::state_graph_span(handoff.compiled.checked().graph(), source),
+            "{name}"
+        );
         assert_eq!(package.over(), source.over(), "{name}");
         assert_eq!(package.occurrence(), source.occurrence(), "{name}");
         assert_eq!(package.claim().kind(), source.claim().kind(), "{name}");
         assert_eq!(
-            package.claim().requirements(occurrence.node().clone()),
-            source.claim().requirements(occurrence.node().clone()),
+            fsl_semantics::source::state_graph_requirements(package.claim(), occurrence.node().clone()),
+            fsl_semantics::source::state_graph_requirements(source.claim(), occurrence.node().clone()),
             "{name}"
         );
         assert_eq!(
-            std::mem::discriminant(package.form()),
-            std::mem::discriminant(source.form()),
+            std::mem::discriminant(&package.form().view()),
+            std::mem::discriminant(&source.form().view()),
             "{name}"
         );
         for (package, source) in graph_predicates(package.form())
@@ -1748,7 +1755,7 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
     for claim in handoff.compiled.checked().graph().state_graph_claims() {
         let name = claim.name();
         let occurrence = claim.occurrence().expect("an assembled claim");
-        let (from, target) = claim.node_predicates();
+        let (from, target) = fsl_semantics::source::node_predicates(claim.form());
         let roles = [
             (PredicateRole::From, from),
             (PredicateRole::Target, Some(target)),
