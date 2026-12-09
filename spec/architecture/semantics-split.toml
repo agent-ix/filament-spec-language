@@ -6,6 +6,7 @@
 
 version = 1
 source = "fsl-semantics/src"
+surface = "spec/architecture/semantics-root-surface.txt"
 
 [ratchet]
 upward = 19
