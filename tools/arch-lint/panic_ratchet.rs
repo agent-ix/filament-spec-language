@@ -282,7 +282,7 @@ impl SiteCounter {
             .path
             .segments
             .last()
-            .map(|segment| segment.ident.to_string())
+            .map(|segment| segment.ident.unraw().to_string())
         {
             Some(name) if name == "panic" => self.counts.increment("panic_macro"),
             Some(name) if name == "unreachable" => self.counts.increment("unreachable_macro"),
@@ -536,8 +536,18 @@ mod tests {
     }
 
     #[test]
+    fn raw_panic_macro_site_is_rejected_by_count_comparison() {
+        assert_new_site_fails("fn f() { r#panic!(\"stop\"); }", "panic_macro");
+    }
+
+    #[test]
     fn new_unreachable_macro_site_is_rejected_by_count_comparison() {
         assert_new_site_fails("fn f() { unreachable!(); }", "unreachable_macro");
+    }
+
+    #[test]
+    fn raw_unreachable_macro_site_is_rejected_by_count_comparison() {
+        assert_new_site_fails("fn f() { r#unreachable!(); }", "unreachable_macro");
     }
 
     #[test]
