@@ -13,8 +13,8 @@
 //! on the same search, with FR-142's discrete product (FSpec FR-430).
 
 mod certificate;
+pub(crate) use crate::analyze::settlement::zone_check::{stop_cause, undecided_cause};
 pub(crate) use certificate::state_graph_certificate;
-pub(crate) use settle::{stop_cause, undecided_cause};
 mod concretise;
 mod dbm;
 mod divergence;
@@ -24,7 +24,6 @@ mod liveness;
 mod refine;
 mod scale;
 mod search;
-mod settle;
 mod state_graph;
 mod state_graph_zones;
 mod task_certificate;
@@ -46,9 +45,6 @@ pub use search::{
     explore_timed_state_graph, TimedStateGraph, TimedStateGraphEdge, TimedStateGraphNode,
     TimedStateGraphUndefined, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneCheckRequest, ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,
-};
-pub use settle::{
-    settle_timed_refinement, settle_zone_check, ZoneCheckRecord, ZoneItem, ZONE_CERTIFIED,
 };
 pub use state_graph::{
     decide_timed_state_graph, decide_timed_state_graph_with_constraint, TimedStateGraphDecision,

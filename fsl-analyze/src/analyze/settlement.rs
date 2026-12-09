@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Join engine reports to the replay-owned settlement maps.
+
+use crate::contract_check::{ContractReport, ContractWire};
+use crate::exact_probabilistic::{ProductRefusal, ProductStop};
+use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
+use crate::value_check::{ValueCounterexample, ValueReport};
+use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::simulation::NotSimulated;
+use fsl_replay::contract_check::ContractCounterexample;
+use fsl_replay::statistical::SubjectLimits;
+use fsl_replay::{
+    settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord, NotStochasticState,
+    UnavailabilityCause,
+};
+
+pub(crate) mod zone_check;
+pub(crate) use zone_check::{
+    settle_timed_refinement, settle_zone_check, ZoneCheckRecord, ZoneItem, ZONE_CERTIFIED,
+};
+
+/// Settle a product build refusal. A request refusal has no terminal record;
+/// every run stop or settled build failure has an FR-331 result.
+pub(crate) fn settle_product_refusal(
+    refusal: ProductRefusal,
+    subject: SubjectLimits<'_>,
+) -> Result<ExactProbBuildRecord, ProductRefusal> {
+    let issue = match refusal {
+        ProductRefusal::NotMarkovOutput(cause, output) => {
+            return Ok(settle_exact_prob_build_issue(
+                ExactProbBuildIssue::NotMarkov(cause),
+                subject,
+            )
+            .map_err(|issue| ProductRefusal::BuildIssue(Box::new(issue)))?
+            .with_backend_transition(*output));
+        }
+        request @ ProductRefusal::ReferenceOutput(_) => return Err(request),
+        request @ ProductRefusal::BuildIssue(_) => return Err(request),
+        request @ ProductRefusal::Admission(_) => return Err(request),
+        request @ ProductRefusal::NotSimulated(
+            NotSimulated::RequiresBound(_)
+            | NotSimulated::UnboundCapacity(_)
+            | NotSimulated::ConflictingIdentity(_)
+            | NotSimulated::ProtocolInitial(_),
+        ) => return Err(request),
+        ProductRefusal::StrictClockConstraint { span } => {
+            ExactProbBuildIssue::Unsupported(UnavailabilityCause::StrictClockConstraint { span })
+        }
+        ProductRefusal::DelayDistribution { operation } => {
+            ExactProbBuildIssue::Unsupported(UnavailabilityCause::DelayDistribution { operation })
+        }
+        ProductRefusal::ZeroDelayCycle { states } => {
+            let states = states
+                .iter()
+                .map(crate::exact_probabilistic::ProbKey::digital_cycle_identity)
+                .collect();
+            ExactProbBuildIssue::Unsupported(UnavailabilityCause::ZeroDelayCycle { states })
+        }
+        ProductRefusal::TimedFormShape {
+            span,
+            claim,
+            member,
+        } => ExactProbBuildIssue::Unsupported(UnavailabilityCause::TimedFormShape {
+            span,
+            claim,
+            member,
+        }),
+        ProductRefusal::NotStochastic { state, identity } => {
+            ExactProbBuildIssue::Unsupported(UnavailabilityCause::NotStochastic {
+                state: NotStochasticState::Product(state),
+                identity: *identity,
+            })
+        }
+        request @ ProductRefusal::ZeroWeightWindow { .. } => return Err(request),
+        request @ ProductRefusal::WorkloadFreeDelays(_) => return Err(request),
+        request @ ProductRefusal::Document(_) => return Err(request),
+        ProductRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
+            match classify_extent_failure(&failure) {
+                ExtentFailureDisposition::ResourceExhausted => {
+                    ExactProbBuildIssue::ResourceExhausted
+                }
+                ExtentFailureDisposition::Failed(code) => ExactProbBuildIssue::Failed(code),
+            }
+        }
+        ProductRefusal::NotSimulated(
+            refusal @ (NotSimulated::GeneratorMismatch { .. }
+            | NotSimulated::EmptyInitial
+            | NotSimulated::KeyEncoding(_)),
+        ) => ExactProbBuildIssue::Failed(refusal.catalog_code().unwrap_or(CatalogCode::new(
+            "runtime_invariant",
+            "established-invariant-broken",
+        ))),
+        ProductRefusal::Expansion(stop) => ExactProbBuildIssue::Expansion(stop),
+        ProductRefusal::NotMarkov(cause) => ExactProbBuildIssue::NotMarkov(cause),
+        ProductRefusal::UndecidedSuccessor(_) => ExactProbBuildIssue::UndecidedSuccessor,
+        ProductRefusal::PredicateRefused(outcome) => ExactProbBuildIssue::Predicate(*outcome),
+        ProductRefusal::PredicateShared(outcome) => ExactProbBuildIssue::PredicateShared(outcome),
+        ProductRefusal::Translation(_) | ProductRefusal::Internal(_) => {
+            ExactProbBuildIssue::BrokenInvariant
+        }
+        ProductRefusal::Stopped(ProductStop::NativeConstruction(stop)) => {
+            ExactProbBuildIssue::Expansion(stop)
+        }
+        ProductRefusal::Stopped(ProductStop::Limit { limit, value }) => {
+            ExactProbBuildIssue::Limit { limit, value }
+        }
+        ProductRefusal::Stopped(ProductStop::Cancelled(source)) => {
+            ExactProbBuildIssue::Cancelled(source)
+        }
+    };
+    settle_exact_prob_build_issue(issue, subject)
+        .map_err(|issue| ProductRefusal::BuildIssue(Box::new(issue)))
+}
+
+/// Settle a value arm report and retain its reproduced counterexample.
+pub(crate) fn value(
+    report: ValueReport,
+    index: fsl_foundation::RequestIndex,
+    backend: fsl_foundation::BackendId,
+) -> (fsl_replay::TerminalRecord, Option<ValueCounterexample>) {
+    match report {
+        ValueReport::Unsupported(form, reason) => (
+            fsl_replay::settle::value_check::settle_value_unsupported(index, backend, form, reason),
+            None,
+        ),
+        ValueReport::Found(outcome, parameters, claim) => {
+            let (record, reproduced) =
+                fsl_replay::settle::value_check::settle_value_outcome(index, backend, outcome);
+            let counterexample = reproduced.map(|reproduced| ValueCounterexample {
+                claim,
+                parameters,
+                reproduced,
+            });
+            (record, counterexample)
+        }
+    }
+}
+
+/// Settle a contract arm report and retain its reproduced counterexample.
+pub(crate) fn contract(
+    report: ContractReport,
+    index: fsl_foundation::RequestIndex,
+    backend: fsl_foundation::BackendId,
+) -> (
+    fsl_replay::TerminalRecord,
+    Option<(ContractCounterexample, ContractWire)>,
+) {
+    match report {
+        ContractReport::Unsupported(form, reason) => (
+            fsl_replay::settle::contract_check::settle_contract_unsupported(
+                index, backend, form, reason,
+            ),
+            None,
+        ),
+        ContractReport::CrossModelState(form, models) => (
+            fsl_replay::settle::contract_check::settle_contract_cross_model_state(
+                index, backend, form, models,
+            ),
+            None,
+        ),
+        ContractReport::Found(outcome) => {
+            fsl_replay::settle::contract_check::settle_contract_outcome(index, backend, outcome)
+        }
+    }
+}

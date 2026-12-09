@@ -50,6 +50,7 @@ mod residual;
 mod reward_interval;
 mod route;
 mod rows;
+#[cfg(test)]
 mod settle;
 mod tail;
 mod unbounded;
@@ -280,7 +281,6 @@ pub(crate) use route::{
     TimedRoute,
 };
 pub use rows::free_delays_choice;
-pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
 pub(crate) use unbounded::same_action;

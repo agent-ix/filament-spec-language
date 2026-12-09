@@ -22,12 +22,10 @@ use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;
 use ix_trace_rs::implements;
 
-use super::refine::{
+use crate::zone_check::{
     TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
-    TimedRefinementUndecided, TimedSafetyOutcome,
-};
-use super::search::{
-    ZoneCheckLimit, ZoneCheckOutcome, ZoneCheckRefusal, ZoneReduction, ZoneStop, ZoneUndecided,
+    TimedRefinementUndecided, TimedSafetyOutcome, ZoneCheckLimit, ZoneCheckOutcome,
+    ZoneCheckRefusal, ZoneReduction, ZoneStop, ZoneUndecided,
 };
 
 /// The settlement method of an EN-6 record (FR-235).

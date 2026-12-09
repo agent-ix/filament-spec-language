@@ -151,11 +151,11 @@ pub use simulation_item::{SimulationItem, SimulationMode, SimulationSelection};
 pub use state_graph_item::AlterEvidence;
 pub use state_graph_item::PackageStateGraphSubject;
 
+use crate::analyze::settlement::ZoneCheckRecord;
 use crate::provider::{
     ExternalProvider, ProviderOptions, ProviderRegistrationCause, ProviderRegistrationRefusal,
     ProviderReport,
 };
-use crate::zone_check::ZoneCheckRecord;
 use crate::{contract_check, model_check, statistical, value_check, zone_check};
 
 pub use fsl_replay::outcome::accounting::{BackendTool, EmptyToolMember};
@@ -5750,7 +5750,8 @@ fn settle_reference_output_error(
     let classified = if let Some(source) = error.cancellation() {
         TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
     } else if let ReferenceOutputError::Codec(ReferenceCodecError::Key {
-        source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)), ..
+        source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)),
+        ..
     }) = error.as_ref()
     {
         TerminalRecord::incomplete(
@@ -6069,7 +6070,7 @@ fn settle(
         }
         EngineReport::Model(model) => settle_model_record(model, index, backend, output_admission)?,
         EngineReport::Value(report) => {
-            let (settled_record, counterexample) = value_check::settle(*report, index, backend);
+            let (settled_record, counterexample) = settlement::value(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
             settled.value_check = counterexample.map(Box::new);
             settled
@@ -6100,7 +6101,7 @@ fn settle(
             settled
         }
         EngineReport::Contract(report) => {
-            let (settled_record, counterexample) = contract_check::settle(*report, index, backend);
+            let (settled_record, counterexample) = settlement::contract(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
             settled.contract_check = counterexample.map(|(found, wire)| Spelled {
                 found: Box::new(found),
@@ -6779,8 +6780,7 @@ fn settle(
             }
             Overlay::ConsumingUse(failure, claim) => {
                 let error = Box::new(fsl_replay::ReferenceOutputError::UseSource(failure));
-                let refusal =
-                    settle_reference_output_error(index, overlay_backend.clone(), error);
+                let refusal = settle_reference_output_error(index, overlay_backend.clone(), error);
                 settled.settlement = refusal.settlement;
                 settled.reference_output_error = refusal.reference_output_error;
                 settled.backend_counterexample = None;
@@ -9762,5 +9762,6 @@ mod host_allocation_tests {
     }
 }
 
+pub(crate) mod settlement;
 #[cfg(test)]
 mod terminal_storage_tests;

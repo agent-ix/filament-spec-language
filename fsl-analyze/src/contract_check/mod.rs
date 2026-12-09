@@ -686,36 +686,6 @@ fn check_item(index: RequestIndex, request: ContractRequest<'_>, cancel: &Cancel
     report.with_accounting(accounting)
 }
 
-/// Settle the arm's report as the item's FR-331 terminal record (FSpec
-/// FR-483 "Outcomes and their mapping"), with the counterexample a
-/// `refuted` item keeps.
-pub(crate) fn settle(
-    report: ContractReport,
-    index: RequestIndex,
-    backend: fsl_foundation::BackendId,
-) -> (
-    fsl_replay::TerminalRecord,
-    Option<(ContractCounterexample, ContractWire)>,
-) {
-    match report {
-        ContractReport::Unsupported(form, reason) => (
-            fsl_replay::settle::contract_check::settle_contract_unsupported(
-                index, backend, form, reason,
-            ),
-            None,
-        ),
-        ContractReport::CrossModelState(form, models) => (
-            fsl_replay::settle::contract_check::settle_contract_cross_model_state(
-                index, backend, form, models,
-            ),
-            None,
-        ),
-        ContractReport::Found(outcome) => {
-            fsl_replay::settle::contract_check::settle_contract_outcome(index, backend, outcome)
-        }
-    }
-}
-
 /// The target of an executable refinement simulation over its route-owned
 /// typed input, or why the arm does not decide it.
 #[implements("FR-940-AC-54")]

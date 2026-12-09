@@ -543,32 +543,6 @@ pub(crate) fn value_item_in<'a>(
     )
 }
 
-/// Settle the arm's report as the item's FR-331 terminal record (FSpec
-/// FR-483 "Outcomes and their mapping"), with the counterexample a
-/// `refuted` item keeps.
-pub(crate) fn settle(
-    report: ValueReport,
-    index: RequestIndex,
-    backend: fsl_foundation::BackendId,
-) -> (fsl_replay::TerminalRecord, Option<ValueCounterexample>) {
-    match report {
-        ValueReport::Unsupported(form, reason) => (
-            fsl_replay::settle::value_check::settle_value_unsupported(index, backend, form, reason),
-            None,
-        ),
-        ValueReport::Found(outcome, parameters, claim) => {
-            let (record, reproduced) =
-                fsl_replay::settle::value_check::settle_value_outcome(index, backend, outcome);
-            let counterexample = reproduced.map(|reproduced| ValueCounterexample {
-                claim,
-                parameters,
-                reproduced,
-            });
-            (record, counterexample)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -610,7 +584,7 @@ mod tests {
         use fsl_replay::{InconclusiveCause, TerminalValue};
         let settle_one = |outcome| {
             let report = ValueReport::Found(outcome, Vec::new(), claim_key());
-            settle(
+            crate::analyze::settlement::value(
                 report,
                 RequestIndex::new(0),
                 fsl_foundation::BackendId::new("value-checker"),
