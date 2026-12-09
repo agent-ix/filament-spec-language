@@ -12,10 +12,9 @@ use filament_exact::ValueType;
 >>>>>>> c2667d1215 (Move transfer selection into fsl-analyze adapter)
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_analyze::analyze::document::{
-    analyze_document, resolve_items, AnalyzeRun, DocumentSelection, ItemSelection, ResolvedItem,
-    SubjectSelection,
+    resolve_items, DocumentSelection, ItemSelection, ResolvedItem, SubjectSelection,
 };
-use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, SourceProvision};
+use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_foundation::Code;
 use fsl_replay::planner::{read_premise_item, ItemKey, TransferPremiseValue};
 use fsl_replay::spine::CheckedUnit;
@@ -453,8 +452,18 @@ impl Transfer<'_> {
                 },
             );
         }
-        let abstract_subject = subject(&member.abstract_subject.initial, &refs, "abstract")?;
-        let concrete = subject(&member.concrete.initial, &refs, "concrete")?;
+        let abstract_subject = fsl_analyze::transfer_adapter::transfer_subject(
+            &member.abstract_subject.initial,
+            &refs,
+            "abstract",
+        )
+        .map_err(|refusal| invalid(refusal.member, refusal.reason))?;
+        let concrete = fsl_analyze::transfer_adapter::transfer_subject(
+            &member.concrete.initial,
+            &refs,
+            "concrete",
+        )
+        .map_err(|refusal| invalid(refusal.member, refusal.reason))?;
         for subject in [&abstract_subject, &concrete] {
             subject
                 .check_universes(&documents)
@@ -573,23 +582,24 @@ impl Transfer<'_> {
         refinement: &CheckedRefinement,
         subjects: &Subjects,
     ) -> Result<Vec<ItemSelection>> {
-        selections(json!([{
+        fsl_analyze::transfer_adapter::read_transfer_selections(json!([{
             "claim": refinement.name(),
             "kind": "refinement",
             "temporal": {
                 "item_kind": "refinement",
-                "subject": subject_wire(&subjects.concrete),
+                "subject": fsl_analyze::transfer_adapter::transfer_subject_wire(&subjects.concrete),
                 "abstract_subject": {
                     "identity": refinement.abstract_model_selection().identity,
                     "initial_states": subjects
                         .abstract_subject
                         .initial_states
                         .iter()
-                        .map(selection_wire)
+                        .map(fsl_analyze::transfer_adapter::transfer_selection_wire)
                         .collect::<Vec<_>>(),
                 },
             },
         }]))
+        .map_err(|error| invalid("refinement_transfer", error.to_string()))
     }
 
     /// One abstract claim item per clause, over the abstract subject; a
@@ -603,7 +613,7 @@ impl Transfer<'_> {
             .clauses
             .iter()
             .map(|node| {
-                let mut temporal = json!({"subject": subject_wire(&subjects.abstract_subject)});
+                let mut temporal = json!({"subject": fsl_analyze::transfer_adapter::transfer_subject_wire(&subjects.abstract_subject)});
                 if matches!(node.clause().property_form(), Some(PropertyForm::Liveness)) {
                     temporal["stutter_closure"] = json!(true);
                 }
@@ -614,7 +624,8 @@ impl Transfer<'_> {
                 })
             })
             .collect();
-        selections(Value::Array(items))
+        fsl_analyze::transfer_adapter::read_transfer_selections(Value::Array(items))
+            .map_err(|error| invalid("refinement_transfer", error.to_string()))
     }
 
     /// `resolved`'s slot identity and request item wire over `subject`.
@@ -645,36 +656,22 @@ impl Transfer<'_> {
         items: Vec<ResolvedItem>,
         limits: AnalyzeLimits,
     ) -> Result<Vec<Value>> {
-        let mut provision = SourceProvision::default();
-        for source in std::iter::once(self.checked.source()).chain(self.checked.libraries()) {
-            provision.insert(source.reference(), source.text().as_bytes().to_vec());
-        }
-        let analyzed = analyze_document(
-            AnalyzeRun {
-                source_observation: None,
-                selections: &[],
-                package,
-                binding,
-                provision,
-                items,
-                engines: self.settle.engines,
-                limits,
-                certification: super::analyze::certification_for_profile(
-                    self.certification_override,
-                    package.graph().assurance_profile_selected(),
-                ),
-                invocation: None,
-            },
+        fsl_analyze::transfer_adapter::analyze_transfer_items(
+            &self.checked,
+            package,
+            binding,
+            items,
+            self.settle.engines,
+            limits,
+            super::analyze::certification_for_profile(
+                self.certification_override,
+                package.graph().assurance_profile_selected(),
+            ),
             self.settle.negotiate,
             self.settle.cancel,
         )
-        .map_err(super::analyze::analyze_document_cause)?;
-        analyzed
-            .0
-            .get("items")
-            .and_then(Value::as_array)
-            .cloned()
-            .ok_or(RunCause::AnalyzeFault)
+        .map_err(super::analyze::analyze_document_cause)?
+        .ok_or(RunCause::AnalyzeFault)
     }
 }
 
@@ -683,51 +680,6 @@ fn clone_claim(item: &ResolvedItem) -> Result<ResolvedItem> {
         ResolvedItem::Claim(claim) => Ok(ResolvedItem::Claim(Box::new((**claim).clone()))),
         _ => Err(RunCause::AnalyzeFault),
     }
-}
-
-fn selections(items: Value) -> Result<Vec<ItemSelection>> {
-    serde_json::from_value(items).map_err(|error| invalid("refinement_transfer", error.to_string()))
-}
-
-fn subject(
-    initial: &[String],
-    references: &std::collections::BTreeMap<String, DocumentSelection>,
-    side: &str,
-) -> Result<fsl_analyze::analyze::document::SubjectSelection> {
-    let initial_states = initial
-        .iter()
-        .enumerate()
-        .map(|(index, key)| {
-            references.get(key).cloned().ok_or_else(|| {
-                invalid(
-                    format!("/refinement_transfer/{side}/initial/{index}"),
-                    "initial snapshot key is absent from observations",
-                )
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(fsl_analyze::analyze::document::SubjectSelection {
-        universes: initial_states.clone(),
-        initial_states,
-        proof_bounds: Vec::new(),
-        protocol: None,
-        memory: Vec::new(),
-    })
-}
-
-fn subject_wire(subject: &fsl_analyze::analyze::document::SubjectSelection) -> Value {
-    json!({
-        "initial_states": subject.initial_states.iter().map(selection_wire).collect::<Vec<_>>(),
-        "universes": subject.universes.iter().map(selection_wire).collect::<Vec<_>>(),
-        "proof_bounds": subject.proof_bounds,
-    })
-}
-
-fn selection_wire(selection: &DocumentSelection) -> Value {
-    json!({
-        "authority": selection.authority,
-        "identity": selection.identity,
-    })
 }
 
 /// The slot value an analyze item `record` settled: its result label, and

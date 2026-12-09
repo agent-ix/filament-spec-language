@@ -3,10 +3,13 @@
 
 use filament_exact::{Integer, Rational};
 use fsl_model_intake::hybrid::{self as form, ExpressionForm, HybridForm};
-use fsl_semantics::check::{CheckedHybridModel, CheckedHybridSynthesis, HybridPlanGoal};
+use fsl_semantics::check::{
+    CheckedHybridModel, CheckedHybridSynthesis, CheckedSynthesis, HybridPlanGoal, ModeIndex,
+};
 use ix_trace_rs::implements;
+use serde_json::Value;
 
-use crate::plan_search::{PlanLimit, PlanSearchLimits};
+use crate::plan_search::{PlanExplored, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus};
 
 /// Why an emitted hybrid candidate did not pass checked-package admission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -498,6 +501,263 @@ pub enum ScheduleFailure {
     Unsupported,
     /// The original caller stopped preparation with this cause.
     Cancelled(fsl_replay::CancelCause),
+}
+
+/// The rendered names and dwell values for a proved hybrid plan.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HybridPlanRender {
+    /// Initial mode name.
+    pub initial_mode: String,
+    /// Goal mode name.
+    pub target_mode: String,
+    /// Target operation and its exact dwell.
+    pub steps: Vec<HybridPlanStep>,
+}
+
+/// One checked transition in a rendered hybrid plan.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HybridPlanStep {
+    /// Target operation name.
+    pub operation: String,
+    /// Exact dwell before the operation.
+    pub delay: Rational,
+}
+
+/// The settled result of hybrid plan adapter execution.
+#[derive(Debug)]
+pub enum HybridPlanExecution {
+    /// The adapter cannot produce an outcome because a capability is absent.
+    Unsupported { reason: Value },
+    /// A plan result and optional rendering for the command outcome writer.
+    Plan {
+        result: PlanResult,
+        rendered: Option<HybridPlanRender>,
+    },
+}
+
+/// An invariant failure while running a checked hybrid plan.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum HybridPlanExecutionFailure {
+    /// A checked declaration or model invariant did not hold.
+    #[error("{0}")]
+    Invariant(&'static str),
+    /// The provider returned a trace outside the request's declared bounds.
+    #[error("provider trace {code} at {pointer} violates its bounds")]
+    InvalidTrace { code: String, pointer: String },
+}
+
+/// Run the checked hybrid-plan adapter and return a typed plan result.
+#[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
+pub fn execute_hybrid_plan(
+    package: &fsl_package::CheckedPackage,
+    checked: &CheckedSynthesis,
+    engines: &crate::analyze::Engines,
+    cancel: &filament_exact::Cancel,
+    wire: &fsl_semantics::check::wire_id::WireGraph,
+    synthesis_node: &filament_exact::NodeKey,
+    grid: &Rational,
+    deadline_ms: Option<u64>,
+) -> Result<HybridPlanExecution, HybridPlanExecutionFailure> {
+    let model_name = checked
+        .grammar_name()
+        .rsplit("::")
+        .next()
+        .filter(|name| !name.is_empty())
+        .ok_or(HybridPlanExecutionFailure::Invariant(
+            "the checked hybrid grammar has no model name",
+        ))?;
+    let model = package
+        .graph()
+        .hybrid_models()
+        .iter()
+        .find(|model| model.name.as_str() == model_name)
+        .ok_or(HybridPlanExecutionFailure::Invariant(
+            "the checked hybrid plan model is missing",
+        ))?;
+    let Some(goal_name) = checked.hybrid_goal_mode() else {
+        return Ok(HybridPlanExecution::Unsupported {
+            reason: serde_json::json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
+        });
+    };
+    let Some(goal_mode) = model
+        .modes
+        .iter()
+        .position(|mode| mode.name.as_str() == goal_name)
+        .map(ModeIndex::new)
+    else {
+        return Ok(HybridPlanExecution::Unsupported {
+            reason: serde_json::json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
+        });
+    };
+    let schedule = match one_step_schedule(package.graph(), model, goal_mode, grid, cancel) {
+        Ok(schedule) => schedule,
+        Err(ScheduleFailure::GridExhausted) => {
+            return Ok(HybridPlanExecution::Plan {
+                result: empty_plan_result(
+                    PlanStatus::Incomplete,
+                    Some(crate::plan_search::PlanStopCause::GridExhausted {
+                        dwell_grid: grid.clone(),
+                    }),
+                ),
+                rendered: None,
+            });
+        }
+        Err(ScheduleFailure::Cancelled(cause)) => {
+            return Ok(HybridPlanExecution::Plan {
+                result: empty_plan_result(
+                    PlanStatus::Incomplete,
+                    Some(crate::plan_search::PlanStopCause::Cancelled(cause)),
+                ),
+                rendered: None,
+            });
+        }
+        Err(ScheduleFailure::Unsupported) => {
+            return Ok(HybridPlanExecution::Plan {
+                result: empty_plan_result(PlanStatus::Inconclusive, None),
+                rendered: None,
+            });
+        }
+    };
+    let provider_request = fsl_replay::HybridPlanSolveRequest {
+        graph: package.graph(),
+        wire,
+        model,
+        synthesis: synthesis_node,
+        schedule: &schedule,
+        goal_mode,
+        budget: fsl_replay::SolverBudget::default(),
+        options: std::collections::BTreeMap::new(),
+        deadline_ms,
+    };
+    let Some(answer) = engines.solve_hybrid_plan(&provider_request, cancel) else {
+        return Ok(HybridPlanExecution::Unsupported {
+            reason: serde_json::json!({"type": "unavailable-capability", "capability": "hybrid-plan-validation"}),
+        });
+    };
+    if let Err(trace_error) = answer.check_trace_bounds() {
+        return Err(HybridPlanExecutionFailure::InvalidTrace {
+            code: trace_error.code.as_str().to_owned(),
+            pointer: trace_error.pointer,
+        });
+    }
+    if let Some(cause) = cancel.cause() {
+        return Ok(HybridPlanExecution::Plan {
+            result: empty_plan_result(
+                PlanStatus::Incomplete,
+                Some(crate::plan_search::PlanStopCause::Cancelled(cause)),
+            ),
+            rendered: None,
+        });
+    }
+    let _elapsed = schedule
+        .elapsed()
+        .ok_or(HybridPlanExecutionFailure::Invariant(
+            "the hybrid schedule is malformed",
+        ))?;
+    let validated = match answer.verdict {
+        fsl_replay::HybridPlanVerdict::Validated => {
+            answer.check_exact_certificate(&provider_request).is_ok()
+        }
+        fsl_replay::HybridPlanVerdict::Infeasible
+        | fsl_replay::HybridPlanVerdict::Inconclusive
+        | fsl_replay::HybridPlanVerdict::Unsupported(_) => false,
+    };
+    if !validated {
+        return Ok(HybridPlanExecution::Plan {
+            result: empty_plan_result(PlanStatus::Inconclusive, None),
+            rendered: None,
+        });
+    }
+    let initial_mode = model
+        .initial
+        .first()
+        .map(|initial| initial.mode)
+        .ok_or(HybridPlanExecutionFailure::Invariant(
+            "the hybrid model has no initial mode",
+        ))?;
+    let initial_mode = model
+        .modes
+        .get(initial_mode.get())
+        .map(|mode| mode.name.as_str().to_owned())
+        .ok_or(HybridPlanExecutionFailure::Invariant(
+            "the hybrid model's initial mode is out of range",
+        ))?;
+    let target_mode = model
+        .modes
+        .get(goal_mode.get())
+        .map(|mode| mode.name.as_str().to_owned())
+        .ok_or(HybridPlanExecutionFailure::Invariant(
+            "the hybrid plan goal mode is out of range",
+        ))?;
+    if schedule.dwells.len() != schedule.target_modes.len() {
+        return Err(HybridPlanExecutionFailure::Invariant(
+            "the hybrid schedule has mismatched dwell and target mode counts",
+        ));
+    }
+    let steps = schedule
+        .dwells
+        .iter()
+        .zip(&schedule.target_modes)
+        .map(|(delay, target)| {
+            let operation = model
+                .modes
+                .get(target.get())
+                .map(|mode| mode.name.as_str().to_owned())
+                .ok_or(HybridPlanExecutionFailure::Invariant(
+                    "the hybrid schedule target mode is out of range",
+                ))?;
+            Ok(HybridPlanStep {
+                operation,
+                delay: delay.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let length = u64::try_from(schedule.dwells.len()).unwrap_or(u64::MAX);
+    let result = PlanResult {
+        status: PlanStatus::Feasible,
+        plan: Some(crate::plan_search::ReportedPlan {
+            states: Vec::new(),
+            scenarios: Vec::new(),
+            steps: Vec::new(),
+        }),
+        objective: Some(Rational::from_integer(Integer::from(length))),
+        bound: None,
+        certificate: None,
+        certified: true,
+        explored: PlanExplored {
+            states: 1,
+            work: 1,
+            nan_objectives: 0,
+            undefined_objectives: 0,
+        },
+        cause: None,
+        negative_step: None,
+    };
+    Ok(HybridPlanExecution::Plan {
+        result,
+        rendered: Some(HybridPlanRender {
+            initial_mode,
+            target_mode,
+            steps,
+        }),
+    })
+}
+
+fn empty_plan_result(
+    status: PlanStatus,
+    cause: Option<crate::plan_search::PlanStopCause>,
+) -> PlanResult {
+    PlanResult {
+        status,
+        plan: None,
+        objective: None,
+        bound: None,
+        certificate: None,
+        certified: false,
+        explored: PlanExplored::default(),
+        cause,
+        negative_step: None,
+    }
 }
 
 /// Derive a checked one-step candidate through the hybrid reference provider.

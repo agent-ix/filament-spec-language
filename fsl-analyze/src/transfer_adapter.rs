@@ -16,6 +16,12 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 use serde_json::Value;
 
+use crate::analyze::document::{
+    analyze_document, AnalyzeDocumentError, AnalyzeRun, DocumentSelection, ItemSelection,
+    ResolvedItem, SubjectSelection,
+};
+use crate::analyze::{AnalyzeLimits, Engines, SourceProvision, SubjectBinding};
+
 /// Checked declarations selected for one refinement transfer.
 pub struct SelectedTransfer<'g> {
     /// The selected checked refinement.
@@ -205,6 +211,102 @@ fn declaration_kind(graph: &fsl_semantics::CheckedGraph, name: &str) -> Option<&
             .any(|node| node.clause().name() == name)
             .then_some("temporal clause")
     }
+}
+
+/// A missing or repeated initial snapshot reference while forming a transfer subject.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TransferSubjectRefusal {
+    /// The request member to report.
+    pub member: String,
+    /// Why the selected snapshot cannot form a subject.
+    pub reason: &'static str,
+}
+
+/// Build one abstract or concrete transfer subject from the request's observation keys.
+#[implements("FR-1031-AC-1")]
+pub fn transfer_subject(
+    initial: &[String],
+    references: &std::collections::BTreeMap<String, DocumentSelection>,
+    side: &str,
+) -> Result<SubjectSelection, TransferSubjectRefusal> {
+    let initial_states = initial
+        .iter()
+        .enumerate()
+        .map(|(index, key)| {
+            references
+                .get(key)
+                .cloned()
+                .ok_or_else(|| TransferSubjectRefusal {
+                    member: format!("/refinement_transfer/{side}/initial/{index}"),
+                    reason: "initial snapshot key is absent from observations",
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(SubjectSelection {
+        universes: initial_states.clone(),
+        initial_states,
+        proof_bounds: Vec::new(),
+        protocol: None,
+        memory: Vec::new(),
+    })
+}
+
+/// Encode a transfer subject using the analyze document's wire fields.
+pub fn transfer_subject_wire(subject: &SubjectSelection) -> Value {
+    serde_json::json!({
+        "initial_states": subject.initial_states.iter().map(transfer_selection_wire).collect::<Vec<_>>(),
+        "universes": subject.universes.iter().map(transfer_selection_wire).collect::<Vec<_>>(),
+        "proof_bounds": subject.proof_bounds,
+    })
+}
+
+/// Encode a selected observation reference using the analyze document's wire fields.
+pub fn transfer_selection_wire(selection: &DocumentSelection) -> Value {
+    serde_json::json!({
+        "authority": selection.authority,
+        "identity": selection.identity,
+    })
+}
+
+/// Read item selections built for the checked transfer request.
+pub fn read_transfer_selections(items: Value) -> Result<Vec<ItemSelection>, serde_json::Error> {
+    serde_json::from_value(items)
+}
+
+/// Settle the native analyze items used as premises for one refinement transfer.
+#[implements("FR-531-AC-69")]
+pub fn analyze_transfer_items(
+    checked: &fsl_replay::spine::CheckedUnit,
+    package: &fsl_package::CheckedPackage,
+    binding: SubjectBinding<'_>,
+    items: Vec<ResolvedItem>,
+    engines: &Engines,
+    limits: AnalyzeLimits,
+    certification: CertificationPolicy,
+    negotiate: &dyn crate::analyze::document::Negotiate,
+    cancel: &filament_exact::Cancel,
+) -> Result<Option<Vec<Value>>, AnalyzeDocumentError> {
+    let mut provision = SourceProvision::default();
+    for source in std::iter::once(checked.source()).chain(checked.libraries()) {
+        provision.insert(source.reference(), source.text().as_bytes().to_vec());
+    }
+    let analyzed = analyze_document(
+        AnalyzeRun {
+            source_observation: None,
+            selections: &[],
+            package,
+            binding,
+            provision,
+            items,
+            engines,
+            limits,
+            certification,
+            invocation: None,
+        },
+        negotiate,
+        cancel,
+    )?;
+    Ok(analyzed.0.get("items").and_then(Value::as_array).cloned())
 }
 
 /// Build and settle one transfer from checked declarations and admitted premises.
@@ -442,7 +544,7 @@ mod tests {
     use fsl_replay::planner::{PlannerValue, StepArm, StepForStep, StepRow};
     use ix_trace_rs::trace;
 
-    use super::{exit_code, step_for_step_value};
+    use super::{exit_code, step_for_step_value, transfer_subject};
 
     #[trace("TC-2920", "FR-1030-AC-2")]
     #[test]
@@ -484,6 +586,22 @@ mod tests {
         assert_eq!(
             exit_code([PlannerValue::Proved, PlannerValue::Incomplete].into_iter()),
             22
+        );
+    }
+
+    #[trace("FR-1031-AC-1")]
+    #[test]
+    fn transfer_subject_requires_every_initial_key_to_name_an_observation() {
+        let refusal = transfer_subject(
+            &["absent".to_owned()],
+            &std::collections::BTreeMap::new(),
+            "abstract",
+        )
+        .expect_err("an initial key absent from observations is refused");
+        assert_eq!(refusal.member, "/refinement_transfer/abstract/initial/0");
+        assert_eq!(
+            refusal.reason,
+            "initial snapshot key is absent from observations"
         );
     }
 }

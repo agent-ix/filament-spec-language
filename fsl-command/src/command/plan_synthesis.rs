@@ -12,12 +12,9 @@
 
 use std::time::Duration;
 
-use filament_exact::{Cancel, Integer};
+use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
-use fsl_analyze::hybrid_plan_adapter::ScheduleFailure;
-use fsl_analyze::plan_search::{
-    PlanExplored, PlanLengths, PlanResult, PlanSearchError, PlanStatus, ReportedPlan,
-};
+use fsl_analyze::plan_search::{PlanLengths, PlanResult, PlanSearchError};
 use fsl_analyze::plan_source::{PlanSourceError, SourcePlan};
 use fsl_eval::simulation::model::{
     declaration_identity_text, typed_value_json, ExpansionLimits, ModelCheckInput, ModelSimState,
@@ -447,39 +444,6 @@ fn run_hybrid_plan(
         objective: &objective,
         limits: &request.limits,
     };
-    let model_name = checked
-        .grammar_name()
-        .rsplit("::")
-        .next()
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| method_failure("the checked hybrid grammar has no model name"))?;
-    let Some(model) = package
-        .graph()
-        .hybrid_models()
-        .iter()
-        .find(|model| model.name.as_str() == model_name)
-    else {
-        return Err(method_failure("the checked hybrid plan model is missing"));
-    };
-    let Some(goal_name) = checked.hybrid_goal_mode() else {
-        let outcome = plan_request::unsupported_outcome(
-            header,
-            json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
-        );
-        return Ok((plan_request::UNSUPPORTED_EXIT, outcome));
-    };
-    let Some(goal_mode) = model
-        .modes
-        .iter()
-        .position(|mode| mode.name.as_str() == goal_name)
-        .map(fsl_semantics::check::ModeIndex::new)
-    else {
-        let outcome = plan_request::unsupported_outcome(
-            header,
-            json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
-        );
-        return Ok((plan_request::UNSUPPORTED_EXIT, outcome));
-    };
     let Some(grid) = request.dwell_grid.as_ref() else {
         return Err(super::synthesis::after_package_read(request_refusal(
             PlanRequestRefusal {
@@ -488,215 +452,81 @@ fn run_hybrid_plan(
             },
         )));
     };
-    let schedule = match fsl_analyze::hybrid_plan_adapter::one_step_schedule(
-        package.graph(),
-        model,
-        goal_mode,
-        grid,
-        cancel,
-    ) {
-        Ok(schedule) => schedule,
-        Err(ScheduleFailure::GridExhausted) => {
-            let mut result = PlanResult {
-                status: PlanStatus::Incomplete,
-                plan: None,
-                objective: None,
-                bound: None,
-                certificate: None,
-                certified: false,
-                explored: PlanExplored::default(),
-                cause: Some(fsl_analyze::plan_search::PlanStopCause::GridExhausted {
-                    dwell_grid: grid.clone(),
-                }),
-                negative_step: None,
-            };
-            let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
-                .map_err(plan_failure)?;
-            return Ok((plan_request::exit_code(result.status), outcome));
-        }
-        Err(ScheduleFailure::Cancelled(cause)) => {
-            let mut result = PlanResult {
-                status: PlanStatus::Incomplete,
-                plan: None,
-                objective: None,
-                bound: None,
-                certificate: None,
-                certified: false,
-                explored: PlanExplored::default(),
-                cause: Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(cause)),
-                negative_step: None,
-            };
-            let outcome = plan_request::plan_outcome(header, &mut result, None, None)
-                .map_err(plan_failure)?;
-            return Ok((plan_request::exit_code(result.status), outcome));
-        }
-        Err(ScheduleFailure::Unsupported) => {
-            let mut result = PlanResult {
-                status: PlanStatus::Inconclusive,
-                plan: None,
-                objective: None,
-                bound: None,
-                certificate: None,
-                certified: false,
-                explored: PlanExplored::default(),
-                cause: None,
-                negative_step: None,
-            };
-            let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
-                .map_err(plan_failure)?;
-            return Ok((plan_request::exit_code(PlanStatus::Inconclusive), outcome));
-        }
-    };
     let deadline_ms = request
         .deadline_ms
         .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()))
         .map(|remaining| u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX));
-    let provider_request = fsl_replay::HybridPlanSolveRequest {
-        graph: package.graph(),
+    let execution = fsl_analyze::hybrid_plan_adapter::execute_hybrid_plan(
+        package,
+        checked,
+        engines,
+        cancel,
         wire,
-        model,
-        synthesis: synthesis_node,
-        schedule: &schedule,
-        goal_mode,
-        budget: fsl_replay::SolverBudget::default(),
-        options: std::collections::BTreeMap::new(),
+        synthesis_node,
+        grid,
         deadline_ms,
-    };
-    let Some(answer) = engines.solve_hybrid_plan(&provider_request, cancel) else {
-        let outcome = plan_request::unsupported_outcome(
-            header,
-            json!({"type": "unavailable-capability", "capability": "hybrid-plan-validation"}),
-        );
-        return Ok((plan_request::UNSUPPORTED_EXIT, outcome));
-    };
-    if let Err(trace_error) = answer.check_trace_bounds() {
-        return Err(refusal(
-            &trace_error.pointer,
-            "invalid-result",
-            format!("{}: {}", trace_error.code.as_str(), trace_error.pointer),
-        ));
-    }
-    if let Some(cause) = cancel.cause() {
-        let mut result = PlanResult {
-            status: PlanStatus::Incomplete,
-            plan: None,
-            objective: None,
-            bound: None,
-            certificate: None,
-            certified: false,
-            explored: PlanExplored::default(),
-            cause: Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(cause)),
-            negative_step: None,
-        };
-        let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
-            .map_err(plan_failure)?;
-        return Ok((plan_request::exit_code(result.status), outcome));
-    }
-    let elapsed = schedule
-        .elapsed()
-        .ok_or_else(|| method_failure("the hybrid schedule is malformed"))?;
-    let validated = match answer.verdict {
-        fsl_replay::HybridPlanVerdict::Validated => {
-            answer.check_exact_certificate(&provider_request).is_ok()
+    )
+    .map_err(|failure| match failure {
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Invariant(message) => {
+            method_failure(message)
         }
-        fsl_replay::HybridPlanVerdict::Infeasible
-        | fsl_replay::HybridPlanVerdict::Inconclusive
-        | fsl_replay::HybridPlanVerdict::Unsupported(_) => false,
-    };
-    if !validated {
-        let mut result = PlanResult {
-            status: PlanStatus::Inconclusive,
-            plan: None,
-            objective: None,
-            bound: None,
-            certificate: None,
-            certified: false,
-            explored: PlanExplored::default(),
-            cause: None,
-            negative_step: None,
-        };
-        let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::InvalidTrace {
+            code,
+            pointer,
+        } => refusal(
+            &pointer,
+            "invalid-result",
+            format!("{code}: {pointer}"),
+        ),
+    })?;
+    match execution {
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecution::Unsupported { reason } => {
+            let outcome = plan_request::unsupported_outcome(header, reason);
+            Ok((plan_request::UNSUPPORTED_EXIT, outcome))
+        }
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecution::Plan {
+            mut result,
+            rendered,
+        } => {
+            let rendered = rendered.map(|rendered| RenderedPlan {
+                steps: rendered
+                    .steps
+                    .into_iter()
+                    .map(|step| RenderedStep {
+                        operation: step.operation,
+                        arguments: Vec::new(),
+                        receiver: None,
+                        outcome_ordinal: None,
+                        delay: Some(json!({
+                            "type": "rational",
+                            "numerator": step.delay.numerator().as_big().to_string(),
+                            "denominator": step.delay.denominator().as_big().to_string(),
+                        })),
+                    })
+                    .collect(),
+                states: vec![
+                    json!({"mode": rendered.initial_mode}),
+                    json!({"mode": rendered.target_mode}),
+                ],
+            });
+            let output_admission = if matches!(
+                result.cause,
+                Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(_))
+            ) {
+                None
+            } else {
+                Some(output_owner)
+            };
+            let outcome = plan_request::plan_outcome(
+                header,
+                &mut result,
+                rendered.as_ref(),
+                output_admission,
+            )
             .map_err(plan_failure)?;
-        return Ok((plan_request::exit_code(PlanStatus::Inconclusive), outcome));
+            Ok((plan_request::exit_code(result.status), outcome))
+        }
     }
-    let initial_mode = model
-        .initial
-        .first()
-        .map(|initial| initial.mode)
-        .ok_or_else(|| method_failure("the hybrid model has no initial mode"))?;
-    let initial_mode_name = model
-        .modes
-        .get(initial_mode.get())
-        .map(|mode| mode.name.as_str())
-        .ok_or_else(|| method_failure("the hybrid model's initial mode is out of range"))?;
-    let target_mode = model
-        .modes
-        .get(goal_mode.get())
-        .map(|mode| mode.name.as_str())
-        .ok_or_else(|| method_failure("the hybrid plan goal mode is out of range"))?;
-    if schedule.dwells.len() != schedule.target_modes.len() {
-        return Err(method_failure(
-            "the hybrid schedule has mismatched dwell and target mode counts",
-        ));
-    }
-    let steps = schedule
-        .dwells
-        .iter()
-        .zip(&schedule.target_modes)
-        .map(|(dwell, target)| {
-            let operation = model
-                .modes
-                .get(target.get())
-                .map(|mode| mode.name.as_str().to_owned())
-                .ok_or_else(|| method_failure("the hybrid schedule target mode is out of range"))?;
-            Ok(RenderedStep {
-                operation,
-                arguments: Vec::new(),
-                receiver: None,
-                outcome_ordinal: None,
-                delay: Some(json!({
-                    "type": "rational",
-                    "numerator": dwell.numerator().as_big().to_string(),
-                    "denominator": dwell.denominator().as_big().to_string(),
-                })),
-            })
-        })
-        .collect::<std::result::Result<Vec<_>, RunCause>>()?;
-    let rendered = RenderedPlan {
-        steps,
-        states: vec![
-            json!({"mode": initial_mode_name}),
-            json!({"mode": target_mode}),
-        ],
-    };
-    let length = u64::try_from(schedule.dwells.len()).unwrap_or(u64::MAX);
-    let mut result = PlanResult {
-        status: PlanStatus::Feasible,
-        plan: Some(ReportedPlan {
-            states: Vec::new(),
-            scenarios: Vec::new(),
-            steps: Vec::new(),
-        }),
-        objective: Some(filament_exact::Rational::from_integer(Integer::from(
-            length,
-        ))),
-        bound: None,
-        certificate: None,
-        certified: true,
-        explored: PlanExplored {
-            states: 1,
-            work: 1,
-            nan_objectives: 0,
-            undefined_objectives: 0,
-        },
-        cause: None,
-        negative_step: None,
-    };
-    let _ = elapsed;
-    let outcome =
-        plan_request::plan_outcome(header, &mut result, Some(&rendered), Some(output_owner))
-            .map_err(plan_failure)?;
-    Ok((plan_request::exit_code(result.status), outcome))
 }
 
 /// The evaluation meter's limits: the plan request's `accounting` over the
