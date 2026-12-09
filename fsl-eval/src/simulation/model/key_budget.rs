@@ -204,7 +204,7 @@ pub(super) struct KeyScope<'a> {
 impl KeyScope<'_> {
     /// Resolve admission-only operations using this same caller's retained cause.
     #[implements("FR-204-AC-45")]
-    pub fn finish_key<T>(
+    pub(super) fn finish_key<T>(
         &self,
         result: Result<T, crate::simulation::ExpansionStop>,
     ) -> Result<T, ModelKeyError> {
@@ -218,7 +218,7 @@ impl KeyScope<'_> {
         result.map_err(|_| ModelKeyError::Unsupported("model copy admission"))
     }
 
-    pub fn finish<T>(
+    pub(super) fn finish<T>(
         &self,
         result: Result<T, crate::simulation::ExpansionStop>,
     ) -> Result<T, ModelKeyExpansionError> {

@@ -110,7 +110,7 @@ pub enum ConstraintError {
 
 /// A canonical protocol edge lifted to its concrete transition and target
 /// state; `None` when the subject's edges are already concrete.
-pub type LiftedEdge<T, S> = Option<(T, S)>;
+pub(super) type LiftedEdge<T, S> = Option<(T, S)>;
 
 /// Number a transition, retaining canonical encoding failures separately
 /// from a transition absent from the recorded graph.
