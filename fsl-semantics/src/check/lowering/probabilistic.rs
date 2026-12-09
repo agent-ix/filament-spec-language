@@ -1283,7 +1283,7 @@ mod stack_safe_tests {
                 };
                 let data = key.clone();
                 let mut constraints: Vec<(ClockConstraintOrder, NodeKey)> = Vec::new();
-                for constraint in part.clocks() {
+                for (constraint, site) in part.clocks() {
                     let field = fields
                         .get(constraint.clock().index())
                         .ok_or_else(|| broken("clock-predicate-constraint-names-a-clock"))?;
@@ -1294,8 +1294,8 @@ mod stack_safe_tests {
                         comparison: constraint.op(),
                         bound: constraint.bound(),
                         unit: unit.clone(),
-                        span: constraint
-                            .span()
+                        span: site
+                            .source_span()
                             .ok_or_else(|| broken("clock-predicate-constraint-is-written"))?,
                     };
                     let order = ClockConstraintOrder::new(

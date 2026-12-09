@@ -84,7 +84,10 @@ mod tests {
     #[allow(dead_code, reason = "independent old-derived formatting oracle")]
     struct PriorPart<'a> {
         data: Option<Box<PriorPredicate<'a>>>,
-        clocks: &'a Vec<crate::check::timed_model::ClockConstraint>,
+        clocks: &'a Vec<(
+        filament_checked::model::timed::CheckedClockConstraint,
+        crate::check::TimedSite,
+    )>,
     }
 
     fn prior(predicate: &CheckedPredicate) -> PriorPredicate<'_> {

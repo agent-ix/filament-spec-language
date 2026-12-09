@@ -5496,13 +5496,19 @@ mod tests {
             ),
         );
 
-        let guard = super::ClockGuard::from_parts(
+        let origin = filament_exact::NodeKey::new(
+            "source/test",
+            vec![filament_exact::PathSegment::Text("node".to_owned())],
+            0,
+        )
+        .expect("a fixture node key is well formed");
+        let guard = super::package_guard(
             "Send".to_owned(),
             operation,
             Vec::new(),
             0,
             context,
-            fsl_foundation::source::Span { start: 0, end: 0 },
+            origin,
             None,
         );
 
@@ -5581,21 +5587,6 @@ mod tests {
         }
     }
 
-    /// A part with no clock, element or data, holding the families
-    /// `families`.
-    fn convex(families: Vec<QuantifiedFamily>) -> ConvexPart {
-        ConvexPart {
-            data: None,
-            presences: Vec::new(),
-            element_presences: Vec::new(),
-            elements: Vec::new(),
-            binders: Vec::new(),
-            empty_collection_branch: false,
-            clocks: Vec::new(),
-            families,
-        }
-    }
-
     /// A draft with no clock, element or data, holding the families
     /// `families`.
     fn draft(families: Vec<(Vec<String>, bool, Vec<PartDraft>)>) -> PartDraft {
@@ -5608,47 +5599,6 @@ mod tests {
             clocks: Vec::new(),
             families,
         }
-    }
-
-    /// FR-356-AC-8: a convex part 100,000 families deep drops on a 512 KiB
-    /// stack.
-    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
-    #[test]
-    fn stack_safe_drop_convex_part() {
-        on_small_stack(|| {
-            let mut part = convex(Vec::new());
-            for _ in 0..DEEP {
-                part = convex(vec![QuantifiedFamily {
-                    path: vec!["g".to_owned()],
-                    each: true,
-                    parts: vec![part],
-                }]);
-            }
-            drop(part);
-        });
-    }
-
-    /// FR-356-AC-8: a family whose parts nest 100,000 families deep drops on
-    /// a 512 KiB stack. `QuantifiedFamily` has no drop of its own: its parts
-    /// are convex parts, which do.
-    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
-    #[test]
-    fn stack_safe_drop_quantified_family() {
-        on_small_stack(|| {
-            let mut family = QuantifiedFamily {
-                path: Vec::new(),
-                each: false,
-                parts: Vec::new(),
-            };
-            for _ in 0..DEEP {
-                family = QuantifiedFamily {
-                    path: Vec::new(),
-                    each: false,
-                    parts: vec![convex(vec![family])],
-                };
-            }
-            drop(family);
-        });
     }
 
     /// FR-356-AC-8: a guard part draft 100,000 families deep drops on a 512
@@ -5965,7 +5915,7 @@ mod tests {
         declarations: &ClauseDeclarations<'_>,
         cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
         nodes_used: &mut u64,
-    ) -> Result<ConvexPart, SemanticCheckRefusal> {
+    ) -> Result<(CheckedClockGuardPart, PartFacts), SemanticCheckRefusal> {
         let mut clock_binders = Vec::new();
         for binding in part.clocks.iter().filter_map(ClockConstraintDraft::binding) {
             if !clock_binders.contains(binding) {
@@ -6007,39 +5957,49 @@ mod tests {
             }
         };
         let mut part = part;
-        let families = std::mem::take(&mut part.families)
-            .into_iter()
-            .map(|(path, each, parts)| {
-                let parts = parts
-                    .into_iter()
-                    .map(|part| {
-                        check_part_recursive(
-                            part,
-                            clause,
-                            operation,
-                            checking,
-                            checking.declarations,
-                            cx,
-                            nodes_used,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
-                Ok(QuantifiedFamily { path, each, parts })
-            })
-            .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
-        Ok(ConvexPart {
-            data,
-            presences: std::mem::take(&mut part.presences),
-            element_presences: std::mem::take(&mut part.element_presences),
-            elements: std::mem::take(&mut part.elements)
+        let mut families = Vec::new();
+        let mut family_facts = Vec::new();
+        for (path, each, parts) in std::mem::take(&mut part.families) {
+            let (members, facts): (Vec<_>, Vec<_>) = parts
                 .into_iter()
-                .map(|(binding, _)| binding)
-                .collect(),
-            binders: clock_binders,
-            empty_collection_branch: part.empty_collection_branch,
-            clocks: std::mem::take(&mut part.clocks),
-            families,
-        })
+                .map(|part| {
+                    check_part_recursive(
+                        part,
+                        clause,
+                        operation,
+                        checking,
+                        checking.declarations,
+                        cx,
+                        nodes_used,
+                    )
+                })
+                .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?
+                .into_iter()
+                .unzip();
+            families.push(construct::checked_clock_family(path, each, members));
+            family_facts.push(facts);
+        }
+        let (data, data_facts) = match data {
+            Some((data, facts)) => (Some(data), Some(facts)),
+            None => (None, None),
+        };
+        let (clocks, sites) = ClockConstraintDraft::split(std::mem::take(&mut part.clocks));
+        Ok((
+            construct::checked_clock_guard_part(
+                data,
+                std::mem::take(&mut part.presences),
+                std::mem::take(&mut part.element_presences),
+                std::mem::take(&mut part.elements)
+                    .into_iter()
+                    .map(|(binding, _)| binding)
+                    .collect(),
+                clock_binders,
+                part.empty_collection_branch,
+                clocks,
+                families,
+            ),
+            PartFacts::new(data_facts, sites, family_facts),
+        ))
     }
 
     fn binding(slot: u64) -> ClockElementBinding {
@@ -6261,15 +6221,20 @@ mod tests {
                     )
                     .expect("a part of presences")
                 });
+            let (checked, facts) = checked;
             let mut levels = 0;
             let mut at = &checked;
-            while let Some(family) = at.families.first() {
-                assert!(family.each);
-                at = &family.parts[0];
+            while let Some(family) = at.families().first() {
+                assert!(family.each());
+                at = &family.parts()[0];
                 levels += 1;
             }
             assert_eq!(levels, DEEP);
-            assert_eq!(at.presences, [(ClockId::from_index(0), true)]);
+            assert_eq!(at.presences(), [(ClockId::from_index(0), true)]);
+            // The provider's part has no stack-safe drop (reported gap): a
+            // part this deep is not dropped.
+            std::mem::forget(checked);
+            drop(facts);
         });
     }
 

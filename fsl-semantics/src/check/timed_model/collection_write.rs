@@ -778,7 +778,7 @@ mod tests {
                 |writing| {
                     let mut cut = ResetCut::default();
                     let written = writing.written(root, &mut cut).expect("a carried write");
-                    assert!(written_of_pre_state(written));
+                    assert!(written_of_pre_state(&written));
                     assert!(matches!(written, CheckedClockWritten::Map { .. }));
                 },
             );
