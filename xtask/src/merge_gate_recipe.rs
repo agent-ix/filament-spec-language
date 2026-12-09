@@ -4652,6 +4652,9 @@ mod tests {
     /// The binary holding the module or tests a live-workspace filter is named
     /// for.
     fn owning_target(package: &str, filter: &str) -> &'static str {
+        if (package, filter) == ("fsl-eval", "checked_route_owner") {
+            return "it_temporal";
+        }
         if package != "fsl-analyze" {
             return "it";
         }
@@ -6384,7 +6387,8 @@ mod tests {
 
         let package = plan(workspace_root(), &["fsl-package/src/probabilistic_read.rs"]);
         assert!(package.selectors.iter().any(|item| {
-            item.package == "fsl-eval" && item.target == TestTarget::Integration("it".to_owned())
+            item.package == "fsl-eval"
+                && item.target == TestTarget::Integration("it_temporal".to_owned())
         }));
         assert!(package.selectors.iter().any(|item| {
             item.package == "fsl-replay"
