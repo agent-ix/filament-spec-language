@@ -15,6 +15,7 @@
 //! `fsl-route` is tracked by QSL-1046, "Wire settle_hyper_form into
 //! negotiation (CG) and fsl-route".
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::hyper::HyperUnsupported;
 use filament_exact::{Cancel, Origin, Role, Undefined};
@@ -38,7 +39,7 @@ use fsl_replay::{
 use fsl_route::reductions::Reductions;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
-use fsl_semantics::check::{Capability, RequirementRecord};
+use fsl_semantics::check::RequirementRecord;
 use fsl_semantics::family::{ClaimExtent, Requirements, UnsupportedItem};
 use ix_trace_rs::trace;
 

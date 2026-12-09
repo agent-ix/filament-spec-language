@@ -33,6 +33,7 @@ pub use selection::select_contract;
 
 use std::num::NonZeroU64;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -49,7 +50,6 @@ use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, SubjectRefusal};
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
-use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 

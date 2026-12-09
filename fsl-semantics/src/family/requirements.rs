@@ -52,7 +52,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 
-use crate::check::Capability;
+use filament_checked::model::capability::Capability;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::hyper::HyperUnsupported;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};

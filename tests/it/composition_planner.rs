@@ -6,8 +6,10 @@
 //! a result entry for it; the supplied guarantees are the pool.
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_semantics::check::capability_wire;
 use std::sync::Arc;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::{
     emit, read_import_view, AdmittedPackages, CheckedPackage, EmitLimits, Import, V2ReadLimits,
@@ -20,7 +22,7 @@ use fsl_replay::{Certification, CertificationPolicy, InconclusiveCause, PremiseO
 use fsl_route::request::RequestWriter;
 use fsl_route::{CandidateOutcome, Registry};
 use fsl_semantics::check::{
-    AdmittedImport, Capability, PackageDeclarations, SemanticCheckRefusal, SlotRole as SemRole,
+    AdmittedImport, PackageDeclarations, SemanticCheckRefusal, SlotRole as SemRole,
 };
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
@@ -249,7 +251,7 @@ fn a_discharged_producer_consumer_composition_settles_proved_with_its_discharge_
     for slot in [RELY, DEPENDS, FAIRNESS] {
         assert!(slots.contains(&slot), "slot {slot} is discharged");
     }
-    let wire = result.to_wire().expect("wire");
+    let wire = capability_wire(result).expect("wire");
     assert_eq!(wire["value"], "proved");
     assert!(wire["discharge"].is_object());
 }
@@ -351,7 +353,7 @@ fn an_absent_peer_interface_refutes_the_composition_with_its_full_slot_list() {
     assert_eq!(mismatch.component, "Producer");
     assert_eq!(mismatch.premise, 2);
     assert_eq!(mismatch.reason, MismatchReason::Absent);
-    let wire = result.to_wire().expect("wire");
+    let wire = capability_wire(result).expect("wire");
     assert_eq!(wire["value"], "refuted");
     assert_eq!(wire["basis"], "decisive-counterexample");
     assert_eq!(wire["mismatch"]["component"], "Producer");
@@ -569,7 +571,7 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
     let result = chain.settled(&exhausted);
     assert_eq!(result.value, PlannerValue::Incomplete);
     assert_eq!(
-        result.to_wire().expect("wire")["cause"]["limit"],
+        capability_wire(result).expect("wire")["cause"]["limit"],
         "max_work"
     );
 

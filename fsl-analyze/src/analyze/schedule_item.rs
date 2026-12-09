@@ -9,6 +9,7 @@ use ix_trace_rs::implements;
 
 use crate::task_admission::schedule as admission;
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::CatalogCode;
@@ -21,7 +22,7 @@ use fsl_replay::{
     TaskSetRefusal, TerminalValue, Wcet,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::{self as checked, Capability};
+use fsl_semantics::check as checked;
 
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::schedulability::{self, manifest, ScheduleLimits};

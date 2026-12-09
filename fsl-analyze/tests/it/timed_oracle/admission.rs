@@ -16,6 +16,7 @@ use fsl_replay::{
     ExactProbabilityCertificate, ExactProbabilityGraphError, IncompleteCause,
     ProbabilityDocumentError, ProbabilityDocumentLimits, TerminalValue, TimedProbabilityRoute,
 };
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -334,7 +335,7 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     assert!(
         matches!(&diagnostic.payload, fsl_analyze::analyze::Payload::Unbounded {
         kind, candidate, modes,
-    } if kind.to_wire() == "probabilistic-satisfaction" && candidate.as_str() == "en-5"
+    } if capability_wire(kind) == "probabilistic-satisfaction" && candidate.as_str() == "en-5"
         && modes.len() == 1 && modes[0].to_wire() == "unbounded"),
         "{diagnostic:?}"
     );

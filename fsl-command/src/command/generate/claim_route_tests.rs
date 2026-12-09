@@ -72,7 +72,7 @@ impl GenerateExecutor for Recorder {
         let subject = package.subject().clone();
         let mut selections = Vec::new();
         for (index, item) in items.iter().enumerate() {
-            let kind = fsl_semantics::check::Capability::from_wire(&item.kind).unwrap();
+            let kind = fsl_semantics::check::capability_from_wire(&item.kind).unwrap();
             let route = package.requirement_rows().claim_route(&item.claim, kind);
             selections.push(match route {
                 _ if self.settle_all => {
@@ -303,7 +303,10 @@ fn a_boolean_function_claim_resolves_to_its_body_root_and_reaches_the_generator(
     assert_eq!(*expected.node(), body.node);
     let parts = &recorder.parts[0];
     assert_eq!(parts.occurrence, expected);
-    assert_eq!(parts.kind, fsl_semantics::check::Capability::ValueValidity);
+    assert_eq!(
+        parts.kind,
+        filament_checked::model::capability::Capability::ValueValidity
+    );
     assert_eq!(
         parts.extent,
         fsl_route::request::ExtentClassification::Bounded
@@ -1036,7 +1039,7 @@ fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
     let directory = tempfile::tempdir().unwrap();
     compile(directory.path(), FUNCTIONS, json!({}));
     with_inputs(directory.path(), json!([]), |inputs| {
-        let kind = fsl_semantics::check::Capability::ValueValidity;
+        let kind = filament_checked::model::capability::Capability::ValueValidity;
         let rows = GeneratePackageRequirementRows::new(&inputs.package);
         let view = fsl_package::BarePackage::new(&inputs.package);
         for name in ["Small", "Negate", "Always"] {

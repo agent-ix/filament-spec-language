@@ -14,6 +14,7 @@
 use std::num::NonZeroUsize;
 
 use super::accounting;
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -40,7 +41,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use fsl_route::StateGraphFormKind;
-use fsl_semantics::check::{Capability, CheckedStateGraphClaim, PredicateRole, StateGraphForm};
+use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole, StateGraphForm};
 use ix_trace_rs::implements;
 
 use super::instance_records::{decisive, undecided};

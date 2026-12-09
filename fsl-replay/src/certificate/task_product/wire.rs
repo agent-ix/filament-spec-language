@@ -11,6 +11,7 @@
 use filament_canonical::Limits;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -950,7 +951,7 @@ mod tests {
             let canonical = vector(id)["canonical_text"].as_str().map(str::to_owned);
             let read = TaskProductCertificate::from_wire(&document["task_product"])
                 .unwrap_or_else(|error| panic!("{id}: {error}"));
-            let written = read.to_wire().expect("writes");
+            let written = capability_wire(read).expect("writes");
             assert_eq!(written, document["task_product"], "{id}");
             if let Some(canonical) = canonical {
                 let text = serde_json::to_string(&written).expect("text");
@@ -967,7 +968,7 @@ mod tests {
         value["priority"] = json!(3);
         let template = TaskTransitionTemplate::from_wire(&value).expect("reads");
         assert_eq!(template.priority, Some(3));
-        assert_eq!(template.to_wire().expect("writes"), value);
+        assert_eq!(capability_wire(template).expect("writes"), value);
         let mut other = value.clone();
         other["priority"] = json!(4);
         let other = TaskTransitionTemplate::from_wire(&other).expect("reads");
@@ -1189,7 +1190,7 @@ mod tests {
         let read = TaskProductCertificate::from_wire(&value).expect("reads");
         assert_eq!(read.clock_ceilings[0].maximum.to_string(), huge);
         assert_eq!(read.subtractions[0].constant.to_string(), huge);
-        assert_eq!(read.to_wire().expect("writes"), value);
+        assert_eq!(capability_wire(read).expect("writes"), value);
         let zero = mutated(&value, |doc| {
             doc["clock_ceilings"][0]["maximum"] = json!("0")
         });

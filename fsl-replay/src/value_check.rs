@@ -33,6 +33,7 @@
 //!   site, holds when the occurrence completed, and is not decisive when the
 //!   call path never reached it.
 
+use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     Cancel, Integer, IntegerInterval, Meter, NodeKey, Outcome, Role, Undefined, Value, ValueType,
@@ -45,7 +46,6 @@ use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
 use fsl_foundation::budget::BudgetStop;
 use fsl_foundation::QualifiedName;
 use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackage};
-use fsl_semantics::check::Capability;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use std::sync::Arc;
 

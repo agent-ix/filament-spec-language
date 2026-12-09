@@ -665,7 +665,11 @@ pub use assemble::{
     DimensionEquivalence, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
     SourceObjectFault, TimedDeclaration, TopologyFault, TopologyRetained, DEFAULT_DECIMAL_SCALE,
 };
-pub use capability::{Capability, NegotiationCause, NegotiationOutcome, UnknownCapabilityLabel};
+pub use capability::{
+    capability_applies_to_declaration, capability_family_label, capability_from_wire,
+    capability_wire, NegotiationCause, NegotiationOutcome, UnknownCapabilityLabel,
+    ALL_CAPABILITIES,
+};
 pub use check::{
     DecimalLiteralLimits, DispatchOperation, EnumBinding, ModelRecords, PackageDeclarations,
     ResolvedSignatures, VariantCaseDeclaration, VariantTypeDeclaration,

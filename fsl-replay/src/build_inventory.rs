@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-661: the tables and providers admitted by this build.
 
+use fsl_semantics::check::capability_wire;
 use serde::Serialize;
 
 /// The deterministic inventory of the FSL build (FSpec FR-560).
@@ -131,7 +132,7 @@ pub fn build_inventory(registry: &fsl_route::Registry) -> BuildInventory {
                 let mut advertises: Vec<_> = descriptor
                     .advertises()
                     .map(|(kind, mode)| Advertisement {
-                        kind: kind.to_wire(),
+                        kind: capability_wire(kind),
                         mode: mode.to_wire(),
                     })
                     .collect();

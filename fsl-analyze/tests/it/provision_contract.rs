@@ -6,6 +6,7 @@
 //! supplied by this caller. Genuine CG negotiation and the complete FR-331
 //! wire projection remain integration obligations, not coverage claimed here.
 
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::claim_identity;
@@ -22,7 +23,6 @@ use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use fsl_route::request::ExtentClassification;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, EvidenceKind};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use serde_json::json;
 

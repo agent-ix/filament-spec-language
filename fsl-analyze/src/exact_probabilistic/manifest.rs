@@ -10,19 +10,20 @@
 //! is two items (ADR-028 SP-3). Its `domains` are the boundable domains its
 //! product explores: `population` and `integer`.
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, EvidenceKind, ManifestMembers, Mode,
     ProviderOrigin, RegistrationRefusal,
 };
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_wire;
 
 /// EN-5's backend identity, the identity its terminal records name.
 pub const BACKEND_ID: &str = "en-5";
 
 /// The (kind, mode) pairs EN-5 advertises: exactly one.
 pub const ADVERTISED: [(Option<&str>, Option<&str>); 1] = [(
-    Some(Capability::ProbabilisticSatisfaction.to_wire()),
+    Some(capability_wire(Capability::ProbabilisticSatisfaction)),
     Some(Mode::Unbounded.to_wire()),
 )];
 

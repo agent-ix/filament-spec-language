@@ -44,6 +44,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::NodeKey;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
@@ -52,8 +53,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, FiniteBoundKind, ProofBound};
 use fsl_foundation::{ReductionKind, RequestIndex};
 use fsl_semantics::check::{
-    Capability, Correspondence, ExtentClass, PathGuard, RequirementMap, RequirementRecord,
-    TerminalKeys,
+    Correspondence, ExtentClass, PathGuard, RequirementMap, RequirementRecord, TerminalKeys,
 };
 use fsl_semantics::family::{ClaimExtent, Requirements, UnsupportedItem};
 use fsl_semantics::library::LibraryName;

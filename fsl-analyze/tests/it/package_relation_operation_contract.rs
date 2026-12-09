@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-397's generated relation operation-contract item is read from package forms.
 
-use fsl_semantics::check::Capability;
+use filament_checked::model::capability::Capability;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

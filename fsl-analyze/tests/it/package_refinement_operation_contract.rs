@@ -253,7 +253,7 @@ fn generated_operation_contract_record_count(
     package: &fsl_package::CheckedPackage,
     refinement_node: &filament_exact::NodeKey,
 ) -> usize {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
 
     package
         .graph()
@@ -280,7 +280,7 @@ fn generated_operation_contract_ordinals(
             occurrence.node() == refinement_node
                 && occurrence.origin().role().as_str() == "generated"
                 && record.requirements().kind()
-                    == fsl_semantics::check::Capability::OperationContract
+                    == filament_checked::model::capability::Capability::OperationContract
         })
         .map(|(occurrence, _)| occurrence.origin().ordinal())
         .collect();

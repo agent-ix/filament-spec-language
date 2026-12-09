@@ -4,8 +4,10 @@
 
 use crate::fill::CellStarts as _;
 use crate::shared_world::ModelDocuments;
+use fsl_semantics::check::capability_wire;
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{analyze_items, AnalyzeLimits, AnalyzeRecord, DeadlineSupply, Engines};
@@ -30,7 +32,6 @@ use fsl_replay::{
     TerminalValue, Truth, UnavailabilityCause,
 };
 use fsl_route::{Candidate, CandidateOutcome, Registry};
-use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
@@ -2348,7 +2349,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         let Counterexample::ProtocolAnalysis(large) = &original.counterexample else {
             panic!("the same original source");
         };
-        let encoded = large.to_wire().unwrap();
+        let encoded = capability_wire(large).unwrap();
         for pointer in [
             "/key/bounds/max_depth",
             "/key/bounds/max_history",
@@ -2393,7 +2394,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         let Counterexample::ProtocolAnalysis(native) = &original.counterexample else {
             panic!("the same source");
         };
-        let substituted_wire = native.to_wire().unwrap();
+        let substituted_wire = capability_wire(native).unwrap();
         let wire = std::mem::replace(&mut original.wire, Ok(substituted_wire));
         let result = fsl_analyze::analyze::analyze_item(
             &mut terminals[at],
@@ -2605,7 +2606,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
     };
     assert_eq!(
         substituted.wire.as_ref().unwrap(),
-        &native.to_wire().unwrap()
+        capability_wire(native).unwrap()
     );
     assert_eq!(substituted.backend, found[0].backend);
     substituted.request_index = terminals[0].request_index();

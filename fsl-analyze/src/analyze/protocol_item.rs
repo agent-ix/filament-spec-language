@@ -11,6 +11,7 @@
 
 use ix_trace_rs::implements;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
@@ -29,7 +30,7 @@ use fsl_replay::{
 };
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, TemporalClauseNode};
+use fsl_semantics::check::TemporalClauseNode;
 
 use super::clause_item::{
     clause_name, replay_wire, request_and_envelope_model_subject, ReplayInputs, ReplayShape,

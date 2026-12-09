@@ -8,10 +8,12 @@
 //! only records that it ran) on `Engine::probe`, which advertises every
 //! kind, so the only thing that can refuse a probe item is its family.
 
+use fsl_semantics::check::capability_wire;
 use std::cell::Cell;
 
 use crate::graph_world::{config_version, World, CONFIG_CONTRACT, REACHES_TWO};
 use crate::provider_test_support::CountingUnknownProvider;
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, NodeKey, Origin, Role};
 use filament_semantic_value::catalog::CatalogCode;
@@ -28,7 +30,7 @@ use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalValue};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, ManifestMembers, Mode, ProviderOrigin};
-use fsl_semantics::check::{Capability, NegotiationOutcome};
+use fsl_semantics::check::NegotiationOutcome;
 use ix_trace_rs::trace;
 
 const PROBE: &str = "probe";
@@ -682,7 +684,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
         test_a.clone(),
         ProviderOrigin::Linked,
         [(
-            Some(Capability::ValueValidity.to_wire()),
+            Some(capability_wire(Capability::ValueValidity)),
             Some(Mode::Unbounded.to_wire()),
         )],
         ManifestMembers {

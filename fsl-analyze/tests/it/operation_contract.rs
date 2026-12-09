@@ -11,6 +11,7 @@ mod false_claim;
 
 use std::num::NonZeroU64;
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, Origin, Role};
 use filament_semantic_value::temporal::StateClauseKind;
@@ -28,7 +29,6 @@ use fsl_replay::{
     Certification, IncompleteCause, InconclusiveCause, ModelCheckLimit, OccurrenceKey, ProofBasis,
     ReportedInconclusiveCause, TerminalValue, UnavailabilityCause,
 };
-use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{document_reference, DocumentProvision};
 use ix_trace_rs::trace;
 
@@ -1655,7 +1655,7 @@ fn a_clause_item_over_an_unbounded_population_is_unbounded_with_one_population_d
         let record = graph.requirements().get(&claim).expect("its record");
         assert_eq!(
             record.requirements().kind(),
-            fsl_semantics::check::Capability::OperationContract
+            filament_checked::model::capability::Capability::OperationContract
         );
         let extent = record.requirements().extent().clone();
         let item = items_from_requirements(graph.requirements(), &registry, None)
@@ -1846,7 +1846,7 @@ fn a_bound_step_relation_is_unsupported_with_no_implementation_engine() {
         .filter(|(occurrence, record)| {
             occurrence.node() == &node
                 && record.requirements().kind()
-                    == fsl_semantics::check::Capability::OperationContract
+                    == filament_checked::model::capability::Capability::OperationContract
         })
         .map(|(occurrence, _)| occurrence)
         .collect();

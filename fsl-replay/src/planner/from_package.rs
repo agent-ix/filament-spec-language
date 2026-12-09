@@ -14,6 +14,7 @@
 //! carries ([`subject_text`]); a producer that writes the premise's request
 //! item writes the same member.
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{EffectiveId, NodeKey, Origin, OriginalDeclarationKey, Role};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation, PropertyForm,
@@ -23,7 +24,7 @@ use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Code, Span};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    Capability, CheckedComposition, CheckedImplementationGuarantee, ClauseConstraint, ClauseRef,
+    CheckedComposition, CheckedImplementationGuarantee, ClauseConstraint, ClauseRef,
     ComponentGuaranteeKey, CompositionRule, CompositionSlot, CompositionSlotKey,
     Correspondence as SemCorrespondence, ExtentClass as SemExtent, GuaranteeSlot, ItemPlacement,
     SlotBacking as SemBacking, SlotKey as SemSlotKey, SlotRole as SemRole, Supplies,

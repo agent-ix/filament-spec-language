@@ -43,6 +43,7 @@ pub(super) use awaits::Selections;
 pub(super) use coverage::{content, profile_uses};
 use filament_checked::model::protocol::ProtocolNodeId;
 pub(crate) use graph::{dominates, repeat_body};
+pub(crate) use types::BoundAttempt;
 use types::PendingPredicateJoin;
 pub use types::{
     CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
@@ -51,7 +52,6 @@ pub use types::{
     CheckedProtocolNodeKeys, CheckedRecommendation, CheckedRole, CheckedVia, ControlStep, EdgeKind,
     Port, PortRef,
 };
-pub(crate) use types::BoundAttempt;
 
 use std::collections::{BTreeMap, BTreeSet};
 

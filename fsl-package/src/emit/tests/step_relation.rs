@@ -99,7 +99,7 @@ fn a_step_relation_emits_and_reads_back_its_execution_body() {
             .expect("the model claim record")
             .requirements()
             .kind(),
-        fsl_semantics::check::Capability::TemporalSatisfaction
+        filament_checked::model::capability::Capability::TemporalSatisfaction
     );
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
     assert_eq!(emission.omitted, []);
@@ -307,7 +307,7 @@ fn a_step_relation_emits_and_reads_back_its_execution_body() {
 #[trace("FR-507-AC-7", "FSpec-FR-477", "FSpec-FR-485")]
 #[test]
 fn one_step_relation_claim_occurrence_is_admitted_by_ir() {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
 
     let graph = checked_bound_graph();
     assert_eq!(graph.requirements().len(), 2);
@@ -911,7 +911,7 @@ fn update_binding() -> AuthoredBinding {
 
 /// The step relation's claim key and whether it has the code claim's record.
 fn step_claim(graph: &fsl_semantics::CheckedGraph) -> (filament_exact::NodeKey, bool) {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
 
     let [relation] = graph.step_relations() else {
         panic!("one step relation");

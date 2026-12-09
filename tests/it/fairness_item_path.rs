@@ -3,6 +3,7 @@
 //! request item's candidate filter, against backends registered from
 //! manifests.
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::{BackendId, SourceIdentity};
@@ -11,7 +12,7 @@ use fsl_route::{
     descriptor_from_manifest, Candidate, CandidateOutcome, FairnessKindsMember, FairnessLabel,
     ManifestMembers, ProviderOrigin, Registry,
 };
-use fsl_semantics::check::{Capability, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
 
 /// The ConfigVersion unit with one infinite-trace clause whose body is `body`.

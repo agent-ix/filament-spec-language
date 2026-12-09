@@ -701,6 +701,7 @@ fn kernel_replay_items_without(
     trace: &Value,
     unbounded: Option<&str>,
 ) -> Vec<Value> {
+    use filament_checked::model::capability::Capability;
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_analyze::analyze::document::{settle_run, AnalyzeRun, ResolvedClaim, ResolvedItem};
     use fsl_analyze::analyze::DeadlineSupply;
@@ -709,7 +710,6 @@ fn kernel_replay_items_without(
     };
     use fsl_foundation::RequestIndex;
     use fsl_route::request::ExtentClassification;
-    use fsl_semantics::check::Capability;
     use fsl_semantics::model::observation::DocumentRef;
 
     let package = crate::litmus::package_kernel(body);

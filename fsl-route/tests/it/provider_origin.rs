@@ -5,13 +5,13 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, ManifestMembers,
     Mode, ProviderOrigin, RegistrationCause, Registry,
 };
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 fn kani(origin: ProviderOrigin) -> BackendDescriptor {

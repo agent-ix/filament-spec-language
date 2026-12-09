@@ -1028,12 +1028,12 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
 #[trace("TC-3154", "FR-621-AC-17", "FR-621-AC-30")]
 #[test]
 fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
+    use filament_checked::model::capability::Capability;
     use fsl_analyze::analyze::document::{
         settle_run, AnalyzeRun, ResolvedClaim, ResolvedItem, SubjectSelection,
     };
     use fsl_analyze::analyze::{ClaimItem, ItemOptions};
     use fsl_route::request::ExtentClassification;
-    use fsl_semantics::check::Capability;
 
     let world = world();
     let node = &world.package.graph().temporal_clauses()[0];

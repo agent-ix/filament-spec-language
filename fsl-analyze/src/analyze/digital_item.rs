@@ -9,6 +9,7 @@
 //! constraint or interval, and a closed claim digitisation does not preserve
 //! is declined with `not_digitisable` (FR-243).
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
@@ -20,7 +21,6 @@ use fsl_replay::{
     ReplayTargetMembers, RequestTargetWire, TimedReplay,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 use serde_json::{json, Map};
 

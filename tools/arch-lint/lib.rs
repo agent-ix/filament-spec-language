@@ -25,12 +25,12 @@ pub mod import_graph;
 pub mod layering;
 /// Production literal-limit source guard.
 pub mod limit_literals;
+/// Shrink-only unused-public-item inventory.
+pub mod public_surface;
 /// Registry ambient-state source guard.
 pub mod route_lint;
 mod size_baseline;
 pub mod size_ratchet;
-/// Shrink-only unused-public-item inventory.
-pub mod public_surface;
 /// String comparison edge source guard.
 pub mod string_edge;
 /// Typed production errors source guard.

@@ -4,6 +4,7 @@
 //! engine's layer-6 settlement map, or classifies its refusal by FR-281's
 //! "Engine refusals" table.
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::hyper::HyperForm;
 use filament_semantic_value::catalog::CatalogCode;
@@ -31,7 +32,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::request::{DerivedLimit, DerivedLimits, ItemKind, RequestItem, RequirementItem};
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, CheckedTemporalClause, TerminalKeys, TerminalMismatch};
+use fsl_semantics::check::{CheckedTemporalClause, TerminalKeys, TerminalMismatch};
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;

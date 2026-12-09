@@ -11,6 +11,7 @@
 //! source lookup in [`ByteProvision`] (QC-1). This module performs no
 //! recompilation and no package recomputation -- that is #243's E9.
 
+use fsl_semantics::check::capability_wire;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -1765,7 +1766,7 @@ mod tests {
             valid.source_invocation(),
             Some(&crate::test_invocation_ref())
         );
-        let round_trip = valid.to_wire().expect("external request target converts");
+        let round_trip = capability_wire(valid).expect("external request target converts");
         assert_eq!(round_trip.invocation, Some(crate::test_invocation_ref()));
         assert_eq!(
             round_trip.source_invocation,
@@ -1888,7 +1889,7 @@ mod tests {
         );
 
         let round_tripped = ReplayRequest::decode(
-            request.to_wire().expect("external request target converts"),
+            capability_wire(request).expect("external request target converts"),
             crate::ReplayLimits::default(),
         )
         .unwrap();
@@ -2041,7 +2042,7 @@ mod tests {
             .map(|entry| entry.identity().as_str())
             .collect();
         assert_eq!(identities, ["test/b", "test/a"]);
-        let wire = request.to_wire().expect("external request target converts");
+        let wire = capability_wire(request).expect("external request target converts");
         assert_eq!(
             wire.dependencies,
             entries
@@ -2307,7 +2308,7 @@ mod tests {
         };
         assert_eq!(function.segments().len(), 2);
         let round_tripped = ReplayRequest::decode(
-            request.to_wire().expect("external request target converts"),
+            capability_wire(request).expect("external request target converts"),
             crate::ReplayLimits::default(),
         )
         .unwrap();
@@ -2332,7 +2333,7 @@ mod tests {
         assert_eq!(target.function_owner(), Some(&owner));
         assert_eq!(target.as_function(), Some(&function));
         let again = ReplayRequest::decode(
-            request.to_wire().expect("external request target converts"),
+            capability_wire(request).expect("external request target converts"),
             crate::ReplayLimits::default(),
         )
         .unwrap();
@@ -2409,7 +2410,7 @@ mod tests {
         assert_eq!(request.over(), Some(&binding));
 
         let round_tripped = ReplayRequest::decode(
-            request.to_wire().expect("external request target converts"),
+            capability_wire(request).expect("external request target converts"),
             crate::ReplayLimits::default(),
         )
         .unwrap();
@@ -2487,7 +2488,7 @@ mod tests {
             let request = ReplayRequest::decode(wire, crate::ReplayLimits::default()).unwrap();
             assert_eq!(request.replay_target(), Some(&target));
             let again = ReplayRequest::decode(
-                request.to_wire().expect("external request target converts"),
+                capability_wire(request).expect("external request target converts"),
                 crate::ReplayLimits::default(),
             )
             .unwrap();
@@ -2524,7 +2525,7 @@ mod tests {
                 Some(&key)
             );
             let again = ReplayRequest::decode(
-                request.to_wire().expect("external request target converts"),
+                capability_wire(request).expect("external request target converts"),
                 crate::ReplayLimits::default(),
             )
             .unwrap();
@@ -2851,7 +2852,7 @@ mod tests {
         assert_eq!(request.model_subject_target(), Some(&target));
         assert_eq!(request.obligation_identity(), identity);
         assert!(matches!(
-            request.to_wire(),
+            capability_wire(request),
             Err(ReplayTargetConversionRefusal::ModelSubject)
         ));
 

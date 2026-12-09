@@ -69,7 +69,7 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
-        use fsl_semantics::check::Capability;
+        use filament_checked::model::capability::Capability;
         if let fsl_route::CandidateOutcome::Candidates(set) = candidates {
             if set.candidates().is_empty() {
                 return (

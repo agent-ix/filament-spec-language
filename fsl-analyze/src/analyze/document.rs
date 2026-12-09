@@ -12,11 +12,15 @@
 //! FR-331 request item ([`ClaimItem::request_item_wire`]) so it can be
 //! requested again exactly.
 
+use fsl_semantics::check::{
+    capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64};
 
 use crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -32,7 +36,6 @@ use fsl_replay::{
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
-use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -1499,12 +1502,12 @@ impl ItemSelection {
             || (self.premises.is_some() && !protocol_analysis)
             || (self.assessed_root.is_some()
                 && !protocol_analysis
-                && !(self.kind.as_deref() == Some(Capability::GlobalConformance.to_wire())
+                && !(self.kind.as_deref() == Some(capability_wire(Capability::GlobalConformance))
                     && self.recording.is_some()))
             || (self.trace.is_some()
-                && self.kind.as_deref() != Some(Capability::FiniteReplay.to_wire()))
+                && self.kind.as_deref() != Some(capability_wire(Capability::FiniteReplay)))
             || (self.recording.is_some()
-                && self.kind.as_deref() != Some(Capability::GlobalConformance.to_wire()))
+                && self.kind.as_deref() != Some(capability_wire(Capability::GlobalConformance)))
             || self.simulation.is_some()
             // An option is sent only to the backend the item names (FR-967),
             // unless the item's candidates negotiate it (FR-243).
@@ -1525,7 +1528,7 @@ impl ItemSelection {
                     || temporal.limits.is_some_and(|limits| {
                         limits.sets_recording_compensation_limits()
                             && (self.kind.as_deref()
-                                != Some(Capability::GlobalConformance.to_wire())
+                                != Some(capability_wire(Capability::GlobalConformance))
                                 || self.recording.is_none())
                     })
                     // EN-6's task-product search reads `max_task_product_work`
@@ -1533,7 +1536,7 @@ impl ItemSelection {
                     || (self
                         .kind
                         .as_deref()
-                        .is_some_and(|kind| kind != Capability::Schedulability.to_wire())
+                        .is_some_and(|kind| kind != capability_wire(Capability::Schedulability))
                         && temporal
                             .limits
                             .is_some_and(|limits| {
@@ -2361,7 +2364,7 @@ fn refinement_operation_contract_occurrences(
     package: &CheckedPackage,
     selection: &ItemSelection,
 ) -> Option<Vec<OccurrenceKey>> {
-    if selection.kind.as_deref() != Some(Capability::OperationContract.to_wire()) {
+    if selection.kind.as_deref() != Some(capability_wire(Capability::OperationContract)) {
         return None;
     }
     let name = selection.claim.as_deref()?;
@@ -2740,7 +2743,7 @@ fn resolve_one_at_occurrence(
         {
             Capability::TemporalSatisfaction
         }
-        Some(label) => match Capability::from_wire(label) {
+        Some(label) => match capability_from_wire(label) {
             Ok(kind) => kind,
             Err(_) => return invalid_kind(index, Some(name), "unknown-kind"),
         },
@@ -2781,7 +2784,7 @@ fn resolve_one_at_occurrence(
             .and_then(|temporal| temporal.item_kind)
             .map_or(ItemKind::Formula, |item_kind| item_kind.kind());
         let family = crate::claim_family::claim_family(package, item_kind, &claim);
-        if family.is_none_or(|family| !kind.applies_to_declaration(family)) {
+        if family.is_none_or(|family| !capability_applies_to_declaration(kind, family)) {
             return inapplicable_kind(index, Some(name), kind, family);
         }
     }
@@ -2875,7 +2878,7 @@ fn resolve_one_at_occurrence(
         && item_kind == ItemKind::DeadlockFreedom;
     let applies = protocol_deadlock
         || crate::claim_family::claim_family(package, item_kind, &claim)
-            .is_some_and(|family| kind.applies_to_declaration(family));
+            .is_some_and(|family| capability_applies_to_declaration(kind, family));
     let mut backend_options = selection.options.clone().unwrap_or_default();
     let projection_role = if kind == Capability::LocalProjection {
         backend_options.remove("role")
@@ -3468,7 +3471,7 @@ fn resolve_schedule_claim(
     if selection
         .kind
         .as_deref()
-        .is_some_and(|label| label != Capability::Schedulability.to_wire())
+        .is_some_and(|label| label != capability_wire(Capability::Schedulability))
     {
         return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
     }
@@ -4289,7 +4292,7 @@ fn default_items(
             if composition.rule() != fsl_semantics::check::CompositionRule::AssumeGuarantee {
                 let selection = ItemSelection {
                     claim: Some(name),
-                    kind: Some(Capability::Composition.to_wire().to_owned()),
+                    kind: Some(capability_wire(Capability::Composition).to_owned()),
                     ..ItemSelection::default()
                 };
                 let index = RequestIndex::new(resolved.len());
@@ -4308,10 +4311,10 @@ fn default_items(
             .filter(|record| record.node() == node)
             .map(|record| record.kind())
             .collect();
-        for kind in Capability::ALL.iter().filter(|kind| kinds.contains(kind)) {
+        for kind in ALL_CAPABILITIES.iter().filter(|kind| kinds.contains(kind)) {
             let selection = ItemSelection {
                 claim: Some(name.clone()),
-                kind: Some(kind.to_wire().to_owned()),
+                kind: Some(capability_wire(*kind).to_owned()),
                 ..ItemSelection::default()
             };
             resolved.push(resolve_one(
@@ -4329,7 +4332,7 @@ fn default_items(
     for claim in graph.task_sets().claims() {
         let selection = ItemSelection {
             claim: Some(claim.name.clone()),
-            kind: Some(Capability::Schedulability.to_wire().to_owned()),
+            kind: Some(capability_wire(Capability::Schedulability).to_owned()),
             ..ItemSelection::default()
         };
         resolved.push(resolve_one(
@@ -4725,7 +4728,7 @@ impl ClaimItem {
     ) -> Result<Value, serde_json::Error> {
         let mut item = Map::new();
         item.insert("request_index".to_owned(), json!(self.request_index.get()));
-        item.insert("kind".to_owned(), json!(self.kind.to_wire()));
+        item.insert("kind".to_owned(), json!(capability_wire(self.kind)));
         item.insert(
             "claim".to_owned(),
             fsl_replay::claim_locus_wire(&self.claim)?,
@@ -6665,7 +6668,8 @@ fn negotiate_items(
             Some(owner) => owner.family,
             None => (reads.family)(temporal_kind, &item.claim),
         };
-        let inapplicable = family.is_none_or(|family| !item.kind.applies_to_declaration(family));
+        let inapplicable =
+            family.is_none_or(|family| !capability_applies_to_declaration(item.kind, family));
         if unrouted
             && !inapplicable
             && !matches!(
@@ -6674,7 +6678,7 @@ fn negotiate_items(
             )
         {
             let mut detail = Map::new();
-            detail.insert("kind".to_owned(), json!(item.kind.to_wire()));
+            detail.insert("kind".to_owned(), json!(capability_wire(item.kind)));
             unrouted_items.push(item.request_index);
             settled.insert(
                 item.request_index,

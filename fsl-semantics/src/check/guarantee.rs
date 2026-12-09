@@ -37,7 +37,6 @@ use super::abstraction::{
     name_parts, AbstractionKey, AbstractionNodeRefusal, CheckedAbstractionRelation, CheckedBinding,
     OperationKey, RustPath,
 };
-use super::capability::Capability;
 use super::lowering::SemanticNode;
 use super::node_key::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
@@ -46,6 +45,7 @@ use super::rust_syntax::path_defect;
 use super::temporal_clause::{CheckedFormula, FormulaNode};
 use super::FslCheckedGraph;
 use super::TemporalClauseNode;
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::temporal::TemporalProfile;
 

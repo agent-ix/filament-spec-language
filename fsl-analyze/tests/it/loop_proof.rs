@@ -18,6 +18,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ObligationKind, ProtocolTemporalItem};
 use fsl_route::request::DerivedLimits;
 use fsl_route::request::ItemKind;
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 
 /// FR-730-AC-4: the request writer has the two derived item kinds a loop
@@ -27,7 +28,10 @@ use ix_trace_rs::trace;
 #[trace("TC-2022", "FR-730-AC-4", "FSpec-TC-1520", "FSpec-FR-171-AC-6")]
 #[test]
 fn a_loop_proof_contributes_invariant_and_termination_item_kinds() {
-    let kinds: Vec<&str> = ItemKind::ALL.iter().map(|kind| kind.to_wire()).collect();
+    let kinds: Vec<&str> = ItemKind::ALL
+        .iter()
+        .map(|kind| capability_wire(kind))
+        .collect();
     for expected in ["loop-invariant", "loop-termination"] {
         assert!(
             kinds.contains(&expected),

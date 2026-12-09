@@ -93,11 +93,11 @@ use super::lowering::AdmittedModel;
 use super::refusal::{CheckCause, SemanticCheckRefusal, TemporalCause, TimeUnitCause};
 use super::state_clause::{populations_overlapping, PopulationDomain};
 use super::Scope;
-use crate::check::Capability;
 use crate::family::requirements::{classify_domains, ClassifyFailure};
 use crate::family::requirements::{ClaimExtent, Requirements, UnsupportedItem};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract};
 use crate::model::operation::OperationLookup;
+use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::TemporalProfile;
 
 pub(crate) mod condition;

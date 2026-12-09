@@ -8,6 +8,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::bound::DomainKey;
 use fsl_forms::build_unit;
@@ -18,9 +19,7 @@ use fsl_package::CheckedPackage;
 use fsl_route::request::{items_from_requirements, ExtentClassification, RequestWriter};
 use fsl_route::routing::{route, RouteDisposition};
 use fsl_route::{CandidateOutcome, Registry};
-use fsl_semantics::check::{
-    AssemblyCause, AssemblyRefusal, Capability, PackageDeclarations, TypeFormFault,
-};
+use fsl_semantics::check::{AssemblyCause, AssemblyRefusal, PackageDeclarations, TypeFormFault};
 use fsl_semantics::family::{ClaimExtent, Requirements};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;

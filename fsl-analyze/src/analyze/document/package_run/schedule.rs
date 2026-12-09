@@ -5,7 +5,9 @@
 //! item the source route runs over the same closed-form subject.
 
 use crate::task_admission::schedule as admission;
+use fsl_semantics::check::capability_wire;
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::{
     CheckedLiteralRead, CheckedLiteralValue, CheckedSchedulabilityKind, CheckedSchedulingPolicy,
     CheckedTaskArrival, CheckedTaskCriticality,
@@ -19,7 +21,6 @@ use fsl_replay::{
     TaskSetRefusal, Wcet,
 };
 use fsl_route::request::ExtentClassification;
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
 use super::super::super::{schedule_item, AnalyzeItem, ClaimItem, ItemOptions};
@@ -188,7 +189,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         if selection
             .kind
             .as_deref()
-            .is_some_and(|label| label != Capability::Schedulability.to_wire())
+            .is_some_and(|label| label != capability_wire(Capability::Schedulability))
         {
             return Ok(Resolution::Settled(invalid_kind(
                 index,

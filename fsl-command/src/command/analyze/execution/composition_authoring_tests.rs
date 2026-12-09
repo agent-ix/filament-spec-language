@@ -3,6 +3,7 @@
 
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::provider::ProviderOptions;
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -20,7 +21,7 @@ impl Negotiate for NativeOnly {
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
-        if item.kind != fsl_semantics::check::Capability::TemporalSatisfaction {
+        if item.kind != filament_checked::model::capability::Capability::TemporalSatisfaction {
             return (fsl_route::routing::RouteDisposition::InvalidRequest, None);
         }
         let fsl_route::CandidateOutcome::Candidates(set) = candidates else {

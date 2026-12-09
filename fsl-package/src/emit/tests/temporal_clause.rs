@@ -1946,7 +1946,7 @@ fn the_emitted_record_carries_the_population_domain_and_no_universe() {
         .expect("config_history resolves");
     assert_eq!(
         requirements.kind(),
-        fsl_semantics::check::Capability::TemporalSatisfaction
+        filament_checked::model::capability::Capability::TemporalSatisfaction
     );
     let ClaimExtent::Unbounded(domains) = requirements.extent() else {
         panic!("unbounded: {:?}", requirements.extent());

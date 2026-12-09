@@ -2010,7 +2010,7 @@ pub(crate) fn package_global_behavior_item<'a>(
     let temporal = form.clone();
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
-        fsl_semantics::check::Capability::GlobalConformance,
+        filament_checked::model::capability::Capability::GlobalConformance,
         Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
@@ -2203,7 +2203,7 @@ fn global_recording_item_in<'a>(
 ) -> crate::analyze::AnalyzeItem<'a> {
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
-        fsl_semantics::check::Capability::GlobalConformance,
+        filament_checked::model::capability::Capability::GlobalConformance,
         Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
@@ -2272,7 +2272,7 @@ pub(crate) fn recording_subject_refusal<'a>(
 ) -> crate::analyze::AnalyzeItem<'a> {
     crate::analyze::AnalyzeItem::new(
         index,
-        fsl_semantics::check::Capability::GlobalConformance,
+        filament_checked::model::capability::Capability::GlobalConformance,
         Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
@@ -2292,7 +2292,7 @@ pub(crate) fn missing_role_item(
     let role = role.to_owned();
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
-        fsl_semantics::check::Capability::GlobalConformance,
+        filament_checked::model::capability::Capability::GlobalConformance,
         Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
@@ -2339,7 +2339,7 @@ pub(crate) fn global_behavior_item<'a>(
     let input = input.clone();
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
-        fsl_semantics::check::Capability::GlobalConformance,
+        filament_checked::model::capability::Capability::GlobalConformance,
         Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,

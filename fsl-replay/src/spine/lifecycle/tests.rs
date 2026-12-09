@@ -4,6 +4,7 @@
 //! emitted package.
 
 use fsl_package::EmitLimits;
+use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::Edge;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -1704,7 +1705,7 @@ fn checked_unit_type_report_lists_its_checked_declarations() {
         .requirements()
         .iter()
         .any(|requirement| {
-            requirement.record().requirements().kind().to_wire() == "value-validity"
+            capability_wire(requirement.record().requirements().kind()) == "value-validity"
         }));
     let source_text = checked.source().text();
     let report_slice = |span: fsl_foundation::Span| {
@@ -1740,7 +1741,7 @@ fn checked_unit_type_report_lists_its_checked_declarations() {
         .requirements()
         .iter()
         .filter(|requirement| {
-            requirement.record().requirements().kind().to_wire() == "value-validity"
+            capability_wire(requirement.record().requirements().kind()) == "value-validity"
         })
         .any(|requirement| report_slice(requirement.span()) == "x + 1"));
     assert!(checked

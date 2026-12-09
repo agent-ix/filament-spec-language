@@ -52,16 +52,14 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use ix_trace_rs::implements;
 
+use super::family::{OccurrenceMap, OccurrenceRole};
 use super::ir::{coerce_node_builds_narrow, scalar_conversion_target, CheckedNode, Slot};
 use super::lowering::SemanticGraph;
 use super::node_key::{ApplicationTerm, BodyTerm, LeafTerm, MemberTerm, NodeKeyRefusal};
 use super::references::{read_object, ModelReferences};
 use super::refusal::KeyFault;
-use super::{
-    family::{OccurrenceMap, OccurrenceRole},
-    Capability,
-};
 use crate::family::{classify_domains, ClaimExtent, ClassifyFailure, Requirements};
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::declaration::{
     CompositeShape, TypeEnvironment, UnionMemberDeclaration,
 };

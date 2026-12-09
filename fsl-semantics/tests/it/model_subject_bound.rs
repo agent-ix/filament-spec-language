@@ -4,12 +4,13 @@
 //! maximum keeps that population's domain, over TC-458's `ConfigVersion`
 //! fixture package (`crate::model_operations`).
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{Identifier, NodeKey, PathSegment};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::bound::DomainKind;
-use fsl_semantics::check::{check_clauses, Capability, CheckedTemporalClause, TemporalTraceFamily};
+use fsl_semantics::check::{check_clauses, CheckedTemporalClause, TemporalTraceFamily};
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;

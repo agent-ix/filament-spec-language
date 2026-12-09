@@ -7,21 +7,22 @@
 //! no `unbounded` mode. Its `domains` are the boundable kinds it substitutes,
 //! `integer` only, and its `bounds` publish the default `max_cases`.
 
+use fsl_semantics::check::capability_wire;
 use std::num::NonZeroU64;
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_route::{
     descriptor_from_manifest_with_max_cases, BackendDescriptor, Candidate, ManifestMembers,
     MaxCasesMember, Mode, ProviderOrigin, RegistrationRefusal,
 };
-use fsl_semantics::check::Capability;
 
 /// The arm's backend identity, the identity its terminal records name.
 pub const BACKEND_ID: &str = "value-checker";
 
 /// The (kind, mode) pairs the arm advertises: exactly one.
 pub const ADVERTISED: [(Option<&str>, Option<&str>); 1] = [(
-    Some(Capability::ValueValidity.to_wire()),
+    Some(capability_wire(Capability::ValueValidity)),
     Some(Mode::Bounded.to_wire()),
 )];
 

@@ -21,6 +21,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -32,7 +33,7 @@ use fsl_analyze::analyze::{
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_package::{CheckedPackage, EmitLimits, Import};
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
-use fsl_semantics::check::{Capability, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;

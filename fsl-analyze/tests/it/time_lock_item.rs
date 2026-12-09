@@ -4,11 +4,11 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::capability::Capability;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_route::deadlock::{ItemObligation, ModelTemporalItem, ObligationKind};
 use fsl_route::request::{ExtentClassification, ItemKind, RequestItem};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 use crate::counter::{document, package, timed_package, CONTRACT, PACKAGE};

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
+use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::document::{
@@ -16,7 +17,6 @@ use fsl_replay::{
     CertificateCheckLimits, IncompleteCause, ModelCheckItem, SolverStatus, TerminalValue,
 };
 use fsl_route::request::ExtentClassification;
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 fn settle_under_statuses(

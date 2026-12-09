@@ -1846,7 +1846,7 @@ impl CheckedRefinement {
             fsl_foundation::bound::DomainKind::InfiniteTrace,
         )]);
         crate::family::Requirements::new(
-            super::Capability::TemporalSatisfaction,
+            filament_checked::model::capability::Capability::TemporalSatisfaction,
             crate::family::ClaimExtent::from_domains(domains),
         )
         .over_model_subject()

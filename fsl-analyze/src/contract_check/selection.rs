@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Operation-contract selection for producer derivation.
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedOccurrenceRole;
 use filament_exact::{EffectiveId, Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
@@ -9,7 +10,7 @@ use filament_semantic_value::step_simulation::StepObligation;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{ContractClaim, ContractForm, ContractSelection, ContractSubject};
-use fsl_semantics::check::{AbstractionKey, Capability, CheckedAbstractionRelation, OperationKey};
+use fsl_semantics::check::{AbstractionKey, CheckedAbstractionRelation, OperationKey};
 use ix_trace_rs::implements;
 type Target = ContractSubject;
 fn fault(invariant: &'static str) -> InternalFault {

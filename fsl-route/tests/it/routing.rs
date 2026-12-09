@@ -9,6 +9,7 @@
 //! Steps 1 and 2 (FR-057-AC-5) exercise the composed linker, not `route`,
 //! and are planned under #213.
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
 use fsl_route::routing::{route, RouteDisposition};
@@ -16,7 +17,6 @@ use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, DomainsDefect,
     ManifestMembers, Mode, ProviderOrigin, RegistrationCause, Registry,
 };
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 

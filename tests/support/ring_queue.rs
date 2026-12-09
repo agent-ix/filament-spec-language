@@ -634,7 +634,9 @@ pub(super) fn check_clock_refinement(body: &str) -> Result<Checked, Vec<Refused>
 }
 
 /// [`check_clock_refinement`] with the observation-backed heap integer fields.
-pub(super) fn check_clock_refinement_with_heap_integer(body: &str) -> Result<Checked, Vec<Refused>> {
+pub(super) fn check_clock_refinement_with_heap_integer(
+    body: &str,
+) -> Result<Checked, Vec<Refused>> {
     check_models(
         &queue_spec(),
         ("C", CLOCKS, &clock_calls_with_heap_integer()),

@@ -4,9 +4,11 @@
 //! The coordinator preserves source ordering in its output, while running
 //! prerequisites before dependents. It never selects a negotiated engine.
 
+use fsl_semantics::check::capability_wire;
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -19,7 +21,6 @@ use fsl_package::CheckedPackage;
 use fsl_replay::{TerminalRecord, TerminalValue};
 use fsl_route::request::ExtentClassification;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
 use crate::analyze::document::Negotiate;
@@ -973,7 +974,7 @@ impl Execution<'_> {
             let mut detail = record.diagnostic_detail().cloned().unwrap_or_default();
             detail.insert(
                 "kind".into(),
-                serde_json::Value::String(kind.to_wire().into()),
+                serde_json::Value::String(capability_wire(kind).into()),
             );
             detail.insert(
                 "extent".into(),

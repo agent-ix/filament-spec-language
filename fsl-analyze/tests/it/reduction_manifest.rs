@@ -6,8 +6,10 @@
 //! advertises when none does. Negotiation never drops, adds or replaces a
 //! selected reduction.
 
+use fsl_semantics::check::capability_wire;
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::zone_check::manifest as en6;
 use fsl_foundation::bound::DomainKind;
@@ -19,7 +21,6 @@ use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, FairnessKindsMember,
     ManifestMembers, Mode, ProviderOrigin, ReductionsDefect, RegistrationCause, Registry,
 };
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -35,7 +36,7 @@ fn temporal(
         Candidate::new(BackendId::new(id)),
         ProviderOrigin::Linked,
         [(
-            Some(Capability::TemporalSatisfaction.to_wire()),
+            Some(capability_wire(Capability::TemporalSatisfaction)),
             Some(Mode::Bounded.to_wire()),
         )],
         ManifestMembers {
@@ -334,19 +335,19 @@ fn en6_advertises_temporal_satisfaction_bounded_and_unbounded() {
     assert_eq!(
         advertised
             .into_iter()
-            .map(|(kind, mode)| (kind.to_wire(), mode.to_wire()))
+            .map(|(kind, mode)| (capability_wire(kind), capability_wire(mode)))
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([
             (
-                Capability::TemporalSatisfaction.to_wire(),
+                capability_wire(Capability::TemporalSatisfaction),
                 Mode::Bounded.to_wire(),
             ),
             (
-                Capability::TemporalSatisfaction.to_wire(),
+                capability_wire(Capability::TemporalSatisfaction),
                 Mode::Unbounded.to_wire(),
             ),
             (
-                Capability::Schedulability.to_wire(),
+                capability_wire(Capability::Schedulability),
                 Mode::Bounded.to_wire()
             ),
         ])

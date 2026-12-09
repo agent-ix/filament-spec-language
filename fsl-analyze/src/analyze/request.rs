@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The operation-owned request boundary shared by analyze and the provider.
 
+use fsl_semantics::check::capability_applies_to_declaration;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{Candidate, EvidenceKind};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
 use super::DispositionDiagnostic;
@@ -254,7 +255,7 @@ impl ClaimItem {
                 .is_some_and(|occurrence| occurrence != &claim);
         if !occurs
             || wrong_authored_occurrence
-            || family.is_none_or(|family| !kind.applies_to_declaration(family))
+            || family.is_none_or(|family| !capability_applies_to_declaration(kind, family))
         {
             return Err(ClaimRefusal::UnknownClaim);
         }
@@ -2402,7 +2403,7 @@ mod tests {
                     item: super::ClaimItem {
                         request_index: fsl_foundation::RequestIndex::new(0),
                         claim: claim.clone(),
-                        kind: fsl_semantics::check::Capability::OperationContract,
+                        kind: filament_checked::model::capability::Capability::OperationContract,
                         extent: fsl_route::request::ExtentClassification::Unbounded {
                             finite_bound_available,
                         },

@@ -281,7 +281,7 @@ impl CheckedScheduleClaim {
     /// model subject. `claim` is the claim's node.
     pub fn requirements(&self) -> crate::family::Requirements {
         crate::family::Requirements::new(
-            super::Capability::Schedulability,
+            filament_checked::model::capability::Capability::Schedulability,
             crate::family::ClaimExtent::Bounded,
         )
     }

@@ -27,8 +27,12 @@
 //! bounded extent, and a default `pre` or `post` item (a request with no
 //! `items`) routed to the check over a bounded extent.
 
+use fsl_semantics::check::{
+    capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
+};
 use std::collections::BTreeMap;
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
@@ -41,7 +45,6 @@ use fsl_replay::value_check::ValueTarget;
 use fsl_replay::TerminalRecord;
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{CandidateOutcome, Registry};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 use serde_json::{json, Map};
 
@@ -1260,7 +1263,7 @@ fn with_package_settlement<R>(
                         && Some(&row.occurrence.role) == role.as_ref()
                         && row.occurrence.ordinal == item.claim.origin().ordinal()
                         && serde_json::to_value(row.kind).ok().as_ref()
-                            == Some(&json!(item.kind.to_wire()))
+                            == Some(&json!(capability_wire(item.kind)))
                 });
                 row.map(|row| {
                     let extent = super::package_value::extent(owner, row).ok_or_else(|| {
@@ -1839,7 +1842,7 @@ fn resolve_names<'s>(
             // it settles `inapplicable-kind` at name resolution, as the source
             // route does before it builds the request echo.
             let composition_kind =
-                selection.kind.as_deref() == Some(Capability::Composition.to_wire());
+                selection.kind.as_deref() == Some(capability_wire(Capability::Composition));
             let inapplicable = |family| {
                 Named::Settled(super::inapplicable_kind(
                     index,
@@ -1852,7 +1855,8 @@ fn resolve_names<'s>(
                 selection.kind.as_deref(),
                 Some("local-projection" | "realizability" | "finite-replay" | "global-conformance")
             ) || (item_kind == Some(ItemKind::DeadlockFreedom)
-                && selection.kind.as_deref() == Some(Capability::TemporalSatisfaction.to_wire()))
+                && selection.kind.as_deref()
+                    == Some(capability_wire(Capability::TemporalSatisfaction)))
             {
                 match view.protocol_execution_named(name) {
                     Ok(form) => form.is_some(),
@@ -1900,7 +1904,8 @@ fn resolve_names<'s>(
                 });
             }
             if item_kind == Some(ItemKind::DeadlockFreedom)
-                && selection.kind.as_deref() == Some(Capability::TemporalSatisfaction.to_wire())
+                && selection.kind.as_deref()
+                    == Some(capability_wire(Capability::TemporalSatisfaction))
                 && protocol
             {
                 return Ok(Named::ProtocolFreedom {
@@ -1961,7 +1966,7 @@ fn resolve_names<'s>(
                 // route's composition analysis over the package's admitted
                 // composition facts, whether selected or defaulted.
                 if !derived
-                    && selection.kind.as_deref() == Some(Capability::Composition.to_wire())
+                    && selection.kind.as_deref() == Some(capability_wire(Capability::Composition))
                     && is_component_composition(view, &found.declaration)
                 {
                     return Ok(Named::Composition {
@@ -2094,7 +2099,7 @@ fn resolve_names<'s>(
                     .map(|(_, declaration)| *declaration)
             }) {
                 if !derived
-                    && selection.kind.as_deref() == Some(Capability::ValueValidity.to_wire())
+                    && selection.kind.as_deref() == Some(capability_wire(Capability::ValueValidity))
                 {
                     return Ok(Named::Value {
                         index,
@@ -2137,7 +2142,9 @@ fn resolve_names<'s>(
                 declaration,
                 selection,
                 ..
-            } if selection.kind.as_deref() == Some(Capability::OperationContract.to_wire()) => {
+            } if selection.kind.as_deref()
+                == Some(capability_wire(Capability::OperationContract)) =>
+            {
                 let occurrences =
                     super::package_operation_contract_simulation_occurrences(view, &declaration)
                         .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
@@ -2443,7 +2450,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             None => PackageOperationContractInput::NotStepSimulatable(claim),
         };
         let kind = match selection.kind.as_deref() {
-            Some(label) => Capability::from_wire(label).map_err(|_| fault())?,
+            Some(label) => capability_from_wire(label).map_err(|_| fault())?,
             None => Capability::OperationContract,
         };
         if kind != Capability::OperationContract {
@@ -2562,7 +2569,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         .map_err(|refusal| refusal.pending_fact().map_or_else(fault, pending))?;
         let kind = match selection.kind.as_deref() {
             Some("refinement") | None => Capability::TemporalSatisfaction,
-            Some(label) => match Capability::from_wire(label) {
+            Some(label) => match capability_from_wire(label) {
                 Ok(kind) => kind,
                 Err(_) => {
                     return Ok(Resolution::Settled(invalid_kind(
@@ -2737,7 +2744,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
         })?;
         let kind = match selection.kind.as_deref() {
-            Some(label) => match Capability::from_wire(label) {
+            Some(label) => match capability_from_wire(label) {
                 Ok(kind) => kind,
                 Err(_) => {
                     return Ok(Resolution::Settled(invalid_kind(
@@ -2752,7 +2759,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         };
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
-        if kind.applies_to_declaration(DeclarationFamily::TemporalTrace) {
+        if capability_applies_to_declaration(kind, DeclarationFamily::TemporalTrace) {
             if let Some(refused) = unknown_option(
                 index,
                 Some(name),
@@ -2953,7 +2960,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let kind = Capability::ValueValidity;
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
-        if kind.applies_to_declaration(DeclarationFamily::Value) {
+        if capability_applies_to_declaration(kind, DeclarationFamily::Value) {
             if let Some(refused) = unknown_option(
                 index,
                 Some(name),
@@ -3049,7 +3056,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     ) -> Result<Resolution<()>, PackageRunError> {
         let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
-        let kind = match selection.kind.as_deref().map(Capability::from_wire) {
+        let kind = match selection.kind.as_deref().map(capability_from_wire) {
             Some(Ok(kind @ (Capability::FiniteReplay | Capability::GlobalConformance))) => kind,
             _ => {
                 return Ok(Resolution::Settled(invalid_kind(
@@ -3181,7 +3188,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     ) -> Result<Resolution<()>, PackageRunError> {
         let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
-        let kind = match selection.kind.as_deref().map(Capability::from_wire) {
+        let kind = match selection.kind.as_deref().map(capability_from_wire) {
             Some(Ok(Capability::LocalProjection)) => Capability::LocalProjection,
             Some(Ok(Capability::Realizability)) => Capability::Realizability,
             _ => {
@@ -3522,7 +3529,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             .pending_reductions
             .clone_from(&selection.reductions);
         let kind = match selection.kind.as_deref() {
-            Some(label) => match Capability::from_wire(label) {
+            Some(label) => match capability_from_wire(label) {
                 Ok(kind) => kind,
                 Err(_) => {
                     return Ok(Resolution::Settled(invalid_kind(
@@ -3711,7 +3718,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             .pending_reductions
             .clone_from(&selection.reductions);
         let kind = match selection.kind.as_deref() {
-            Some(label) => match Capability::from_wire(label) {
+            Some(label) => match capability_from_wire(label) {
                 Ok(kind) => kind,
                 Err(_) => {
                     return Ok(Resolution::Settled(invalid_kind(
@@ -3870,7 +3877,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             })
         })?;
         let kind = match selection.kind.as_deref() {
-            Some(label) => match Capability::from_wire(label) {
+            Some(label) => match capability_from_wire(label) {
                 Ok(kind) => kind,
                 Err(_) => {
                     return Ok(Resolution::Settled(invalid_kind(
@@ -3884,7 +3891,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         };
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
-        if kind.applies_to_declaration(DeclarationFamily::TemporalTrace) {
+        if capability_applies_to_declaration(kind, DeclarationFamily::TemporalTrace) {
             if let Some(refused) = unknown_option(
                 index,
                 Some(name),
@@ -4231,7 +4238,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 .then(|| Box::new(requirement_record_family()));
         let own_subject = self.own_subject(index, selection)?;
         let kind = match selection.kind.as_deref() {
-            Some(label) => match Capability::from_wire(label) {
+            Some(label) => match capability_from_wire(label) {
                 Ok(kind) => kind,
                 Err(_) => {
                     return Ok(Resolution::Settled(invalid_kind(
@@ -4245,7 +4252,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         };
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
-        if kind.applies_to_declaration(DeclarationFamily::StateModel) {
+        if capability_applies_to_declaration(kind, DeclarationFamily::StateModel) {
             if let Some(refused) = unknown_option(
                 index,
                 Some(name),
@@ -5162,7 +5169,7 @@ fn default_selections(
     schedulability.sort_by_key(|(left, _)| *left);
     let item = |name: String, kind: Option<Capability>| ItemSelection {
         claim: Some(name),
-        kind: kind.map(|kind| kind.to_wire().to_owned()),
+        kind: kind.map(|kind| capability_wire(kind).to_owned()),
         ..ItemSelection::default()
     };
     let mut items: Vec<ItemSelection> = Vec::new();
@@ -5173,7 +5180,7 @@ fn default_selections(
             items.push(item(name, None));
             continue;
         }
-        for kind in Capability::ALL.iter().filter(|kind| kinds.contains(kind)) {
+        for kind in ALL_CAPABILITIES.iter().filter(|kind| kinds.contains(kind)) {
             items.push(item(name.clone(), Some(*kind)));
         }
     }
@@ -5228,7 +5235,7 @@ fn append_protocol_defaults(
     };
     let derived = |name: String, kind| ItemSelection {
         claim: Some(name),
-        kind: Some(Capability::TemporalSatisfaction.to_wire().to_owned()),
+        kind: Some(capability_wire(Capability::TemporalSatisfaction).to_owned()),
         temporal: Some(super::TemporalSelection {
             item_kind: Some(kind),
             ..super::TemporalSelection::default()

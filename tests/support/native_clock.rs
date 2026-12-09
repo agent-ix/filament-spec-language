@@ -132,12 +132,14 @@ pub(crate) fn snapshots() -> fsl_semantics::model::observation::DocumentProvisio
 }
 
 /// The required heap Integer observation used by the copy-failure control.
-pub(crate) fn snapshots_with_required_heap() -> fsl_semantics::model::observation::DocumentProvision {
+pub(crate) fn snapshots_with_required_heap() -> fsl_semantics::model::observation::DocumentProvision
+{
     snapshot(true, false, None)
 }
 
 /// The required heap Integer together with a present optional heap Integer.
-pub(crate) fn snapshots_with_optional_integer() -> fsl_semantics::model::observation::DocumentProvision {
+pub(crate) fn snapshots_with_optional_integer(
+) -> fsl_semantics::model::observation::DocumentProvision {
     snapshots_with_optional_heap(Some(serde_json::json!({
         "present":{"integer":"340282366920938463463374607431768211457"}
     })))

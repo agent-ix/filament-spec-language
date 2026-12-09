@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-288: manifest fields are converted into registry descriptors.
 
+use fsl_semantics::check::capability_wire;
 use std::{collections::BTreeSet, num::NonZeroU64};
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
 use fsl_route::{
     Candidate, ManifestMembers, MaxCasesMember, Mode, ProviderOrigin, RegistrationCause, Registry,
 };
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 /// FR-280-AC-7 / TC-761 step 6: EN-1's provider-owned manifest is converted
@@ -39,10 +40,10 @@ fn en1_manifest_and_hybrid_requirement_select_distinct_temporal_backends() {
             "version": en1_tool.version(),
         },
         "advertises": en1_descriptor.advertises()
-            .map(|(kind, mode)| json!({"kind": kind.to_wire(), "mode": mode.to_wire()}))
+            .map(|(kind, mode)| json!({"kind": capability_wire(kind), "mode": capability_wire(mode)}))
             .collect::<Vec<_>>(),
         "domains": en1_descriptor.domains().expect("EN-1 has domains").iter()
-            .map(|domain| domain.to_wire())
+            .map(|domain| capability_wire(domain))
             .collect::<Vec<_>>(),
         "bounds": {"max_cases": en1_descriptor.max_cases().expect("EN-1 has max_cases").get()},
         "fairness_kinds": ["weak", "strong"],
@@ -66,7 +67,7 @@ fn en1_manifest_and_hybrid_requirement_select_distinct_temporal_backends() {
     assert_eq!(
         temporal_advertisements
             .into_iter()
-            .map(|(_, mode)| mode.to_wire())
+            .map(|(_, mode)| capability_wire(mode))
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([Mode::Bounded.to_wire(), Mode::Unbounded.to_wire()])
     );
@@ -153,14 +154,14 @@ fn one_manifest_converts_to_descriptors_equal_except_for_host_origin() {
     let linked = descriptor(
         BACKEND,
         ProviderOrigin::Linked,
-        Some(Capability::ValueValidity.to_wire()),
+        Some(capability_wire(Capability::ValueValidity)),
         DomainKind::Integer.to_wire(),
     )
     .expect("linked manifest fields admit");
     let process = descriptor(
         BACKEND,
         ProviderOrigin::Process,
-        Some(Capability::ValueValidity.to_wire()),
+        Some(capability_wire(Capability::ValueValidity)),
         DomainKind::Integer.to_wire(),
     )
     .expect("the same manifest fields admit for a process provider");
@@ -196,7 +197,7 @@ fn manifest_identity_is_verbatim_and_other_fields_change_descriptor_capabilities
     let base = descriptor(
         BACKEND,
         ProviderOrigin::Linked,
-        Some(Capability::ValueValidity.to_wire()),
+        Some(capability_wire(Capability::ValueValidity)),
         DomainKind::Integer.to_wire(),
     )
     .expect("base manifest fields admit");
@@ -205,7 +206,7 @@ fn manifest_identity_is_verbatim_and_other_fields_change_descriptor_capabilities
     let changed_kind = descriptor(
         BACKEND,
         ProviderOrigin::Linked,
-        Some(Capability::OperationContract.to_wire()),
+        Some(capability_wire(Capability::OperationContract)),
         DomainKind::Integer.to_wire(),
     )
     .expect("changed advertised kind admits");
@@ -218,7 +219,7 @@ fn manifest_identity_is_verbatim_and_other_fields_change_descriptor_capabilities
     let changed_domain = descriptor(
         BACKEND,
         ProviderOrigin::Linked,
-        Some(Capability::ValueValidity.to_wire()),
+        Some(capability_wire(Capability::ValueValidity)),
         DomainKind::Collection.to_wire(),
     )
     .expect("changed domain admits");
@@ -253,7 +254,7 @@ fn manifest_without_advertised_kind_is_refused_and_only_valid_descriptor_registe
     let valid = descriptor(
         "vendor.Valid_2",
         ProviderOrigin::Linked,
-        Some(Capability::ValueValidity.to_wire()),
+        Some(capability_wire(Capability::ValueValidity)),
         DomainKind::Integer.to_wire(),
     )
     .expect("valid manifest converts");

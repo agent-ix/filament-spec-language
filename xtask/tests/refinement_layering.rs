@@ -11,12 +11,13 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
 use fsl_replay::spine::RefinementClass;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
-use fsl_semantics::check::{Capability, CheckedStateClause};
+use fsl_semantics::check::CheckedStateClause;
 use fsl_semantics::value::{HeaderLayer, WitnessKind, WitnessRequest};
 use ix_trace_rs::trace;
 use xtask::refinement::compare::CaseResult;

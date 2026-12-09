@@ -58,7 +58,6 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::super::capability::Capability;
 use super::super::check::{bind_parameters, NamedScope, Scope, StateContext, Typer};
 use super::super::facts::Definedness;
 use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
@@ -77,6 +76,7 @@ use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchR
 use crate::family::CheckContext;
 use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
 use crate::model::clause_observation::Observation;
+use filament_checked::model::capability::Capability;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;

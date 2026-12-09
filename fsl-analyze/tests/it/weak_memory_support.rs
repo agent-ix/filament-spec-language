@@ -242,7 +242,7 @@ impl Case {
             cancel,
             (
                 fsl_foundation::RequestIndex::new(0),
-                fsl_semantics::check::Capability::TemporalSatisfaction,
+                filament_checked::model::capability::Capability::TemporalSatisfaction,
                 &engine,
                 None,
             ),

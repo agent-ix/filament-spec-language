@@ -4,6 +4,7 @@
 //! claim-form rule selects, and any other multi-candidate set stays whole.
 
 use crate::counter::CounterStarts as _;
+use fsl_semantics::check::capability_wire;
 use std::sync::Mutex;
 
 use ix_trace_rs::trace;
@@ -101,12 +102,12 @@ fn an_unnamed_tied_item_reaches_negotiation_with_one_candidate() {
 #[trace("TC-2702", "FR-962-AC-3")]
 #[test]
 fn an_undecided_tie_settles_ambiguous_backend() {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("fsl.test-contract")),
         fsl_route::ProviderOrigin::Process,
         vec![(
-            Some(Capability::OperationContract.to_wire()),
+            Some(capability_wire(Capability::OperationContract)),
             Some(fsl_route::Mode::Unbounded.to_wire()),
         )],
         fsl_route::ManifestMembers {
@@ -162,14 +163,17 @@ fn an_undecided_tie_settles_ambiguous_backend() {
 /// A process descriptor `id` advertising `pairs`.
 fn advertising(
     id: &str,
-    pairs: &[(fsl_semantics::check::Capability, fsl_route::Mode)],
+    pairs: &[(
+        filament_checked::model::capability::Capability,
+        fsl_route::Mode,
+    )],
 ) -> fsl_route::BackendDescriptor {
     fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
         fsl_route::ProviderOrigin::Process,
         pairs
             .iter()
-            .map(|(kind, mode)| (Some(kind.to_wire()), Some(mode.to_wire())))
+            .map(|(kind, mode)| (Some(capability_wire(kind)), Some(capability_wire(mode))))
             .collect::<Vec<_>>(),
         fsl_route::ManifestMembers {
             domains: pairs
@@ -178,7 +182,9 @@ fn advertising(
                 .then_some(&["population"]),
             fairness_kinds: pairs
                 .iter()
-                .any(|(kind, _)| *kind == fsl_semantics::check::Capability::TemporalSatisfaction)
+                .any(|(kind, _)| {
+                    *kind == filament_checked::model::capability::Capability::TemporalSatisfaction
+                })
                 .then_some(fsl_route::FairnessKindsMember::List(&[])),
             evidence_kinds: None,
             memory_models: None,

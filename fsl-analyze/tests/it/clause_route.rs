@@ -6,6 +6,7 @@
 //! binding. Packages, units and snapshots are bytes; no closure, letters or
 //! verdict is supplied.
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, Integer, Origin, Role};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, Category};
@@ -26,7 +27,6 @@ use fsl_replay::{
     TerminalValue, UnavailabilityCause,
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use serde_json::json;
 

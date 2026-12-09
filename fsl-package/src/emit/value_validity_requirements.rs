@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::{
     CapabilityKind, CheckedNodeId, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole,
     CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion, CheckedTerm, DomainKey,
@@ -13,7 +14,7 @@ use filament_contract_model::{
 use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::StructuralIds;
-use fsl_semantics::check::{Capability, NodeTag, RequirementRecord};
+use fsl_semantics::check::{NodeTag, RequirementRecord};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -374,7 +375,7 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
     } = input;
     let checked_occurrence =
         checked_occurrence(claim.origin()).ok_or(EmitRefusal::RequirementNotEmitted {
-            kind: source.requirements().kind().to_wire(),
+            kind: fsl_semantics::check::capability_wire(source.requirements().kind()),
             shape: "claim-occurrence",
         })?;
     let references = graph
@@ -992,12 +993,12 @@ pub(super) fn rows(
                 .get(claim.node())
                 .cloned()
                 .ok_or(EmitRefusal::RequirementNotEmitted {
-                    kind: source.requirements().kind().to_wire(),
+                    kind: fsl_semantics::check::capability_wire(source.requirements().kind()),
                     shape: "claim-node",
                 })?;
         let mut occurrence =
             checked_occurrence(claim.origin()).ok_or(EmitRefusal::RequirementNotEmitted {
-                kind: source.requirements().kind().to_wire(),
+                kind: fsl_semantics::check::capability_wire(source.requirements().kind()),
                 shape: "claim-occurrence",
             })?;
         if occurrence.role == CheckedOccurrenceRole::Expression {

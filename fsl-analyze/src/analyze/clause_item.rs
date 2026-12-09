@@ -16,6 +16,7 @@
 //! target of the clause's declared name, the clause node's obligation
 //! identity, this engine as backend and the canonical [`CLAUSE_TRANSCRIPT`].
 
+use filament_checked::model::capability::Capability;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
@@ -39,7 +40,7 @@ use fsl_replay::{
     WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, TemporalClauseNode};
+use fsl_semantics::check::TemporalClauseNode;
 use ix_trace_rs::implements;
 
 use super::items::{

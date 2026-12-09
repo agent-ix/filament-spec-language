@@ -2,6 +2,7 @@
 //! TC-1395: a registered process plugin changes no matrix outcome and only
 //! the candidate sets it advertises (FR-566).
 
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -19,7 +20,8 @@ use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, ManifestMembers,
     ProviderOrigin, Registry,
 };
-use fsl_semantics::check::{BodyTerm, Capability, PackageDeclarations};
+use fsl_semantics::check::capability_wire;
+use fsl_semantics::check::{BodyTerm, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::{admit_integer_division, DefinitionRole};
 use ix_trace_rs::trace;
@@ -53,7 +55,7 @@ fn descriptor(id: &str, origin: ProviderOrigin, kind: Capability, mode: &str) ->
     descriptor_from_manifest(
         Candidate::new(BackendId::new(id)),
         origin,
-        [(Some(kind.to_wire()), Some(mode))],
+        [(Some(capability_wire(kind)), Some(mode))],
         ManifestMembers {
             domains: Some(&["integer"]),
             fairness_kinds: None,

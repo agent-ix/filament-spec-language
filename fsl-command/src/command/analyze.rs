@@ -6,6 +6,7 @@
 //! and document writer. The caller negotiates (FR-281), so the run takes the
 //! caller's [`Negotiate`].
 
+use fsl_semantics::check::capability_wire;
 use std::path::Path;
 use std::time::Duration;
 
@@ -1449,8 +1450,8 @@ fn validate_protocol_options(bytes: &[u8]) -> Result<()> {
         let kind = item
             .get("kind")
             .and_then(|kind| serde_json::from_str::<String>(kind.get()).ok())
-            .and_then(|kind| fsl_semantics::check::Capability::from_wire(&kind).ok());
-        if kind == Some(fsl_semantics::check::Capability::Realizability) {
+            .and_then(|kind| fsl_semantics::check::capability_from_wire(&kind).ok());
+        if kind == Some(filament_checked::model::capability::Capability::Realizability) {
             for member in ["premises", "assumptions"] {
                 if item.contains_key(member) {
                     return Err(invalid(
@@ -3250,7 +3251,11 @@ pub(super) fn validate_items(items: Option<&[ItemSelection]>) -> Result<()> {
     fsl_analyze::analyze::document::effect_decision::selections(items.unwrap_or_default())
         .map_err(|error| invalid(&error.pointer, error.message))?;
     for (position, item) in items.unwrap_or_default().iter().enumerate() {
-        if item.kind.as_deref() == Some(fsl_semantics::check::Capability::Composition.to_wire()) {
+        if item.kind.as_deref()
+            == Some(capability_wire(
+                filament_checked::model::capability::Capability::Composition,
+            ))
+        {
             if let Some(premises) = &item.premises {
                 validate_composition_premises(position, premises)
                     .map_err(|defect| invalid(defect.pointer(), defect.message()))?;
@@ -3258,7 +3263,9 @@ pub(super) fn validate_items(items: Option<&[ItemSelection]>) -> Result<()> {
         }
         if item.recording.is_some()
             && item.kind.as_deref()
-                != Some(fsl_semantics::check::Capability::GlobalConformance.to_wire())
+                != Some(capability_wire(
+                    filament_checked::model::capability::Capability::GlobalConformance,
+                ))
         {
             return Err(invalid(
                 &format!("/items/{position}/recording"),
@@ -3273,7 +3280,9 @@ pub(super) fn validate_items(items: Option<&[ItemSelection]>) -> Result<()> {
         }
         if let Some(population) = &item.population {
             if item.kind.as_deref()
-                != Some(fsl_semantics::check::Capability::GlobalConformance.to_wire())
+                != Some(capability_wire(
+                    filament_checked::model::capability::Capability::GlobalConformance,
+                ))
             {
                 return Err(invalid(
                     &format!("/items/{position}/population"),

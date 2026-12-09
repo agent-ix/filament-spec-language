@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::hyper_route::{search_parameters, AccountingCapture};
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_exact::Cancel;
@@ -17,7 +18,6 @@ use fsl_eval::simulation::model::{
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_route::Mode;
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
 use super::items::{admission, model_refusal, BROKEN};

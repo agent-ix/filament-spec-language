@@ -1057,7 +1057,7 @@ fn one_requirement_record_per_clause_and_frame() {
     for (key, record) in graph.requirements() {
         assert_eq!(
             record.requirements().kind(),
-            fsl_semantics::check::Capability::OperationContract
+            filament_checked::model::capability::Capability::OperationContract
         );
         let ClaimExtent::Unbounded(domains) = record.requirements().extent() else {
             panic!("every record names config_history's unbounded population");

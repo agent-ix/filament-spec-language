@@ -2,6 +2,7 @@
 //! Running a case through FSL's library operation (FR-565).
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
 use filament_exact::{Cancel, Integer, Meter, Value};
 use filament_semantic_value::checking::CheckingLimits;
@@ -33,7 +34,7 @@ use fsl_replay::{
 use fsl_route::request::ExtentClassification;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, EvidenceKind, Registry};
-use fsl_semantics::check::{Capability, NegotiationOutcome};
+use fsl_semantics::check::NegotiationOutcome;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{document_reference, DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;

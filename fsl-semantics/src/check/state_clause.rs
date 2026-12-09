@@ -38,7 +38,7 @@ use super::lowering::{AdmittedModel, LoweredClause};
 use super::observation::Observations;
 use super::references::{body_objects, ModelReferences};
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use super::{Capability, Scope};
+use super::Scope;
 use crate::family::{
     classify_domains, classify_extent, CheckContext, CheckOutcome, ClaimExtent, ClassifyFailure,
     FamilyContract, Requirements,
@@ -47,6 +47,7 @@ use crate::model::clause_observation::Observation;
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;

@@ -17,6 +17,7 @@
 //! settles at it. Text mode is the external driver's rendering and is not
 //! exercised here (FR-1044 "Current system behavior").
 
+use fsl_semantics::check::capability_wire;
 use std::path::PathBuf;
 
 use ix_trace_rs::trace;
@@ -249,7 +250,7 @@ fn the_production_registry_has_no_composition_candidate() {
             .expect("a descriptor registers");
     }
     assert!(matches!(
-        registry.candidates(fsl_semantics::check::Capability::Composition, None),
+        registry.candidates(filament_checked::model::capability::Capability::Composition, None),
         fsl_route::CandidateOutcome::Candidates(set) if set.candidates().is_empty()
     ));
 }
@@ -326,12 +327,12 @@ fn composition_provider_of(
     answer: Answer,
     origin: fsl_route::ProviderOrigin,
 ) -> fsl_analyze::analyze::Engine {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(PROVIDER)),
         origin,
         vec![(
-            Some(Capability::Composition.to_wire()),
+            Some(capability_wire(Capability::Composition)),
             Some(fsl_route::Mode::Unbounded.to_wire()),
         )],
         fsl_route::ManifestMembers {

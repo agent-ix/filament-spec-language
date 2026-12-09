@@ -22,6 +22,7 @@ use fsl_replay::planner::{
 };
 use fsl_route::declaration::{DeclaredItem, ItemPremise};
 use fsl_route::request::RequestItem;
+use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::{
     ClauseRef, ComponentGuaranteeKey, CompositionSlot, PackageDeclarations, SlotKey, SlotRole,
 };
@@ -114,7 +115,7 @@ pub(crate) fn item_wire(
 ) -> Value {
     let mut wire = json!({
         "request_index": item.index().get(),
-        "kind": item.kind().to_wire(),
+        "kind": capability_wire(item.kind()),
         "claim": {
             "node": node_wire(item.node()),
             "occurrence": {
@@ -122,7 +123,7 @@ pub(crate) fn item_wire(
                 "ordinal": item.occurrence().origin().ordinal(),
             },
         },
-        "extent": {"classification": item.extent().to_wire()},
+        "extent": {"classification": capability_wire(item.extent())},
         "candidates": {"type": "set", "backends": ["verus"]},
         "options": {},
     });
@@ -130,7 +131,7 @@ pub(crate) fn item_wire(
         let subject = subject_text(&key.subject).expect("a subject");
         let mut temporal = json!({
             "subject": serde_json::from_str::<Value>(&subject).expect("a subject"),
-            "item_kind": kind.to_wire(),
+            "item_kind": capability_wire(kind),
             "fairness": fairness_wire(&key.fairness),
         });
         if item.stutter_closure() {
@@ -181,7 +182,7 @@ pub(crate) fn guarantee_key_wire(key: &ComponentGuaranteeKey, slots: &[Compositi
         temporal["stutter_closure"] = json!(true);
     }
     json!({
-        "kind": key.key.kind.to_wire(),
+        "kind": capability_wire(key.key.kind),
         "claim": {
             "node": node_wire(&key.key.claim),
             "occurrence": {"role": "claim", "ordinal": key.key.ordinal},
@@ -287,7 +288,7 @@ impl Chain {
 
     /// The `kind` spelling of slot `slot`'s item.
     pub(crate) fn kind(&self, slot: usize) -> &'static str {
-        self.item(slot).item.kind().to_wire()
+        self.item(slot).capability_wire(item.kind())
     }
 
     /// A proved entry for slot `slot`.
@@ -311,7 +312,7 @@ impl Chain {
             .map(|(index, derived)| {
                 let mut wire = json!({
                     "role": derived.role.as_str(),
-                    "identity": derived.key.to_wire().expect("an identity"),
+                    "identity": capability_wire(derived.key).expect("an identity"),
                 });
                 match &derived.backing {
                     fsl_replay::planner::SlotBacking::Item => {

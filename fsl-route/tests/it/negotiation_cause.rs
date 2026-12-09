@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-057-AC-15: the one negotiation cause type.
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::BackendId;
 use fsl_route::{NegotiationCause, NegotiationOutcome};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 const KIND: Capability = Capability::OperationContract;

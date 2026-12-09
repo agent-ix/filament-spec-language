@@ -7,6 +7,7 @@
 //! traces are inline record samples and no domain package is needed.
 
 use crate::command_harness::{compile_file, run_file};
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -1605,7 +1606,9 @@ fn silent_provider(backend: &str) -> fsl_analyze::analyze::Engine {
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(backend)),
         fsl_route::ProviderOrigin::Process,
         vec![(
-            Some(fsl_semantics::check::Capability::ValueValidity.to_wire()),
+            Some(capability_wire(
+                filament_checked::model::capability::Capability::ValueValidity,
+            )),
             Some(fsl_route::Mode::Unbounded.to_wire()),
         )],
         fsl_route::ManifestMembers {
@@ -2213,7 +2216,9 @@ impl Recorded {
             fsl_route::Candidate::new(fsl_foundation::BackendId::new(RECORDING)),
             fsl_route::ProviderOrigin::Process,
             vec![(
-                Some(fsl_semantics::check::Capability::ValueValidity.to_wire()),
+                Some(capability_wire(
+                    filament_checked::model::capability::Capability::ValueValidity,
+                )),
                 Some(fsl_route::Mode::Unbounded.to_wire()),
             )],
             fsl_route::ManifestMembers {
@@ -2252,7 +2257,9 @@ impl Recorded {
             fsl_route::Candidate::new(fsl_foundation::BackendId::new(RECORDING)),
             fsl_route::ProviderOrigin::Process,
             vec![(
-                Some(fsl_semantics::check::Capability::ValueValidity.to_wire()),
+                Some(capability_wire(
+                    filament_checked::model::capability::Capability::ValueValidity,
+                )),
                 Some(fsl_route::Mode::Unbounded.to_wire()),
             )],
             fsl_route::ManifestMembers {

@@ -432,7 +432,7 @@ fn exact_probability_manifest_and_statistical_refusal_settlement_are_exact() {
     assert_eq!(
         exact.advertises().collect::<Vec<_>>(),
         [(
-            fsl_semantics::check::Capability::ProbabilisticSatisfaction,
+            filament_checked::model::capability::Capability::ProbabilisticSatisfaction,
             Mode::Unbounded,
         )]
     );
@@ -483,9 +483,9 @@ fn exact_probability_manifest_and_statistical_refusal_settlement_are_exact() {
 #[trace("TC-1163")]
 #[test]
 fn exact_probabilistic_requirement_records_keep_occurrence_and_evidence() {
+    use filament_checked::model::capability::Capability;
     use filament_semantic_value::bound::DomainKey;
     use fsl_foundation::bound::DomainKind;
-    use fsl_semantics::check::Capability;
     use fsl_semantics::check::RequirementRecord;
     use fsl_semantics::family::{ClaimEvidence, ClaimExtent};
     use std::collections::BTreeMap;

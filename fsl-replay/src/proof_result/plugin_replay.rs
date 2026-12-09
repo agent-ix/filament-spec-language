@@ -25,6 +25,7 @@ use crate::request::{
 };
 use crate::spine::{AdmittedModels, CheckedUnit, EmittedUnit};
 use crate::witness::{CanonicalAssignment, ReplaySource};
+use filament_checked::model::capability::Capability;
 use filament_exact::{Identifier, Origin, Role, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -33,7 +34,6 @@ use fsl_foundation::bound::ProofBound;
 use fsl_foundation::source::{Source, SourceLabel};
 use fsl_foundation::QualifiedName;
 use fsl_foundation::{BackendId, Code, RequestIndex, SettingLimits};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
 /// The occurrence role and ordinal of a function's declaration (ADR-013 O-09).

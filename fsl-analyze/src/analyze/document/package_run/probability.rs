@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Probabilistic satisfaction dispatched over the package's own claim forms.
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedNodeId;
 use fsl_route::request::ExtentClassification;
 use fsl_route::{EvidenceKind, ItemEvidence};
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::{capability_applies_to_declaration, capability_from_wire};
 use ix_trace_rs::implements;
 
 use super::super::{candidate_list, invalid_kind, unknown_option, ItemSelection, ResolvedClaim};
@@ -30,7 +31,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),
         );
         let kind = match selection.kind.as_deref() {
-            Some(label) => match Capability::from_wire(label) {
+            Some(label) => match capability_from_wire(label) {
                 Ok(kind) => kind,
                 Err(_) => {
                     return Ok(Resolution::Settled(invalid_kind(
@@ -88,7 +89,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             })?;
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
-        if kind.applies_to_declaration(
+        if capability_applies_to_declaration(
+            kind,
             filament_checked::model::capability::DeclarationFamily::Probabilistic,
         ) {
             if let Some(refused) = unknown_option(

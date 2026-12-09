@@ -11,7 +11,7 @@
 //! advertise the capability kind a requested item needs** -- and nothing
 //! else. It computes a candidate set from an explicitly-built [`Registry`]
 //! value (ADR-012 §7.1), matching on the canonical
-//! [`fsl_semantics::check::Capability`] kind alone (FR-075): mode
+//! [`filament_checked::model::capability::Capability`] kind alone (FR-075): mode
 //! (`bounded`/`unbounded`) never filters candidacy, and no local
 //! capability-kind type is defined here or anywhere else in this ticket's
 //! scope (FR-075-AC-5). Fairness kinds do filter (FR-134): a backend is a
@@ -64,6 +64,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 pub mod routing;
 pub mod tie;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 #[cfg(test)]
 use filament_semantic_value::catalog::Category;
@@ -73,7 +74,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::{BackendId, ReductionKind};
 #[cfg(test)]
 use fsl_foundation::{Code, EmptyBackendIdentity};
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_from_wire;
 pub use fsl_semantics::check::{NegotiationCause, NegotiationOutcome};
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -389,7 +390,7 @@ pub fn descriptor_from_manifest<'a>(
     let mut advertises = HashSet::new();
     for (kind, mode) in advertised {
         let kind = kind.ok_or_else(|| refuse(RegistrationCause::AbsentKind))?;
-        let kind = Capability::from_wire(kind).map_err(|unknown| {
+        let kind = capability_from_wire(kind).map_err(|unknown| {
             refuse(RegistrationCause::UnknownKind(
                 unknown.received().to_owned(),
             ))

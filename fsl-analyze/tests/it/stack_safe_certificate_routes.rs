@@ -3,6 +3,7 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::NodeKind;
@@ -26,7 +27,7 @@ use fsl_replay::{
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::{
-    Capability, CheckedTemporalClause, FormulaNode, HybridFormula, HybridTerm, TemporalClauseNode,
+    CheckedTemporalClause, FormulaNode, HybridFormula, HybridTerm, TemporalClauseNode,
     UnaryTemporal,
 };
 use fsl_semantics::model::observation::DocumentRef;

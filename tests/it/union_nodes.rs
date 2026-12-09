@@ -7,13 +7,13 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::{BackendId, Setting, SourceIdentity};
 use fsl_replay::spine::DependencyInput;
 use fsl_replay::{compile_package, ReplayLimits, StageLimits};
 use fsl_route::request::items_from_requirements;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use serde_json::Value;
 

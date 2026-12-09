@@ -11,6 +11,7 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -247,7 +248,7 @@ pub(super) const NO_DIVERGENCE: usize = 5;
 pub(super) const FAIRNESS: usize = 6;
 
 pub(super) fn item_json(key: &ItemKey, index: usize) -> Value {
-    let mut item = key.to_wire().expect("an item");
+    let mut item = capability_wire(key).expect("an item");
     item["request_index"] = json!(index);
     // Members that are not slot-key members: the reader skips them.
     item["candidates"] = json!({"type": "set", "backends": ["verus"]});
@@ -304,7 +305,7 @@ pub(super) fn request_for(declaration: &PlannerDeclaration) -> Value {
         .map(|(index, derived)| {
             let mut wire = json!({
                 "role": derived.role.as_str(),
-                "identity": derived.key.to_wire().expect("an identity"),
+                "identity": capability_wire(derived.key).expect("an identity"),
             });
             match (&derived.backing, &derived.key) {
                 (SlotBacking::Item, SlotKey::Item(key)) => {
@@ -406,7 +407,7 @@ fn a_chain_of_proved_premises_settles_proved_with_its_conclusion_record() {
         Some(Certification::Certified)
     );
 
-    let wire = result.to_wire().expect("a wire form");
+    let wire = capability_wire(result).expect("a wire form");
     assert_eq!(wire["format"], "filament.planner-result/v1");
     assert_eq!(wire["item"]["role"], "guarantee");
     assert_eq!(wire["value"], "proved");
@@ -576,7 +577,7 @@ fn a_liveness_chain_without_progress_settles_premise_unproved_naming_the_absent_
         Some((NO_DIVERGENCE as u64, PremiseOutcome::Absent))
     );
     assert_eq!(result.slots[NO_DIVERGENCE].value, SlotValue::Absent);
-    let wire = result.to_wire().expect("wire");
+    let wire = capability_wire(result).expect("wire");
     assert_eq!(wire["cause"]["type"], "premise-unproved");
     assert_eq!(wire["cause"]["premise"], 5);
     assert_eq!(wire["cause"]["result"], "absent");
@@ -704,7 +705,7 @@ fn an_unsupported_incomplete_or_inconclusive_slot_decides_the_item() {
     );
     let result = settled(&declaration, &unsupported);
     assert_eq!(result.value, PlannerValue::Unsupported);
-    let wire = result.to_wire().expect("wire");
+    let wire = capability_wire(result).expect("wire");
     assert_eq!(wire["value"], "unsupported");
     assert_eq!(wire["basis"], "unavailable");
     // The unsupported slot names the capability through its diagnostic.
@@ -727,7 +728,7 @@ fn an_unsupported_incomplete_or_inconclusive_slot_decides_the_item() {
     );
     let result = settled(&declaration, &incomplete);
     assert_eq!(result.value, PlannerValue::Incomplete);
-    let wire = result.to_wire().expect("wire");
+    let wire = capability_wire(result).expect("wire");
     assert_eq!(wire["cause"]["type"], "limit-reached");
     assert_eq!(wire["cause"]["limit"], "max_cases");
     assert_eq!(wire["cause"]["value"], 10);
@@ -793,7 +794,10 @@ fn a_refuted_transition_simulation_leaves_the_item_inconclusive_never_refuted() 
         premise(&result),
         Some((TRANSITION as u64, PremiseOutcome::Label(ItemLabel::Refuted)))
     );
-    assert_eq!(result.to_wire().expect("wire")["value"], "inconclusive");
+    assert_eq!(
+        capability_wire(result).expect("wire")["value"],
+        "inconclusive"
+    );
 
     // A refuted entry without its counterexamples entry is not a premise
     // result.
@@ -830,7 +834,10 @@ fn a_tested_premise_never_promotes_the_item() {
         premise(&result),
         Some((MODEL_CLAIM as u64, PremiseOutcome::Label(ItemLabel::Tested)))
     );
-    assert_eq!(result.to_wire().expect("wire")["cause"]["result"], "tested");
+    assert_eq!(
+        capability_wire(result).expect("wire")["cause"]["result"],
+        "tested"
+    );
 }
 
 // ---- case 8; FR-492-AC-8 ---------------------------------------------------
@@ -910,7 +917,7 @@ fn a_work_budget_below_the_slot_count_settles_incomplete_naming_max_work() {
     request["limits"] = json!({"max_work": 2});
     let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Incomplete);
-    let wire = result.to_wire().expect("wire");
+    let wire = capability_wire(result).expect("wire");
     assert_eq!(wire["value"], "incomplete");
     assert_eq!(wire["basis"], "unavailable");
     assert_eq!(
@@ -1039,7 +1046,7 @@ fn planner_only_causes_are_refused_in_every_provider_entry_and_written_by_the_pl
         result: PremiseOutcome::Assumption,
     });
     assert_eq!(
-        unproved.to_wire().expect("wire"),
+        capability_wire(unproved).expect("wire"),
         (
             "cause",
             json!({"type": "premise-unproved", "premise": 3, "result": "assumption"})
@@ -1059,14 +1066,14 @@ fn planner_only_causes_are_refused_in_every_provider_entry_and_written_by_the_pl
     ];
     for (reason, expected) in reasons {
         let cause = PlannerCause::Inconclusive(InconclusiveCause::TransferNotPreserving { reason });
-        assert_eq!(cause.to_wire().expect("wire"), ("cause", expected));
+        assert_eq!(capability_wire(cause).expect("wire"), ("cause", expected));
     }
     let fairness = PlannerCause::Inconclusive(InconclusiveCause::TransferNotPreserving {
         reason: TransferReason::Fairness {
             constraint: weak_each(),
         },
     });
-    let (_, wire) = fairness.to_wire().expect("wire");
+    let (_, wire) = capability_wire(fairness).expect("wire");
     assert_eq!(wire["reason"], "fairness");
     assert_eq!(wire["constraint"]["kind"], "weak");
     assert_eq!(wire["constraint"]["granularity"], "each");
@@ -1083,7 +1090,7 @@ fn retained_uncertified_proof_serializes_the_original_basis_and_certification() 
     let cause = PlannerCause::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof));
 
     assert_eq!(
-        cause.to_wire().expect("wire"),
+        capability_wire(cause).expect("wire"),
         (
             "cause",
             json!({
@@ -1117,7 +1124,7 @@ fn retained_shared_byte_cap_serializes_effective_uncertified_certification() {
     let cause = PlannerCause::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof));
 
     assert_eq!(
-        cause.to_wire().expect("wire"),
+        capability_wire(cause).expect("wire"),
         (
             "cause",
             json!({
@@ -1152,7 +1159,7 @@ fn a_clause_outside_the_fragment_is_not_preserved_whatever_the_premises() {
                 }
             )) if actual == operator
         ));
-        let wire = result.to_wire().expect("wire");
+        let wire = capability_wire(result).expect("wire");
         assert_eq!(wire["cause"]["reason"], "fragment");
         assert_eq!(wire["cause"]["operator"], operator);
         assert_eq!(wire["basis"], "unsettled");
@@ -1241,7 +1248,7 @@ fn a_constraint_stronger_than_every_scheduling_premise_fails_the_fairness_slot()
             if value["constraint"]["kind"] == "strong"
                 && value["constraint"]["granularity"] == "each"
     ));
-    let wire = result.to_wire().expect("wire");
+    let wire = capability_wire(result).expect("wire");
     assert_eq!(
         wire["slots"][FAIRNESS]["cause"]["type"],
         "transfer-not-preserving"
@@ -2065,7 +2072,7 @@ fn a_preflight_limit_reached_cause_carries_its_required_count() {
         let result = settled(&declaration, &request);
         assert_eq!(result.value, PlannerValue::Incomplete);
         assert_eq!(
-            result.to_wire().expect("wire")["cause"],
+            capability_wire(result).expect("wire")["cause"],
             json!({
                 "type": "limit-reached",
                 "limit": "max_samples",

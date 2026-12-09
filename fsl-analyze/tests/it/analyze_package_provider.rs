@@ -5,6 +5,7 @@
 //! as it settles over the source, and the provider receives the same
 //! request on both routes.
 
+use fsl_semantics::check::capability_wire;
 use std::sync::{Arc, Mutex};
 
 use filament_exact::{Integer, Value};
@@ -71,19 +72,22 @@ impl ExternalProvider for Spy {
 }
 
 fn spy(verdict: ProviderVerdict) -> (Engine, Arc<Mutex<Vec<Json>>>) {
-    spy_for(verdict, fsl_semantics::check::Capability::ValueValidity)
+    spy_for(
+        verdict,
+        filament_checked::model::capability::Capability::ValueValidity,
+    )
 }
 
 fn spy_for(
     verdict: ProviderVerdict,
-    kind: fsl_semantics::check::Capability,
+    kind: filament_checked::model::capability::Capability,
 ) -> (Engine, Arc<Mutex<Vec<Json>>>) {
     spy_for_with_diagnostic(verdict, kind, None)
 }
 
 fn spy_for_with_diagnostic(
     verdict: ProviderVerdict,
-    kind: fsl_semantics::check::Capability,
+    kind: filament_checked::model::capability::Capability,
     diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
 ) -> (Engine, Arc<Mutex<Vec<Json>>>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -97,7 +101,7 @@ fn spy_for_with_diagnostic(
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(SMT)),
         fsl_route::ProviderOrigin::Linked,
-        [(Some(kind.to_wire()), Some(Mode::Unbounded.to_wire()))],
+        [(Some(capability_wire(kind)), Some(Mode::Unbounded.to_wire()))],
         members,
     )
     .expect("a well-formed descriptor");
@@ -154,7 +158,7 @@ fn both(
 fn both_contract(name: &str, items: &Json, verdict: &ProviderVerdict) -> (Outcome, Outcome) {
     let body = bounded();
     let ws = Workspace::new(name);
-    let capability = fsl_semantics::check::Capability::OperationContract;
+    let capability = filament_checked::model::capability::Capability::OperationContract;
     let (engine, seen) = spy_for(verdict.clone(), capability);
     let source = analyze_with_providers(&counter_request(&ws, &body, items.clone()), vec![engine]);
     let source = Outcome {
@@ -270,7 +274,7 @@ fn package_run_preserves_provider_diagnostic_once_at_document_level() {
     );
     let (engine, seen) = spy_for_with_diagnostic(
         ProviderVerdict::Unknown,
-        fsl_semantics::check::Capability::ValueValidity,
+        filament_checked::model::capability::Capability::ValueValidity,
         Some(diagnostic.clone()),
     );
     let run = analyze_with_providers(
@@ -416,7 +420,7 @@ fn contract_package_does_not_yet_send_a_named_item_to_its_provider() {
 fn contract_package_keeps_ambiguous_contract_candidates() {
     let (engine, seen) = spy_for(
         ProviderVerdict::Proved,
-        fsl_semantics::check::Capability::OperationContract,
+        filament_checked::model::capability::Capability::OperationContract,
     );
     let run = contract_package(
         "pkg-contract-ambiguous",
@@ -765,7 +769,10 @@ mod admitted_real_cg {
             fsl_route::routing::RouteDisposition,
             Option<fsl_analyze::analyze::DispositionDiagnostic>,
         ) {
-            assert_eq!(item.kind, fsl_semantics::check::Capability::ValueValidity);
+            assert_eq!(
+                item.kind,
+                filament_checked::model::capability::Capability::ValueValidity
+            );
             assert!(
                 item.form.is_none(),
                 "this bridge covers the fixture's ordinary value form"
@@ -895,7 +902,10 @@ mod admitted_real_cg {
             advertised: descriptor
                 .advertises()
                 .map(|(kind, mode)| {
-                    assert_eq!(kind, fsl_semantics::check::Capability::ValueValidity);
+                    assert_eq!(
+                        kind,
+                        filament_checked::model::capability::Capability::ValueValidity
+                    );
                     (
                         cg::CapabilityKind::ValueValidity,
                         match mode {

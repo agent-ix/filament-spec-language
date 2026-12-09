@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use super::{checked_occurrence, EmitRefusal};
+use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_contract_model::{
     CapabilityKind, CheckedOccurrenceRole, DomainKey, DomainKind, RequirementExtent,
@@ -11,7 +12,6 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::Capability;
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;

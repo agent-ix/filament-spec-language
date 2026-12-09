@@ -12,18 +12,19 @@
 //! (FR-290), which a task set has none of. It declares no domain, fairness
 //! kind, evidence kind or memory model.
 
+use filament_checked::model::capability::Capability;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, ManifestMembers, Mode, ProviderOrigin,
     RegistrationRefusal,
 };
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_wire;
 
 /// EN-7's backend identity, the identity its terminal records name.
 pub const BACKEND_ID: &str = "en-7";
 
 /// The (kind, mode) pairs EN-7 advertises: exactly one.
 pub const ADVERTISED: [(Option<&str>, Option<&str>); 1] = [(
-    Some(Capability::Schedulability.to_wire()),
+    Some(capability_wire(Capability::Schedulability)),
     Some(Mode::Unbounded.to_wire()),
 )];
 

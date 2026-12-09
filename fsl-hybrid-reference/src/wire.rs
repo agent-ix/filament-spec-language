@@ -73,7 +73,10 @@ pub(crate) fn flowpipe(model: &CheckedHybridModel, steps: &[HybridReferenceWireS
 }
 
 /// A `validated-witness` certificate: one list of steps per trace state.
-pub(crate) fn witness(model: &CheckedHybridModel, dwells: &[Vec<HybridReferenceWireStep>]) -> Value {
+pub(crate) fn witness(
+    model: &CheckedHybridModel,
+    dwells: &[Vec<HybridReferenceWireStep>],
+) -> Value {
     json!({"type": "validated-witness",
         "dwells": dwells.iter()
             .map(|steps| steps.iter().map(|step| step_value(model, step)).collect::<Vec<_>>())

@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::Identifier;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -13,7 +14,7 @@ use filament_semantic_value::step_simulation::{StepObligation, StepRowRef, StepS
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::FiniteBoundKind;
 use fsl_foundation::Code;
-use fsl_semantics::check::{Capability, CheckedRefinement, StepClass, StepSimulationEntry};
+use fsl_semantics::check::{CheckedRefinement, StepClass, StepSimulationEntry};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;

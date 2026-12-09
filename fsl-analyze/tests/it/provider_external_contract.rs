@@ -5,9 +5,11 @@
 //! pass through the production native evaluator and replay; these tests do
 //! not claim an SMT solver cross-check or genuine CG negotiation coverage.
 
+use fsl_semantics::check::capability_wire;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use filament_checked::model::capability::Capability;
 use filament_checked::node::{IntegerDivisionOperator, NodeKind};
 use filament_exact::{Cancel, CancelCause, Integer, Value};
 use filament_semantic_value::catalog::InternalFault;
@@ -33,7 +35,6 @@ use fsl_replay::{
 use fsl_route::request::ExtentClassification;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, Mode, ProviderOrigin};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 fn assert_same_terminal_records(
@@ -536,12 +537,12 @@ fn engines_for(
     origin: ProviderOrigin,
 ) -> Engines {
     let mut advertised = vec![(
-        Some(Capability::ValueValidity.to_wire()),
+        Some(capability_wire(Capability::ValueValidity)),
         Some(Mode::Unbounded.to_wire()),
     )];
     if bounded {
         advertised.push((
-            Some(Capability::ValueValidity.to_wire()),
+            Some(capability_wire(Capability::ValueValidity)),
             Some(Mode::Bounded.to_wire()),
         ));
     }

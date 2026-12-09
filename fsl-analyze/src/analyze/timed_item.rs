@@ -9,6 +9,7 @@
 //! as the zone search, its certificate check and the replay of its
 //! counterexample (FR-237, through `replay_model_trace`'s timed reading).
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, TimedSubjectRefusal,
@@ -25,7 +26,7 @@ use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, TemporalClauseNode};
+use fsl_semantics::check::TemporalClauseNode;
 use ix_trace_rs::implements;
 
 use super::clause_item::{

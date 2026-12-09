@@ -24,6 +24,7 @@ pub mod manifest;
 use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::BudgetStop;
@@ -39,7 +40,6 @@ use fsl_replay::{
 };
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
-use fsl_semantics::check::Capability;
 
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;

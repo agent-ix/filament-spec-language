@@ -21,8 +21,10 @@
 //! dependency graph holds a cycle settles `unsupported` before any premise is
 //! read or any request is written (FSpec FR-489 "Cycles").
 
+use fsl_semantics::check::{capability_from_wire, capability_wire};
 use std::collections::{BTreeMap, HashMap};
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_contract_model::NativeJoinBudget;
 use filament_exact::NodeKey;
@@ -39,7 +41,7 @@ use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
 use fsl_route::request::ExtentClassification;
 use fsl_route::Registry;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{Capability, CheckedComposition, ComponentPackages};
+use fsl_semantics::check::{CheckedComposition, ComponentPackages};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -479,7 +481,7 @@ impl CompositionFront for Context<'_> {
 pub(super) fn guarantee_selection(clause: &GuaranteeClause) -> ItemSelection {
     ItemSelection {
         claim: Some(clause.name.clone()),
-        kind: Some(Capability::TemporalSatisfaction.to_wire().to_owned()),
+        kind: Some(capability_wire(Capability::TemporalSatisfaction).to_owned()),
         ..ItemSelection::default()
     }
 }
@@ -531,7 +533,7 @@ pub(super) fn failed(index: RequestIndex, name: &str) -> ResolvedItem {
 
 fn unsupported(index: RequestIndex, kind: Capability) -> TerminalRecord {
     let mut detail = Map::new();
-    detail.insert("kind".to_owned(), json!(kind.to_wire()));
+    detail.insert("kind".to_owned(), json!(capability_wire(kind)));
     TerminalRecord::disposition_unsupported(
         index,
         fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
@@ -544,7 +546,10 @@ fn unsupported(index: RequestIndex, kind: Capability) -> TerminalRecord {
 /// `fixed-point` and every cycle's guarantees in edge order.
 fn cyclic(index: RequestIndex, facts: &CompositionFacts) -> TerminalRecord {
     let mut detail = Map::new();
-    detail.insert("kind".to_owned(), json!(Capability::Composition.to_wire()));
+    detail.insert(
+        "kind".to_owned(),
+        json!(capability_wire(Capability::Composition)),
+    );
     detail.insert("form".to_owned(), json!("fixed-point"));
     detail.insert("cycles".to_owned(), json!(facts.cycles));
     TerminalRecord::disposition_unsupported(
@@ -586,7 +591,7 @@ pub(super) fn select<F: CompositionFront>(
     let Some(label) = selection.kind.as_deref() else {
         return settled(invalid_kind(index, Some(name), "absent-kind"));
     };
-    let kind = match Capability::from_wire(label) {
+    let kind = match capability_from_wire(label) {
         Ok(kind) => kind,
         Err(_) => return settled(invalid_kind(index, Some(name), "unknown-kind")),
     };

@@ -7,6 +7,7 @@
 //! does, FR-337), so the atoms read `c.versionNumber` and `c.healthy` as
 //! text only here; [`node_identity`] runs the whole package check.
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper};
@@ -18,8 +19,8 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{
-    check_clauses, Capability, CheckCause, CheckedTemporalClause, SemanticCheckRefusal,
-    TemporalCause, TemporalTraceFamily,
+    check_clauses, CheckCause, CheckedTemporalClause, SemanticCheckRefusal, TemporalCause,
+    TemporalTraceFamily,
 };
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
 use ix_trace_rs::trace;

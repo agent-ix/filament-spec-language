@@ -43,6 +43,7 @@ mod undefined;
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
@@ -70,8 +71,8 @@ use fsl_replay::{
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{
-    Bound, Capability, CheckedProbabilisticClaim, Event, FormulaNode, ProbForm, ProbScheduler,
-    ReachTarget, UnaryTemporal,
+    Bound, CheckedProbabilisticClaim, Event, FormulaNode, ProbForm, ProbScheduler, ReachTarget,
+    UnaryTemporal,
 };
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;

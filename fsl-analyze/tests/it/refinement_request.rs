@@ -2,6 +2,7 @@
 //! FR-144 (TC-549): a refinement's requirement record, its routing, the
 //! deadlock-freedom item its request carries and its obligation identity.
 
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -16,7 +17,7 @@ use fsl_route::deadlock::{ModelRefinementItem, ObligationKind};
 use fsl_route::model_request::ModelRequest;
 use fsl_route::request::{items_from_requirements, ItemKind};
 use fsl_route::{CandidateOutcome, ProviderOrigin, Registry};
-use fsl_semantics::check::{Capability, RequirementRecord};
+use fsl_semantics::check::RequirementRecord;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 

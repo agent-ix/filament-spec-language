@@ -193,7 +193,8 @@ fn value_validity_records(
         .requirements()
         .iter()
         .filter(|(_, record)| {
-            record.requirements().kind() == fsl_semantics::check::Capability::ValueValidity
+            record.requirements().kind()
+                == filament_checked::model::capability::Capability::ValueValidity
         })
         .collect()
 }

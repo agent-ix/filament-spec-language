@@ -15,6 +15,7 @@
 //! undefined value is.
 
 use crate::counter::CounterStarts as _;
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, CancelCause, Undefined};
 use filament_semantic_value::catalog::Category;
@@ -36,7 +37,7 @@ use fsl_replay::{
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition};
 use fsl_route::{Candidate, EvidenceKind, ManifestMembers, Mode, ProviderOrigin};
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_wire;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::trace;
 
@@ -321,11 +322,11 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
         ProviderOrigin::Linked,
         [
             (
-                Some(Capability::ValueValidity.to_wire()),
+                Some(capability_wire(Capability::ValueValidity)),
                 Some(Mode::Bounded.to_wire()),
             ),
             (
-                Some(Capability::ValueValidity.to_wire()),
+                Some(capability_wire(Capability::ValueValidity)),
                 Some(Mode::Unbounded.to_wire()),
             ),
         ],

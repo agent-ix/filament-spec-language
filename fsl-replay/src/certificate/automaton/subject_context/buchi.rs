@@ -158,7 +158,10 @@ impl BuchiKeys {
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-338-AC-5")]
     #[implements("FR-259-AC-7")]
-    pub(crate) fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BuchiState), KeyRefusal> {
+    pub(crate) fn admit(
+        &self,
+        octets: &[u8],
+    ) -> Result<(AutomatonStateKey, BuchiState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
         })

@@ -5,6 +5,7 @@ use filament_exact::{
     Cancel, CancelCause, Integer, IntegerDecimalBudget, Rational, Reservation, ReservationDenied,
 };
 use fsl_eval::simulation::model::ModelKeyError;
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -223,7 +224,7 @@ fn reference_scalar_groups_cannot_reset_the_original_budget() {
                            scope: &mut ReferenceScope<'_, '_, '_, '_>| {
                 if restore {
                     crate::TaskProductCertificate::from_wire_with_references(
-                        &product.to_wire().unwrap(),
+                        capability_wire(product).unwrap(),
                         scope,
                     )
                     .map(|_| ())
@@ -277,7 +278,7 @@ fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
                 &mut codec.scope(&mut budget, &cancel, 64, limits),
             )
             .unwrap();
-            assert_eq!(restored.to_wire().unwrap(), wire);
+            assert_eq!(capability_wire(restored).unwrap(), wire);
         }
         for rational in [
             json!({"numerator":"1","denominator":"2"}),

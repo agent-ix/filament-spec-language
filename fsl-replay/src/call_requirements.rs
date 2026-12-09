@@ -9,11 +9,12 @@
 //! reaches [`run_with_requirements`] and its result types through the
 //! `fsl_replay` root and never names [`crate::spine`] (FR-060 T12-A).
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{planned_equality, Meter, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
-use fsl_semantics::check::{Capability, RequirementMap};
+use fsl_semantics::check::RequirementMap;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;

@@ -6098,7 +6098,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
             );
         }
         let requirement = crate::family::Requirements::new(
-            crate::check::Capability::TemporalSatisfaction,
+            filament_checked::model::capability::Capability::TemporalSatisfaction,
             crate::family::ClaimExtent::from_domains(domains),
         );
         let record = claims::RequirementRecord::unguarded(

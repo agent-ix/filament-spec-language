@@ -2,6 +2,7 @@
 //! FR-950 (TC-2660): analyze builds the complete FSpec FR-331 provider
 //! request after routing and negotiation, and the provider only receives it.
 
+use fsl_semantics::check::capability_wire;
 use std::sync::{Arc, Mutex};
 
 use ix_trace_rs::trace;
@@ -74,12 +75,12 @@ fn recording_provider(seen: Arc<Mutex<Seen>>) -> fsl_analyze::analyze::Engine {
 fn provider_engine(
     provider: Box<dyn fsl_analyze::provider::ExternalProvider>,
 ) -> fsl_analyze::analyze::Engine {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(PROVIDER)),
         fsl_route::ProviderOrigin::Process,
         vec![(
-            Some(Capability::ValueValidity.to_wire()),
+            Some(capability_wire(Capability::ValueValidity)),
             Some(fsl_route::Mode::Unbounded.to_wire()),
         )],
         fsl_route::ManifestMembers {

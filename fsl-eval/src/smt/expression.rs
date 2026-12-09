@@ -247,7 +247,10 @@ impl<'r, 'a> Reader<'r, 'a> {
     ///
     /// [`SmtEncodingRefusal::Expression`] naming the first construct outside
     /// the fragment.
-    pub(super) fn boolean(&mut self, node: CheckedNode<'_>) -> Result<(Term, Term), SmtEncodingRefusal> {
+    pub(super) fn boolean(
+        &mut self,
+        node: CheckedNode<'_>,
+    ) -> Result<(Term, Term), SmtEncodingRefusal> {
         let mut encoded = self.encode(node)?;
         match &mut encoded.sym {
             Sym::Bool(term) => Ok((term.take(), encoded.defined)),

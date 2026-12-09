@@ -12,6 +12,7 @@
 //! The process providers (`Engine::hybrid_process`) run as a real child process
 //! and are tested in `tools/fsl-hybrid-test-provider`.
 
+use fsl_semantics::check::capability_wire;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1719,7 +1720,7 @@ impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
         *self
             .observed
             .lock()
-            .expect("provider observation lock is available") = request.schedule.to_wire();
+            .expect("provider observation lock is available") = capability_wire(request.schedule);
         if self.malformed_trace {
             return fsl_replay::HybridPlanAnswer {
                 verdict: fsl_replay::HybridPlanVerdict::Validated,

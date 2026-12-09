@@ -27,11 +27,11 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_semantics::check::Capability;
 use fsl_semantics::family::Requirements;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;

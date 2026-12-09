@@ -18,6 +18,7 @@ use fsl_route::{
     descriptor_from_manifest, Candidate, CandidateOutcome, ManifestMembers, ProviderOrigin,
     Registry,
 };
+use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -71,7 +72,7 @@ fn registry(graph: &CheckedGraph) -> Registry {
     let mut kinds: Vec<&'static str> = graph
         .requirements()
         .values()
-        .map(|record| record.requirements().kind().to_wire())
+        .map(|record| capability_wire(record.requirements().kind()))
         .collect();
     kinds.sort_unstable();
     kinds.dedup();
@@ -255,7 +256,8 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
         .requirements()
         .iter()
         .find(|(_, record)| {
-            record.requirements().kind() == fsl_semantics::check::Capability::ValueValidity
+            record.requirements().kind()
+                == filament_checked::model::capability::Capability::ValueValidity
         })
         .map(|(key, _)| key.clone())
         .expect("the unit has a value-validity item");

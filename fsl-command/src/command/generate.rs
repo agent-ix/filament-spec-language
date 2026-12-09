@@ -890,9 +890,9 @@ fn checked_occurrence_role(role: &filament_contract_model::CheckedOccurrenceRole
 #[implements("FR-280-AC-12")]
 fn capability_from_row(
     kind: filament_contract_model::CapabilityKind,
-) -> fsl_semantics::check::Capability {
+) -> filament_checked::model::capability::Capability {
+    use filament_checked::model::capability::Capability as C;
     use filament_contract_model::CapabilityKind as K;
-    use fsl_semantics::check::Capability as C;
     match kind {
         K::ValueValidity => C::ValueValidity,
         K::OperationContract => C::OperationContract,
@@ -1071,9 +1071,9 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let kind = capability_from_row(row.kind);
         Ok(matches!(
             kind,
-            fsl_semantics::check::Capability::Refinement
-                | fsl_semantics::check::Capability::Realizability
-        ) || (kind == fsl_semantics::check::Capability::TemporalSatisfaction
+            filament_checked::model::capability::Capability::Refinement
+                | filament_checked::model::capability::Capability::Realizability
+        ) || (kind == filament_checked::model::capability::Capability::TemporalSatisfaction
             && matches!(
                 self.package.term(&row.claim),
                 Some(filament_contract_model::CheckedTerm::Refinement { .. })
@@ -1088,17 +1088,18 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             .rows
             .get(row_index)
             .ok_or(GeneratePackageItemError::MissingRow { row_index })?;
-        Ok(
-            capability_from_row(row.kind) == fsl_semantics::check::Capability::TemporalSatisfaction
-                && !matches!(
-                    self.package.term(&row.claim),
-                    Some(filament_contract_model::CheckedTerm::Refinement { .. })
-                )
-                && !self.is_hyper_claim(&row.claim)
-                && self.package.node_kinds().iter().any(|kind| {
-                    matches!(kind, filament_contract_model::CheckedNodeKind::Hybrid(_))
-                }),
-        )
+        Ok(capability_from_row(row.kind)
+            == filament_checked::model::capability::Capability::TemporalSatisfaction
+            && !matches!(
+                self.package.term(&row.claim),
+                Some(filament_contract_model::CheckedTerm::Refinement { .. })
+            )
+            && !self.is_hyper_claim(&row.claim)
+            && self
+                .package
+                .node_kinds()
+                .iter()
+                .any(|kind| matches!(kind, filament_contract_model::CheckedNodeKind::Hybrid(_))))
     }
 
     /// Resolve a request claim against the exact strict package read used by
@@ -1154,14 +1155,14 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn resolve_claim(
         &self,
         name: &str,
-        kind: Option<fsl_semantics::check::Capability>,
+        kind: Option<filament_checked::model::capability::Capability>,
     ) -> Option<Resolved> {
         use fsl_package::AnalysisView;
         let view = fsl_package::BarePackage::new(self.package);
         if let Some(claim) = view.claim_name(name) {
             return Some(Resolved::Tables(claim));
         }
-        (kind == Some(fsl_semantics::check::Capability::ValueValidity))
+        (kind == Some(filament_checked::model::capability::Capability::ValueValidity))
             .then(|| fsl_analyze::analyze::document::package_value_claim(&view, name, None))
             .flatten()
             .map(Resolved::Function)
@@ -1184,7 +1185,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     pub fn row_index_for_claim(
         &self,
         name: &str,
-        kind: fsl_semantics::check::Capability,
+        kind: filament_checked::model::capability::Capability,
     ) -> Option<usize> {
         match self.claim_route(name, kind) {
             Ok(ClaimRoute::Row(index)) => Some(index),
@@ -1205,7 +1206,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     pub fn claim_route(
         &self,
         name: &str,
-        kind: fsl_semantics::check::Capability,
+        kind: filament_checked::model::capability::Capability,
     ) -> Result<ClaimRoute, GeneratePackageItemError> {
         let unresolved = || GeneratePackageItemError::ClaimNameUnresolved {
             claim: name.to_owned(),
@@ -1237,7 +1238,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn claim_target(
         &self,
         name: &str,
-        kind: fsl_semantics::check::Capability,
+        kind: filament_checked::model::capability::Capability,
     ) -> Result<(GenerateClaimContext, Option<UnsupportedClaim>), GeneratePackageItemError> {
         let Some(resolved) = self.resolve_claim(name, Some(kind)) else {
             return Err(GeneratePackageItemError::ClaimNameUnresolved {
@@ -1391,7 +1392,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 .map(|(key, kind)| (key.clone(), kind))
                 .collect(),
         };
-        let kind = fsl_semantics::check::Capability::ValueValidity;
+        let kind = filament_checked::model::capability::Capability::ValueValidity;
         let mut requirements = fsl_semantics::family::Requirements::new(kind, claim_extent);
         if subject_is_model(subject) {
             requirements = requirements.over_model_subject();
@@ -1561,7 +1562,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
                 (result_bound, None, Vec::new())
             }
-            None if kind == fsl_semantics::check::Capability::Composition => {
+            None if kind == filament_checked::model::capability::Capability::Composition => {
                 (claim.clone(), None, Vec::new())
             }
             None => (
@@ -1619,19 +1620,19 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         {
             if record.invariant {
                 requirements = requirements.of_invariant_clause();
-            } else if kind == fsl_semantics::check::Capability::OperationContract {
+            } else if kind == filament_checked::model::capability::Capability::OperationContract {
                 return Err(GeneratePackageItemError::RouteContextUnavailable {
                     row_index,
                     field: "operation-contract kind classification",
                 });
             }
-        } else if kind == fsl_semantics::check::Capability::OperationContract {
+        } else if kind == filament_checked::model::capability::Capability::OperationContract {
             return Err(GeneratePackageItemError::RouteContextUnavailable {
                 row_index,
                 field: "operation-contract invariant marker",
             });
         }
-        if kind == fsl_semantics::check::Capability::Schedulability {
+        if kind == filament_checked::model::capability::Capability::Schedulability {
             let roots = fsl_package::schedulability_roots(self.package)
                 .map_err(GeneratePackageItemError::SchedulabilityRead)?;
             let occurrence = self.claim_context_for_row(row_index)?;
@@ -1647,7 +1648,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             }
         }
         let mut evidence = None;
-        if kind == fsl_semantics::check::Capability::ProbabilisticSatisfaction {
+        if kind == filament_checked::model::capability::Capability::ProbabilisticSatisfaction {
             let claim = self
                 .package
                 .probabilistic_claims()
@@ -1696,7 +1697,9 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             self.package.term(&row.claim),
             Some(filament_contract_model::CheckedTerm::Refinement { .. })
         );
-        if kind == fsl_semantics::check::Capability::TemporalSatisfaction && !refinement_form {
+        if kind == filament_checked::model::capability::Capability::TemporalSatisfaction
+            && !refinement_form
+        {
             if self.is_hyper_claim(&row.claim) {
                 let identities = self.identity_rows.ok_or(
                     GeneratePackageItemError::RouteContextUnavailable {
@@ -1748,9 +1751,9 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         }
         if matches!(
             kind,
-            fsl_semantics::check::Capability::Refinement
-                | fsl_semantics::check::Capability::Realizability
-                | fsl_semantics::check::Capability::Composition
+            filament_checked::model::capability::Capability::Refinement
+                | filament_checked::model::capability::Capability::Realizability
+                | filament_checked::model::capability::Capability::Composition
         ) || refinement_form
         {
             self.add_model_candidate_context(
@@ -1832,7 +1835,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn add_model_candidate_context(
         &self,
         row_index: usize,
-        kind: fsl_semantics::check::Capability,
+        kind: filament_checked::model::capability::Capability,
         model_input: Option<&fsl_eval::simulation::model::PackageModelInput<'_>>,
         budget: &mut filament_contract_model::NativeJoinBudget,
         requirements: &mut fsl_semantics::family::Requirements,
@@ -1845,7 +1848,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         use fsl_package::AnalysisView;
 
         match kind {
-            fsl_semantics::check::Capability::Composition => {
+            filament_checked::model::capability::Capability::Composition => {
                 let composition = package
                     .composition_with_budget(&row.claim, budget)
                     .map_err(|failure| {
@@ -1870,7 +1873,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     ));
                 }
             }
-            fsl_semantics::check::Capability::TemporalSatisfaction
+            filament_checked::model::capability::Capability::TemporalSatisfaction
                 if matches!(
                     self.package.term(&row.claim),
                     Some(filament_contract_model::CheckedTerm::Refinement { .. })
@@ -1944,7 +1947,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             },
                         );
             }
-            fsl_semantics::check::Capability::Realizability => {
+            filament_checked::model::capability::Capability::Realizability => {
                 let input =
                     model_input.ok_or(GeneratePackageItemError::RouteContextUnavailable {
                         row_index,
@@ -2358,7 +2361,7 @@ impl GenerateRequest {
                     "kind must be a nonempty string",
                 ));
             };
-            if fsl_semantics::check::Capability::from_wire(kind).is_err() {
+            if fsl_semantics::check::capability_from_wire(kind).is_err() {
                 return Err(invalid(&format!("{pointer}/kind"), "unknown FR-290 kind"));
             }
             let Some(target) = string_member("target").and_then(GenerateTarget::parse) else {
@@ -3138,7 +3141,7 @@ fn generate_admitted<E: GenerateExecutor>(
     let mut unsupported_claims: Vec<Option<UnsupportedClaim>> =
         Vec::with_capacity(request.items.len());
     for (index, item) in request.items.iter().enumerate() {
-        let resolved = fsl_semantics::check::Capability::from_wire(&item.kind)
+        let resolved = fsl_semantics::check::capability_from_wire(&item.kind)
             .map_err(|_| GenerateRunFailure::SelectionPlan)
             .map(|kind| rows.claim_target(&item.claim, kind));
         match resolved? {
@@ -3805,7 +3808,7 @@ mod tests {
     fn generate_refinement_context_keeps_real_mapping_admission_and_typed_refusals() {
         use super::refinement_mapping_fixture as fixture;
         use fsl_package::AnalysisView;
-        let kind = fsl_semantics::check::Capability::TemporalSatisfaction;
+        let kind = filament_checked::model::capability::Capability::TemporalSatisfaction;
         for open in [false, true] {
             let text = if open {
                 fixture::cas_refines_counter_add()
@@ -4941,7 +4944,7 @@ mod tests {
             let GenerateAdmittedInputs::Package(package) = inputs else {
                 panic!("strict package fixture")
             };
-            let kind = fsl_semantics::check::Capability::TemporalSatisfaction;
+            let kind = filament_checked::model::capability::Capability::TemporalSatisfaction;
             let row = package
                 .requirement_rows()
                 .row_index_for_claim("Unused", kind)
@@ -5596,7 +5599,7 @@ mod tests {
                     .requirement_rows()
                     .row_index_for_claim(
                         "Unused",
-                        fsl_semantics::check::Capability::TemporalSatisfaction,
+                        filament_checked::model::capability::Capability::TemporalSatisfaction,
                     )
                     .unwrap();
                 let claim = package.requirement_rows().claim_context("Unused").unwrap();

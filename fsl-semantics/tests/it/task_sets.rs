@@ -162,7 +162,7 @@ fn ctl_checks_and_its_claims_carry_the_schedulability_kind() {
     for claim in [fp, edf] {
         assert_eq!(
             claim.requirements().kind(),
-            fsl_semantics::check::Capability::Schedulability
+            filament_checked::model::capability::Capability::Schedulability
         );
         assert!(matches!(
             claim.requirements().extent(),

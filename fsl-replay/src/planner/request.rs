@@ -10,6 +10,7 @@
 //! (6) each environment record against its declaration member; (7) each
 //! discharge entry.
 
+use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::NativeJoinBudget;
@@ -2324,7 +2325,7 @@ mod original_context_tests {
                 let SlotKey::Item(key) = &slot.key else {
                     return None;
                 };
-                let mut request = key.to_wire().expect("checked key");
+                let mut request = capability_wire(key).expect("checked key");
                 let members = request.as_object_mut().expect("item");
                 members.remove("component_package");
                 members.remove("assumptions");
@@ -2360,7 +2361,7 @@ mod original_context_tests {
             .enumerate()
             .map(|(index, slot)| {
                 let mut wire =
-                    json!({"role":slot.role.as_str(),"identity":slot.key.to_wire().expect("key")});
+                    json!({"role":slot.role.as_str(),"identity":capability_wire(slot.key).expect("key")});
                 if let SlotKey::Item(key) = &slot.key {
                     wire["result"] = pair(index, key);
                 }
@@ -2441,7 +2442,7 @@ mod original_context_tests {
                 .expect("checked component owner");
             held["slots"][index]["identity"] = fsl_semantics::check::wire_id::component_key_held(
                 &graphs[package],
-                &key.to_wire().expect("key"),
+                capability_wire(key).expect("key"),
                 &source_assumptions(key).expect("slot indices"),
             )
             .expect("held original component key");
@@ -2886,7 +2887,7 @@ mod held_slot_tests {
                 let SlotKey::Item(key) = &derived.key else {
                     panic!("an item slot");
                 };
-                let identity = derived.key.to_wire().expect("an identity");
+                let identity = capability_wire(derived.key).expect("an identity");
                 let package = if at == 0 { PRODUCER } else { CONSUMER };
                 json!({
                     "role": derived.role.as_str(),

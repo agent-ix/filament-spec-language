@@ -76,9 +76,9 @@ use crate::checked_v2::{
 use crate::source_operation::{
     declared_source_operations, source_identity_segment, source_node_for_declaration,
 };
-use crate::wire_form::{OperationSuffix, WireForm};
 #[cfg(any(test, feature = "test-support"))]
 use crate::test_support::{EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts};
+use crate::wire_form::{OperationSuffix, WireForm};
 #[cfg(feature = "test-support")]
 use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 

@@ -18,6 +18,7 @@ use fsl_analyze::model_check::{ModelCheckRefusal, ProtocolCheckRequest};
 use fsl_analyze::zone_check::manifest as en6;
 use ix_trace_rs::trace;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::fairness::PropertyForm;
@@ -42,7 +43,6 @@ use fsl_route::deadlock::{
 };
 use fsl_route::model_request::{ModelRequest, WrittenRequest};
 use fsl_route::request::{DerivedLimits, ItemKind, RequestItem};
-use fsl_semantics::check::Capability;
 use fsl_semantics::family::{ClaimExtent, Requirements};
 use serde_json::{json, Value as Json};
 

@@ -51,12 +51,13 @@ use super::temporal_clause::{
     build_formula, checked_constraint, checked_operators, in_safety_fragment, CheckedFormula,
     CheckedOperator, IntervalReading, TemporalClaim, TemporalDeclarations,
 };
+use super::AdmittedModel;
 use super::Scope;
-use super::{AdmittedModel, Capability};
 use crate::family::requirements::{classify_domains, ClaimExtent, ClassifyFailure, Requirements};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract};
 use crate::model::operation::OperationLookup;
 use crate::model::state::StateModel;
+use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 

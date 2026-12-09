@@ -81,6 +81,7 @@
 //! ```
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -1225,7 +1226,7 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
             Some(PendingObligation {
                 node: occurrence.node().clone(),
                 occurrence: occurrence.clone(),
-                capability_kind: record.requirements().kind().to_wire().to_owned(),
+                capability_kind: capability_wire(record.requirements().kind()).to_owned(),
                 span,
             })
         })
@@ -1264,9 +1265,10 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
                 obligations.push(PendingObligation {
                     node: node.clone(),
                     occurrence,
-                    capability_kind: fsl_semantics::check::Capability::GlobalConformance
-                        .to_wire()
-                        .to_owned(),
+                    capability_kind: fsl_semantics::check::capability_wire(
+                        filament_checked::model::capability::Capability::GlobalConformance,
+                    )
+                    .to_owned(),
                     span: fsl_foundation::Span { start, end },
                 });
             }
@@ -1285,9 +1287,10 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
             obligations.push(PendingObligation {
                 node: key,
                 occurrence,
-                capability_kind: fsl_semantics::check::Capability::TemporalSatisfaction
-                    .to_wire()
-                    .to_owned(),
+                capability_kind: fsl_semantics::check::capability_wire(
+                    filament_checked::model::capability::Capability::TemporalSatisfaction,
+                )
+                .to_owned(),
                 span: requirement.span,
             });
         }
@@ -1341,7 +1344,7 @@ fn protocol_check_sites(
                         let obligation = report.obligations.iter().find(|obligation| {
                             &obligation.node == key
                                 && obligation.capability_kind
-                                    == fsl_semantics::check::Capability::GlobalConformance.to_wire()
+                                    == capability_wire(filament_checked::model::capability::Capability::GlobalConformance)
                         })?;
                         Some(ProtocolCheckSite {
                             protocol: protocol.name.clone(),

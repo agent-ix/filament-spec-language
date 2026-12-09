@@ -9,8 +9,8 @@
 //! so an operation's `pre` or `post` contract, a frame obligation and an
 //! FR-146 per-step refinement record never match it by kind alone.
 
+use filament_checked::model::capability::Capability;
 use fsl_foundation::BackendId;
-use fsl_semantics::check::Capability;
 
 use crate::CandidateOutcome;
 

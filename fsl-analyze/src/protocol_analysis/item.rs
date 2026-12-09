@@ -5,6 +5,7 @@
 //! of the engine's work, so no caller can hand `analyze` a pre-built
 //! result.
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_contract_model::CheckedPackageV2;
 use filament_semantic_value::catalog::CatalogCode;
@@ -16,7 +17,7 @@ use fsl_replay::protocol_analysis::{
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolRecordError};
 use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause, TerminalRecord};
 use fsl_route::Mode;
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::implements;
 
 use super::manifest::BACKEND_ID;

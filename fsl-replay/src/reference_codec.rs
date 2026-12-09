@@ -11,6 +11,7 @@ use filament_semantic_value::model_transition::{InvalidModelTransition, ModelTra
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
 use fsl_package::{CheckedPackage, CheckedPackageV2, ReferenceCatalog, ReferenceDeclaration};
+use fsl_semantics::check::capability_wire;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::population::PopulationBinding;
@@ -4283,10 +4284,10 @@ mod tests {
             assert_complete_carrier_limit(codec, &expected, |scope| {
                 scope.encode_transition(&transition)
             });
-            assert_complete_carrier_limit(codec, &template.to_wire().unwrap(), |scope| {
+            assert_complete_carrier_limit(codec, capability_wire(template).unwrap(), |scope| {
                 scope.encode_task_template(&template)
             });
-            assert_complete_carrier_limit(codec, &product.to_wire().unwrap(), |scope| {
+            assert_complete_carrier_limit(codec, capability_wire(product).unwrap(), |scope| {
                 product
                     .to_wire_with_references(scope)
                     .map_err(|error| match error {

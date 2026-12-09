@@ -6,6 +6,7 @@
 //! low field and `step(i)` and `mix()` for its operations; each device model is
 //! the same shape under its own package identity, with `tick(load)`.
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::hyper::HyperUnsupported;
 use filament_checked::model::temporal::TemporalProfile;
@@ -16,9 +17,9 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{
-    check_hyper_clauses, Capability, CheckCause, CheckedHyper, CheckedHyperClause,
-    CheckedModelRelation, HyperCause, HyperTraceFamily, PackageDeclarations, SemanticCheckRefusal,
-    StepRead, TemporalCause,
+    check_hyper_clauses, CheckCause, CheckedHyper, CheckedHyperClause, CheckedModelRelation,
+    HyperCause, HyperTraceFamily, PackageDeclarations, SemanticCheckRefusal, StepRead,
+    TemporalCause,
 };
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

@@ -7,12 +7,13 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::capability::Capability;
 use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::Code;
 use fsl_semantics::check::{
-    AbstractionKey, AbstractionRefusal, AuthoredBinding, Capability, CheckedBinding, FrameBinding,
+    AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedBinding, FrameBinding,
     MalformedEntry, ObjectBinding, OperationKey, PackageDeclarations, PopulationBinding, RustField,
     RustParameter, RustPath, RustReceiver,
 };

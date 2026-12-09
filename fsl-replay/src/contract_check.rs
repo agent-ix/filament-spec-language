@@ -27,6 +27,7 @@
 //! `no-implementation-engine`.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedOccurrenceRole;
 use filament_exact::{EffectiveId, Identifier, NodeKey, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
@@ -43,7 +44,7 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::required_nullable;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{AbstractionKey, Capability, CheckedAbstractionRelation, OperationKey};
+use fsl_semantics::check::{AbstractionKey, CheckedAbstractionRelation, OperationKey};
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;

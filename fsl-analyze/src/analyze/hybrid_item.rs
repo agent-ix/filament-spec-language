@@ -7,6 +7,7 @@
 //! form (a refusal is `invalid_result`), checked by FR-751 only where the
 //! settlement rests on it, and written to the outcome with its check's result.
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::LimitKind;
 use filament_semantic_value::catalog::CatalogCode;
@@ -20,7 +21,7 @@ use fsl_replay::{
 };
 use fsl_route::Mode;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{Capability, CheckedHybridModel};
+use fsl_semantics::check::CheckedHybridModel;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;

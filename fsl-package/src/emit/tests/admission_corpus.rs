@@ -1906,7 +1906,7 @@ fn a_protocol_refinement_writes_its_own_requirement_record() {
         .expect("the refinement occurrence owns its record");
     assert_eq!(
         record.requirements().kind(),
-        fsl_semantics::check::Capability::TemporalSatisfaction
+        filament_checked::model::capability::Capability::TemporalSatisfaction
     );
     assert_eq!(
         record.requirements().property_form(),
@@ -1918,7 +1918,7 @@ fn a_protocol_refinement_writes_its_own_requirement_record() {
             .values()
             .filter(|record| {
                 record.requirements().kind()
-                    == fsl_semantics::check::Capability::TemporalSatisfaction
+                    == filament_checked::model::capability::Capability::TemporalSatisfaction
             })
             .count(),
         1
@@ -2208,7 +2208,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .expect("dependency refinement requirement record");
     assert_eq!(
         requirement.requirements().kind(),
-        fsl_semantics::check::Capability::TemporalSatisfaction
+        filament_checked::model::capability::Capability::TemporalSatisfaction
     );
     assert_eq!(
         requirement.requirements().property_form(),
@@ -2220,7 +2220,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
             .values()
             .filter(|record| {
                 record.requirements().kind()
-                    == fsl_semantics::check::Capability::TemporalSatisfaction
+                    == filament_checked::model::capability::Capability::TemporalSatisfaction
             })
             .count(),
         1
@@ -4663,7 +4663,7 @@ fn recursive_fixture_canonical_bytes_are_stable() {
 #[trace("FR-093-AC-19", "TC-416")]
 #[test]
 fn a_refinement_or_step_relation_claim_writes_no_operation_contract_record() {
-    use fsl_semantics::check::Capability;
+    use filament_checked::model::capability::Capability;
     let mut owned = 0;
     for fixture in [Fixture::RefinementV2Empty, Fixture::StepRelation] {
         for emitted in fixture.emit() {

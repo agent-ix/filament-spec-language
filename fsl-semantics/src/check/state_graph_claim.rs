@@ -43,9 +43,9 @@ use fsl_foundation::Span;
 use super::ir::{CheckedBody, CheckedNode};
 use super::refusal::{CheckCause, PredicateRole, SemanticCheckRefusal, StateGraphCause};
 use super::state_clause::{check_clause, ClauseDeclarations, ClauseView};
-use super::Capability;
 use crate::family::{CheckContext, CheckOutcome, ClaimExtent, FamilyContract, Requirements};
 use crate::value::layer::HeaderLayer;
+use filament_checked::model::capability::Capability;
 
 /// A state-graph claim as the assembler hands it to the check: its form, its
 /// `using` alias resolved to one of the unit's profile selections and its

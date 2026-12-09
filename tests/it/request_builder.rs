@@ -6,6 +6,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{Integer, IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckingLimits;
@@ -18,9 +19,7 @@ use fsl_route::request::{
     items_from_requirements, ExtentClassification, RequestWriter, RequirementItem,
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, Mode, ProviderOrigin, Registry};
-use fsl_semantics::check::{
-    ApplicationTerm, BodyTerm, Capability, LeafTerm, MemberTerm, PackageDeclarations,
-};
+use fsl_semantics::check::{ApplicationTerm, BodyTerm, LeafTerm, MemberTerm, PackageDeclarations};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 

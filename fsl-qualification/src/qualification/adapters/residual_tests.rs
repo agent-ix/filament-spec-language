@@ -33,7 +33,7 @@ impl Negotiate for Host {
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
-        use fsl_semantics::check::Capability;
+        use filament_checked::model::capability::Capability;
         if item.kind != Capability::TemporalSatisfaction {
             return (fsl_route::routing::RouteDisposition::InvalidRequest, None);
         }

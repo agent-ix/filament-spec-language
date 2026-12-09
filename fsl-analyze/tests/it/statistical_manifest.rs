@@ -5,6 +5,7 @@
 //! `statistical` and the domains `population` and `integer`, and that the
 //! registry routes a `statistical` item to and an `exact` item away from.
 
+use filament_checked::model::capability::Capability;
 use fsl_analyze::statistical::manifest::{self, BACKEND_ID};
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
@@ -12,7 +13,7 @@ use fsl_route::{
     descriptor_from_manifest, Candidate, CandidateOutcome, EvidenceKind, ItemEvidence,
     ManifestMembers, Mode, ProviderOrigin, Registry,
 };
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
@@ -25,7 +26,7 @@ fn exact_backend() -> fsl_route::BackendDescriptor {
         Candidate::new(BackendId::new("exact-engine")),
         ProviderOrigin::Linked,
         [(
-            Some(Capability::ProbabilisticSatisfaction.to_wire()),
+            Some(capability_wire(Capability::ProbabilisticSatisfaction)),
             Some(Mode::Unbounded.to_wire()),
         )],
         ManifestMembers {

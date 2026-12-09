@@ -1090,8 +1090,8 @@ fn calls_of_pure_functions_lower_and_foreign_bodies_refuse() {
 #[trace("TC-705", "FR-250-AC-1")]
 #[test]
 fn each_hybrid_claim_has_a_hybrid_dynamics_requirement_record() {
-    use crate::check::Capability;
     use crate::family::ClaimExtent;
+    use filament_checked::model::capability::Capability;
 
     let records = |declarations: &str| {
         let graph = check(declarations).unwrap_or_else(|refusals| panic!("{refusals:?}"));

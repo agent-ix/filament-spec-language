@@ -29,13 +29,14 @@
 //!   retained byte against `zone_check.*` and `analysis.retained_bytes`; the
 //!   item's `max_states` and `max_transitions` bound its states and edges.
 
+use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::RequestIndex;
 use fsl_foundation::Setting;
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, ScheduleClaim};
+use fsl_semantics::check::ScheduleClaim;
 use ix_trace_rs::implements;
 
 use super::accounting;

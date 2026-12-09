@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The explicit driver process and native corpus/compiler adapters.
 
+use fsl_semantics::check::capability_wire;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, Value as RuntimeValue};
 use fsl_analyze::analyze::document::{
     resolve_items, ItemSelection, ResolvedItem, SubjectSelection,
@@ -17,7 +19,6 @@ use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::spine::{self, CheckedUnit, DependencyInput, ParseRequest};
 use fsl_replay::value_check::{ValueCheckVerdict, ValueTarget};
 use fsl_route::Registry;
-use fsl_semantics::check::Capability;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
@@ -191,7 +192,7 @@ impl Provider for Driver {
         let mut request = item.request.clone();
         request["request"]["items"] = json!([{
             "claim": item.claim.claim_name,
-            "kind": item.claim.item.kind.to_wire(),
+            "kind": capability_wire(item.claim.item.kind),
             "backend": backend.as_str(),
         }]);
         let directory = tempfile::tempdir().map_err(|error| refusal(error.to_string()))?;
