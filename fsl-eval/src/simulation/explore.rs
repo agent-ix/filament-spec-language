@@ -517,6 +517,7 @@ fn frontier_of<S>(head: StateKey, queue: &VecDeque<Queued<S>>) -> Frontier {
 /// # Errors
 ///
 /// The construction refusal or an encoding failure reached during the walk.
+#[implements("FR-101-AC-13")]
 pub(crate) fn explore<S: TransitionSystem>(
     system: &S,
     limits: ExplorationLimits,
