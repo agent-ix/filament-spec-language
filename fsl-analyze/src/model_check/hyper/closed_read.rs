@@ -20,10 +20,11 @@ fn closed_fault(invariant: &'static str) -> ClosedVerdict {
     ClosedVerdict::Fault(InternalFault::new("hyper-closed", invariant))
 }
 
+test_support_public!(pub(super),
 /// What reading a tuple of closed executions, or a joint prefix of them, for
 /// an expression with no value found (ADR-023 HV-8).
 #[derive(Debug)]
-pub enum ClosedRead {
+enum ClosedRead {
     /// The first expression with no value, in reading order.
     Undefined(Box<ClosedUndefined>),
     /// `μ` is false at a joint step: the tuple is outside the clause's scope.
@@ -40,7 +41,9 @@ pub enum ClosedRead {
     /// A reading stopped before it found a value.
     Stopped(ClosedVerdict),
 }
+);
 
+test_support_public!(pub(super),
 /// Read `executions`, one per trace variable in quantifier order, for the
 /// first expression with no value (ADR-018 UE-4, UE-6; ADR-023 HV-8), in the
 /// order FR-183 states: at each
@@ -54,7 +57,7 @@ pub enum ClosedRead {
 /// executions may differ in length: a component that has ended reads false
 /// (FR-043) and is expanded no further.
 #[implements("FR-173-AC-7")]
-pub fn read_closed_undefined(
+fn read_closed_undefined(
     inputs: &ClosedInputs<'_>,
     systems: &[&ModelSystem<'_>],
     executions: &[&ClosedExecution],
@@ -81,6 +84,7 @@ pub fn read_closed_undefined(
     }
     read_contracts(inputs, systems, executions, None)
 }
+);
 
 /// The visible position each state of `execution` follows: the number of
 /// visible steps before it (every step of a clause with no `align skip`).

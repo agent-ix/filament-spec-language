@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
+
 //! `fsl-replay`: the ADR-011 §6.1 layer **6** crate (ADR-011 §7.3
 //! X-10) -- the CG-facing replay facade (ADR-011 §6.1, ADR-013 O-24 to
 //! O-27, C-13). It depends on layers 1 to 5, F and K, as §6.1 allows.
@@ -42,6 +43,36 @@
 //! ```
 
 #![forbid(unsafe_code)]
+
+macro_rules! test_support_public {
+    ($fallback:vis, $(#[$attr:meta])* enum $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub enum $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback enum $($item)*
+    };
+    ($fallback:vis, $(#[$attr:meta])* struct $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub struct $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback struct $($item)*
+    };
+    ($fallback:vis, $(#[$attr:meta])* fn $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub fn $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback fn $($item)*
+    };
+}
 
 #[cfg(test)]
 #[path = "../../fsl-analyze/tests/support/world.rs"]

@@ -38,22 +38,23 @@ pub(super) fn chain_of(claim: &CheckedProbabilisticClaim) -> Option<bool> {
     }
 }
 
-/// The producer's `lower` proof of `claim` over a partial product.
-///
-/// # Errors
-/// The whole document's refusal other than the states ceiling; that
-/// ceiling where the explored part cannot show the document (more named
-/// states than `max_states`, a form with no partial base, or a named state
-/// the part does not reach); and as the explored part's graph build.
-#[implements(
+test_support_public!(pub(super),
+    /// The producer's `lower` proof of `claim` over a partial product.
+    ///
+    /// # Errors
+    /// The whole document's refusal other than the states ceiling; that
+    /// ceiling where the explored part cannot show the document (more named
+    /// states than `max_states`, a form with no partial base, or a named state
+    /// the part does not reach); and as the explored part's graph build.
+    #[implements(
     "FR-1042-AC-11",
     "FR-1042-AC-25",
     "FR-1042-AC-26",
     "FR-203-AC-29",
     "FR-203-AC-38",
     "FR-203-AC-39"
-)]
-pub fn partial_lower_proof_document(
+    )]
+fn partial_lower_proof_document(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     item: &ObligationIdentity,
@@ -179,6 +180,7 @@ pub fn partial_lower_proof_document(
         Vec::new(),
     ))
 }
+);
 
 /// Each named state's distance to a named target through named states of
 /// positive value, and 0 where none leads to one: a `lower` shows progress
