@@ -241,6 +241,11 @@ pub fn with_index<T>(index: Arc<SourceIndex>, f: impl FnOnce() -> T) -> T {
     })
 }
 
+/// Whether this thread has the shared source snapshot for `workspace_root`.
+pub fn has_shared_index(workspace_root: &Path) -> bool {
+    active_index(workspace_root).is_some()
+}
+
 /// The Rust source paths collected by the active consolidated invocation.
 pub fn shared_paths_under(root: &Path) -> Option<Vec<PathBuf>> {
     active_index(root).map(|index| index.paths_under(root))
