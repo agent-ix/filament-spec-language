@@ -69,6 +69,7 @@ fn matrix(
     let usage = run(package, clause, &base)
         .0
         .expect("the base request evaluates")
+        .result()
         .usage;
     for (counter, value) in usage.entries() {
         if value == 0 {
@@ -147,21 +148,38 @@ fn the_bare_route_gives_the_results_and_charges_of_the_two_source_routes() {
                     right.unwrap_or_else(|failure| panic!("{what}: {failure:?}")),
                 );
                 for other in [&middle, &right] {
-                    assert_eq!(left.activation, other.activation, "{what}");
-                    assert_eq!(left.truth, other.truth, "{what}");
-                    assert_eq!(left.settlement, other.settlement, "{what}");
-                    assert_eq!(left.non_value, other.non_value, "{what}");
-                    assert_eq!(left.incomplete, other.incomplete, "{what}");
-                    assert_eq!(left.support, other.support, "{what}");
-                    assert_eq!(left.usage, other.usage, "{what}");
-                    assert_eq!(left.result_identity, other.result_identity, "{what}");
+                    assert_eq!(
+                        left.result().activation,
+                        other.result().activation,
+                        "{what}"
+                    );
+                    assert_eq!(left.result().truth, other.result().truth, "{what}");
+                    assert_eq!(
+                        left.result().settlement,
+                        other.result().settlement,
+                        "{what}"
+                    );
+                    assert_eq!(left.result().non_value, other.result().non_value, "{what}");
+                    assert_eq!(
+                        format!("{:?}", left.result().incomplete),
+                        format!("{:?}", other.result().incomplete),
+                        "{what}"
+                    );
+                    assert_eq!(left.result().support, other.result().support, "{what}");
+                    assert_eq!(left.result().usage, other.result().usage, "{what}");
+                    assert_eq!(
+                        left.result().result_identity,
+                        other.result().result_identity,
+                        "{what}"
+                    );
                     assert_eq!(format!("{left:?}"), format!("{other:?}"), "{what}");
                 }
                 assert_eq!(left_charges, middle_charges, "{what}");
                 assert_eq!(left_charges, right_charges, "{what}");
                 seen.insert(format!(
                     "{what:.10}/{:?}/{:?}",
-                    right.activation, right.truth
+                    right.result().activation,
+                    right.result().truth
                 ));
             }
             // The facts the evaluator reads are one value on every route.
@@ -262,9 +280,9 @@ fn a_shared_holds_node_is_one_atom_on_every_route() {
             let asked = evidence_request(package, &clause, None, 4);
             let (result, charges) = run(package, &clause, &asked);
             let result = result.expect("a result, no missing valuation of atom 0");
-            assert_eq!(result.truth, Some(Truth::True));
-            assert!(result.non_value.is_none());
-            outcomes.push((result.usage, charges));
+            assert_eq!(result.result().truth, Some(Truth::True));
+            assert!(result.result().non_value.is_none());
+            outcomes.push((result.result().usage, charges));
         }
         assert_eq!(outcomes[0], outcomes[1]);
         assert_eq!(outcomes[0], outcomes[2]);
@@ -343,8 +361,8 @@ fn a_handoff_directory_gives_a_bare_package_and_an_identity_file() {
     let asked = evidence_request(&evaluation, &due, None, 3);
     let (result, charges) = run(&evaluation, &due, &asked);
     let result = result.expect("a result from the bytes alone");
-    assert_eq!(result.activation, ActivationState::Active);
-    assert_eq!(result.truth, Some(Truth::True));
+    assert_eq!(result.result().activation, ActivationState::Active);
+    assert_eq!(result.result().truth, Some(Truth::True));
     assert!(!charges.is_empty());
 
     let file: Value = serde_json::from_slice(&files["identities.json"]).expect("JSON");
@@ -1006,14 +1024,12 @@ fn a_node_that_is_no_temporal_clause_is_unresolved_over_the_bare_package() {
     absent.ordinal += 1_000;
     for id in [other, absent] {
         let mut meter = super::temporal_package_route::unlimited();
-        let refused = evaluation
-            .evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                &id,
-                &asked,
-                &mut meter,
-            )
-            .map(|issued| issued.result().clone());
+        let refused = evaluation.evaluate_temporal_evidence(
+            &crate::support::observation_producer(),
+            &id,
+            &asked,
+            &mut meter,
+        );
         assert_eq!(
             super::temporal_package_route::cause(&refused.expect_err("refused")),
             "clause-root-unresolved"
@@ -1370,8 +1386,8 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
     let (replaced, _) = run(&package, &clause, &asked);
     let replaced = replaced.expect("the replaced interval evaluates");
     assert_ne!(
-        format!("{:?}", replaced.usage),
-        format!("{:?}", baseline.usage),
+        format!("{:?}", replaced.result().usage),
+        format!("{:?}", baseline.result().usage),
         "the replaced interval changes the work the call charges"
     );
     for source_route in [
@@ -1388,14 +1404,12 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
         .expect("emission"),
     ] {
         let mut meter = super::temporal_package_route::unlimited();
-        let refused = source_route
-            .evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                &clause,
-                &asked,
-                &mut meter,
-            )
-            .map(|issued| issued.result().clone());
+        let refused = source_route.evaluate_temporal_evidence(
+            &crate::support::observation_producer(),
+            &clause,
+            &asked,
+            &mut meter,
+        );
         let refused = refused.expect_err("the source differs from the bytes");
         assert_eq!(
             super::temporal_package_route::cause(&refused),
@@ -1534,7 +1548,7 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
             assert_eq!(middle_charges, right_charges, "{body}");
             outcomes.insert((
                 body.clone(),
-                format!("{:?}/{:?}", right.truth, right.settlement),
+                format!("{:?}/{:?}", right.result().truth, right.result().settlement),
             ));
         }
     }

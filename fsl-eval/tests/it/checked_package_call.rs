@@ -544,7 +544,7 @@ fn h1_an_undeclared_name_is_refused_by_the_spelling_given() {
         let function = QualifiedName::new(
             segments
                 .iter()
-                .map(|segment| (*segment).to_owned())
+                .map(|segment| filament_exact::Identifier::new(*segment).expect("an identifier"))
                 .collect(),
         )
         .unwrap();

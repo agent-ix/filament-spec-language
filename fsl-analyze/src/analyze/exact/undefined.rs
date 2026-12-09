@@ -46,7 +46,7 @@ pub(super) fn run(
             | ProbForm::ExpectedReward { .. }
             | ProbForm::MeanTime { .. }
     ) {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let refusal_claim = match &claim.activation {
         fsl_semantics::check::ClaimActivation::Origin => Some(claim),
@@ -101,7 +101,7 @@ pub(super) fn run(
                 form => {
                     let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(form)
                     else {
-                        return not_yet();
+                        return not_yet(NOT_YET);
                     };
                     bound
                 }

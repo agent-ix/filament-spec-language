@@ -321,7 +321,7 @@ impl CallIncomplete {
 
     /// The setting that raises this bound at every entry point (FR-255
     /// Behavior 9): the exhausted counter's.
-    pub fn setting(&self) -> fsl_foundation::AccountingSetting {
+    pub fn setting(&self) -> Option<fsl_foundation::AccountingSetting> {
         crate::limits::AccountingLimits::setting_of(self.record.limit_kind)
     }
 

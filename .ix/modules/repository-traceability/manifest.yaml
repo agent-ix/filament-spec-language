@@ -92,3 +92,4 @@ traceability:
     test_type: [Unit, Integration, E2E, Property, Fuzz, Benchmark, Static, Compile, Snapshot, Manual, Eval, Inspection, Analysis, Demonstration]
     test_type_column: Type
     no_source_symbol: [Eval, Manual, Inspection, Analysis]
+    retired: [Retired]

@@ -623,7 +623,7 @@ fn a_lineage_stop_keeps_every_charge_an_earlier_call_made_on_the_meter() {
 #[trace("TC-144", "FR-043-AC-17")]
 #[test]
 fn the_requests_valuations_alone_decide_an_always_clause() {
-    use fsl_eval::temporal::evidence::{Indeterminate, Settlement};
+    use fsl_eval::temporal::evidence::{Indeterminate, TemporalEvidenceSettlement};
     let env = env("on origin", "always[0, 1] holds(p)");
     let p = env.atom("p");
     let subject = env.subject(&[]);
@@ -647,7 +647,10 @@ fn the_requests_valuations_alone_decide_an_always_clause() {
     };
     let valued = at(Some(Valuation::True));
     assert_eq!(valued.result().truth, Some(Truth::True));
-    assert_eq!(valued.result().settlement, Some(Settlement::ClosedScope));
+    assert_eq!(
+        valued.result().settlement,
+        Some(TemporalEvidenceSettlement::ClosedScope)
+    );
     let mut positions: Vec<usize> = valued
         .result()
         .support

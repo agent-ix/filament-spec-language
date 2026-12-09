@@ -887,6 +887,7 @@ impl From<CompileRefusal> for CallSiteRefusal {
             | CompileRefusal::CheckerRefusalCustody { .. }
             | CompileRefusal::Link(_)
             | CompileRefusal::Emit(..)
+            | CompileRefusal::CanonicalIdentity(_)
             | CompileRefusal::Limit(_)
             | CompileRefusal::Omitted(_)) => Self::Compile {
                 code,

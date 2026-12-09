@@ -71,6 +71,57 @@ impl ProductStateId {
     }
 }
 
+/// The result of checking whether an identified candidate fits the retained
+/// state budget. A new candidate enters the route's retained representation
+/// only after `New`.
+pub(super) enum CandidateAdmission<T = ()> {
+    /// The candidate coalesces with an already retained state.
+    Existing(usize),
+    /// The candidate is distinct and has a state slot reserved for it.
+    New(T),
+    /// An existing key whose route must also retain a rejecting candidate.
+    ExistingAndNew(usize, T),
+    /// The candidate is distinct, but no state slot remains.
+    OverLimit,
+}
+
+/// Drive one FIFO breadth-first frontier. A route step expands the next
+/// frontier item (or ordered batch), admits its candidates, and returns
+/// `false` when its frontier is empty or the run has stopped.
+#[implements("FR-126-AC-26")]
+pub(super) fn drive_fifo<E>(mut step: impl FnMut() -> Result<bool, E>) -> Result<(), E> {
+    while step()? {}
+    Ok(())
+}
+
+/// Check a lightweight candidate identity before constructing its retained
+/// route representation. Duplicate identity extraction is required to
+/// preserve state coalescing; a new candidate past `max_states` is refused
+/// before its route node or payload is built or stored.
+#[implements("FR-126-AC-26")]
+pub(super) fn admit_candidate<T>(
+    known: &mut SeenSet,
+    identity: &[u8],
+    state_count: usize,
+    max_states: usize,
+    retain_existing: bool,
+    materialize: impl FnOnce() -> T,
+) -> Result<CandidateAdmission<T>, SpillStorageError> {
+    if let Some(index) = known.get(identity)? {
+        if !retain_existing {
+            return Ok(CandidateAdmission::Existing(index));
+        }
+        if state_count >= max_states {
+            return Ok(CandidateAdmission::OverLimit);
+        }
+        return Ok(CandidateAdmission::ExistingAndNew(index, materialize()));
+    }
+    if state_count >= max_states {
+        return Ok(CandidateAdmission::OverLimit);
+    }
+    Ok(CandidateAdmission::New(materialize()))
+}
+
 /// A transition system that can retain compact data and restore a state
 /// without re-expanding it.
 pub trait RetainedTransitionSystem: TransitionSystem {
@@ -1545,5 +1596,29 @@ mod frontier_payload_tests {
         assert_eq!(graph.graph.states().len(), 2);
         assert_eq!(graph.graph.edges().len(), 1);
         assert_eq!(drops.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[cfg(test)]
+mod discovery_admission_tests {
+    use super::{admit_candidate, CandidateAdmission};
+    use crate::model_check::spill::SeenSet;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-521", "FR-126-AC-26")]
+    fn an_over_limit_candidate_is_not_materialized_or_stored() {
+        let mut known = SeenSet::new();
+        let mut materialized = false;
+
+        let admission = admit_candidate(&mut known, b"crossing-key", 1, 1, false, || {
+            materialized = true;
+            vec![1, 2, 3]
+        })
+        .unwrap();
+
+        assert!(matches!(admission, CandidateAdmission::OverLimit));
+        assert!(!materialized);
+        assert_eq!(known.get(b"crossing-key").unwrap(), None);
     }
 }

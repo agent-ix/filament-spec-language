@@ -149,7 +149,7 @@ use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
 use super::fingerprint::{fingerprint, FingerprintOptions};
-use super::graph::RetainedTransitionSystem;
+use super::graph::{admit_candidate, drive_fifo, CandidateAdmission, RetainedTransitionSystem};
 use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use super::spill::{Frontier, Scratch, SeenSet, StateKeyStore};
@@ -520,13 +520,6 @@ pub enum ModelCheckRefusal {
         /// The request's constraint name.
         name: String,
     },
-    /// A liveness clause over a protocol subject with an `ra` `parallel`,
-    /// whose visibility fairness (FR-228) the liveness engine does not read
-    /// yet (`unsupported_construct`/`not-yet-implemented`).
-    #[error(
-        "unsupported_construct/not-yet-implemented: EN-1 does not decide a liveness clause over an `ra` `parallel` yet"
-    )]
-    WeakLiveness,
     /// FR-155: partial-order reduction needs a footprint of an atom or a
     /// state constraint that reads through a form FSpec FR-383 gives no
     /// rule for.
@@ -5234,7 +5227,10 @@ where
         }
         #[cfg(test)]
         let mut merged_states = 0usize;
-        while !self.queue.is_empty() {
+        drive_fifo(|| {
+            if self.queue.is_empty() {
+                return Ok(false);
+            }
             let batch_positions = self
                 .queue
                 .peek_front(self.workers.max(1))
@@ -5486,7 +5482,8 @@ where
                     }
                 }
             }
-        }
+            Ok(true)
+        })?;
         Ok(())
     }
 
@@ -5605,7 +5602,10 @@ where
 
     /// Record the edge into `node`, which is product node `target`, when its
     /// step does not count and the claim reads that distinction.
-    fn note_uncounted_edge(&mut self, node: &Node<S::State, S::TransitionId>, target: usize) {
+    fn uncounted_edge(
+        &self,
+        node: &Node<S::State, S::TransitionId>,
+    ) -> Option<(usize, S::TransitionId)> {
         if !matches!(
             self.item,
             Item::Clause {
@@ -5613,13 +5613,15 @@ where
                 ..
             }
         ) {
-            return;
+            return None;
         }
-        if let Some((parent, ParentStep::Stored(transition))) = &node.parent {
-            if !self.system.counts_step(transition) {
-                self.uncounted_edges
-                    .push((*parent, target, transition.clone()));
+        match &node.parent {
+            Some((parent, ParentStep::Stored(transition)))
+                if !self.system.counts_step(transition) =>
+            {
+                Some((*parent, transition.clone()))
             }
+            _ => None,
         }
     }
 
@@ -5897,7 +5899,7 @@ where
     /// the monitor, then coalesce it with an existing state of the same key
     /// or add it to the frontier. A state whose letter is undefined or whose
     /// monitor rejects is added as the run's first bad state.
-    #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
+    #[implements("FR-126-AC-26", "FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
     #[implements("FR-621-AC-37")]
     fn create(
         &mut self,
@@ -5935,28 +5937,52 @@ where
         let product = self.product(key, node.monitor.to_vec(), node.distance, &canonical);
         let mut product_identity = std::mem::take(&mut self.product_identity_scratch);
         product_identity_into(&product, &mut product_identity);
-        let target = self
-            .known
-            .get(&product_identity)
-            .map_err(ModelCheckRefusal::SpillStorage)?;
-        self.note_uncounted_edge(&node, target.unwrap_or(self.nodes.len()));
         if spill_exact_key {
             if let Some((parent, ParentStep::Stored(transition))) = node.parent.take() {
                 let counted = self.system.counts_step(&transition);
                 node.parent = Some((parent, ParentStep::Reconstruct { counted }));
             }
         }
-        if bad.is_none() && target.is_some() {
-            self.product_identity_scratch = product_identity;
-            return Ok(());
+        let uncounted_edge = self.uncounted_edge(&node);
+        let admission = admit_candidate(
+            &mut self.known,
+            &product_identity,
+            self.nodes.len(),
+            self.limits.limits.max_states,
+            bad.is_some(),
+            || node,
+        )
+        .map_err(ModelCheckRefusal::SpillStorage)?;
+        let target = match &admission {
+            CandidateAdmission::Existing(target)
+            | CandidateAdmission::ExistingAndNew(target, _) => Some(*target),
+            CandidateAdmission::New(_) | CandidateAdmission::OverLimit => None,
+        };
+        if let Some((parent, transition)) = &uncounted_edge {
+            self.uncounted_edges.push((
+                *parent,
+                target.unwrap_or(self.nodes.len()),
+                transition.clone(),
+            ));
         }
-        if self.nodes.len() >= self.limits.limits.max_states {
-            return Err(Self::stopped(
-                ModelCheckLimit::MaxStates,
-                widen(self.limits.limits.max_states),
-            )
-            .into());
-        }
+        let (mut node, add_known) = match admission {
+            CandidateAdmission::Existing(_target) if bad.is_none() => {
+                self.product_identity_scratch = product_identity;
+                return Ok(());
+            }
+            CandidateAdmission::ExistingAndNew(_, node) => (node, false),
+            CandidateAdmission::New(node) => (node, true),
+            CandidateAdmission::Existing(_) => {
+                return Err(fault("bad-existing-candidate-is-retained").into());
+            }
+            CandidateAdmission::OverLimit => {
+                return Err(Self::stopped(
+                    ModelCheckLimit::MaxStates,
+                    widen(self.limits.limits.max_states),
+                )
+                .into());
+            }
+        };
         if bad.is_none() {
             if let Some(name) = self.constraint {
                 let reducer = self
@@ -6079,7 +6105,7 @@ where
                     self.first_bad = Some((at, Box::new(Violation { kind, at, binding })));
                 }
             }
-            None => {
+            None if add_known => {
                 self.known
                     .insert(
                         &product_identity,
@@ -6089,6 +6115,7 @@ where
                     )
                     .map_err(ModelCheckRefusal::SpillStorage)?;
             }
+            None => {}
         }
         self.product_identity_scratch = product_identity;
         Ok(())

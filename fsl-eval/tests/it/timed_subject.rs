@@ -5018,8 +5018,10 @@ fn exploration_reaches_every_value_of_a_bounded_clock_collection() {
             "ts": {"sequence": []}}),
     );
     let held = system(&world);
-    let exploration =
-        explore_model(&held, BOUND_POSITIONS, Limits::default(), || false).expect("explores");
+    let exploration = explore_model(&held, BOUND_POSITIONS, ExplorationLimits::default(), || {
+        false
+    })
+    .expect("explores");
     let Outcome::Exhaustive(stats) = &exploration.outcome else {
         panic!("an exhaustive run: {:?}", exploration.outcome);
     };

@@ -15,7 +15,6 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::DependencyInput;
 use fsl_semantics::model::{
     accounting::ModelNormalizationLimits,
-    intake::package_input,
     observation::{DocumentRef, ObservationLimits},
 };
 use ix_trace_rs::trace;

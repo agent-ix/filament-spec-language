@@ -2088,12 +2088,40 @@ mod tests {
         );
 
         let records = run(|| {
+            Refusal::InvalidRequest(CatalogCode::new(
+                "invalid_runtime_input",
+                "conflicting-identity",
+            ))
+        });
+        let invalid = disposed(&records);
+        assert_eq!(invalid.kind, DispositionKind::InvalidRequest);
+        assert_eq!(invalid.backend, Some(BackendId::new("test-a")));
+        assert_eq!(
+            invalid
+                .diagnostic
+                .as_ref()
+                .map(|diagnostic| diagnostic.code.to_string()),
+            Some("invalid_runtime_input/conflicting-identity".to_owned())
+        );
+
+        let records = run(|| {
             Refusal::Unsupported(CatalogCode::new(
                 "unsupported_construct",
                 "not-yet-implemented",
             ))
         });
         assert_eq!(disposed(&records).kind, DispositionKind::Unsupported);
+
+        let records = run(|| {
+            Refusal::Unsupported(CatalogCode::new("unsupported_construct", "not-stochastic"))
+        });
+        assert_eq!(
+            disposed(&records)
+                .diagnostic
+                .as_ref()
+                .map(|diagnostic| diagnostic.code.to_string()),
+            Some("unsupported_construct/not-stochastic".to_owned())
+        );
 
         let records = run(|| {
             Refusal::Declined(

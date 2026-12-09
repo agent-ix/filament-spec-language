@@ -258,6 +258,17 @@ mod threshold_tests {
         matches!(report, EngineReport::Refused(Refusal::Unsupported(code)) if *code == NOT_YET)
     }
 
+    #[trace("FR-281-AC-11")]
+    #[test]
+    fn not_yet_keeps_the_typed_reason_from_its_caller() {
+        let reason = CatalogCode::new("unsupported_construct", "specific-unbuilt-form");
+        let report = not_yet(reason);
+        assert!(matches!(
+            report,
+            EngineReport::Refused(Refusal::Unsupported(found)) if found == reason
+        ));
+    }
+
     /// The witness classifier maps an absent value to the broken-invariant
     /// report. This unit test covers the helper directly, not a claim route.
     #[test]

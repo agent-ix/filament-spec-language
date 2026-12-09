@@ -3393,7 +3393,13 @@ fn check_match(
                 ExprNode::Name(name) => match qualify(declarations, name) {
                     Qualified::Operation(alias, key) => {
                         if label_constant_of(node, &alias, &parents, variables) {
-                            labels.insert(name.name.clone(), operation_text(&key));
+                            let operation_text = operation_text(&key).map_err(|_| {
+                                StageFailure::Fault(crate::fault::internal(
+                                    "S3",
+                                    "canonical-declaration-identity-encoding-failed",
+                                ))
+                            })?;
+                            labels.insert(name.name.clone(), operation_text);
                         } else {
                             found.push(Found::Hyper(HyperCause::BodyIllTyped { span: at }));
                         }
