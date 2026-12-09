@@ -1820,7 +1820,7 @@ fn finish_call(
         .enumerate()
         .map(|(index, value)| {
             let (_, value_type) = signature
-                .parameters
+                .parameters()
                 .get(index)
                 .ok_or(UnbuildableCause::ExtraArgument(index))?;
             corpus_input_value(
@@ -1848,7 +1848,7 @@ fn materialize_composite_arguments(package: &CheckedPackage, functions: &mut [Pa
         };
         for (tuple_index, tuple) in function.arguments.iter_mut().enumerate() {
             for (position, argument) in tuple.iter_mut().enumerate() {
-                let Some((_, value_type)) = signature.parameters.get(position) else {
+                let Some((_, value_type)) = signature.parameters().get(position) else {
                     continue;
                 };
                 let element = Value::Integer(Integer::from((tuple_index % 2) as i64));
@@ -2481,7 +2481,7 @@ mod generator_tests {
 
         fn evaluate_expression(
             &self,
-            expression: &fsl_semantics::check::CheckedExpression,
+            expression: &fsl_semantics::ExpressionRecord,
             arguments: &[Value],
             environment: &ObjectEnvironment,
             limits: &CallLimits,
@@ -2601,9 +2601,9 @@ mod generator_tests {
                     .callable(&function.name)
                     .expect("generated signature is checked");
                 let checked_function = graph
-                    .function_by_identity(callable.identity.clone())
+                    .function_by_identity(callable.identity().clone())
                     .expect("generated body is checked");
-                let mut pending = vec![checked_function.body];
+                let mut pending = vec![checked_function.body()];
                 let mut nodes = 0;
                 while let Some(node) = pending.pop() {
                     nodes += 1;

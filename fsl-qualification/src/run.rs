@@ -601,8 +601,11 @@ impl Subject {
         let claim = |name: &str| {
             graph
                 .probabilistic_model()
-                .claim(name)
-                .and_then(|claim| claim.occurrence().cloned())
+                .claims()
+                .iter()
+                .zip(graph.probabilistic_facts().claims())
+                .find(|(claim, _)| claim.name() == name)
+                .and_then(|(_, facts)| facts.occurrence().cloned())
                 .ok_or(CaseError::at(CaseStage::Check))
         };
         let request_index = RequestIndex::new(0);
@@ -636,7 +639,7 @@ impl Subject {
                 limits.limits.max_states = max_states;
             }
             Ok((
-                OccurrenceKey::new(node.identity(), node.claim().clone()),
+                OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
                 ItemForm::Temporal(TemporalItem {
                     limits,
                     ..TemporalItem::default()
@@ -725,8 +728,8 @@ impl Subject {
                     .task_sets()
                     .claims()
                     .iter()
-                    .find(|claim| claim.name == *name)
-                    .and_then(fsl_semantics::check::CheckedScheduleClaim::occurrence)
+                    .find(|claim| claim.name() == *name)
+                    .and_then(fsl_semantics::check::schedule_claim_occurrence)
                     .ok_or(CaseError::at(CaseStage::Check))?;
                 let candidate = Candidate::new(BackendId::new("en-7"));
                 NegotiatedItem {
