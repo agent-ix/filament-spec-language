@@ -381,6 +381,18 @@ fn analysis_request(file: &Path) -> Value {
     request["request"].as_object_mut().unwrap().remove("clocks");
     request["format"] = json!("native-analyze/1");
     request["request"]["documents"] = json!([{"file":saga().join("data/saga-start.json")}]);
+    // FR-620-AC-17/22: protocol function-target replay needs caller-selected
+    // invocation and source-observation identities.
+    request["request"]["invocation"] = json!({
+        "authority": "example",
+        "identity": "ix://example/parts-saga/exchange-invocation",
+        "revision_namespace": "fixture",
+        "revision": "1"
+    });
+    request["request"]["source_observation"] = json!({
+        "authority": "example",
+        "identity": "ix://example/parts-saga/exchange-observation"
+    });
     let binding = json!({"type":"model-binding","selection":"example/parts"});
     request["request"]["subject"] = json!({"protocol":{"protocol":"Exchange",
         "over":{"reference":{"population":"ix://example/parts/jobs","key":"j1"}},

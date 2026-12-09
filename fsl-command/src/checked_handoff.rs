@@ -50,7 +50,7 @@ mod inventory;
 mod selection;
 mod tree;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -816,7 +816,7 @@ fn acquire_evidence(
             what: format!("domain package documents: {refused:?}"),
         })?;
     let mut evidence = compiled.emitted.evidence().clone();
-    supply_documents(&mut evidence, &documents, "the unit")?;
+    supply_documents(&mut evidence, &documents, &compiled.models, "the unit")?;
     let root = compiled.checked.package();
     let mut artifacts: BTreeMap<String, DependencyArtifact> = BTreeMap::new();
     // The root's closure, each library as the root linked it.
@@ -865,12 +865,38 @@ fn insert_direct_dependencies(
     Ok(())
 }
 
+#[implements("FR-517-AC-2")]
 fn supply_documents(
     evidence: &mut CheckedPackageEvidence,
     documents: &fsl_semantics::model::intake::ModelPackageInput,
+    input_bytes: &[Vec<u8>],
     owner: &str,
 ) -> Result<(), Error> {
+    let mut supplied = BTreeSet::new();
+    for bytes in input_bytes {
+        let identity = serde_json::from_slice::<serde_json::Value>(bytes)
+            .ok()
+            .and_then(|document| {
+                document
+                    .pointer("/package/identity")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            });
+        let Some(identity) = identity.filter(|identity| documents.get(identity).is_some()) else {
+            continue;
+        };
+        evidence
+            .insert_domain_package_document(identity.as_str(), bytes.clone())
+            .map_err(|conflict| Error::Dependency {
+                identity: owner.to_owned(),
+                detail: format!("{conflict:?}"),
+            })?;
+        supplied.insert(identity);
+    }
     for (identity, document) in documents {
+        if supplied.contains(identity) {
+            continue;
+        }
         evidence
             .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
             .map_err(|conflict| Error::Dependency {
