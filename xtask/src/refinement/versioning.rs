@@ -397,13 +397,13 @@ fn case_requests(
             selection: case
                 .selection
                 .into_parts()
-                .map_err(|error| at(&error.member, error.reason))?,
+                .map_err(|error| at(&error.at, error.reason))?,
             limits: limits.spine,
             observation_limits: limits.observation,
             accounting: limits.accounting(),
             ledger: None,
         })
-        .map_err(|error| at(&error.member, error.reason))
+        .map_err(|error| at(&error.at, error.reason))
     };
     let [prior, superseding] = revisions;
     Ok(build(prior).and_then(|before| Ok((before, build(superseding)?))))

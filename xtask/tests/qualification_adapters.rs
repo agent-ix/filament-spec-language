@@ -253,7 +253,7 @@ fn native_outcome_assessment_retains_reader_failure_and_unknown_category() {
     let (document, root, items) = fsl_qualification::qualify::assess_native_outcome(&value);
     assert!(matches!(
         document,
-        Ok(Err(fsl_replay::OutcomeReadError::Schema { .. }))
+        Ok(Err(fsl_replay::OutcomeReadError::Schema(_)))
     ));
     assert_eq!(root, Some(Category::Unsupported));
     assert_eq!(items, vec![Some(Category::Unsupported), None]);

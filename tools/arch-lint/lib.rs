@@ -33,6 +33,8 @@ pub mod size_ratchet;
 pub mod public_surface;
 /// String comparison edge source guard.
 pub mod string_edge;
+/// Read-refusal shape and exhaustive-match source guard.
+pub mod read_errors;
 /// Typed production errors source guard.
 pub mod string_errors;
 /// Workspace requirement-citation integrity check.
