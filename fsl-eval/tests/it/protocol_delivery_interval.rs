@@ -727,8 +727,13 @@ fn interval_send_work_limit_keeps_frontier_and_unlimited_counts() {
         panic!("one initial state");
     };
     let (send_key, _) = limited_system.state_key(initial).expect("send state key");
-    let exploration = explore_protocol(&limited_system, 1_000_000, Limits::default(), || false)
-        .expect("work limit is an incomplete result");
+    let exploration = explore_protocol(
+        &limited_system,
+        1_000_000,
+        ExplorationLimits::default(),
+        || false,
+    )
+    .expect("work limit is an incomplete result");
     let Outcome::Stopped {
         cause, frontier, ..
     } = &exploration.outcome

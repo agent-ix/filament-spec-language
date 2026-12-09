@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use ix_trace_rs::trace;
 
 use fsl_eval::automaton::{
-    AlwaysOffsets, Atom, AutomatonError, DeadlineCounter, EventuallyWindows, Expired,
+    AlwaysOffsets, Atom, AutomatonError, CountedStep, DeadlineCounter, EventuallyWindows, Expired,
     ExtentCounter, Gba, GbaBuilder, Guard, Monitor, Numbering, PastAgeCounter, ShiftCounter,
     StateId, Violated, MAX_ATOMS,
 };
@@ -549,7 +549,11 @@ fn a_deadline_counter_measures_counted_distance_on_every_short_trace() {
                 let mut expired_at = None;
                 for position in 0..len {
                     let counts = position == 0 || counted[position];
-                    match counter.step_counted(opens[position], holds[position], counts) {
+                    match counter.step_counted(CountedStep {
+                        opens: opens[position],
+                        operand_holds: holds[position],
+                        counted: counts,
+                    }) {
                         Ok(next) => counter = next,
                         Err(Expired) => {
                             expired_at = Some(position);
@@ -589,7 +593,11 @@ fn an_extent_counter_measures_counted_distance_on_every_short_trace() {
                 let mut violated_at = None;
                 for position in 0..len {
                     let counts = position == 0 || counted[position];
-                    match counter.step_counted(opens[position], holds[position], counts) {
+                    match counter.step_counted(CountedStep {
+                        opens: opens[position],
+                        operand_holds: holds[position],
+                        counted: counts,
+                    }) {
                         Ok(next) => counter = next,
                         Err(Violated) => {
                             violated_at = Some(position);

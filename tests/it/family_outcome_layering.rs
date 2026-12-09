@@ -6,7 +6,7 @@
 //! the core names no family cause type; no crate below layer 3 depends on
 //! this crate; and `fsl-semantics`, layer 3 itself, depends on layers 2, F,
 //! SV and K only. Uses the resolved-import and definition scans of TC-256, TC-170 and
-//! TC-176 (`xtask::import_graph`, `xtask::definition_scan`), so a
+//! TC-176 (`arch_lint::import_graph`, `xtask::definition_scan`), so a
 //! fully-qualified inline path is caught as well as a `use` line.
 
 use std::collections::BTreeSet;
@@ -94,7 +94,7 @@ fn no_module_below_the_check_core_names_a_family_outcome_type() {
             "{root} does not exist"
         );
     }
-    let paths = xtask::import_graph::resolved_paths(&workspace_root(), &BELOW_CORE)
+    let paths = arch_lint::import_graph::resolved_paths(&workspace_root(), &BELOW_CORE)
         .expect("the resolved-import scan runs cleanly");
     assert!(!paths.is_empty(), "the scan found no paths at all");
     let offending: Vec<_> = paths
@@ -118,7 +118,7 @@ fn no_module_below_the_check_core_names_a_family_outcome_type() {
 #[test]
 fn the_check_core_names_no_family_cause_type() {
     let paths =
-        xtask::import_graph::resolved_paths(&workspace_root(), &["fsl-semantics/src/family"])
+        arch_lint::import_graph::resolved_paths(&workspace_root(), &["fsl-semantics/src/family"])
             .expect("the resolved-import scan runs cleanly");
     assert!(
         !paths.is_empty(),

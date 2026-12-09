@@ -30,18 +30,15 @@ fn inputs<'a>() -> (TempDir, QualifyInputs<'a>) {
         .join("proposals/conformance-corpus-v1/fixtures");
     qualification_corpus::retain_formatter_case(&fixtures);
 
-    let inputs = QualifyInputs {
-        fspec: fspec.path().to_path_buf(),
-        operands: vec!["--corpus".into(), fixtures.into_os_string()],
-        #[cfg(feature = "test-support")]
-        matrix: None,
-        #[cfg(feature = "test-support")]
-        parity: None,
-        #[cfg(feature = "test-support")]
-        parity_count: Some(FEW_UNITS),
-        #[cfg(not(feature = "test-support"))]
-        _marker: std::marker::PhantomData,
-    };
+    #[cfg_attr(not(feature = "test-support"), allow(unused_mut))]
+    let mut inputs = QualifyInputs::new(
+        fspec.path().to_path_buf(),
+        vec!["--corpus".into(), fixtures.into_os_string()],
+    );
+    #[cfg(feature = "test-support")]
+    {
+        inputs.parity_count = Some(FEW_UNITS);
+    }
     (fspec, inputs)
 }
 
@@ -818,7 +815,7 @@ fn the_report_names_the_root_package_version() {
     let (_fspec, inputs) = inputs();
     let outcome = qualify::run(&inputs).expect("the gate runs");
     let version = report(&outcome)["fsl_version"].clone();
-    assert_eq!(version, filament_spec_language::VERSION);
+    assert_eq!(version, fsl_qualification::VERSION);
     assert_ne!(
         version,
         env!("CARGO_PKG_VERSION"),
@@ -828,10 +825,7 @@ fn the_report_names_the_root_package_version() {
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml"))
             .expect("the root manifest");
     assert!(
-        manifest.contains(&format!(
-            "version = \"{}\"",
-            filament_spec_language::VERSION
-        )),
+        manifest.contains(&format!("version = \"{}\"", fsl_qualification::VERSION)),
         "the root manifest declares the reported version"
     );
 }
