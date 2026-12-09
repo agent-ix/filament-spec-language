@@ -582,15 +582,22 @@ fn collect_api_items(
         .into_iter()
         .map(|path| {
             let syntax = syntax_file(workspace_root, &path)?;
-            let module = module_path(src_root, &path);
-            Ok((module, syntax))
+            let module_path = module_path(src_root, &path);
+            Ok((module_path, syntax))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let wire_enum_names = wire_enum_names(&sources);
-    let mut wire_variants = BTreeSet::new();
+    let test_only_modules = test_only_module_prefixes(&sources);
+    let wire_enum_names = wire_enum_names(&sources, &test_only_modules);
     let mut reexports = Vec::new();
     let mut support_modules = Vec::new();
+    let mut wire_variants = BTreeSet::new();
     for (module_path, syntax) in sources {
+        if test_only_modules
+            .iter()
+            .any(|prefix| module_path.starts_with(prefix))
+        {
+            continue;
+        }
         let mut collector = ExportCollector {
             package: &package.name,
             module_path,
@@ -649,10 +656,44 @@ fn collect_api_items(
     Ok(())
 }
 
+fn test_only_module_prefixes(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<Vec<String>> {
+    struct Modules {
+        module_path: Vec<String>,
+        test_only: BTreeSet<Vec<String>>,
+    }
+    impl<'ast> Visit<'ast> for Modules {
+        fn visit_item_mod(&mut self, item: &'ast ItemMod) {
+            self.module_path.push(item.ident.to_string());
+            if crate::walk::test_only(&item.attrs) {
+                self.test_only.insert(self.module_path.clone());
+            } else if let Some((_, items)) = &item.content {
+                for child in items {
+                    self.visit_item(child);
+                }
+            }
+            self.module_path.pop();
+        }
+    }
+
+    let mut test_only = BTreeSet::new();
+    for (module_path, syntax) in sources {
+        let mut modules = Modules {
+            module_path: module_path.clone(),
+            test_only: BTreeSet::new(),
+        };
+        modules.visit_file(syntax);
+        test_only.extend(modules.test_only);
+    }
+    test_only
+}
+
 /// Serialized enum variants can be used by a manual wire adapter that serializes
 /// a separate public record, so associate enum matches inside serializable impls.
 #[implements("FR-060-AC-11")]
-fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
+fn wire_enum_names(
+    sources: &[(Vec<String>, syn::File)],
+    test_only_modules: &BTreeSet<Vec<String>>,
+) -> BTreeSet<String> {
     struct WireTypes {
         enums: BTreeSet<String>,
         serialized: BTreeSet<String>,
@@ -660,6 +701,13 @@ fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
         module: Vec<String>,
     }
     impl<'ast> Visit<'ast> for WireTypes {
+        fn visit_item(&mut self, item: &'ast Item) {
+            if item_attributes(item).is_some_and(crate::walk::test_only) {
+                return;
+            }
+            syn::visit::visit_item(self, item);
+        }
+
         fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
             let mut path = self.module.clone();
             path.push(item.ident.to_string());
@@ -734,6 +782,13 @@ fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
         module: Vec<String>,
     }
     impl<'ast> Visit<'ast> for EnumUses {
+        fn visit_item(&mut self, item: &'ast Item) {
+            if item_attributes(item).is_some_and(crate::walk::test_only) {
+                return;
+            }
+            syn::visit::visit_item(self, item);
+        }
+
         fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
             let prior = self.owner.clone();
             self.owner = match item.self_ty.as_ref() {
@@ -832,6 +887,12 @@ fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
     let mut enums = BTreeSet::new();
     let mut serialized = BTreeSet::new();
     for (module, file) in sources {
+        if test_only_modules
+            .iter()
+            .any(|prefix| module.starts_with(prefix))
+        {
+            continue;
+        }
         let aliases = wire_type_aliases(module, file);
         let mut types = WireTypes {
             enums: BTreeSet::new(),
@@ -845,6 +906,12 @@ fn wire_enum_names(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<String> {
     }
     let mut names: BTreeSet<_> = enums.intersection(&serialized).cloned().collect();
     for (module, file) in sources {
+        if test_only_modules
+            .iter()
+            .any(|prefix| module.starts_with(prefix))
+        {
+            continue;
+        }
         let mut uses = EnumUses {
             serialized_owners: serialized.clone(),
             enum_names: enums.clone(),
@@ -1102,7 +1169,7 @@ impl ExportCollector<'_> {
     }
 
     fn visit_module(&mut self, module: &ItemMod) {
-        if has_cfg_test(&module.attrs) {
+        if crate::walk::test_only(&module.attrs) {
             return;
         }
         let module_path = self.item_path(&module.ident.to_string());
@@ -1132,7 +1199,7 @@ impl ExportCollector<'_> {
 
 impl<'ast> Visit<'ast> for ExportCollector<'_> {
     fn visit_item(&mut self, item: &'ast Item) {
-        if item_attributes(item).is_some_and(has_cfg_test) {
+        if item_attributes(item).is_some_and(crate::walk::test_only) {
             return;
         }
         syn::visit::visit_item(self, item);
@@ -1159,7 +1226,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             let support = self.test_support || has_test_support(&item.attrs);
             self.add(type_path.clone(), "struct", support);
             for (index, field) in item.fields.iter().enumerate() {
-                if is_public(&field.vis) && !has_cfg_test(&field.attrs) {
+                if is_public(&field.vis) && !crate::walk::test_only(&field.attrs) {
                     let mut path = type_path.clone();
                     let name = field
                         .ident
@@ -1182,6 +1249,9 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             let wire = derives_serde_codec(&item.attrs)
                 || self.wire_enum_names.contains(&type_path.join("::"));
             for variant in &item.variants {
+                if crate::walk::test_only(&variant.attrs) {
+                    continue;
+                }
                 let mut path = type_path.clone();
                 path.push(variant.ident.to_string());
                 self.add(path.clone(), "variant", support);
@@ -1203,7 +1273,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             let support = self.test_support || has_test_support(&item.attrs);
             self.add(type_path.clone(), "union", support);
             for (index, field) in item.fields.named.iter().enumerate() {
-                if is_public(&field.vis) {
+                if is_public(&field.vis) && !crate::walk::test_only(&field.attrs) {
                     let mut path = type_path.clone();
                     path.push(
                         field
@@ -1225,6 +1295,16 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             let support = self.test_support || has_test_support(&item.attrs);
             self.add(trait_path.clone(), "trait", support);
             for member in &item.items {
+                let attributes = match member {
+                    syn::TraitItem::Const(item) => Some(item.attrs.as_slice()),
+                    syn::TraitItem::Fn(item) => Some(item.attrs.as_slice()),
+                    syn::TraitItem::Type(item) => Some(item.attrs.as_slice()),
+                    syn::TraitItem::Macro(item) => Some(item.attrs.as_slice()),
+                    _ => None,
+                };
+                if attributes.is_some_and(crate::walk::test_only) {
+                    continue;
+                }
                 let name = match member {
                     syn::TraitItem::Fn(function) => Some(function.sig.ident.to_string()),
                     syn::TraitItem::Const(constant) => Some(constant.ident.to_string()),
@@ -1251,7 +1331,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             if let Some(owner) = owner {
                 for member in &item.items {
                     if let syn::ImplItem::Fn(function) = member {
-                        if is_public(&function.vis) {
+                        if is_public(&function.vis) && !crate::walk::test_only(&function.attrs) {
                             let mut path = owner.clone();
                             path.push(function.sig.ident.to_string());
                             self.add(
@@ -1393,13 +1473,6 @@ fn item_attributes(item: &Item) -> Option<&[Attribute]> {
 
 fn is_public(visibility: &Visibility) -> bool {
     matches!(visibility, Visibility::Public(_))
-}
-
-fn has_cfg_test(attributes: &[Attribute]) -> bool {
-    attributes.iter().any(|attribute| {
-        let cfg = attribute.meta.to_token_stream().to_string();
-        attribute.path().is_ident("cfg") && cfg.contains("test") && !cfg.contains("test-support")
-    })
 }
 
 fn has_test_support(attributes: &[Attribute]) -> bool {
@@ -2132,6 +2205,23 @@ mod tests {
         fs::create_dir_all(root.path().join("provider/src")).unwrap();
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
         fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(root.path().join("provider/src/lib.rs"))
+            .unwrap()
+            .write_all(b"#[cfg(feature = \"test-support\")] pub fn gated_item() {}\n#[cfg(feature = \"ordinary\")] pub fn ordinary_feature() {}\n#[cfg(any(test, feature = \"test-support\"))] pub fn test_or_support() {}\n#[cfg(feature = \"test-support\")] pub mod inline_support { pub struct HiddenInlineChild; }\n#[cfg(feature = \"test-support\")] pub mod gated_file;\n")
+            .unwrap();
+        fs::write(
+            root.path().join("provider/src/gated_file.rs"),
+            "pub struct HiddenOutOfLine;\npub mod nested { pub struct HiddenNested; }\n",
+        )
+        .unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(root.path().join("provider/src/lib.rs"))
+            .unwrap()
+            .write_all(b"#[cfg(feature = \"test-support\")] pub struct SupportAdapter;\n#[cfg(feature = \"test-support\")] impl serde::Serialize for SupportAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match PlainCause::Only { PlainCause::Only => {} } serializer.serialize_unit() } }\n")
+            .unwrap();
         fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\n").unwrap();
         fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"#[derive(serde::Serialize)] pub enum WireCause { Allowed }\npub enum PlainCause { Only }\npub fn ignored() {}\npub struct WireStruct;\npub enum ManualCause { Encoded }\npub struct WireEnvelope;\nimpl serde::Serialize for WireEnvelope { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\nimpl WireEnvelope { fn encode_manual(&self, cause: ManualCause) { match cause { ManualCause::Encoded => {} } } }\npub mod collision { pub enum SharedName { Variant } }\npub use collision::SharedName;\npub mod wired { pub enum SharedName { Encoded } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match SharedName::Encoded { SharedName::Encoded => {} } serializer.serialize_unit() } } }\npub struct RootAdapter;\nimpl serde::Serialize for RootAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match wired::SharedName::Encoded { wired::SharedName::Encoded => {} } serializer.serialize_unit() } }\npub mod separated;\npub mod codec;\npub use separated::Separate;\npub mod peer { pub enum Shared { RootVariant } }\npub use peer::Shared as RootShared;\npub mod inner { pub mod peer { pub enum Shared { NestedVariant } } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match peer::Shared::NestedVariant { peer::Shared::NestedVariant => {} } serializer.serialize_unit() } } }\npub mod aliased { pub enum Shared { Variant } }\npub use aliased::Shared as Alias;\npub struct AliasAdapter;\nimpl serde::Serialize for AliasAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match Alias::Variant { Alias::Variant => {} } serializer.serialize_unit() } }\n").unwrap();
         fs::write(
@@ -2201,6 +2291,38 @@ mod tests {
         assert!(!paths.contains(&"ViaGlob"));
         assert!(!paths.contains(&"SupportOnly"));
         assert!(!paths.contains(&"MacroUsed"));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn test_support_cfg_items_and_modules_are_excluded() {
+        let fixture = fixture();
+        let scan = scan_public_surface(fixture.path()).expect("source scan");
+        assert!(!scan
+            .items
+            .iter()
+            .any(|key| key.kind == "wire" && key.path == "PlainCause::Only"));
+        let paths = scan
+            .unused
+            .keys()
+            .map(|key| key.path.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(paths.contains("ordinary_feature"));
+        for excluded in [
+            "gated_item",
+            "test_or_support",
+            "inline_support",
+            "inline_support::HiddenInlineChild",
+            "gated_file",
+            "gated_file::HiddenOutOfLine",
+            "gated_file::nested",
+            "gated_file::nested::HiddenNested",
+        ] {
+            assert!(
+                !paths.contains(excluded),
+                "unexpected public item: {excluded}"
+            );
+        }
     }
 
     #[trace("FR-060-AC-11")]
