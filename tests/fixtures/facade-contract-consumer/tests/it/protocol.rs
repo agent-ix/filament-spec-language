@@ -49,14 +49,16 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
     let selections = graph
             .protocols()
             .iter()
-            .flat_map(|protocol| {
-                protocol
-                    .obligations
-                    .compensations
+            .zip(graph.protocol_facts())
+            .flat_map(|(protocol, facts)| {
+                let compensations = protocol
+                    .obligations()
+                    .compensations()
                     .iter()
-                    .filter(|template| {
+                    .enumerate()
+                    .filter(|(_, template)| {
                         matches!(
-                            template.temporal_profile,
+                            template.temporal_profile(),
                             Some(
                                 filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
                                     | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
@@ -64,23 +66,23 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
                             )
                         )
                     })
-                    .map(|template| template.span)
-                    .chain(
-                        protocol
-                            .awaits
-                            .iter()
-                            .filter(|awaited| {
-                                matches!(
-                                    awaited.profile,
-                                    Some(
-                                        filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
-                                            | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
-                                            | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
-                                    )
-                                )
-                            })
-                            .map(|awaited| awaited.span),
-                    )
+                    .filter_map(|(index, _)| facts.compensation_span(index));
+                let awaits = protocol
+                    .awaits()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, awaited)| {
+                        matches!(
+                            awaited.profile(),
+                            Some(
+                                filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                                    | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                                    | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
+                            )
+                        )
+                    })
+                    .filter_map(|(index, _)| facts.await_span(index));
+                compensations.chain(awaits).collect::<Vec<_>>()
             })
             .map(|span| {
                 fsl_package::TemporalClockSelection::new(source.clone(), span, clock.clone())
