@@ -43,6 +43,17 @@ fn refuse(member: &str, cause: &'static str, reason: impl Into<String>) -> RunCa
     }
 }
 
+#[implements("FR-1022-AC-3")]
+fn package_member(body: &serde_json::Map<String, Value>) -> Result<&Value> {
+    let package = body
+        .get("package")
+        .ok_or_else(|| refuse("/package", "missing-member", "required member is absent"))?;
+    if !package.is_object() {
+        return Err(refuse("/package", "wrong-value-kind", "expected an object"));
+    }
+    Ok(package)
+}
+
 /// Decode and natively replay a TLC trace before projecting it to a result.
 #[implements("FR-1022-AC-18", "FR-1022-AC-22")]
 #[implements("FR-262-AC-14")]
@@ -163,12 +174,7 @@ fn run_with_host(
             "unknown evidence member",
         ));
     }
-    let package = body
-        .get("package")
-        .ok_or_else(|| refuse("/package", "missing-member", "required member is absent"))?;
-    if !package.is_object() {
-        return Err(refuse("/package", "wrong-value-kind", "expected an object"));
-    }
+    package_member(body)?;
     for name in ["obligation", "tool", "artifact"] {
         let path = format!("/{name}");
         let value = body
@@ -671,32 +677,7 @@ fn settle_lean(
             versions,
         ));
     };
-    let proof = input.get("artifact").ok_or_else(|| {
-        refuse(
-            "/artifact",
-            "invalid-value",
-            "proof source was not admitted",
-        )
-    })?;
-    let module = assembled.export["target_text"]
-        .as_str()
-        .and_then(|text| text.lines().next())
-        .and_then(|line| line.strip_prefix("namespace "))
-        .ok_or_else(|| RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: "the re-derived Lean module has no safe module identity".to_owned(),
-        })?;
-    let module = module.split_whitespace().next().unwrap_or_default();
-    if module.is_empty()
-        || !module
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
-        return Err(RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: "the re-derived Lean module has no safe module identity".to_owned(),
-        });
-    }
+    let (proof, module) = lean_proof_context(assembled, input)?;
     let proof_name = fsl_export::mangle("Pf_", member["obligation"].as_str().unwrap_or_default());
     let target_name = fsl_export::mangle("Ob_", member["obligation"].as_str().unwrap_or_default());
     let base = sandbox.path();
@@ -867,7 +848,7 @@ fn settle_lean(
     match fsl_export::evidence::check_lean_artifact(
         &lean_path,
         &owned_olean,
-        module,
+        &module,
         &target_name,
         &proof_name,
     ) {
@@ -953,6 +934,40 @@ fn settle_lean(
             ))
         }
     }
+}
+
+#[implements("FR-1022-AC-16", "FR-1022-AC-17", "FR-1022-AC-19")]
+fn lean_proof_context<'a>(
+    assembled: &Assembled,
+    input: &'a std::collections::BTreeMap<String, Vec<u8>>,
+) -> Result<(&'a [u8], String)> {
+    let proof = input.get("artifact").ok_or_else(|| {
+        refuse(
+            "/artifact",
+            "invalid-value",
+            "proof source was not admitted",
+        )
+    })?;
+    let module = assembled.export["target_text"]
+        .as_str()
+        .and_then(|text| text.lines().next())
+        .and_then(|line| line.strip_prefix("namespace "))
+        .ok_or_else(|| RunCause::ExportMapper {
+            construct: "export_evidence".to_owned(),
+            reason: "the re-derived Lean module has no safe module identity".to_owned(),
+        })?;
+    let module = module.split_whitespace().next().unwrap_or_default();
+    if module.is_empty()
+        || !module
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(RunCause::ExportMapper {
+            construct: "export_evidence".to_owned(),
+            reason: "the re-derived Lean module has no safe module identity".to_owned(),
+        });
+    }
+    Ok((proof, module.to_owned()))
 }
 
 #[cfg(test)]

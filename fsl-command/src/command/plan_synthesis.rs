@@ -95,6 +95,15 @@ fn request_refusal(refusal: PlanRequestRefusal) -> RunCause {
     }
 }
 
+#[implements("FR-1012-AC-12")]
+fn read_request(member: &Json, checked: &CheckedSynthesis) -> Result<PlanRequest, RunCause> {
+    let request = PlanRequest::read(member, NATIVE_RUN_POINTER).map_err(request_refusal)?;
+    request
+        .check_grammar(checked.is_hybrid_plan(), NATIVE_RUN_POINTER)
+        .map_err(request_refusal)?;
+    Ok(request)
+}
+
 /// The plan lengths of the declaration's domain: a bounded range of
 /// non-negative integers, which S3 has checked.
 fn lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, RunCause> {
@@ -241,13 +250,7 @@ pub(super) fn run(
         packages,
         intake,
     } = plan;
-    let request = PlanRequest::read(member, NATIVE_RUN_POINTER)
-        .map_err(request_refusal)
-        .map_err(super::synthesis::after_package_read)?;
-    request
-        .check_grammar(checked.is_hybrid_plan(), NATIVE_RUN_POINTER)
-        .map_err(request_refusal)
-        .map_err(super::synthesis::after_package_read)?;
+    let request = read_request(member, checked).map_err(super::synthesis::after_package_read)?;
     if checked.is_hybrid_plan() {
         let work_units = overrides
             .accounting_over(scalar_limits(
