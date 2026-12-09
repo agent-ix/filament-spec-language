@@ -490,7 +490,15 @@ mod candidate_admission_tests {
 }
 
 /// Why preparation could not produce an exact one-step hybrid candidate.
-pub use fsl_hybrid_reference::ScheduleFailure;
+#[derive(Debug)]
+pub enum ScheduleFailure {
+    /// A supported crossing does not lie on the declared dwell grid.
+    GridExhausted,
+    /// The model or candidate could not be admitted by this producer.
+    Unsupported,
+    /// The original caller stopped preparation with this cause.
+    Cancelled(fsl_replay::CancelCause),
+}
 
 /// Derive a checked one-step candidate through the hybrid reference provider.
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
@@ -501,7 +509,15 @@ pub fn one_step_schedule(
     grid: &Rational,
     cancel: &filament_exact::Cancel,
 ) -> Result<fsl_replay::HybridPlanSchedule, ScheduleFailure> {
-    fsl_hybrid_reference::one_step_schedule(graph, model, goal, grid, cancel)
+    fsl_hybrid_reference::one_step_schedule(graph, model, goal, grid, cancel).map_err(|failure| {
+        match failure {
+            fsl_hybrid_reference::ScheduleFailure::GridExhausted => ScheduleFailure::GridExhausted,
+            fsl_hybrid_reference::ScheduleFailure::Unsupported => ScheduleFailure::Unsupported,
+            fsl_hybrid_reference::ScheduleFailure::Cancelled(cause) => {
+                ScheduleFailure::Cancelled(cause)
+            }
+        }
+    })
 }
 
 /// Derive the target mode and equality direction of a checked final-mode goal.
