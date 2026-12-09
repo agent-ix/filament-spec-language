@@ -3654,11 +3654,10 @@ impl<'a> ModelSystem<'a> {
             | ModelKeyError::TransitionIdentity(_) => {
                 unreachable!("raw state encoding does not construct origins or model transitions")
             }
-            ModelKeyError::Denied | ModelKeyError::Cancelled(_) => unreachable!(
-                "an unmetered state key has no caller admission or cancellation source"
-            ),
-            ModelKeyError::Fault(_) => {
-                unreachable!("an unmetered state key has no package evaluation fault source")
+            ModelKeyError::Denied | ModelKeyError::Cancelled(_) | ModelKeyError::Fault(_) => {
+                unreachable!(
+                    "an unmetered state key has no caller admission or cancellation source"
+                )
             }
         })?;
         Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
