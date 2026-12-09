@@ -70,7 +70,7 @@ fn atom_slot_name(parameter: &str, trace: &str) -> String {
 /// (`ModelTransition::operation`): the RFC 8785 text of the identity of the
 /// operation declaration, which `node` of its declaring type extends with the
 /// operation's name.
-pub fn operation_text(operation: &OperationKey) -> String {
+pub fn operation_text(operation: &OperationKey) -> Result<String, filament_canonical::Error> {
     crate::model::key::declaration_identity_text(&DeclarationKey {
         package: operation.declaring.package.clone(),
         node: format!(

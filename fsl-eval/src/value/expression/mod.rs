@@ -622,7 +622,10 @@ pub(crate) fn bind_model_relation_transitions(
     for (index, ((variable, operation), transition)) in
         executions.iter().zip(transitions).enumerate()
     {
-        if transition.operation() != fsl_semantics::source::operation_text(operation) {
+        if transition.operation()
+            != fsl_semantics::source::operation_text(operation)
+                .map_err(|_| fault("relation-operation-identity-encodes"))?
+        {
             return Err(fault("relation-transition-matches-its-operation"));
         }
         let (self_name, _) = parameters

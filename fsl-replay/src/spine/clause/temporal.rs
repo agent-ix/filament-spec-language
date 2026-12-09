@@ -3680,8 +3680,8 @@ fn shared_window_run(
     let named_atom_region = named_region.into_inner();
     let mut atom_names = BTreeMap::new();
     let mut atom_regions = regions.into_inner();
-    for (_, atom_index) in SharedWindowEvaluation::from_arc(std::sync::Arc::clone(&evaluation))
-        .support_positions()
+    for (_, atom_index) in
+        SharedWindowEvaluation::from_arc(std::sync::Arc::clone(&evaluation)).support_positions()
     {
         let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom_index);
         if atom_names.contains_key(&atom) {
@@ -4594,11 +4594,9 @@ fn shared_window_verdict<E>(
                 },
             }
         }
-        WindowVerdict::Undefined(_) => {
-            TemporalVerdict::SharedWindowUndefined(std::sync::Arc::new(
-                SharedWindowEvaluation::from_arc(std::sync::Arc::clone(evaluation)),
-            ))
-        }
+        WindowVerdict::Undefined(_) => TemporalVerdict::SharedWindowUndefined(std::sync::Arc::new(
+            SharedWindowEvaluation::from_arc(std::sync::Arc::clone(evaluation)),
+        )),
         WindowVerdict::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete.clone()),
         WindowVerdict::FamilyIncomplete(_) => {
             TemporalVerdict::SharedWindowFamilyIncomplete(std::sync::Arc::new(
@@ -4811,9 +4809,7 @@ impl SharedWindowEvaluation {
     #[implements("FR-100-AC-8")]
     pub fn undefined_position(&self) -> Option<u64> {
         match &self.inner.0.verdict {
-            fsl_eval::temporal::WindowVerdict::Undefined(undefined) => {
-                Some(undefined.at.index())
-            }
+            fsl_eval::temporal::WindowVerdict::Undefined(undefined) => Some(undefined.at.index()),
             _ => None,
         }
     }

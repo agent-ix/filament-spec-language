@@ -3102,9 +3102,9 @@ pub fn run_bare_value_invariants(
         Some(&mut *budget),
     )
     .map_err(|refusal| {
-        ValueInvariantsBatchFailure::ModelInput(Box::new(
-            ReplayPendingPackageForm::from_evaluator(refusal),
-        ))
+        ValueInvariantsBatchFailure::ModelInput(Box::new(ReplayPendingPackageForm::from_evaluator(
+            refusal,
+        )))
     })?;
     let input = model.input();
     run_value_invariants(
