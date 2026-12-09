@@ -51,6 +51,7 @@ path = "tests/it/main.rs"
 # unsafe code everywhere else.
 unsafe_code = "deny"
 missing_docs = "warn"
+unreachable_pub = "deny"
 
 [lints.clippy]
 all = "deny"

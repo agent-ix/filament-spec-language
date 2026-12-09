@@ -245,17 +245,21 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         limits.locations
     );
     rss(family, count, "checked");
-    let emission = crate::emit::emit_checked(&package, crate::EmitLimits::new(limits.bytes))
-        .unwrap_or_else(|failure| {
-            panic!("{family:?}: emission failed with code {:?}", failure.code())
-        });
+    let emission = crate::emit(
+        &package,
+        &crate::EmitRequest::new(crate::EmitLimits::new(limits.bytes)),
+    )
+    .unwrap_or_else(|failure| panic!("{family:?}: emission failed with code {:?}", failure.code()));
     let actual_bytes = emission.package().bytes().len();
     assert!(u64::try_from(actual_bytes).unwrap() <= limits.bytes);
     eprintln!("EMITTED family={family:?} bytes={actual_bytes}");
     rss(family, count, "emitted");
     if require_default_denial {
         const DEFAULT: u64 = 16_777_216;
-        let failure = match crate::emit::emit_checked(&package, crate::EmitLimits::new(DEFAULT)) {
+        let failure = match crate::emit(
+            &package,
+            &crate::EmitRequest::new(crate::EmitLimits::new(DEFAULT)),
+        ) {
             Err(failure) => failure,
             Ok(_) => panic!("{family:?}: published default unexpectedly emitted"),
         };
@@ -446,8 +450,11 @@ fn row_preflight_names_the_first_unpaid_byte_and_legacy_whole_path_refuses() {
     let (_, package) = super::super::package_from_text(
         "function d using v(x: Integer): Integer pure { x + x + x }\n",
     );
-    let failure = crate::emit::emit_checked(&package, crate::EmitLimits::new(1))
-        .expect_err("a row cannot fit in one byte");
+    let failure = crate::emit(
+        &package,
+        &crate::EmitRequest::new(crate::EmitLimits::new(1)),
+    )
+    .expect_err("a row cannot fit in one byte");
     let EmitRefusal::OutputLimit(limit) = failure else {
         panic!("expected OutputLimit")
     };
@@ -457,7 +464,11 @@ fn row_preflight_names_the_first_unpaid_byte_and_legacy_whole_path_refuses() {
         2,
         "preflight stops at the first unpaid byte"
     );
-    let emitted = crate::emit::emit_checked(&package, crate::EmitLimits::new(1 << 20)).unwrap();
+    let emitted = crate::emit(
+        &package,
+        &crate::EmitRequest::new(crate::EmitLimits::new(1 << 20)),
+    )
+    .unwrap();
     let mut wire: Value = serde_json::from_slice(emitted.package().bytes()).unwrap();
     let location = wire["checked_term_data"]["body_locations"][0]["location"]
         .as_object_mut()
@@ -522,10 +533,13 @@ fn emit_heap(family: Family, count: usize) -> EmitHeap {
             let mut emission = None;
             let info = allocation_counter::measure(|| {
                 emission = Some(
-                    crate::emit::emit_checked(&package, crate::EmitLimits::new(1 << 32))
-                        .unwrap_or_else(|failure| {
-                            panic!("{family:?}: emission failed with code {:?}", failure.code())
-                        }),
+                    crate::emit(
+                        &package,
+                        &crate::EmitRequest::new(crate::EmitLimits::new(1 << 32)),
+                    )
+                    .unwrap_or_else(|failure| {
+                        panic!("{family:?}: emission failed with code {:?}", failure.code())
+                    }),
                 );
             });
             let wire = emission.expect("emitted").package().bytes().len();
@@ -563,11 +577,13 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
                 package.graph().semantic_graph().nodes().count(),
                 edges,
             );
-            let emission =
-                crate::emit::emit_checked(&package, crate::EmitLimits::new(limits.bytes))
-                    .unwrap_or_else(|failure| {
-                        panic!("{family:?}: emission failed with code {:?}", failure.code())
-                    });
+            let emission = crate::emit(
+                &package,
+                &crate::EmitRequest::new(crate::EmitLimits::new(limits.bytes)),
+            )
+            .unwrap_or_else(|failure| {
+                panic!("{family:?}: emission failed with code {:?}", failure.code())
+            });
             let wire = emission.package().clone();
             let evidence = emission.evidence().clone();
             let read_limits = CheckedPackageReadLimits {

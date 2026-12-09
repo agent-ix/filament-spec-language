@@ -57,11 +57,13 @@ impl Native {
             .into_value();
         let checked = spine::check(
             &parsed,
-            "finite".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "finite".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )
         .expect("the authored finite clause checks and assembles")
         .into_value();

@@ -1006,7 +1006,9 @@ fn decode_target(wire: RequestTargetWire) -> Result<ReplayTarget, ReplayRequestR
             ReplayRequestRefusal::FunctionOwnerWithoutFunction
         }
     })?;
-    let member = target.member();
+    let member = target
+        .member()
+        .map_err(|_| ReplayRequestRefusal::MissingReplayTarget)?;
     if member == TargetMember::Function {
         let Some(key) = occurrence_key else {
             return Err(ReplayRequestRefusal::MissingOccurrenceKey);
@@ -1321,22 +1323,22 @@ impl ReplayRequest {
             let over = wire.replay_target.over.clone();
             let replay_target = decode_target(std::mem::take(&mut wire.replay_target))?;
             if matches!(wire.source, ReplaySource::Hybrid(_))
-                && (replay_target.member() != TargetMember::StateClause
+                && (replay_target.member() != Ok(TargetMember::StateClause)
                     || replay_target.occurrence_key().is_some()
                     || over.is_some())
             {
                 return Err(ReplayRequestRefusal::UnexpectedModelGraphTarget {
-                    member: Some(replay_target.member()),
+                    member: replay_target.member().ok(),
                 });
             }
-            if over.is_some() && replay_target.member() != TargetMember::StateClause {
+            if over.is_some() && replay_target.member() != Ok(TargetMember::StateClause) {
                 return Err(ReplayRequestRefusal::UnexpectedOverBinding);
             }
             (Some(replay_target), over)
         };
         let function_target = replay_target
             .as_ref()
-            .is_some_and(|target| target.member() == TargetMember::Function);
+            .is_some_and(|target| target.member() == Ok(TargetMember::Function));
         if function_target {
             let Some(observation) = wire.observation.as_ref() else {
                 return Err(ReplayRequestRefusal::ObservationIdentity {
@@ -2473,7 +2475,7 @@ mod tests {
         ];
         for target in targets {
             let mut wire = wire(1);
-            if target.member() != TargetMember::Function {
+            if target.member() != Ok(TargetMember::Function) {
                 wire.invocation = None;
                 wire.source_invocation = None;
                 wire.observation = None;

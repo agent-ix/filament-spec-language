@@ -132,7 +132,8 @@ fn package(directory: &Path, function: &str) -> Value {
             "formal_revision": 1}}}});
     let path = directory.join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let bytes = fsl_command::command::compile(&path)
+    let bytes = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
         .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     serde_json::from_slice(&bytes).expect("the package is JSON")
 }
@@ -370,7 +371,9 @@ fn a_control_node_takes_the_hull_of_its_leaves_lowered_types() {
     let request_path = invalid_directory.join("compile.json");
     std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
     let error =
-        fsl_command::command::compile(&request_path).expect_err("an unproved range refuses");
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&request_path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .expect_err("an unproved range refuses");
     let value = error.value().unwrap();
     assert_eq!(value["code"], "undefined_expression", "{value}");
     assert_eq!(value["cause"], "unproved-range", "{value}");

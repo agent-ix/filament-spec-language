@@ -34,8 +34,6 @@ mod witness;
 
 pub use crate::simulation::model::CheckedHyperLetters;
 pub use checked::{has_existential_match, has_universal_match, CheckedStepMatch};
-#[cfg(feature = "test-support")]
-pub use closed::shortest_undefined;
 pub use closed::{
     closed_executions, closed_state_key, horizon, judge_closed_tuple, match_closed_step,
     search_partner, ClosedExecution, ClosedInputs, ClosedLocus, ClosedStep, ClosedStop,

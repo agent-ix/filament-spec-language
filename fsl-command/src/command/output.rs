@@ -2546,28 +2546,28 @@ mod tests {
                 }),
             )));
         let replay_unknown_edition = || {
-            let source = SourceIdentity::new("agent-ix", "ix://agent-ix/replay-source");
-            let bytes = b"language \"ix:native\" edition \"future\";\n";
-            let packages = fsl_semantics::model::intake::ModelPackageInput::default();
-            let dependencies = fsl_replay::spine::DependencyInput::default();
-            let call = fsl_replay::spine::Call::new(
+            use fsl_replay::spine;
+            let dependencies = spine::DependencyInput::default();
+            let call = spine::Call::new(
                 "never-called".to_owned(),
                 Vec::new(),
-                fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
+                spine::default_accounting(spine::DEFAULT_WORK_UNITS),
                 filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             );
-            let fsl_replay::spine::RunRefusal::Compile(refusal) = *fsl_replay::spine::run(
-                source,
-                "agent-ix/replay-source".to_owned(),
-                "program.native",
-                bytes,
-                &packages,
+            let spine::RunRefusal::Compile(refusal) = *spine::run(fsl_replay::RunRequest::new(
+                fsl_replay::CompileUnit {
+                    source: SourceIdentity::new("agent-ix", "ix://agent-ix/replay-source"),
+                    package_name: "agent-ix/replay-source".to_owned(),
+                    path: "program.native",
+                    bytes: b"language \"ix:native\" edition \"future\";\n",
+                },
+                &fsl_semantics::model::intake::ModelPackageInput::default(),
                 &dependencies,
-                fsl_replay::spine::SpineLimits::default(),
+                spine::SpineLimits::default(),
                 &call,
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &filament_exact::Cancel::new(),
-            )
+            ))
             .expect_err("the unknown edition refuses during recompile") else {
                 panic!("unknown edition returns a compile refusal");
             };

@@ -94,8 +94,8 @@ fn refusals(model: &Value, native_model: bool, label: &str) -> Vec<(Value, Value
         let path = directory.path().join("request.json");
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let failure = if running {
-            command::run(&path, &crate::negotiation::Fr290).map(|_| ()).unwrap_err()
-        } else { command::compile_outcome(&path).map(|_| ()).unwrap_err() };
+            command::run(&fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)).map(|_| ()).unwrap_err()
+        } else { command::compile(&fsl_command::command::CompileRequest::new(&path)).map(|_| ()).unwrap_err() };
         assert_eq!(failure.category().exit_code(),20,"{failure}");
         let native = failure.value().unwrap();
         assert_eq!(native["stage"],"check","{native}");

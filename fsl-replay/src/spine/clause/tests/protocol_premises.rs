@@ -41,9 +41,10 @@ fn text() -> String {
 
 fn admitted() -> Box<CheckedPackageV2> {
     let unit = unit_for(text(), config_version_domain_document());
-    let emission = fsl_package::emit_checked_for_fixture(
+    let emission = fsl_package::emit(
         &unit.compiled.package,
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .expect("the protocol package emits");
     let mut evidence = emission.evidence().clone();

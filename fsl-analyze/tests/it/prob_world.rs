@@ -837,8 +837,11 @@ impl World {
             self.package.graph().probabilistic_model().claims(),
         );
         let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
-        let emission = fsl_package::emit_checked(&self.package, fsl_package::EmitLimits::fixture())
-            .expect("the checked package emits");
+        let emission = fsl_package::emit(
+            &self.package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("the checked package emits");
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
             &self.documents.packages,

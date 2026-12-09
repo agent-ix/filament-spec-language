@@ -11,7 +11,7 @@ mod backend_agreement {
     use filament_exact::{Cancel, Integer, Value as RuntimeValue};
     use fsl_foundation::bound::DomainKind;
     use fsl_foundation::BackendId;
-    use fsl_replay::value_check::{ValueTarget, Verdict};
+    use fsl_replay::value_check::{ValueCheckVerdict, ValueTarget};
     use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
     use fsl_semantics::check::Capability;
     use ix_trace_rs::trace;
@@ -179,7 +179,7 @@ mod backend_agreement {
                             &Cancel::new(),
                         )
                         .unwrap(),
-                    Verdict::Holds
+                    ValueCheckVerdict::Holds
                 )
             });
             let result = match plan {
@@ -188,7 +188,7 @@ mod backend_agreement {
                         "proved"
                     } else {
                         assert!(
-                            matches!(reference, Verdict::Violated(_)),
+                            matches!(reference, ValueCheckVerdict::Violated(_)),
                             "the recorded witness must violate the claim"
                         );
                         "refuted"
@@ -234,7 +234,7 @@ mod backend_agreement {
                 &[RuntimeValue::Integer(Integer::from(4_i64))],
                 &Cancel::new(),
             ) {
-                Ok(Verdict::Violated(expected)) => {
+                Ok(ValueCheckVerdict::Violated(expected)) => {
                     assert!(target
                         .replay(
                             &[RuntimeValue::Integer(Integer::from(4_i64))],
@@ -245,8 +245,8 @@ mod backend_agreement {
                         .is_some());
                     Recheck::ReproducedWithEvaluatedWitness
                 }
-                Ok(Verdict::Holds) => Recheck::Inconclusive,
-                Ok(Verdict::Stopped(_)) => Recheck::Refused {
+                Ok(ValueCheckVerdict::Holds) => Recheck::Inconclusive,
+                Ok(ValueCheckVerdict::Stopped(_)) => Recheck::Refused {
                     code: "resource_exhausted".into(),
                     cause: "replay-accounting-limit".into(),
                 },

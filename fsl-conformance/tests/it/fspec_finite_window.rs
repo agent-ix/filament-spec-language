@@ -311,15 +311,21 @@ fn compile(scenario: &Scenario) -> Result<Compiled, String> {
     let models = spine::select(&parsed, &packages, limits.model, &cancel)
         .map_err(|error| format!("{id}: select: {error:?}"))?
         .into_value();
-    let unit = spine::check_with_temporal_selections_and_execution_points(
-        &parsed,
-        id.clone(),
-        &StateClauseExecutionPoints::new(),
-        &selections,
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+    let unit = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&StateClauseExecutionPoints::new()),
+        },
+        fsl_replay::spine::UnitCheckOptions {
+            temporal_selections: &selections,
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                id.clone(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
+        },
     )
     .map_err(|error| format!("{id}: check: {error:?}"))?
     .into_value();
@@ -401,6 +407,7 @@ fn run(scenario: &Scenario) -> Result<spine::ClauseRunReport, String> {
         }),
     };
     Ok(spine::run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: compiled.unit.package(),
         packages: &compiled.packages,
         model_limits: ModelNormalizationLimits::default(),

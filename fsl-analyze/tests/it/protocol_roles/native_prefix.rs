@@ -543,8 +543,11 @@ fn with_source_and_genuine_package_native(
     let source_budget = budget(WORK, STORAGE);
     let cancel = Cancel::new();
     let source = original(&world, Some(&source_budget), Some(&cancel));
-    let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
-        .expect("genuine package emission");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("genuine package emission");
     let mut native = world.subject();
     let admitted = fsl_package::read_evaluation_emission(
         &world.package,

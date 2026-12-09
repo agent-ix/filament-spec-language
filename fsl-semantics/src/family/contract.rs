@@ -14,7 +14,7 @@ use fsl_foundation::Setting;
 /// is the sink's own record shape (a message plus the scope name active when
 /// it was raised), independent of any one family's `Cause` enum.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FamilyDiagnostic {
+pub(crate) struct FamilyDiagnostic {
     pub(crate) scope: String,
     pub(crate) message: String,
 }
@@ -22,7 +22,7 @@ pub struct FamilyDiagnostic {
 /// The only mutable diagnostic sink `check` may write through
 /// (FR-062-AC-3): an ordinary append-only log, read back for assertions.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct DiagnosticSink {
+pub(crate) struct DiagnosticSink {
     entries: Vec<FamilyDiagnostic>,
     /// The predicate calls resolved while one package is checked, appended
     /// through the same explicit stage state and drained once the package's
@@ -62,7 +62,7 @@ impl DiagnosticSink {
     /// not exist. `test-support` makes it reachable from the layer-5
     /// evaluator's tests across the `fsl-semantics` crate boundary.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn entries(&self) -> &[FamilyDiagnostic] {
+    pub(crate) fn entries(&self) -> &[FamilyDiagnostic] {
         &self.entries
     }
 }
@@ -70,7 +70,7 @@ impl DiagnosticSink {
 /// The only mutable scope stack `check` may push/pop through
 /// (FR-062-AC-3). Named scopes only -- no family-specific payload.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ScopeStack {
+pub(crate) struct ScopeStack {
     frames: Vec<String>,
 }
 
@@ -133,7 +133,7 @@ impl ScopeStack {
 /// the mechanism is exercised directly against tight fixtures
 /// (`fsl-eval/src/value/expression/family.rs`'s `family_contract_tests`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StageLimits {
+pub(crate) struct StageLimits {
     /// Maximum length-prefixed preimage byte count for one checked
     /// declaration.
     pub(crate) input_bytes: u64,
@@ -235,7 +235,7 @@ impl<'a, D> CheckContext<'a, D> {
 ///
 /// **No `package` part (ADR-012 §2 "Packaging").** A family's
 /// packaging is its `check` lowering to the checked semantic graph
-/// (FR-093); `fsl_package::emit_checked` writes every family's nodes, one
+/// (FR-093); `fsl_package::emit` writes every family's nodes, one
 /// arm per node tag, and is all-or-nothing over the nodes a node names
 /// (FR-062-AC-9). History: an earlier
 /// version of this trait also required `package(checked: &Self::Checked,

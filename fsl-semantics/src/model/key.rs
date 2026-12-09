@@ -264,10 +264,16 @@ pub(super) fn declaration_key_wire(key: &DeclarationKey) -> DeclarationKeyWire<'
 
 /// The RFC 8785 text of `key`'s preimage (FR-120 "Identities"), the identity
 /// text a model transition carries for the declaration `key` names.
-pub fn declaration_identity_text(key: &DeclarationKey) -> String {
-    let bytes = filament_canonical::to_vec(&declaration_key_wire(key), LIMITS)
-        .unwrap_or_else(|error| panic!("a declaration key encodes: {error}"));
-    String::from_utf8(bytes).unwrap_or_else(|error| panic!("RFC 8785 text is UTF-8: {error}"))
+pub fn declaration_identity_text(key: &DeclarationKey) -> Result<String, Error> {
+    declaration_identity_text_with(key, |wire| filament_canonical::to_vec(wire, LIMITS))
+}
+
+fn declaration_identity_text_with(
+    key: &DeclarationKey,
+    encode: impl FnOnce(&DeclarationKeyWire<'_>) -> Result<Vec<u8>, Error>,
+) -> Result<String, Error> {
+    let bytes = encode(&declaration_key_wire(key))?;
+    Ok(String::from_utf8(bytes).unwrap_or_else(|error| panic!("RFC 8785 text is UTF-8: {error}")))
 }
 
 /// A [`DeclarationKey`]'s preimage form: `{package, node}`.
@@ -457,4 +463,22 @@ pub(crate) fn effective_equal_with_work<E>(
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod declaration_identity_tests {
+    use super::{declaration_identity_text_with, DeclarationKey};
+    use filament_canonical::Error;
+
+    #[test]
+    fn declaration_identity_encoding_returns_the_canonical_allocation_fault() {
+        let key = DeclarationKey {
+            package: "pkg".to_owned(),
+            node: "node".to_owned(),
+        };
+        let result =
+            declaration_identity_text_with(&key, |_| Err(Error::Allocation { requested: 64 }));
+
+        assert!(matches!(result, Err(Error::Allocation { requested: 64 })));
+    }
 }

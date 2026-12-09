@@ -618,8 +618,11 @@ mod tests {
                 )
                 .expect("the unit checks"),
         );
-        let emission = crate::emit_checked(&checked, crate::EmitLimits::fixture())
-            .expect("the declarations emit");
+        let emission = crate::emit(
+            &checked,
+            &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+        )
+        .expect("the declarations emit");
         let wire: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).expect("the emitted wire");
         let mut evidence = CheckedPackageEvidence::new();

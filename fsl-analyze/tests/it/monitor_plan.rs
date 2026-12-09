@@ -891,11 +891,13 @@ fn spine_plan(
         .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .unwrap_or_else(fail)
     .into_value();

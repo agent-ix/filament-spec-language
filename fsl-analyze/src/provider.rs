@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-280's in-process provider boundary over the same admitted analyze request.
 
+mod emission;
+pub(crate) use emission::{emit_selected, emit_selected_for_analysis};
+
 use crate::analyze::{
     analyze_bound, AnalyzeLimits, AnalyzeRefusal, Engines, ItemCounterexample, NegotiatedItem,
     SourceProvision, SubjectBinding,
@@ -3458,46 +3461,6 @@ fn read_contract(
             EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
         }
     }
-}
-
-/// Emit `package`'s source with its clock selections. A package linked from a
-/// prepared source owner is an explicit independent operation: it supplies a
-/// new caller-owned E4 budget, borrows the retained source captures, and pays its
-/// own traversal. A completed remembered emission is still reused.
-pub(crate) fn emit_selected(
-    package: &CheckedPackage,
-    selections: &[fsl_package::TemporalClockSelection],
-    limits: EmitLimits,
-) -> Result<fsl_package::Emission, fsl_package::EmitRefusal> {
-    if !package.has_original_source_operation() {
-        return fsl_package::emit_checked_with_temporal_selections(package, selections, limits);
-    }
-    if selections.is_empty() && package.remembered_emission().is_some() {
-        return fsl_package::emit_checked(package, limits);
-    }
-    let cancel = Cancel::new();
-    let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
-    let mut operation = package.source_emission_operation(&mut owner)?;
-    operation.emit_with_temporal_selections(selections, limits)
-}
-
-/// The analysis pass of [`emit_selected`], over an explicit independent owner.
-pub(crate) fn emit_selected_for_analysis(
-    package: &CheckedPackage,
-    selections: &[fsl_package::TemporalClockSelection],
-    limits: EmitLimits,
-) -> fsl_package::AnalysisEmission {
-    if !package.has_original_source_operation() {
-        return fsl_package::emit_checked_for_analysis(package, selections, limits);
-    }
-    let cancel = Cancel::new();
-    let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
-    // Bind the result so the operation's borrow of `owner` ends before `owner` drops (E0597).
-    let emission = match package.source_emission_operation(&mut owner) {
-        Ok(mut operation) => operation.emit_for_analysis(selections, limits),
-        Err(refusal) => fsl_package::AnalysisEmission::Refused(refusal),
-    };
-    emission
 }
 
 #[cfg(test)]

@@ -1649,8 +1649,11 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
     let selected = ra_both();
     let source = case.subject(&selected);
-    let emission = fsl_package::emit_checked(case.checked(), EmitLimits::fixture())
-        .expect("the actual checked package emits");
+    let emission = fsl_package::emit(
+        case.checked(),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the actual checked package emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &case.documents.packages,

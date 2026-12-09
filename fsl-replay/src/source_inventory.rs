@@ -349,11 +349,13 @@ mod tests {
         .into_value();
         check(
             parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )
     }
 
@@ -836,11 +838,13 @@ mod tests {
             .expect("distinct sources are admitted");
         let units = check_units(
             &admitted,
-            "aggregate".to_owned(),
-            &AdmittedModels::default(),
-            &dependencies,
-            SpineLimits::default(),
-            &Cancel::new(),
+            crate::spine::UnitCheckOptions::new(
+                "aggregate".to_owned(),
+                &AdmittedModels::default(),
+                &dependencies,
+                SpineLimits::default(),
+                &Cancel::new(),
+            ),
         )
         .expect("both units check")
         .into_value();

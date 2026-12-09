@@ -14,7 +14,7 @@ use ix_trace_rs::implements;
 /// Derive FR-338's monitor context from the assembled claim and its actual
 /// subject binding, retaining the real S3 parameter node and instance key.
 #[implements("FR-1051-AC-25", "FR-338-AC-4")]
-pub fn probabilistic_formula_monitor_context(
+pub(crate) fn probabilistic_formula_monitor_context(
     claim: &CheckedProbabilisticClaim,
     binding: Option<&ObjectReference>,
 ) -> Result<StateContext, ExactProbabilityGraphError> {

@@ -234,11 +234,13 @@ mod tests {
             .into_value();
         check(
             &parsed,
-            "claim-subject".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "claim-subject".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the Link claim checks")
         .into_value()

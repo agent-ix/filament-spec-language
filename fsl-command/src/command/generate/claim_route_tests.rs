@@ -155,7 +155,8 @@ fn try_compile(
     }
     let path = directory.join("compile.json");
     std::fs::write(&path, request.to_string()).unwrap();
-    crate::command::compile(&path)
+    crate::command::compile(&crate::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
 }
 
 fn compile(directory: &Path, unit: &str, extra: Value) {

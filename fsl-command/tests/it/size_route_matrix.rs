@@ -583,7 +583,11 @@ fn compile_with_model_limit(
         limits: Some(&limits),
         ..RequestOverrides::default()
     };
-    command::compile_outcome_with_limits_and_overrides(&path, RunLimits::default(), &overrides)
+    command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
 }
 
 fn nested_source() -> String {
@@ -616,7 +620,11 @@ fn compile_at_setting(
         limits: Some(&limits),
         ..RequestOverrides::default()
     };
-    command::compile_outcome_with_limits_and_overrides(path, RunLimits::default(), &overrides)
+    command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        ..fsl_command::command::CompileRequest::new(path)
+    })
 }
 
 fn minimum_s1_nodes(path: &Path) -> u64 {
@@ -732,9 +740,12 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
         limits: Some(&limits),
         ..RequestOverrides::default()
     };
-    let outcome =
-        command::compile_outcome_with_limits_and_overrides(&path, RunLimits::default(), &overrides)
-            .expect("the 1,000-record model intake admits all 1,000 enum types");
+    let outcome = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
+    .expect("the 1,000-record model intake admits all 1,000 enum types");
     assert!(!outcome.package_bytes().is_empty());
 
     limits.insert(Setting::ModelDeclarationRecords, 999);
@@ -742,10 +753,13 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
         limits: Some(&limits),
         ..RequestOverrides::default()
     };
-    let error =
-        command::compile_outcome_with_limits_and_overrides(&path, RunLimits::default(), &overrides)
-            .err()
-            .expect("the 999-record model bound refuses the next declaration record");
+    let error = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
+    .err()
+    .expect("the 999-record model bound refuses the next declaration record");
     assert_eq!(
         error.category(),
         filament_semantic_value::catalog::Category::Incomplete
@@ -893,11 +907,11 @@ fn compile_admits_one_hundred_thousand_sequence_values_when_model_limit_is_raise
         limits: Some(&source_limits),
         ..RequestOverrides::default()
     };
-    let error = command::compile_outcome_with_limits_and_overrides(
-        &path,
-        RunLimits::default(),
-        &source_overrides,
-    )
+    let error = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides: source_overrides,
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
     .err()
     .expect("the default model sequence ceiling refuses the declaration");
     let command::RunCause::Spine(spine) = &error.cause else {
@@ -940,9 +954,12 @@ fn compile_admits_one_hundred_thousand_sequence_values_when_model_limit_is_raise
         limits: Some(&limits),
         ..RequestOverrides::default()
     };
-    let outcome =
-        command::compile_outcome_with_limits_and_overrides(&path, RunLimits::default(), &overrides)
-            .expect("raised independent ceilings admit and emit the 100,000-value package");
+    let outcome = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
+    .expect("raised independent ceilings admit and emit the 100,000-value package");
     assert!(!outcome.package_bytes().is_empty());
 }
 
@@ -992,10 +1009,14 @@ fn compile_has_bounded_operand_rewrite_candidates_at_ten_thousand() {
 
     let mut stats = ProbeStats::default();
     let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
-    let mut probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
-    let outcome =
-        command::compile_outcome_with_probe(&path, RunLimits::default(), &overrides, &mut probe)
-            .expect("the 10,000-value sequence compiles with the raised independent limits");
+    let probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
+    let outcome = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        probe: Some(&std::cell::RefCell::new(probe)),
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
+    .expect("the 10,000-value sequence compiles with the raised independent limits");
     assert!(!outcome.package_bytes().is_empty());
 
     let slot_visits = stats.node_id_slots;
@@ -1064,12 +1085,12 @@ fn compile_has_bounded_combined_index_rewrite_work_at_twelve_thousand() {
     let mut repeated_probe = fsl_package::test_support::EmissionProbe::new(&mut repeated_observer);
     repeated_probe.force_repeated_compile_index_rewrites();
     repeated_probe.force_repeated_read_index_rewrite();
-    let repeated_outcome = command::compile_outcome_with_probe(
-        &path,
-        RunLimits::default(),
-        &overrides,
-        &mut repeated_probe,
-    )
+    let repeated_outcome = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        probe: Some(&std::cell::RefCell::new(repeated_probe)),
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
     .expect("the 12,000-value sequence compiles with repeated reference rewrites");
     assert!(!repeated_outcome.package_bytes().is_empty());
     let repeated_read_work = repeated_stats.read_work;
@@ -1097,10 +1118,14 @@ fn compile_has_bounded_combined_index_rewrite_work_at_twelve_thousand() {
 
     let mut stats = ProbeStats::default();
     let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
-    let mut probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
-    let outcome =
-        command::compile_outcome_with_probe(&path, RunLimits::default(), &overrides, &mut probe)
-            .expect("the 12,000-value sequence compiles with the raised independent limits");
+    let probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
+    let outcome = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        probe: Some(&std::cell::RefCell::new(probe)),
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
+    .expect("the 12,000-value sequence compiles with the raised independent limits");
     assert!(!outcome.package_bytes().is_empty());
     assert_eq!(outcome.package_bytes(), repeated_package_bytes);
     let write_index = stats.write;

@@ -278,10 +278,10 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
     let parse_calls: Option<u64> = None;
     let checked_package = fixture.checked.package();
     let succeeded = match axis {
-        PackageAxis::Emit => fsl_package::emit_package(
+        PackageAxis::Emit => fsl_package::emit(
             checked_package,
-            |location| checked_package.graph().region(location),
-            fsl_package::EmitLimits::new(1 << 32),
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 32))
+                .regions(&|location| checked_package.graph().region(location)),
         )
         .is_ok(),
         PackageAxis::Read => fsl_package::read_evaluation_emission(
@@ -435,7 +435,12 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
         fsl_bench::counters::replay_with_parse_calls(request, &packages, limits, &mut output_owner);
     #[cfg(not(feature = "counters"))]
     let (result, parse_calls) = (
-        fsl_replay::replay(request, &packages, limits, &mut output_owner),
+        fsl_replay::replay(fsl_replay::ReplayJob::new(
+            request,
+            &packages,
+            limits,
+            &mut output_owner,
+        )),
         0_u64,
     );
     let row = package::ReplayProbeRow {

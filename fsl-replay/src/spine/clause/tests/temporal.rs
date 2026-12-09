@@ -899,48 +899,6 @@ pub(in crate::spine::clause::tests) fn lasso(
     )
 }
 
-pub(in crate::spine::clause::tests) fn report(request: ClauseRunRequest) -> ClauseRunReport {
-    let temporal_selections = match &request.source {
-        ClauseRunSource::Program {
-            identity,
-            path,
-            bytes,
-        } => temporal_clock_selections(identity, path, bytes),
-        #[cfg(feature = "filament-extraction")]
-        ClauseRunSource::Extracted(extracted) => {
-            let body = extracted.map().body();
-            temporal_clock_selections(body.identity(), body.path(), body.text().as_bytes())
-        }
-    };
-    let mut modes = BTreeMap::new();
-    for name in [
-        "temporal_mod_undefined",
-        "refusingCount",
-        "InUnit",
-        "InUnitAny",
-    ] {
-        let call = format!("{name}(");
-        if request
-            .source
-            .unit()
-            .bytes
-            .windows(call.len())
-            .any(|part| part == call.as_bytes())
-        {
-            modes.insert(
-                name.to_owned(),
-                filament_semantic_value::checking::CheckMode::Kernel,
-            );
-        }
-    }
-    if !modes.is_empty() {
-        return super::super::run_clause_with_function_modes(request, &temporal_selections, &modes)
-            .expect("a well-formed request always reports");
-    }
-    crate::spine::run_clause_with_temporal_selections(request, &temporal_selections)
-        .expect("a well-formed request always reports")
-}
-
 fn temporal_clock_selections(
     identity: &fsl_foundation::SourceIdentity,
     path: &str,
@@ -1048,13 +1006,12 @@ fn replay_observed(
             output_bytes: u64::MAX,
         },
     );
-    crate::replay_with_temporal_selections(
-        wire,
-        &packages,
-        &temporal_selections,
-        replay_limits,
-        &mut output_owner,
-    )
+    crate::replay(crate::ReplayJob {
+        route: crate::ReplayRoute::Source {
+            temporal_selections: &temporal_selections,
+        },
+        ..crate::ReplayJob::new(wire, &packages, replay_limits, &mut output_owner)
+    })
 }
 
 #[trace("TC-841", "FR-331-AC-1")]
@@ -1464,7 +1421,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     let crate::ReplaySource::ObservedTemporal(envelope) = &wrong_source.source else {
         unreachable!("the helper constructs an observed temporal source");
     };
-    let mut packet = envelope.to_packet();
+    let mut packet = envelope.to_packet().expect("external target encodes");
     packet.source = Some(crate::EnvelopeSource::Input(Vec::new()));
     let envelope = crate::WitnessEnvelope::<crate::ObservedTemporalCounterexample>::reconstruct(
         packet,
@@ -1777,7 +1734,7 @@ fn rewrite_observed_packet(
     let crate::ReplaySource::ObservedTemporal(envelope) = &wire.source else {
         unreachable!("the helper constructs an observed source");
     };
-    let mut packet = envelope.to_packet();
+    let mut packet = envelope.to_packet().expect("external target encodes");
     rewrite(&mut packet);
     let envelope = crate::WitnessEnvelope::<crate::ObservedTemporalCounterexample>::reconstruct(
         packet,
@@ -4706,7 +4663,10 @@ mod differential;
 mod fspec_kinds;
 mod progressed;
 mod refused;
+mod requests;
 mod wire;
+use requests::emit_original;
+pub(in crate::spine::clause::tests) use requests::report;
 
 /// FR-502 (per-occurrence binding): two clauses with equal bodies and
 /// different names share one checked clause node, so a binding keyed by the
@@ -5722,10 +5682,7 @@ fn mixed_unit_clock_with_declarations(
     profiles: &str,
     declarations: &str,
 ) -> MixedUnitClock {
-    use crate::spine::{
-        check_with_temporal_selections_and_execution_points, parse, select, DependencyInput,
-        ParseRequest, SpineLimits,
-    };
+    use crate::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
 
     let package = super::receiver_frames::fixture::PACKAGE;
     let mut document = super::receiver_frames::fixture::document(&[], &[]);
@@ -5786,19 +5743,25 @@ fn mixed_unit_clock_with_declarations(
     let models = select(&parsed, &packages, limits.model, &cancel)
         .expect("I1 admits the package")
         .into_value();
-    let checked = check_with_temporal_selections_and_execution_points(
-        &parsed,
-        library.to_owned(),
-        &BTreeMap::new(),
-        if checked_with_selections {
-            &selections
-        } else {
-            &[]
+    let checked = check(
+        crate::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&BTreeMap::new()),
         },
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        crate::spine::UnitCheckOptions {
+            temporal_selections: if checked_with_selections {
+                &selections
+            } else {
+                &[]
+            },
+            ..crate::spine::UnitCheckOptions::new(
+                library.to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
+        },
     )
     .unwrap_or_else(|failure| panic!("the unit checks: {failure:?}"))
     .into_value();
@@ -5898,12 +5861,8 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
     );
     // The package the re-emit wrote holds the window's bounds in the clock
     // unit: `0` and `300000` of `ms`.
-    let emitted = fsl_package::emit_checked_with_temporal_selections_for_fixture(
-        package,
-        &selections,
-        fsl_package::EmitLimits::fixture(),
-    )
-    .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"));
+    let emitted = emit_original(package, &selections)
+        .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"));
     let wire: serde_json::Value =
         serde_json::from_slice(emitted.package().bytes()).expect("the package is JSON");
     let bounds = wire["semantic_graph"]["nodes"]
@@ -5998,15 +5957,11 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
     let [node] = package.graph().temporal_clauses() else {
         panic!("one clause");
     };
-    let size = fsl_package::emit_checked_with_temporal_selections_for_fixture(
-        package,
-        &selections,
-        fsl_package::EmitLimits::fixture(),
-    )
-    .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"))
-    .package()
-    .bytes()
-    .len();
+    let size = emit_original(package, &selections)
+        .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"))
+        .package()
+        .bytes()
+        .len();
     let resolve = |artifact_bytes: usize| {
         let read = fsl_package::V2ReadLimits {
             artifact_bytes,
@@ -6236,8 +6191,11 @@ fn event_path_forwards_clock_in(library: &str) {
         accounting: default_accounting(1_000_000),
         clocks: Default::default(),
     };
-    let with = crate::spine::run_clause_with_temporal_selections(request(), &selections)
-        .expect("the event request is formed");
+    let with = crate::spine::run_clause(crate::spine::ClauseRun {
+        temporal_selections: &selections,
+        ..crate::spine::ClauseRun::from(request())
+    })
+    .expect("the event request is formed");
     assert!(
         matches!(
             with.disposition,
@@ -6266,8 +6224,11 @@ fn event_path_forwards_clock_in(library: &str) {
         .as_ref();
     assert_eq!(actual_library, library);
 
-    let without = crate::spine::run_clause_with_temporal_selections(request(), &[])
-        .expect("the event request is formed without a selected clock");
+    let without = crate::spine::run_clause(crate::spine::ClauseRun {
+        temporal_selections: &[],
+        ..crate::spine::ClauseRun::from(request())
+    })
+    .expect("the event request is formed without a selected clock");
     let ClauseDisposition::Compile(failure) = &without.disposition else {
         panic!(
             "missing event clock refuses compilation: {:?}",
@@ -6525,12 +6486,8 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
     )
     .unwrap_or_else(|refusal| panic!("the re-emit resolves the clause: {refusal}"));
     assert!(identity.over().is_some(), "the clause ranges over `e`");
-    let emitted = fsl_package::emit_checked_with_temporal_selections_for_fixture(
-        package,
-        &selections,
-        fsl_package::EmitLimits::fixture(),
-    )
-    .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"));
+    let emitted = emit_original(package, &selections)
+        .unwrap_or_else(|refusal| panic!("the package emits: {refusal}"));
     let wire: serde_json::Value =
         serde_json::from_slice(emitted.package().bytes()).expect("the package is JSON");
     let owners = wire["semantic_graph"]["nodes"]

@@ -130,11 +130,13 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
         .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        "tc-1062-port-role".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "tc-1062-port-role".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("the roles check on the spine")
@@ -164,9 +166,10 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
     assert_eq!(checked_port("Inlet"), Some(port("tank_in")));
     assert_eq!(checked_port("Operator"), None);
 
-    let emitted = fsl_package::emit_checked_for_fixture(
+    let emitted = fsl_package::emit(
         checked.package(),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .expect("the checked unit emits");
     let read = crate::emit_checked_v2::read_back(emitted.package().bytes(), &[bytes.as_slice()]);

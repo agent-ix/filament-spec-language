@@ -122,7 +122,10 @@ fn run_at(
         limits: Some(limits),
         ..fsl_command::command::RequestOverrides::default()
     };
-    match fsl_command::command::run_with_overrides(path, &overrides, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides,
+        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).unwrap(),

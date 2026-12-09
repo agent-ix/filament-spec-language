@@ -38,9 +38,12 @@ fn view_of(
     package: &fsl_package::CheckedPackage,
     identity: &str,
 ) -> Result<fsl_semantics::library::ImportView, Box<fsl_package::ImportViewRefusal>> {
-    let emission =
-        fsl_package::emit_checked_for_fixture(package, fsl_package::EmitLimits::fixture())
-            .expect("the package emits");
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
+    )
+    .expect("the package emits");
     read_import_view(
         package,
         &emission,

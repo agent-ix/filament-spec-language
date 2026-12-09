@@ -362,11 +362,13 @@ fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> CheckedGraph {
         .into_value();
     fsl_replay::spine::check(
         &parsed,
-        "producer-plan".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "producer-plan".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("the authored hybrid model checks")
     .into_value()

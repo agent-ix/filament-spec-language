@@ -218,10 +218,13 @@ fn checked_dispatch(
             ));
         }
     }
-    let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
+    let emission = fsl_package::emit(
         checked,
-        &selections,
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        }
+        .through_original_operation(),
     )
     .expect("the protocol package emits");
     let mut evidence = emission.evidence().clone();

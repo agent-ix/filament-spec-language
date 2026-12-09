@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2470: `fsl compile <request>` at the command surface the driver calls
-//! (`compile_outcome_with_overrides`, and `..._with_limits_and_overrides`
+//! (`command::compile` with overrides, and with byte ceilings
 //! for `--limit`): success, every refusal class, the `--output`, `--clocks`
 //! and `--limit` overrides, and odd request and source input.
 
@@ -66,10 +66,10 @@ fn compile_succeeds_with_one_package_outcome_and_a_checked_package() {
 fn an_unadmitted_language_has_a_typed_selection_cause() {
     let source = SOURCE.replace("ix:native", "ix:another-language");
     let (_case, path) = parcel(source.as_bytes());
-    let error = match fsl_command::command::compile_outcome_with_overrides(
-        &path,
-        &RequestOverrides::default(),
-    ) {
+    let error = match fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        overrides: RequestOverrides::default(),
+        ..fsl_command::command::CompileRequest::new(&path)
+    }) {
         Ok(_) => panic!("the command refuses an unadmitted language"),
         Err(error) => error,
     };
@@ -102,10 +102,10 @@ fn an_unadmitted_language_has_a_typed_selection_cause() {
 fn an_unknown_profile_has_a_typed_selection_cause() {
     let source = SOURCE.replace("filament.value.complete/v1", "test:unknown-profile");
     let (_case, path) = parcel(source.as_bytes());
-    let error = match fsl_command::command::compile_outcome_with_overrides(
-        &path,
-        &RequestOverrides::default(),
-    ) {
+    let error = match fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        overrides: RequestOverrides::default(),
+        ..fsl_command::command::CompileRequest::new(&path)
+    }) {
         Ok(_) => panic!("the command refuses an unknown profile"),
         Err(error) => error,
     };
@@ -351,8 +351,11 @@ fn malformed_requests_refuse_invalid_request() {
 /// The text `fsl compile` writes for the compile of `path`: FR-865's renderer over the
 /// document alone, with the sources the compile admitted.
 fn text_of(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> String {
-    let outcome = fsl_command::command::compile_outcome_with_overrides(path, overrides)
-        .expect("the compile succeeds");
+    let outcome = fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        overrides: *overrides,
+        ..fsl_command::command::CompileRequest::new(path)
+    })
+    .expect("the compile succeeds");
     let sources = fsl_command::render_sources(outcome.sources());
     fsl_inspect::render_outcome(
         outcome.document(),
@@ -516,9 +519,10 @@ fn compile_without_the_selected_model_carries_the_model_selection() {
     assert_eq!(diagnostic["cause"], "missing-selection", "{diagnostic}");
     assert_eq!(diagnostic["selection"], "model", "{diagnostic}");
     assert_eq!(diagnostic["hint"], hint, "{diagnostic}");
-    let Err(error) =
-        fsl_command::command::compile_outcome_with_overrides(&path, &RequestOverrides::default())
-    else {
+    let Err(error) = fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        overrides: RequestOverrides::default(),
+        ..fsl_command::command::CompileRequest::new(&path)
+    }) else {
         panic!("the compile is refused");
     };
     let document = error.outcome_document(fsl_replay::Operation::Package);

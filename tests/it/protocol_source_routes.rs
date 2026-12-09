@@ -47,13 +47,19 @@ fn write(directory: &Path, request: &Value) -> PathBuf {
 }
 
 fn compile(directory: &Path, file: &Path) {
-    let output = command::compile_outcome(&write(directory, &compile_request(file)))
-        .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+    let output = command::compile(&fsl_command::command::CompileRequest::new(&write(
+        directory,
+        &compile_request(file),
+    )))
+    .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
     assert!(!output.package_bytes().is_empty(), "{}", file.display());
 }
 
 fn refusal(directory: &Path, file: &Path, code: &str, cause: &str) {
-    let error = match command::compile_outcome(&write(directory, &compile_request(file))) {
+    let error = match command::compile(&fsl_command::command::CompileRequest::new(&write(
+        directory,
+        &compile_request(file),
+    ))) {
         Ok(_) => panic!("{} must refuse {code}/{cause}", file.display()),
         Err(error) => error,
     };
@@ -229,8 +235,10 @@ fn handoff(directory: &Path, file: &Path) -> fsl_command::checked_handoff::Compi
     let mut request = compile_request(file);
     request["request"]["handoff"] = json!({"directory":"handoff","package_name":"protocol-corpus",
         "native_join":{"work_units":1_u64<<28,"storage":1_u64<<24}});
-    command::compile_outcome(&write(directory, &request))
-        .expect("compile and emit the source handoff");
+    command::compile(&fsl_command::command::CompileRequest::new(&write(
+        directory, &request,
+    )))
+    .expect("compile and emit the source handoff");
     fsl_command::checked_handoff::compile(&directory.join("handoff"))
         .expect("read and compile the real handoff")
 }
@@ -283,6 +291,7 @@ pub(super) fn project(
             assessed_root: Some(assessed_root()),
             budget: RunBudget::default(),
         },
+        &filament_exact::Cancel::new(),
     )
     .expect("well-formed source projection request")
 }
@@ -656,8 +665,8 @@ fn original_boolean_result_compensation_handoff_is_strictly_admitted() {
 #[trace("FR-892-AC-1", "TC-2525")]
 fn original_await_uses_its_timestamped_event_request_clock() {
     let request = corpus("await.request.json");
-    let output =
-        command::compile_outcome(&request).expect("the configured original await compiles");
+    let output = command::compile(&fsl_command::command::CompileRequest::new(&request))
+        .expect("the configured original await compiles");
     let bytes = output.package_bytes();
     let _admitted = crate::emit_checked_v2::read_back(bytes, &[]);
     let wire: Value = serde_json::from_slice(bytes).expect("the emitted package is JSON");
@@ -716,13 +725,19 @@ fn original_attempt_result_read_requires_the_operation_result_type() {
         json!({"format":"native-compile/1","request":{
         "models":[],"program":{"source":source(file)}}})
     };
-    let accepted = command::compile_outcome(&write(directory.path(), &request(&control)))
-        .expect("a Boolean operation result can be read through its Boolean binder");
+    let accepted = command::compile(&fsl_command::command::CompileRequest::new(&write(
+        directory.path(),
+        &request(&control),
+    )))
+    .expect("a Boolean operation result can be read through its Boolean binder");
     assert!(!accepted.package_bytes().is_empty());
     let wrong = directory.path().join("wrong-result.native");
     let text = std::fs::read_to_string(control).unwrap();
     std::fs::write(&wrong, text.replace("reading: Boolean", "reading: Integer")).unwrap();
-    let error = match command::compile_outcome(&write(directory.path(), &request(&wrong))) {
+    let error = match command::compile(&fsl_command::command::CompileRequest::new(&write(
+        directory.path(),
+        &request(&wrong),
+    ))) {
         Ok(_) => panic!("a mismatched Integer binder must not expose a Boolean operation result"),
         Err(error) => error,
     };

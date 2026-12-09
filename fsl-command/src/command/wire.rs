@@ -518,7 +518,7 @@ pub(super) struct Accounting {
 impl Accounting {
     /// Preserve the caller's complete effective budget without re-defaulting
     /// any counter while preparing a request selection.
-    pub fn from_limits(limits: filament_exact::ScalarLimits) -> Self {
+    pub(super) fn from_limits(limits: filament_exact::ScalarLimits) -> Self {
         Self {
             integer_bits: Some(limits.integer_bits),
             decimal_digits: Some(limits.decimal_digits),
@@ -535,7 +535,7 @@ impl Accounting {
     }
 
     /// The counters the object names, as their settings with their bounds.
-    pub fn entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> {
+    pub(super) fn entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> {
         [
             (AccountingSetting::IntegerBits, self.integer_bits),
             (AccountingSetting::DecimalDigits, self.decimal_digits),
@@ -571,7 +571,7 @@ impl Evaluation {
     /// The live-occurrence limit the call evaluates under: the member's
     /// value, or the FR-255 default 1048576 when it is omitted. Zero is a
     /// real limit.
-    pub fn live_occurrences(&self) -> u64 {
+    pub(super) fn live_occurrences(&self) -> u64 {
         self.live_occurrences
             .unwrap_or(fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES)
     }
@@ -674,7 +674,7 @@ pub(super) struct Identity {
 }
 
 impl Identity {
-    pub fn bind(
+    pub(super) fn bind(
         &self,
         request_member: &str,
     ) -> Result<crate::formal_source::SourceIdentities, ir::Diagnostic> {
@@ -892,7 +892,7 @@ pub(super) struct InvocationSelection {
 }
 
 impl InvocationSelection {
-    pub fn document_ref(&self) -> filament_semantic_value::value_path::InvocationDocumentRef {
+    pub(super) fn document_ref(&self) -> filament_semantic_value::value_path::InvocationDocumentRef {
         filament_semantic_value::value_path::InvocationDocumentRef {
             authority: self.authority.clone(),
             identity: self.identity.clone(),
@@ -904,7 +904,7 @@ impl InvocationSelection {
 
 impl AnalyzeRequest {
     #[implements("FSpec-FR-520-AC-14", "FR-620-AC-17")]
-    pub fn invocation_document_ref(
+    pub(super) fn invocation_document_ref(
         &self,
     ) -> super::Result<Option<filament_semantic_value::value_path::InvocationDocumentRef>> {
         let Some(value) = self.invocation.as_ref() else {
@@ -927,7 +927,7 @@ impl AnalyzeRequest {
     }
 
     #[implements("FR-620-AC-22")]
-    pub fn source_observation_ref(
+    pub(super) fn source_observation_ref(
         &self,
     ) -> super::Result<Option<fsl_semantics::model::observation::DocumentRef>> {
         let Some(value) = self.source_observation.as_ref() else {
@@ -1024,7 +1024,7 @@ pub(super) struct ObservationLimits {
 
 impl ObservationLimits {
     /// The published observation limits with each stated member applied.
-    pub fn resolve(&self) -> fsl_semantics::model::observation::ObservationLimits {
+    pub(super) fn resolve(&self) -> fsl_semantics::model::observation::ObservationLimits {
         let mut limits = fsl_semantics::model::observation::ObservationLimits::default();
         if let Some(bound) = self.input_bytes {
             limits.document_bytes = bound;
@@ -1063,7 +1063,7 @@ pub(super) struct NormalizationLimits {
 
 impl NormalizationLimits {
     /// The published normalization limits with each stated member applied.
-    pub fn resolve(&self) -> fsl_semantics::model::accounting::ModelNormalizationLimits {
+    pub(super) fn resolve(&self) -> fsl_semantics::model::accounting::ModelNormalizationLimits {
         let mut limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
         for (field, bound) in [
             (&mut limits.declaration_records, self.declaration_records),

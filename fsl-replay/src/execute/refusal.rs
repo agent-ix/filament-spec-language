@@ -374,7 +374,7 @@ pub enum ReplayRefusal {
     /// target member's `/replay/<member>` pointer). The code and pointer
     /// tell it apart from FSpec FR-323's refusal of a request carrying two
     /// targets (`invalid-value`).
-    #[error("invalid_runtime_input/unknown-member at {}: the request's target is {target}, but `{entry}` reads `{member}`", .target.member().pointer())]
+    #[error("invalid_runtime_input/unknown-member at {}: the request's target is {target}, but `{entry}` reads `{member}`", .target.member_pointer())]
     WrongReplayTarget {
         /// The request's replay target.
         target: Box<ReplayTarget>,

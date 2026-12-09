@@ -38,8 +38,11 @@ fn write_run(
 
 fn assert_boolean(directory: &Path, program: &str, function: &str, x: i64, y: i64, expected: bool) {
     let path = write_run(directory, program, function, x, y);
-    let result = command::run(&path, &crate::negotiation::Fr290)
-        .unwrap_or_else(|error| panic!("{function}({x}, {y}) runs: {error}"));
+    let result = command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .unwrap_or_else(|error| panic!("{function}({x}, {y}) runs: {error}"));
     assert_eq!(result.exit_code, 0, "{function}({x}, {y}) completes");
     let document = result.value.as_value();
     assert_eq!(

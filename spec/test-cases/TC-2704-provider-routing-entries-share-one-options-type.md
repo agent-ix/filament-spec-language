@@ -14,7 +14,7 @@ Verify that analyze and run take the run's FR-462 limits as `ProviderOptions.pro
 
 ## Test Procedure
 
-1. Call `analyze_with_providers` and `run_with_providers` with a recording provider and `deadline_ms` 250, `max_frame_bytes` 1048576; then with `ProviderOptions::default()`.
+1. Call `analyze_with_providers` and `run` with a recording provider and `deadline_ms` 250, `max_frame_bytes` 1048576; then with `ProviderOptions::default()`.
 2. Register two recording providers in one run.
 3. Call `analyze_with_providers` over an infinite-trace item with `EngineSet::Empty` and no provider, then with `EngineSet::Linked`.
 4. Call `analyze_with_providers` for the same item with `EngineSet::Empty`, supplying EN-1 once and then twice.

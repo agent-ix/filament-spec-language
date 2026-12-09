@@ -10,7 +10,7 @@ use crate::certificate::automaton::state::StateId;
 
 /// One transition: the guard on the letter and the state it leads to.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct Transition {
+pub(crate) struct Transition {
     /// The condition on the letter that enables the transition.
     pub guard: Guard,
     /// The state the transition leads to.
@@ -27,17 +27,17 @@ pub struct Transition {
 /// successors of the initial state on position 0's letter (ADR-018 §6).
 /// Each state's transitions are in canonical order: by target, then guard.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Gba {
+pub(crate) struct Gba {
     rows: Vec<Vec<Transition>>,
     acceptance: Vec<BTreeSet<StateId>>,
 }
 
 impl Gba {
     /// The initial state, read before position 0's letter.
-    pub const INITIAL: StateId = StateId(0);
+    pub(crate) const INITIAL: StateId = StateId(0);
 
     /// The number of states.
-    pub fn state_count(&self) -> usize {
+    pub(crate) fn state_count(&self) -> usize {
         self.rows.len()
     }
 
@@ -47,7 +47,7 @@ impl Gba {
     ///
     /// [`AutomatonError::UnknownState`] when the automaton has no such
     /// state.
-    pub fn transitions(&self, state: StateId) -> Result<&[Transition], AutomatonError> {
+    pub(crate) fn transitions(&self, state: StateId) -> Result<&[Transition], AutomatonError> {
         self.rows
             .get(state.0)
             .map(Vec::as_slice)
@@ -61,7 +61,7 @@ impl Gba {
     ///
     /// [`AutomatonError::UnknownState`] when the automaton has no such
     /// state.
-    pub fn successors(
+    pub(crate) fn successors(
         &self,
         from: StateId,
         letter: Letter,
@@ -78,12 +78,12 @@ impl Gba {
     }
 
     /// The acceptance sets, in the order they were added.
-    pub fn acceptance_sets(&self) -> &[BTreeSet<StateId>] {
+    pub(crate) fn acceptance_sets(&self) -> &[BTreeSet<StateId>] {
         &self.acceptance
     }
 
     /// Whether `state` belongs to acceptance set `set`.
-    pub fn is_accepting_in(&self, set: usize, state: StateId) -> bool {
+    pub(crate) fn is_accepting_in(&self, set: usize, state: StateId) -> bool {
         self.acceptance
             .get(set)
             .is_some_and(|members| members.contains(&state))
@@ -92,7 +92,7 @@ impl Gba {
 
 /// Builds a [`Gba`]. A new builder holds the initial state alone.
 #[derive(Clone, Debug)]
-pub struct GbaBuilder {
+pub(super) struct GbaBuilder {
     rows: Vec<Vec<Transition>>,
     acceptance: Vec<BTreeSet<StateId>>,
 }
@@ -108,12 +108,12 @@ impl Default for GbaBuilder {
 
 impl GbaBuilder {
     /// A builder holding the initial state alone.
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::default()
     }
 
     /// Add one state and return it.
-    pub fn add_state(&mut self) -> StateId {
+    pub(super) fn add_state(&mut self) -> StateId {
         let state = StateId(self.rows.len());
         self.rows.push(Vec::new());
         state
@@ -125,7 +125,7 @@ impl GbaBuilder {
     ///
     /// [`AutomatonError::UnknownState`] when either state has not been
     /// added.
-    pub fn add_transition(
+    pub(super) fn add_transition(
         &mut self,
         from: StateId,
         guard: Guard,
@@ -144,7 +144,7 @@ impl GbaBuilder {
     /// # Errors
     ///
     /// [`AutomatonError::UnknownState`] when a member has not been added.
-    pub fn add_acceptance_set(
+    pub(super) fn add_acceptance_set(
         &mut self,
         members: impl IntoIterator<Item = StateId>,
     ) -> Result<(), AutomatonError> {
@@ -157,7 +157,7 @@ impl GbaBuilder {
     }
 
     /// The automaton, each state's transitions in canonical order.
-    pub fn build(self) -> Gba {
+    pub(super) fn build(self) -> Gba {
         let mut rows = self.rows;
         for row in &mut rows {
             row.sort_unstable_by_key(|transition| (transition.target, transition.guard));

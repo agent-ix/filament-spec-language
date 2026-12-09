@@ -709,7 +709,11 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
             .unwrap(),
     );
     let identity = LibraryName::new("fixture:callable").unwrap();
-    let emission = fsl_package::emit_checked(&library, fsl_package::EmitLimits::fixture()).unwrap();
+    let emission = fsl_package::emit(
+        &library,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .unwrap();
     let view = fsl_package::read_import_view(
         &library,
         &emission,

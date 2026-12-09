@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::{
-    admit_integer_division, compile_package, compile_package_with_integer_division,
-    AdmittedIntegerDivision, DefinitionRole, SourceIdentity,
+    admit_integer_division, compile_package, AdmittedIntegerDivision, DefinitionRole,
+    SourceIdentity,
 };
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
@@ -29,14 +29,16 @@ fn selection(role: DefinitionRole) -> AdmittedIntegerDivision {
     admit_integer_division(&[role.reference()], None).expect("owner admits its own closed law")
 }
 fn compile(source: &str, law: &AdmittedIntegerDivision) -> CompiledPackage {
-    compile_package_with_integer_division(
-        unit(source),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        law,
-        StageLimits::default(),
-        ReplayLimits::default(),
-    )
+    compile_package(crate::CompileRequest {
+        integer_division: Some(law),
+        ..crate::CompileRequest::new(
+            unit(source),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        )
+    })
     .expect("public selected source compilation")
 }
 fn meter() -> Meter {
@@ -169,25 +171,25 @@ fn missing_division_selection_stays_typed_and_modulo_needs_no_selection() {
     let source = format!(
         "{HEADER}function q using v(a: Int[-9,9], b: Int[1,4]): Integer pure {{ a div b }}\n"
     );
-    let refusal = compile_package(
+    let refusal = compile_package(crate::CompileRequest::new(
         unit(&source),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect_err("a demanded selection is absent");
     assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
     assert_eq!(refusal.cause(), Some("missing-selection"));
     for expression in ["a mod b", "a + b"] {
         let source = format!("{HEADER}function q using v(a: Int[-9,9], b: Int[1,4]): Integer pure {{ {expression} }}\n");
-        compile_package(
+        compile_package(crate::CompileRequest::new(
             unit(&source),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             StageLimits::default(),
             ReplayLimits::default(),
-        )
+        ))
         .expect("no division-law demand");
     }
 }
@@ -300,13 +302,13 @@ fn independent_reader_refuses_an_emitted_law_binding_not_selected_by_the_package
 }
 
 fn compile_without_law(source: &str) -> Result<CompiledPackage, crate::ReplayRefusal> {
-    compile_package(
+    compile_package(crate::CompileRequest::new(
         unit(source),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
 }
 
 /// FR-670-AC-5: a header law and a caller-supplied law agree or refuse
@@ -318,14 +320,16 @@ fn a_header_law_agrees_with_or_refuses_a_caller_supplied_law() {
     let headed =
         format!("{HEADER}profile d = \"filament.value.integer-division.floor/v1\";\n{body}");
     compile(&headed, &selection(DefinitionRole::IntegerDivisionFloor));
-    let refusal = compile_package_with_integer_division(
-        unit(&headed),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &selection(DefinitionRole::IntegerDivisionTruncating),
-        StageLimits::default(),
-        ReplayLimits::default(),
-    )
+    let refusal = compile_package(crate::CompileRequest {
+        integer_division: Some(&selection(DefinitionRole::IntegerDivisionTruncating)),
+        ..crate::CompileRequest::new(
+            unit(&headed),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        )
+    })
     .expect_err("the header and the caller name different laws");
     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidPackage);
     assert_eq!(refusal.cause(), Some("conflicting-definition"));
@@ -398,21 +402,23 @@ fn emit_and_read_back(body: &str, law: Option<&AdmittedIntegerDivision>) -> serd
     );
     let packages = fsl_model_intake::package_input([CONFIG_VERSION]).unwrap();
     let compiled = match law {
-        Some(law) => compile_package_with_integer_division(
+        Some(law) => compile_package(crate::CompileRequest {
+            integer_division: Some(law),
+            ..crate::CompileRequest::new(
+                unit(&source),
+                &packages,
+                &DependencyInput::default(),
+                StageLimits::default(),
+                ReplayLimits::default(),
+            )
+        }),
+        None => compile_package(crate::CompileRequest::new(
             unit(&source),
             &packages,
             &DependencyInput::default(),
-            law,
             StageLimits::default(),
             ReplayLimits::default(),
-        ),
-        None => compile_package(
-            unit(&source),
-            &packages,
-            &DependencyInput::default(),
-            StageLimits::default(),
-            ReplayLimits::default(),
-        ),
+        )),
     }
     .unwrap_or_else(|refusal| panic!("{body}: the package must emit: {refusal:?}"));
     let wire: serde_json::Value = serde_json::from_slice(compiled.bytes()).expect("a JSON wire");

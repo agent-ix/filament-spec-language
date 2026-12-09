@@ -376,8 +376,11 @@ fn a_timestamped_trace_runs_from_a_request_file_and_returns_the_ledger() {
 
         // The same input built as a typed request: the envelope is the
         // file's, the selection is built by hand.
-        let prepared = fsl_command::command::prepare_run(&path, Default::default())
-            .unwrap_or_else(|error| panic!("the request prepares: {error:?}"));
+        let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+            limits: Default::default(),
+            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        })
+        .unwrap_or_else(|error| panic!("the request prepares: {error:?}"));
         let fsl_command::command::PreparedRun::Clause(mut typed) = prepared else {
             panic!("a clause run");
         };
@@ -1044,8 +1047,11 @@ fn an_in_process_trace_refusal_carries_no_request_pointer() {
         "lasso.json",
         &trace_request(json!({"name": "Reaches", "trace": {"lasso": {"prefix": [], "loop": []}}})),
     );
-    let prepared = fsl_command::command::prepare_run(&path, Default::default())
-        .unwrap_or_else(|error| panic!("the request prepares: {error:?}"));
+    let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+        limits: Default::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .unwrap_or_else(|error| panic!("the request prepares: {error:?}"));
     let fsl_command::command::PreparedRun::Clause(request) = prepared else {
         panic!("a clause run");
     };
@@ -2413,7 +2419,9 @@ fn equivalent_package_analyze(items: Value, providers: Vec<fsl_analyze::analyze:
             "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, serde_json::to_vec(&compile).unwrap()).unwrap();
-    fsl_command::command::compile(&compile_path).expect("the monitor program compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the monitor program compiles");
     let path = directory.path().join("analyze.json");
     std::fs::write(
         &path,

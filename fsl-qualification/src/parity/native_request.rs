@@ -358,18 +358,20 @@ fn run_incomplete_outcome(
     let packages = fsl_model_intake::package_input(model_bytes.iter().map(Vec::as_slice))
         .map_err(|_| UnbuildableCause::InvalidCall(request_path.to_owned()))?;
     let identity = fsl_foundation::SourceIdentity::new("agent-ix", source_path);
-    let outcome = fsl_replay::spine::run(
-        identity,
-        "parity".to_owned(),
-        source_path,
-        &source_bytes,
+    let outcome = fsl_replay::spine::run(fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: identity,
+            package_name: "parity".to_owned(),
+            path: source_path,
+            bytes: &source_bytes,
+        },
         &packages,
         &fsl_replay::spine::DependencyInput::default(),
         fsl_replay::spine::SpineLimits::default(),
         &call,
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         cancel,
-    );
+    ));
     Ok(NativeCase::IncompleteOutcome(Box::new(NativeOutcome {
         id: id.to_owned(),
         expected: expected.clone(),

@@ -22,7 +22,9 @@ fn every_function_node_records_its_check_mode() {
     let compile = json!({"format": "native-compile/1", "request": {
         "models": request["models"], "program": request["program"]}});
     let path = ws.write("compile.json", compile.to_string().as_bytes());
-    let package = fsl_command::command::compile(&path).expect("the program compiles");
+    let package = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the program compiles");
     let document: Value = serde_json::from_slice(&package).expect("a v2 JSON document");
     let functions: Vec<&Value> = document["semantic_graph"]["nodes"]
         .as_array()
@@ -59,7 +61,8 @@ fn a_kernel_compile_writes_a_kernel_checked_handoff() {
             "handoff": {"directory": "handoff", "package_name": "counter",
                 "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}}});
         let path = ws.write("compile.json", compile.to_string().as_bytes());
-        let outcome = fsl_command::command::compile_outcome(&path);
+        let outcome =
+            fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path));
         (ws, outcome)
     };
     let modes = |package: &Value| -> Vec<(String, Value)> {

@@ -49,7 +49,7 @@ fn a_long_admitted_record_chain_compiles() {
         .and_then(|limits| limits.with_named("s1.tokens", bytes + 1))
         .and_then(|limits| limits.with_named("s1.nodes", records * 8 + 32))
         .expect("the s1 limits are named");
-    let admitted = compile_admitted(
+    let admitted = compile_admitted(fsl_replay::CompileRequest::new(
         CompileUnit {
             source: SourceIdentity::new("test", "chain.native"),
             package_name: "chain".to_owned(),
@@ -60,7 +60,7 @@ fn a_long_admitted_record_chain_compiles() {
         &DependencyInput::default(),
         stages,
         ReplayLimits::default().with_input_bytes(bytes),
-    );
+    ));
     if let Err(error) = admitted {
         panic!("the {RECORDS}-record chain compiles: {error:?}");
     }

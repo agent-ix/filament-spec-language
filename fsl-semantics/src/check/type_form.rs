@@ -296,7 +296,7 @@ pub enum TypeFormFault {
 
 /// A [`TypeFormFault`] and the span of the type form it concerns.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TypeFormError {
+pub(crate) struct TypeFormError {
     /// Why the form did not resolve.
     pub fault: TypeFormFault,
     /// The span of the form (or nested argument form) it concerns.

@@ -237,7 +237,7 @@ implication or consequent (`consequent-events-source-region-unavailable`).
 A clause with no implication reports `Produced` with an empty list. These
 refusals remain the behavior of the ordinary `run_clause` entry.
 
-`run_clause_observed(request, limits)` SHALL run the same pipeline with
+`run_clause` of a `ClauseRun` with `consequent_limits` SHALL run the same pipeline with
 FR-107's explicit caller-owned consequent observation byte/work limits.
 When the ordinary static derivation can produce a stream, this entry SHALL
 preserve that entire stream, including indices and states, even if unused

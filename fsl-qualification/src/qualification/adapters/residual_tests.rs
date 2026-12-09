@@ -109,15 +109,14 @@ impl NativeAnalysis for Host {
         overrides: &command::RequestOverrides<'_>,
         cancel: &fsl_replay::Cancel,
     ) -> Result<command::RunResult, Box<command::RunError>> {
-        command::run_with_providers_and_limits_and_overrides(
-            path,
+        command::run(&fsl_command::command::RunRequest {
             limits,
-            overrides,
-            self,
-            Vec::new(),
-            &ProviderOptions::default(),
-            cancel,
-        )
+            overrides: *overrides,
+            providers: Vec::new(),
+            options: ProviderOptions::default(),
+            cancel: Some(cancel),
+            ..fsl_command::command::RunRequest::new(path, self)
+        })
     }
 }
 
@@ -278,7 +277,7 @@ fn protocol_refinement_source_and_real_package_match_independent_oracles() {
             serde_json::to_vec(&json!({"format":"native-compile/1","request":compile})).unwrap(),
         )
         .unwrap();
-        command::compile_outcome(&compile_path)
+        command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
             .expect("native source emits the actual checked package and handoff");
         let selected = package_request["request"].as_object_mut().unwrap();
         for name in ["program", "libraries", "refinement_internals"] {

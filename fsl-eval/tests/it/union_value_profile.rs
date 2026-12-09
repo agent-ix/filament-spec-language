@@ -6,7 +6,7 @@
 
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_package::{emit_checked, CheckedPackage};
+use fsl_package::{emit, CheckedPackage};
 use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
@@ -49,8 +49,11 @@ fn package(declarations: &str) -> CheckedPackage {
 
 /// The lock's `definition_selections` of the emitted package.
 fn definition_selections(package: &CheckedPackage) -> Json {
-    let emission =
-        emit_checked(package, fsl_package::EmitLimits::fixture()).expect("the package emits");
+    let emission = emit(
+        package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package emits");
     let wire: Json = serde_json::from_slice(emission.package().bytes()).expect("the wire is JSON");
     wire["lock"]["definition_selections"].clone()
 }

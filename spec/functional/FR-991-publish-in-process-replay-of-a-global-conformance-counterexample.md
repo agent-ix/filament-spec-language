@@ -146,7 +146,7 @@ replay run's limits, and `cancel` stops it.
 
 A library that consumes FSL's protocol analysis holds the checked package
 and the subject built from it, and not the request wire with source text
-that `replay_protocol_trace` recompiles from. Without an in-process entry,
+that `replay_protocol_trace_with_temporal_selections` recompiles from. Without an in-process entry,
 such a library cannot confirm a `refuted` result. It has to either trust the
 label or redo FSL's replay itself. Realizability already replays from its
 subject in process. Global conformance uses the same shape, with one enum

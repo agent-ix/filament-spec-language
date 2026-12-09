@@ -246,12 +246,12 @@ pub(super) enum Evidence {
 }
 
 impl Evidence {
-    pub fn definition(&self) -> &NodeKey {
+    pub(super) fn definition(&self) -> &NodeKey {
         match self {
             Self::Activation { definition, .. } | Self::Recovery { definition, .. } => definition,
         }
     }
-    pub fn checkpoint(&self) -> usize {
+    pub(super) fn checkpoint(&self) -> usize {
         match self {
             Self::Activation { checkpoint, .. } | Self::Recovery { checkpoint, .. } => *checkpoint,
         }

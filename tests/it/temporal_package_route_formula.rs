@@ -90,14 +90,12 @@ fn a_package_formula_that_differs_from_the_checked_clause_is_unreadable() {
         .expect("rows");
         let [clause] = clause_ids(&emitted).try_into().expect("one clause");
         let mut meter = unlimited();
-        let refused = emitted
-            .evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                &clause,
-                &asked,
-                &mut meter,
-            )
-            .map(|issued| issued.result().clone());
+        let refused = emitted.evaluate_temporal_evidence(
+            &crate::support::observation_producer(),
+            &clause,
+            &asked,
+            &mut meter,
+        );
         assert_eq!(
             cause(&refused.expect_err("a differing formula")),
             "clause-unreadable",
@@ -113,14 +111,12 @@ fn a_package_formula_that_differs_from_the_checked_clause_is_unreadable() {
         )
         .expect("the read-back package");
         let mut meter = unlimited();
-        let refused = back
-            .evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                &clause,
-                &asked,
-                &mut meter,
-            )
-            .map(|issued| issued.result().clone());
+        let refused = back.evaluate_temporal_evidence(
+            &crate::support::observation_producer(),
+            &clause,
+            &asked,
+            &mut meter,
+        );
         assert_eq!(
             cause(&refused.expect_err("a differing formula")),
             "clause-unreadable",
@@ -165,14 +161,12 @@ fn a_clause_the_package_does_not_hold_is_unresolved() {
     absent.ordinal += 1;
     for (what, id) in [("absent", absent), ("protocol clause", protocol_clause)] {
         let mut meter = unlimited();
-        let refused = package
-            .evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                &id,
-                &asked,
-                &mut meter,
-            )
-            .map(|issued| issued.result().clone());
+        let refused = package.evaluate_temporal_evidence(
+            &crate::support::observation_producer(),
+            &id,
+            &asked,
+            &mut meter,
+        );
         assert_eq!(
             cause(&refused.expect_err(what)),
             "clause-root-unresolved",
@@ -420,14 +414,15 @@ fn a_clause_with_an_aggregate_atom_is_read_from_its_samples() {
                 &asked,
                 &mut meter,
             )
-            .map(|issued| issued.result().clone())
             .expect("an aggregate clause evaluates from its samples")
     };
-    assert_eq!(call(&named("Fed")).truth, Some(Truth::True));
+    assert_eq!(call(&named("Fed")).result().truth, Some(Truth::True));
     let starved = call(&named("Starved"));
-    assert_eq!(starved.truth, None);
+    assert_eq!(starved.result().truth, None);
     let non_value = starved
+        .result()
         .non_value
+        .as_ref()
         .expect("the starved window is a non-value");
     assert_eq!(non_value.kind, NonValueKind::Missing);
     assert_eq!(non_value.code, "insufficient-data");
@@ -511,22 +506,31 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
         let selected = replay::select(&parsed, &models, limits.model, &cancel)
             .unwrap()
             .into_value();
-        let checked = replay::check_with_temporal_selections_and_execution_points(
-            &parsed,
-            "aggregate-use-labels".to_owned(),
-            &Default::default(),
-            &selections,
-            &selected,
-            &replay::DependencyInput::default(),
-            limits,
-            &cancel,
+        let checked = replay::check(
+            fsl_replay::spine::CheckSubject {
+                parsed: &parsed,
+                execution_points: Some(&Default::default()),
+            },
+            fsl_replay::spine::UnitCheckOptions {
+                temporal_selections: &selections,
+                ..fsl_replay::spine::UnitCheckOptions::new(
+                    "aggregate-use-labels".to_owned(),
+                    &selected,
+                    &replay::DependencyInput::default(),
+                    limits,
+                    &cancel,
+                )
+            },
         )
         .unwrap()
         .into_value();
-        let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
+        let emission = fsl_package::fsl_package::emit(
             checked.package(),
-            &selections,
-            fsl_package::EmitLimits::fixture(),
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(&selections),
+                ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            }
+            .through_original_operation(),
         )
         .unwrap();
         let read = fsl_package::read_evaluation_emission(

@@ -25,8 +25,11 @@ fn admitted_parts(literal: &str) -> (Integer, Integer) {
     let source =
         format!("function f using v(): Rational[-{BIG}, {BIG}; 1, 97] pure {{ {literal} }}\n");
     let (_, checked) = crate::emit::tests::package_from_text(&source);
-    let emission = crate::emit::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20))
-        .expect("the real typed literal emits");
+    let emission = crate::emit::emit(
+        &checked,
+        &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
+    )
+    .expect("the real typed literal emits");
     let package = match filament_contract_model::read_checked_package(
         emission.package().bytes(),
         crate::checked_v2::V2ReadLimits::fixture().for_ir(),

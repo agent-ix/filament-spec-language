@@ -695,6 +695,7 @@ fn aggregate_reaches_default_then_all_features_without_changing_recipe_order() {
         "test-deep-measurements",
         "ci-clean-build",
         "check-test-support-off",
+        "check-root-features",
         "seam-probe",
         "arch-lint-guards",
         "refinement-versioning",

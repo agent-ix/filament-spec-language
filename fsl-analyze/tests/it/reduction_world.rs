@@ -678,10 +678,12 @@ pub(crate) fn replay_unit_result(
     for bytes in unit.snapshots.values() {
         documents.push(bytes.clone());
     }
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = fsl_package::emit(
         unit.checked,
-        &unit.temporal_clock_selections,
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&unit.temporal_clock_selections),
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        },
     )
     .expect("the original checked reduction package emits");
     let wire = ReplayRequestWire {

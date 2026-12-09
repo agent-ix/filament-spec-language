@@ -12,7 +12,7 @@ use filament_exact::{
     ScalarLimits, UniverseId,
 };
 use filament_semantic_value::memory::MemoryModelName;
-use fsl_analyze::analyze::{analyze_items, Engines};
+use fsl_analyze::analyze::{analyze_items, AnalyzeLimits, DeadlineSupply, Engines};
 use fsl_analyze::protocol_analysis::{
     protocol_subject, realizability_item, RealizabilityRequest, SubjectBindings, SubjectPackage,
     SubjectRefusal,
@@ -22,6 +22,7 @@ use fsl_command::emit_checked_v2::Request;
 use fsl_eval::model_subject::{ModelInstance, RoleBinding};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::RequestIndex;
 use fsl_replay::protocol_analysis::{AssessedRootDraft, BoundsDraft, RunBudget};
 use fsl_replay::{
@@ -321,6 +322,11 @@ fn a_package_that_arrives_only_as_a_handoff_reaches_realizability() {
     let directory = written(holder.path());
     let handoff = checked_handoff::compile(&directory).expect("the directory compiles back");
     let (snapshots, initial) = snapshots();
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: limits.accounting.work_units,
+        output_bytes: limits.emit.output_bytes,
+    });
     let records = analyze_items(
         &Engines::fsl().expect("they register"),
         vec![realizability_item(
@@ -330,7 +336,9 @@ fn a_package_that_arrives_only_as_a_handoff_reaches_realizability() {
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the declared analysis output allowance admits this request");
     let settlement = records[0]
         .protocol_analysis
         .as_ref()
@@ -350,12 +358,16 @@ fn a_package_that_arrives_only_as_a_handoff_reaches_realizability() {
             Truth::Satisfied
         )
     );
-    assert_eq!(
-        records[0].terminal().expect("a terminal record").value(),
-        &TerminalValue::Proved {
-            basis: ProofBasis::Exhaustive,
-            certification: Certification::Uncertified,
-        }
+    let value = records[0].terminal().expect("a terminal record").value();
+    assert!(
+        matches!(
+            value,
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Uncertified,
+            }
+        ),
+        "{value:?}"
     );
 }
 

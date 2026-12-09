@@ -941,8 +941,11 @@ fn checked_package_receipts_match_the_same_actual_recommendation() {
         "program": fixture.request["request"]["program"], "models": fixture.request["request"]["models"],
         "handoff": {"directory": "handoff", "package_name": "recommendation", "native_join": {
             "work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
-    let emitted = fsl_command::command::compile(&fixture.case.json("compile.json", &compile))
-        .expect("public checked handoff");
+    let emitted = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+        &fixture.case.json("compile.json", &compile),
+    ))
+    .map(|outcome| outcome.package_bytes().to_vec())
+    .expect("public checked handoff");
     let package: Value = serde_json::from_slice(&emitted).unwrap();
     let protocol = package["semantic_graph"]["nodes"]
         .as_array()

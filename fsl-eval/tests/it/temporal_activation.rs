@@ -20,8 +20,8 @@ use fsl_eval::temporal::evidence::{
     EvidenceCounter, EvidenceIncomplete, EvidencePosition, EvidenceRef, EvidenceRequest,
     EvidenceSubject, ExecutionDisposition, ExecutionOrigin, FaultKind, FaultSubject, Indeterminate,
     InstanceState, NonValueKind, ObligationKey, Payload, Receipt, Relation,
-    SemanticTriggerIdentity, Settlement, TemporalEvidenceLimits, TriggerDelivery, TriggerEvidence,
-    TriggerRecord, TriggerScope, Truth,
+    SemanticTriggerIdentity, TemporalEvidenceLimits, TemporalEvidenceSettlement, TriggerDelivery,
+    TriggerEvidence, TriggerRecord, TriggerScope, Truth,
 };
 use fsl_eval::temporal::evidence::{CallMeter, ClauseFacts, ClauseShape, TraceBinding};
 use fsl_eval::temporal::{
@@ -1159,7 +1159,10 @@ fn an_instance_bound_atom_reads_only_its_own_instance() {
     asked.trigger = Some(id("t2"));
     let t2 = call(&env, &subject, &asked).expect("a result");
     assert_eq!(t2.result().truth, Some(Truth::True));
-    assert_eq!(t2.result().settlement, Some(Settlement::ClosedScope));
+    assert_eq!(
+        t2.result().settlement,
+        Some(TemporalEvidenceSettlement::ClosedScope)
+    );
 }
 
 #[trace("FR-516-AC-15", "FR-516-AC-16", "TC-1311")]

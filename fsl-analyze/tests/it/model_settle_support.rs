@@ -294,10 +294,13 @@ pub(crate) fn request<'a>(
     for (_, bytes) in snapshots {
         documents.push(bytes.clone());
     }
-    let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
+    let emission = fsl_package::emit(
         checked,
-        temporal_clock_selections,
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(temporal_clock_selections),
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        }
+        .through_original_operation(),
     )
     .expect("the original checked replay package emits");
     ReplayRequestWire {

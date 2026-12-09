@@ -15,7 +15,7 @@ Verify that the request-refusal documents of FR-1047 serialize their details in 
 ## Test Procedure
 
 1. Serialize the outcome document of FR-1047-AC-1's refusal and validate it against `OUTCOME_SCHEMA_1`.
-2. Do the same for FR-1047-AC-5's refusal of a `native-analyze/1` document by `run_with_providers`.
+2. Do the same for FR-1047-AC-5's refusal of a `native-analyze/1` document by `run`.
 
 ## Expected Results
 

@@ -76,20 +76,20 @@ use temporal::TemporalRun;
 pub use temporal::SAMPLE_AUTHORITY;
 pub use temporal::{
     admit_progress, authenticate_package_trace, clause_trace_binding, disposition_report,
-    name_clause_atom, render_clause_atom, run_package_sampled, run_package_sampled_authenticated,
-    run_package_sampled_authenticated_with_budget, run_package_snapshots, run_package_temporal,
-    run_package_temporal_bounded, run_package_valuation, sample_position, AdmittedLate,
+    name_clause_atom, render_clause_atom, run_package_sampled, run_package_snapshots,
+    run_package_temporal, run_package_valuation, sample_position, AdmittedLate,
     FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
     FiniteWindowSupport, LateEntry, LateInputs, OverObject, PackageAtomAttributionFailure,
     PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest,
     ProgressRefusal, RenderedClauseAtom, SharedFiniteWindowReport, SharedWindowEvaluation,
-    TemporalAuthentication, TimedObservation, TimestampedCover, TimestampedMissingValuation,
-    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
-    DEFAULT_MODEL_MAX_CANDIDATES,
+    TemporalAuthentication, TemporalBounds, TimedObservation, TimestampedCover,
+    TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
+    TraceBinding, TraceInput, DEFAULT_MODEL_MAX_CANDIDATES,
 };
 pub(crate) use temporal::{trace_refusal, verdict};
 pub use trace_refusal::profile_reads;
-pub use trace_refusal::{TraceRefusal, REASONS as TRACE_REFUSAL_REASONS};
+pub use trace_refusal::TraceRefusal;
+pub(crate) use trace_refusal::REASONS as TRACE_REFUSAL_REASONS;
 pub use trace_subject::{
     run_package_trace_subject, run_trace_subject_clause, PackageTraceSubjectRequest,
     TraceSubjectClauseRequest,
@@ -98,7 +98,7 @@ pub use trace_subject::{
 use super::call::{
     convert_call_failure, convert_outcome, run_compiled as run_call_compiled, select, CallSources,
 };
-pub use super::call::{CallOutcome, CallValue, RunRefusal};
+pub(crate) use super::call::{CallOutcome, CallValue, RunRefusal};
 use super::lifecycle as front_end;
 use super::{CompileRefusal, DependencyInput, RequestClocks, SpineLimits};
 use crate::proof_result::SettlementBasis;
@@ -2092,70 +2092,76 @@ pub(crate) fn admit_clause_observations(
     )
 }
 
+/// What one [`run_clause`] asks for.
+pub struct ClauseRun<'a> {
+    /// The unit, its inputs and the selected clause.
+    pub request: ClauseRunRequest,
+    /// Explicit clock configurations for checked temporal declarations in the
+    /// selected source and its resolved libraries, keyed by each
+    /// declaration's exact locus. A non-empty table replaces the
+    /// configurations `request.clocks` names.
+    pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    /// Bounds native consequent observation inside actual binder and
+    /// called-function body occurrences; `None` observes none.
+    pub consequent_limits: Option<ConsequentObservationLimits>,
+    /// Receives the checked emission's source map for text output. The map
+    /// shares the emission's admitted entries, so requesting source
+    /// correspondence does not deep-clone the package map. A run that returns
+    /// a refusal leaves it untouched.
+    pub source_map: Option<
+        &'a mut Option<std::sync::Arc<fsl_foundation::source::provenance::PackageSourceMap>>,
+    >,
+}
+
+impl From<ClauseRunRequest> for ClauseRun<'_> {
+    fn from(request: ClauseRunRequest) -> Self {
+        Self {
+            request,
+            temporal_selections: &[],
+            consequent_limits: None,
+            source_map: None,
+        }
+    }
+}
+
 /// FR-109: `fsl_replay::spine::run_clause`. The unit's clock-bearing
 /// declarations take their configurations from `request.clocks` by clock
 /// name (FR-640).
-pub fn run_clause(request: ClauseRunRequest) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_with_temporal_selections(request, &[])
-}
-
-/// Run the same clause pipeline with explicitly bounded native consequent
-/// observation inside actual binder and called-function body occurrences.
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
-pub fn run_clause_observed(
-    request: ClauseRunRequest,
-    limits: ConsequentObservationLimits,
-) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    let mut binding = None;
-    let mut report = run_compiling(
+pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    let ClauseRun {
         request,
-        &[],
-        false,
-        None,
-        None,
-        ClauseObservers {
-            retain_source_map: None,
-            consequent_limits: Some(limits),
-        },
-        &mut binding,
-    )?;
-    report.binding = binding;
-    Ok(report)
-}
-
-/// Run one clause and retain the checked emission's source map for text output.
-///
-/// The returned map shares the emission's admitted entries, so requesting
-/// source correspondence does not deep-clone the package map. Refusals before
-/// compilation complete return no map.
-pub fn run_clause_with_source_map(
-    request: ClauseRunRequest,
-) -> Result<
-    (
-        ClauseRunReport,
-        Option<std::sync::Arc<fsl_foundation::source::provenance::PackageSourceMap>>,
-    ),
-    ClauseRunRefusal,
-> {
-    let mut source_map = None;
+        temporal_selections,
+        consequent_limits,
+        source_map,
+    } = run.into();
+    let mut emitted_map = None;
     let report = {
         let mut retain_map = |emission: &fsl_package::Emission| {
-            source_map = Some(emission.source_map_shared());
+            emitted_map = Some(emission.source_map_shared());
         };
-        run_clause_reading_with_source_map(request, &[], false, None, None, Some(&mut retain_map))?
+        let mut binding = None;
+        let mut report = run_compiling(
+            request,
+            temporal_selections,
+            false,
+            None,
+            None,
+            ClauseObservers {
+                retain_source_map: source_map
+                    .is_some()
+                    .then_some(&mut retain_map as &mut dyn FnMut(&fsl_package::Emission)),
+                consequent_limits,
+            },
+            &mut binding,
+        )?;
+        report.binding = binding;
+        report
     };
-    Ok((report, source_map))
-}
-
-/// [`run_clause`] with explicit clock configurations for checked temporal
-/// declarations in the selected source and its resolved libraries, keyed by
-/// each declaration's exact locus. Non-empty `temporal_selections` replace
-/// the configurations `request.clocks` names.
-pub fn run_clause_with_temporal_selections(
-    request: ClauseRunRequest,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_reading(request, temporal_selections, false, None, None)
+    if let Some(out) = source_map {
+        *out = emitted_map;
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -2208,24 +2214,6 @@ fn run_clause_reading(
     function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
     behaviours: Option<(&DocumentRef, usize)>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_reading_with_source_map(
-        request,
-        temporal_selections,
-        valuation,
-        function_modes,
-        behaviours,
-        None,
-    )
-}
-
-fn run_clause_reading_with_source_map(
-    request: ClauseRunRequest,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-    valuation: bool,
-    function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
-    behaviours: Option<(&DocumentRef, usize)>,
-    retain_source_map: Option<&mut dyn FnMut(&fsl_package::Emission)>,
-) -> Result<ClauseRunReport, ClauseRunRefusal> {
     let mut binding = None;
     let mut report = run_compiling(
         request,
@@ -2234,7 +2222,7 @@ fn run_clause_reading_with_source_map(
         function_modes,
         behaviours,
         ClauseObservers {
-            retain_source_map,
+            retain_source_map: None,
             consequent_limits: None,
         },
         &mut binding,
@@ -2332,35 +2320,24 @@ fn run_compiling(
         } else {
             temporal_selections.to_vec()
         };
-        let source_inputs = crate::spine::SourceInputs {
-            refinement_internals: None,
-            temporal_selections: &check_selections,
-            clocks: by_name.then_some(&request.clocks),
-            check_mode: None,
-            integer_division: None,
-        };
-        let checked = if let Some(function_modes) = function_modes {
-            front_end::check_with_refinement_internals_and_function_modes(
-                &parsed,
-                request.package_name.clone(),
-                source_inputs,
-                &models,
-                &request.dependencies,
-                request.limits,
-                &cancel,
-                Some(function_modes),
-            )?
-        } else {
-            front_end::check_with_refinement_internals(
-                &parsed,
-                request.package_name.clone(),
-                source_inputs,
-                &models,
-                &request.dependencies,
-                request.limits,
-                &cancel,
-            )?
-        }
+        let checked = front_end::check_controlled(
+            front_end::CheckSubject::from(&parsed),
+            front_end::UnitCheckOptions {
+                temporal_selections: &check_selections,
+                clocks: by_name.then_some(&request.clocks),
+                ..front_end::UnitCheckOptions::new(
+                    request.package_name.clone(),
+                    &models,
+                    &request.dependencies,
+                    request.limits,
+                    &cancel,
+                )
+            },
+            front_end::CheckControls {
+                function_modes,
+                ..front_end::CheckControls::default()
+            },
+        )?
         .into_value();
         let package_selections = if by_name {
             request
@@ -3102,9 +3079,9 @@ pub fn run_bare_value_invariants(
         Some(&mut *budget),
     )
     .map_err(|refusal| {
-        ValueInvariantsBatchFailure::ModelInput(Box::new(
-            ReplayPendingPackageForm::from_evaluator(refusal),
-        ))
+        ValueInvariantsBatchFailure::ModelInput(Box::new(ReplayPendingPackageForm::from_evaluator(
+            refusal,
+        )))
     })?;
     let input = model.input();
     run_value_invariants(
@@ -3247,20 +3224,19 @@ fn compile_program_parts(
         }
         let models = front_end::select(&parsed, packages, limits.model, &cancel)?.into_value();
         let check_selections = clocks.check_selections(&parsed);
-        let checked = front_end::check_with_refinement_internals(
+        let checked = front_end::check(
             &parsed,
-            package_name.clone(),
-            crate::spine::SourceInputs {
-                refinement_internals: None,
+            crate::spine::UnitCheckOptions {
                 temporal_selections: &check_selections,
                 clocks: Some(clocks),
-                check_mode: None,
-                integer_division: None,
+                ..crate::spine::UnitCheckOptions::new(
+                    package_name.clone(),
+                    &models,
+                    dependencies,
+                    limits,
+                    &cancel,
+                )
             },
-            &models,
-            dependencies,
-            limits,
-            &cancel,
         )?
         .into_value();
         let package_selections = clocks
@@ -4885,16 +4861,7 @@ fn function_result_type_locus(
     None
 }
 
-fn checker_type_spelling(value_type: &ValueType) -> String {
-    match value_type {
-        ValueType::Boolean => "Boolean".to_owned(),
-        ValueType::Integer => "Integer".to_owned(),
-        ValueType::Int(interval) => {
-            format!("Int[{}, {}]", interval.lower(), interval.upper())
-        }
-        _ => "unknown".to_owned(),
-    }
-}
+include!("clause_type_spelling.rs");
 
 #[cfg(test)]
 pub(crate) mod tests;

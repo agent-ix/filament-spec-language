@@ -30,7 +30,7 @@ test asserts what its criterion states, the exact `message` string and
    compile, monitor and export families), write the document and call the
    named entry.
 3. Remove `export` from FR-1015's counter export request (TC-3020) and call
-   `export_with_limits_and_overrides` with `ExportSelection::Ordinary`; call
+   `run` with `RunRequest::export` `ExportSelection::Ordinary`; call
    it again with `ExportSelection::Evidence` over the same request; then call
    it with `Ordinary` over the request whose `export` lacks `profile`.
 4. Call `request_example` for the seven inputs of FR-1047-AC-7 twice each;
@@ -41,12 +41,12 @@ test asserts what its criterion states, the exact `message` string and
    example without that member and call the entry again (for the replay
    example's `invocation`, with an empty `entry.fsl` beside it, expect the
    request reader's `missing-member` at `/replay/invocation`).
-5. Call `run_with_providers` over the monitor example with `records`
+5. Call `run` over the monitor example with `records`
    absent, as in step 1's empty monitor request, to confirm the
    monitor-run reading lists `/request/records`.
 6. Call `request_example("native-export/1", None)` and
    `request_example("native-compile/1", Some(ExportSelection::Ordinary))`.
-7. In an empty directory, call `run_with_providers`, `prepare_run` and
+7. In an empty directory, call `run`, `prepare_run` and
    `read_clause_run_request` over FR-1047-AC-10's program request and package
    request, then over the program request without `models`, then over the
    package request with a `libraries` entry.

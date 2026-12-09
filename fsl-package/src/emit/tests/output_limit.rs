@@ -22,7 +22,10 @@ fn limit_of(refusal: EmitRefusal) -> fsl_foundation::diagnostic::LimitExceeded {
 }
 
 fn emitted_at(package: &CheckedPackage, bound: u64) -> Result<Emission, EmitRefusal> {
-    crate::emit::emit_package(package, whole_unit, EmitLimits::new(bound))
+    crate::emit(
+        package,
+        &crate::EmitRequest::new(EmitLimits::new(bound)).regions(&whole_unit),
+    )
 }
 
 const UNIT_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -85,10 +88,11 @@ fn checked_unit(source: &str) -> CheckedPackage {
 
 fn emitted_byte_count(depth: usize) -> usize {
     let package = nested_let_package(depth);
-    let emission =
-        crate::emit::emit_checked(&package, EmitLimits::new(u64::MAX)).unwrap_or_else(|refusal| {
-            panic!("depth {depth} emits under a raised output limit: {refusal}")
-        });
+    let emission = crate::emit(
+        &package,
+        &crate::EmitRequest::new(EmitLimits::new(u64::MAX)),
+    )
+    .unwrap_or_else(|refusal| panic!("depth {depth} emits under a raised output limit: {refusal}"));
     emission.package().bytes().len()
 }
 
@@ -132,18 +136,18 @@ fn a_package_is_emitted_at_its_exact_length_and_refused_one_below_and_at_zero() 
 #[test]
 fn a_remembered_emission_is_held_to_the_bound_of_the_later_call() {
     let package = package(vec![t_read_from_text()]);
-    let first =
-        crate::emit::emit_checked(&package, EmitLimits::fixture()).expect("the package emits");
+    let first = crate::emit(&package, &crate::EmitRequest::new(EmitLimits::fixture()))
+        .expect("the package emits");
     let bytes = first.package().bytes().to_vec();
     let n = u64::try_from(bytes.len()).unwrap();
 
-    let at = crate::emit::emit_checked(&package, EmitLimits::new(n))
+    let at = crate::emit(&package, &crate::EmitRequest::new(EmitLimits::new(n)))
         .expect("the remembered bytes fit N");
     assert_eq!(at.package().bytes(), bytes);
 
     for bound in [n - 1, 0] {
         let limit = limit_of(
-            crate::emit::emit_checked(&package, EmitLimits::new(bound))
+            crate::emit(&package, &crate::EmitRequest::new(EmitLimits::new(bound)))
                 .expect_err("N bytes exceed the bound"),
         );
         assert_eq!(limit.setting(), Setting::EmitOutputBytes);
@@ -265,16 +269,24 @@ fn nested_let_emission_bytes_are_linear_at_one_and_five_thousand_levels() {
 fn a_deep_nested_not_names_and_obeys_the_output_byte_limit() {
     const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
     let shallow = nested_not_package(100);
-    crate::emit::emit_checked(&shallow, EmitLimits::new(DEFAULT_OUTPUT_BYTES))
-        .expect("100 nested nots emit under the default output limit");
+    crate::emit(
+        &shallow,
+        &crate::EmitRequest::new(EmitLimits::new(DEFAULT_OUTPUT_BYTES)),
+    )
+    .expect("100 nested nots emit under the default output limit");
 
     let deep = nested_not_package(4_500);
-    let admitted = crate::emit::emit_checked(&deep, EmitLimits::new(DEFAULT_OUTPUT_BYTES))
-        .expect("relative body locations fit the default output ceiling");
-    let bytes = u64::try_from(admitted.package().bytes().len()).expect("a fixture length");
-    let refusal = crate::emit::emit_checked(
+    let admitted = crate::emit(
         &deep,
-        EmitLimits::new(bytes.checked_sub(1).expect("a nonempty package")),
+        &crate::EmitRequest::new(EmitLimits::new(DEFAULT_OUTPUT_BYTES)),
+    )
+    .expect("relative body locations fit the default output ceiling");
+    let bytes = u64::try_from(admitted.package().bytes().len()).expect("a fixture length");
+    let refusal = crate::emit(
+        &deep,
+        &crate::EmitRequest::new(EmitLimits::new(
+            bytes.checked_sub(1).expect("a nonempty package"),
+        )),
     )
     .expect_err("one byte below the emitted package refuses");
     let EmitRefusal::OutputLimit(limit) = &refusal else {
@@ -290,7 +302,7 @@ fn a_deep_nested_not_names_and_obeys_the_output_byte_limit() {
     assert!(message.contains("output byte limit"), "{message}");
     assert!(message.contains("emit.output_bytes"), "{message}");
 
-    let exact = crate::emit::emit_checked(&deep, EmitLimits::new(bytes))
+    let exact = crate::emit(&deep, &crate::EmitRequest::new(EmitLimits::new(bytes)))
         .expect("raising emit.output_bytes admits the 4,500-level package");
     assert_eq!(exact.package().bytes(), admitted.package().bytes());
 }
@@ -303,8 +315,11 @@ fn a_deep_nested_not_names_and_obeys_the_output_byte_limit() {
 #[test]
 fn a_package_with_body_location_rows_is_emitted_at_its_exact_length() {
     let package = nested_not_package(300);
-    let larger = crate::emit::emit_checked(&package, EmitLimits::new(u64::MAX))
-        .expect("an unbounded ceiling emits");
+    let larger = crate::emit(
+        &package,
+        &crate::EmitRequest::new(EmitLimits::new(u64::MAX)),
+    )
+    .expect("an unbounded ceiling emits");
     let rows = serde_json::from_slice::<serde_json::Value>(larger.package().bytes())
         .expect("the package is JSON")["checked_term_data"]["body_locations"]
         .as_array()
@@ -312,11 +327,11 @@ fn a_package_with_body_location_rows_is_emitted_at_its_exact_length() {
     assert!(rows >= 300, "the body writes a row per term: {rows}");
     let n = u64::try_from(larger.package().bytes().len()).unwrap();
 
-    let exact = crate::emit::emit_checked(&package, EmitLimits::new(n))
+    let exact = crate::emit(&package, &crate::EmitRequest::new(EmitLimits::new(n)))
         .expect("a ceiling of exactly N bytes emits");
     assert_eq!(exact.package().bytes(), larger.package().bytes());
     let limit = limit_of(
-        crate::emit::emit_checked(&package, EmitLimits::new(n - 1))
+        crate::emit(&package, &crate::EmitRequest::new(EmitLimits::new(n - 1)))
             .expect_err("a ceiling below N refuses"),
     );
     assert_eq!(limit.configured_bound(), n - 1);
@@ -384,7 +399,12 @@ fn a_bound_below_the_typed_rows_refuses_before_the_later_rows_are_built() {
     let refs: Vec<&str> = claims.iter().map(String::as_str).collect();
     let package = super::probabilistic::claims_package_plain(&refs);
     let emit = |bound: u64| {
-        crate::emit::emit_checked_uncached(&package, &Cancel::new(), EmitLimits::new(bound))
+        crate::emit(
+            &package,
+            &crate::EmitRequest::new(EmitLimits::new(bound))
+                .selections(&[])
+                .cancel(&Cancel::new()),
+        )
     };
     let bytes = u64::try_from(
         emit(u64::MAX)
@@ -436,7 +456,12 @@ fn a_bound_below_the_typed_rows_refuses_before_the_later_rows_are_built() {
 fn body_location_rows_count_into_the_shared_total() {
     let package = nested_not_package(1_000);
     let emit = |bound: u64| {
-        crate::emit::emit_checked_uncached(&package, &Cancel::new(), EmitLimits::new(bound))
+        crate::emit(
+            &package,
+            &crate::EmitRequest::new(EmitLimits::new(bound))
+                .selections(&[])
+                .cancel(&Cancel::new()),
+        )
     };
     let emitted = emit(u64::MAX).expect("a raised output limit emits");
     let bytes = u64::try_from(emitted.package().bytes().len()).expect("a fixture length");
@@ -506,10 +531,11 @@ fn a_refused_deep_sum_peaks_in_proportion_to_its_length() {
         let package = nested_sum_package(terms);
         let mut outcome = None;
         let info = allocation_counter::measure(|| {
-            outcome = Some(crate::emit::emit_checked_uncached(
+            outcome = Some(crate::emit(
                 &package,
-                &Cancel::new(),
-                EmitLimits::new(1),
+                &crate::EmitRequest::new(EmitLimits::new(1))
+                    .selections(&[])
+                    .cancel(&Cancel::new()),
             ));
         });
         let limit = limit_of(
@@ -604,10 +630,11 @@ fn an_over_limit_model_correspondence_is_refused_before_it_is_built() {
     let refused = |package: &CheckedPackage, bound: u64| {
         let mut outcome = None;
         let info = allocation_counter::measure(|| {
-            outcome = Some(crate::emit::emit_checked_uncached(
+            outcome = Some(crate::emit(
                 package,
-                &Cancel::new(),
-                EmitLimits::new(bound),
+                &crate::EmitRequest::new(EmitLimits::new(bound))
+                    .selections(&[])
+                    .cancel(&Cancel::new()),
             ));
         });
         let limit = limit_of(
@@ -635,7 +662,12 @@ fn an_over_limit_model_correspondence_is_refused_before_it_is_built() {
     );
 
     let emit = |bound: u64| {
-        crate::emit::emit_checked_uncached(&long, &Cancel::new(), EmitLimits::new(bound))
+        crate::emit(
+            &long,
+            &crate::EmitRequest::new(EmitLimits::new(bound))
+                .selections(&[])
+                .cancel(&Cancel::new()),
+        )
     };
     let larger = emit(u64::MAX).expect("a raised output limit emits");
     let bytes = u64::try_from(larger.package().bytes().len()).expect("a fixture length");
@@ -660,7 +692,12 @@ fn an_over_limit_model_correspondence_is_refused_before_it_is_built() {
 fn a_chain_correspondence_emitted_at_its_length_reads_back_every_declaration() {
     let (package, document) = redefinition_chain_package(2);
     let emit = |bound: u64| {
-        crate::emit::emit_checked_uncached(&package, &Cancel::new(), EmitLimits::new(bound))
+        crate::emit(
+            &package,
+            &crate::EmitRequest::new(EmitLimits::new(bound))
+                .selections(&[])
+                .cancel(&Cancel::new()),
+        )
     };
     let emitted = emit(u64::MAX).expect("a raised output limit emits");
     let bytes = u64::try_from(emitted.package().bytes().len()).expect("a fixture length");

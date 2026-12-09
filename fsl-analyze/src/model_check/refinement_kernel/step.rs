@@ -46,7 +46,7 @@ use fsl_replay::{
 use fsl_replay::{MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite};
 use fsl_replay::{ModelCheckLimit, ReachedLimit};
 
-pub use fsl_replay::{ConcreteStep, RefinementPosition};
+pub(super) use fsl_replay::{ConcreteStep, RefinementPosition};
 
 fn fault(invariant: &'static str) -> StepVerdict {
     StepVerdict::Fault(InternalFault::new("refinement-step", invariant))
@@ -216,7 +216,7 @@ fn assign_post_candidates(
 ///
 /// `Passes` carries `Taken::Stutter`: an initial state takes no step.
 #[implements("FR-141-AC-1")]
-pub fn check_initial(
+pub(crate) fn check_initial(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
@@ -277,7 +277,7 @@ pub fn check_initial(
 /// The outcome also counts every abstract transition identity the check
 /// judged or expanded, which FR-142 adds to the run's `max_transitions`.
 #[implements("FR-141-AC-1")]
-pub fn check_step(
+pub(crate) fn check_step(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
@@ -303,7 +303,7 @@ pub fn check_step(
 /// step rows still retain every source-to-target path. Timed refinement uses
 /// [`check_step`] so equal states with distinct clock blocks remain separate.
 #[implements("FR-141-AC-1")]
-pub fn check_step_for_model(
+pub(crate) fn check_step_for_model(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
@@ -363,7 +363,7 @@ fn check_step_inner(
 /// # Errors
 ///
 /// The original refusal when an abstract protocol initial state fails to settle.
-pub fn check_protocol_initial(
+pub(super) fn check_protocol_initial(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
@@ -394,7 +394,7 @@ pub fn check_protocol_initial(
     reason = "the bounded initial check uses both admitted systems and product accounting"
 )]
 #[implements("FR-148-AC-15")]
-pub fn check_protocol_initial_with_transition_limit(
+pub(crate) fn check_protocol_initial_with_transition_limit(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
@@ -492,7 +492,7 @@ pub fn check_protocol_initial_with_transition_limit(
 /// FR-148: decide a concrete model edge against abstract protocol states.
 /// Model operation matching reuses FR-141's argument evaluation and contract
 /// decisions; the protocol expansion then retains matching protocol steps.
-pub fn check_protocol_step(
+pub(super) fn check_protocol_step(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
@@ -523,7 +523,7 @@ pub fn check_protocol_step(
     reason = "the bounded step check uses both admitted systems and product accounting"
 )]
 #[implements("FR-148-AC-15")]
-pub fn check_protocol_step_with_transition_limit(
+pub(crate) fn check_protocol_step_with_transition_limit(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
@@ -1261,7 +1261,7 @@ fn make_protocol_trace(
 
 /// FR-255 "Retained bytes": the fixed overhead of one stored protocol
 /// closure path node, including its owned key and transition representation.
-pub const PROTOCOL_CLOSURE_PATH_OVERHEAD_BYTES: u64 = 256;
+pub(super) const PROTOCOL_CLOSURE_PATH_OVERHEAD_BYTES: u64 = 256;
 
 /// The charged bytes for one newly retained shared protocol path node.
 pub(crate) fn closure_path_node_bytes(candidate_key: &[u8]) -> u64 {
@@ -1998,7 +1998,7 @@ pub(crate) fn step_row<'r>(
 
 /// FR-379: build the exact visible observation label of an admitted protocol
 /// transition, including its complete typed binder record.
-pub fn protocol_observation_label(
+pub(super) fn protocol_observation_label(
     protocol: &AbstractProtocolSystem<'_>,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
 ) -> Result<fsl_replay::ObservationLabel, InternalFault> {
@@ -2051,13 +2051,13 @@ pub fn protocol_observation_label(
     })
 }
 
-pub use fsl_replay::{ProtocolRelationError, ProtocolStateRelation};
+pub(super) use fsl_replay::{ProtocolRelationError, ProtocolStateRelation};
 
 /// Check the protocol-only refusal-set and terminal-success relations at
 /// `position`. `edges` are the already-checked outgoing concrete edges of
 /// that product state; a `None` transition is the synthetic terminal stutter
 /// and is not a concrete enabled action.
-pub fn check_protocol_state_relations(
+pub(crate) fn check_protocol_state_relations(
     refinement: &dyn RefinementRead,
     concrete: &ModelSystem<'_>,
     protocol: &AbstractProtocolSystem<'_>,
@@ -2451,7 +2451,7 @@ fn evaluate_arguments(
 /// row selected by the parameter's declared type. `None` when the row applies
 /// no abstract operation or an argument has no value.
 #[implements("FSpec-FR-485-AC-21")]
-pub fn abstract_step_arguments(
+pub(crate) fn abstract_step_arguments(
     refinement: &dyn RefinementRead,
     (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
     pre: &RefinementPosition,

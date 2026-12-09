@@ -426,7 +426,8 @@ pub(super) fn check(
             .iter()
             .position(|known| known == alias)
             .ok_or(ProductClosureRefusal::Input("execution-alias"))?;
-        let operation = fsl_semantics::check::operation_text(operation);
+        let operation = fsl_semantics::check::operation_text(operation)
+            .map_err(|_| ProductClosureRefusal::Recompute("operation-identity"))?;
         let edges: Vec<_> = graphs[owner]
             .edges
             .iter()

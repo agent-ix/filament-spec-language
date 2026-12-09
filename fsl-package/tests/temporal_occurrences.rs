@@ -9,9 +9,7 @@ use filament_contract_model::ClockConfiguration;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
-    emit_checked, emit_checked_with_temporal_selections,
-    emit_dependency_with_temporal_selections_and_cancel, emit_linked_dependency, CheckedPackage,
-    EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
+    CheckedPackage, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
@@ -155,9 +153,14 @@ fn emit(
     let checked = graph(source_text);
     let selections = selections(&checked, clocks);
     let package = CheckedPackage::link(checked);
-    let emission =
-        emit_checked_with_temporal_selections(&package, &selections, EmitLimits::new(1 << 32))
-            .unwrap_or_else(|refusal| panic!("the temporal package emits: {refusal:?}"));
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(EmitLimits::new(1 << 32))
+        },
+    )
+    .unwrap_or_else(|refusal| panic!("the temporal package emits: {refusal:?}"));
     emission
 }
 
@@ -223,9 +226,14 @@ fn temporal_step_intervals_emit_their_exact_operator_and_bounds() {
         } else {
             &[]
         };
-        let emission =
-            emit_checked_with_temporal_selections(&package, selected, EmitLimits::new(1 << 32))
-                .expect("the clause emits");
+        let emission = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(selected),
+                ..fsl_package::EmitRequest::new(EmitLimits::new(1 << 32))
+            },
+        )
+        .expect("the clause emits");
         let mut wire = document(&emission);
         fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
             .expect("every operand slot names its emitted node");
@@ -273,8 +281,14 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     let missing_graph = graph(&source);
     let missing_span = missing_graph.temporal_clauses()[0].clause().span();
     let missing = CheckedPackage::link(missing_graph);
-    let refusal = emit_checked_with_temporal_selections(&missing, &[], EmitLimits::new(1 << 32))
-        .expect_err("event-position profile requires a selection");
+    let refusal = fsl_package::emit(
+        &missing,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&[]),
+            ..fsl_package::EmitRequest::new(EmitLimits::new(1 << 32))
+        },
+    )
+    .expect_err("event-position profile requires a selection");
     assert!(matches!(
         &refusal,
         EmitRefusal::MissingTemporalClockSelection { span, .. } if *span == missing_span
@@ -294,9 +308,14 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     };
     let surplus_span = selection.declaration_span;
     let surplus = CheckedPackage::link(surplus_graph);
-    let refusal =
-        emit_checked_with_temporal_selections(&surplus, &[selection], EmitLimits::new(1 << 32))
-            .expect_err("a selection must name a checked occurrence");
+    let refusal = fsl_package::emit(
+        &surplus,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&[selection]),
+            ..fsl_package::EmitRequest::new(EmitLimits::new(1 << 32))
+        },
+    )
+    .expect_err("a selection must name a checked occurrence");
     assert!(matches!(
         &refusal,
         EmitRefusal::SurplusTemporalClockSelection { span, .. } if *span == surplus_span
@@ -313,9 +332,14 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     );
     let wrong_span = selection.declaration_span;
     let wrong = CheckedPackage::link(wrong_graph);
-    let refusal =
-        emit_checked_with_temporal_selections(&wrong, &[selection], EmitLimits::new(1 << 32))
-            .expect_err("the selected kind must agree with event-position");
+    let refusal = fsl_package::emit(
+        &wrong,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&[selection]),
+            ..fsl_package::EmitRequest::new(EmitLimits::new(1 << 32))
+        },
+    )
+    .expect_err("the selected kind must agree with event-position");
     assert!(matches!(
         &refusal,
         EmitRefusal::TemporalClockProfileMismatch { span, .. } if *span == wrong_span
@@ -386,9 +410,14 @@ temporal Window using t over (e: M::Tick) clock "events" on origin {
         .expect("S3 selects the model-owned timestamp unit");
     let selection = TemporalClockSelection::new(graph.source().clone(), span, clock);
     let package = CheckedPackage::link(graph);
-    let emission =
-        emit_checked_with_temporal_selections(&package, &[selection], EmitLimits::new(1 << 32))
-            .expect("the clocked package emits");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&[selection]),
+            ..fsl_package::EmitRequest::new(EmitLimits::new(1 << 32))
+        },
+    )
+    .expect("the clocked package emits");
     let wire = document(&emission);
     let unit_path = json!(["scalar_type", "unit", "ix://acme/rpc/unit/ms"]);
     let units: Vec<_> = wire["semantic_graph"]["nodes"]
@@ -579,7 +608,7 @@ fn changing_a_clause_name_changes_only_its_name_row() {
 }
 
 /// FR-640-AC-16: a package emitted again as a dependency under other clock
-/// selections keeps the later emission, which a following `emit_checked`
+/// selections keeps the later emission, which a following `emit`
 /// returns.
 #[trace("TC-2212", "FR-640-AC-16")]
 #[test]
@@ -596,11 +625,12 @@ fn a_later_dependency_emission_replaces_the_remembered_one() {
     let emit_under = |authority: &str| {
         let selection =
             TemporalClockSelection::new(source_ref.clone(), span, event_clock(authority));
-        emit_dependency_with_temporal_selections_and_cancel(
+        fsl_package::emit(
             &package,
-            &[selection],
-            &Cancel::new(),
-            limits,
+            &fsl_package::EmitRequest::new(limits)
+                .selections(&[selection])
+                .cancel(&Cancel::new())
+                .dependency(),
         )
         .expect("the selection emits")
     };
@@ -608,7 +638,8 @@ fn a_later_dependency_emission_replaces_the_remembered_one() {
     let first = emit_under("first");
     let second = emit_under("second");
     assert_ne!(first.package().bytes(), second.package().bytes());
-    let held = emit_checked(&package, limits).expect("the remembered emission");
+    let held = fsl_package::emit(&package, &fsl_package::EmitRequest::new(limits))
+        .expect("the remembered emission");
     assert_eq!(held.package().bytes(), second.package().bytes());
     let wire: Value = serde_json::from_slice(held.package().bytes()).expect("the wire is JSON");
     assert_eq!(
@@ -652,11 +683,12 @@ fn an_importer_keeps_the_library_emission_it_linked() {
     let emit_library_under = |authority: &str| {
         let selection =
             TemporalClockSelection::new(source_ref.clone(), span, event_clock(authority));
-        emit_dependency_with_temporal_selections_and_cancel(
+        fsl_package::emit(
             &library,
-            &[selection],
-            &Cancel::new(),
-            limits,
+            &fsl_package::EmitRequest::new(limits)
+                .selections(&[selection])
+                .cancel(&Cancel::new())
+                .dependency(),
         )
         .expect("the selection emits")
     };
@@ -686,29 +718,38 @@ fn an_importer_keeps_the_library_emission_it_linked() {
     let first = emit_library_under("first");
     let emitted_before = importer("test/left");
     let emitted_after = importer("test/other");
-    let bytes_before = emit_checked(&emitted_before, limits).expect("the importer emits");
+    let bytes_before = fsl_package::emit(&emitted_before, &fsl_package::EmitRequest::new(limits))
+        .expect("the importer emits");
     let second = emit_library_under("second");
     let right = importer("test/right");
 
     assert_eq!(recorded(&bytes_before), "authority-first");
     for package in [&emitted_before, &emitted_after] {
-        let bytes = emit_checked(package, limits).expect("the importer emits");
+        let bytes = fsl_package::emit(package, &fsl_package::EmitRequest::new(limits))
+            .expect("the importer emits");
         assert_eq!(recorded(&bytes), "authority-first");
         let held = package
             .dependency_emission(&identity)
             .expect("the linked library");
         assert_eq!(authority(held), "authority-first");
         assert_eq!(held.package().bytes(), first.package().bytes());
-        let handed = emit_linked_dependency(package, &identity, limits)
-            .expect("the library is in the closure")
-            .expect("it fits the limit");
+        let handed = fsl_package::emit(
+            package,
+            &fsl_package::EmitRequest::new(limits).linked(&identity),
+        )
+        .expect("the library is in the closure")
+        .expect("it fits the limit");
         assert_eq!(handed.package().bytes(), first.package().bytes());
     }
-    let latest = emit_checked(&library, limits).expect("the library's latest emission");
+    let latest = fsl_package::emit(&library, &fsl_package::EmitRequest::new(limits))
+        .expect("the library's latest emission");
     assert_eq!(latest.package().bytes(), second.package().bytes());
     assert_eq!(authority(&latest), "authority-second");
     assert_eq!(
-        recorded(&emit_checked(&right, limits).expect("the later importer emits")),
+        recorded(
+            &fsl_package::emit(&right, &fsl_package::EmitRequest::new(limits))
+                .expect("the later importer emits")
+        ),
         "authority-second"
     );
 

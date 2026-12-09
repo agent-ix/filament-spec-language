@@ -20,7 +20,7 @@ use fsl_foundation::bound::{FiniteBound, ProofBound};
 /// every envelope's wire struct (`replay::request::ReplayRequestWire`) that
 /// carries a list of these, and read and written only by
 /// [`DefinitionSourceRef::from_wire`] and [`DefinitionSourceRef::to_wire`].
-pub type SourceRefWire = (String, String);
+pub(crate) type SourceRefWire = (String, String);
 
 /// One entry of a replay request's `sources` list: FR-001's two labels
 /// (authority, identity). The replay executor recompiles a source under

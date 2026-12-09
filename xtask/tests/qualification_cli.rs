@@ -295,7 +295,7 @@ fn qualify_compiles_a_language_vector_through_the_public_entry_point() {
     let source_path = corpus.join("inputs/native.native");
     let source_bytes = fs::read(&source_path).unwrap();
     let identity = fsl_foundation::SourceIdentity::new("agent-ix", "inputs/native.native");
-    let compiled = fsl_replay::compile_package(
+    let compiled = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity,
             package_name: "qualification".to_owned(),
@@ -306,7 +306,7 @@ fn qualify_compiles_a_language_vector_through_the_public_entry_point() {
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
-    )
+    ))
     .expect("the compile fixture is admitted");
     let package: Value = serde_json::from_slice(compiled.bytes()).unwrap();
     let mut value: Value =

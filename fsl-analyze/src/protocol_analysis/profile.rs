@@ -72,7 +72,7 @@ pub fn unsupported_construct(
 /// # Errors
 ///
 /// [`ViewRefusal`] when a view function refuses.
-pub fn unsupported_construct_for_profile(
+pub(super) fn unsupported_construct_for_profile(
     package: &CheckedPackageV2,
     protocol: &CheckedNodeId,
     profile: Profile,

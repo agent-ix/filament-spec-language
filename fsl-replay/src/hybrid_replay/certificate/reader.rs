@@ -355,22 +355,22 @@ impl<'g, 'w> ModelReader<'g, 'w> {
 }
 
 /// `bx + [0, h] * rates` per variable.
-pub fn box_tube(bx: &HybridBox, h: &Rational, rates: &[Interval]) -> HybridBox {
+pub(crate) fn box_tube(bx: &HybridBox, h: &Rational, rates: &[Interval]) -> HybridBox {
     machine::tube(bx, h, rates)
 }
 
 /// `bx + h * rates` per variable.
-pub fn box_advance(bx: &HybridBox, h: &Rational, rates: &[Interval]) -> HybridBox {
+pub(crate) fn box_advance(bx: &HybridBox, h: &Rational, rates: &[Interval]) -> HybridBox {
     machine::advance(bx, h, rates)
 }
 
 /// Whether `a` lies in `b`.
-pub fn box_within(a: &[Interval], b: &[Interval]) -> bool {
+pub(crate) fn box_within(a: &[Interval], b: &[Interval]) -> bool {
     machine::within(a, b)
 }
 
 /// The interval hull of two boxes.
-pub fn box_hull(a: &[Interval], b: &[Interval]) -> HybridBox {
+pub(crate) fn box_hull(a: &[Interval], b: &[Interval]) -> HybridBox {
     machine::hull_boxes(a, b)
 }
 
