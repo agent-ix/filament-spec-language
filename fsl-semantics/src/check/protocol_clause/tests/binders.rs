@@ -408,7 +408,7 @@ fn two_protocols_sharing_an_ordinary_binder_name_both_check() {
     let names: Vec<&str> = checked
         .protocols()
         .iter()
-        .map(|protocol| protocol.name.as_str())
+        .map(|protocol| protocol.name())
         .collect();
     assert_eq!(names, ["First", "Second"]);
 }

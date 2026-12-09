@@ -31,14 +31,14 @@ use crate::check::node_key::{
     NodeTag, TupleMember, TupleTerm,
 };
 use crate::check::probabilistic::{
-    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedProbabilisticModel,
-    CheckedTemporalFormula, ClaimActivation, ClaimClockPart, Event, FractionMeasure, ProbForm,
-    ReachTarget, Reward, Statement,
+    ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
+    PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft, Statement,
+    TemporalFormulaDraft,
 };
 use crate::check::refusal::SemanticCheckRefusal;
 use crate::check::timed_model::{clock_fields, ClockFieldDraft};
 use crate::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
-use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::probabilistic::{Bound, Weighting};
 use filament_checked::model::task::ClockOp;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
@@ -63,10 +63,10 @@ impl Lowering<'_> {
     /// quantity and the variant type, with its case nodes, of an enum.
     pub(crate) fn probabilistic_declarations(
         &mut self,
-        model: &CheckedProbabilisticModel,
+        model: &ProbabilisticModelDraft,
     ) -> Result<Vec<Option<LoweredReward>>, SemanticCheckRefusal> {
         for random in model.random_parameters() {
-            let at = random.declaration_location();
+            let at = crate::check::probabilistic::declaration_location(random.declared());
             self.charge(1, &at)?;
             if let Some(declaring) = random.operation().declaring_key() {
                 self.rooted_model_node(declaring, &at)?;
@@ -76,9 +76,9 @@ impl Lowering<'_> {
             }
         }
         for workload in model.workloads() {
-            let at = workload.declaration_location();
+            let at = crate::check::probabilistic::declaration_location(workload.declared());
             self.charge(1, &at)?;
-            for (operation, _) in workload.weights() {
+            for (operation, _) in workload.operations() {
                 if let Some(declaring) = operation.declaring_key() {
                     self.rooted_model_node(declaring, &at)?;
                 }
@@ -88,7 +88,7 @@ impl Lowering<'_> {
             }
         }
         for delay in model.delays() {
-            let at = delay.declaration_location();
+            let at = crate::check::probabilistic::declaration_location(delay.declared());
             self.charge(1, &at)?;
             if let Some(declaring) = delay.operation().declaring_key() {
                 self.rooted_model_node(declaring, &at)?;
@@ -138,7 +138,7 @@ impl Lowering<'_> {
     #[implements("FR-531-AC-65")]
     pub(crate) fn probabilistic_claims(
         &mut self,
-        model: &CheckedProbabilisticModel,
+        model: &ProbabilisticModelDraft,
         rewards: &[Option<LoweredReward>],
     ) -> Result<Vec<(NodeKey, Option<NodeKey>, Statement)>, SemanticCheckRefusal> {
         let claims = model.claims();
@@ -187,8 +187,7 @@ impl Lowering<'_> {
             paths.push(path);
             lowered.push((over, statement, uses));
         }
-        let mut ranked: Vec<(usize, &CheckedProbabilisticClaim)> =
-            claims.iter().enumerate().collect();
+        let mut ranked: Vec<(usize, &ClaimDraft)> = claims.iter().enumerate().collect();
         // Within one name and path, by content; equal content is equal
         // claims, whose tie order is unobservable.
         ranked.sort_by(|(left_at, left), (right_at, right)| {
@@ -227,7 +226,7 @@ impl Lowering<'_> {
     #[implements("FR-531-AC-65")]
     fn probabilistic_claim(
         &mut self,
-        claim: &CheckedProbabilisticClaim,
+        claim: &ClaimDraft,
         operands: &[PathSegment],
         ordinal: u64,
     ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
@@ -280,7 +279,7 @@ impl Lowering<'_> {
     /// `SourceOwner` declaration `[type, operation, "reward", name]`.
     fn reward_function(
         &mut self,
-        reward: &Reward,
+        reward: &RewardDraft,
     ) -> Result<Option<LoweredReward>, SemanticCheckRefusal> {
         let at = reward.declaration_location();
         self.charge(1, &at)?;
@@ -374,7 +373,7 @@ impl Lowering<'_> {
 /// see, the Boolean type node, the claim's location and the units its
 /// quantities are in.
 struct StatementCx<'c> {
-    claim: &'c CheckedProbabilisticClaim,
+    claim: &'c ClaimDraft,
     scope: &'c [Binder],
     boolean: &'c NodeKey,
     at: &'c Location,
@@ -411,7 +410,7 @@ impl Lowering<'_> {
     /// predicates see: `over` at slot 0, then the trigger.
     fn claim_scope(
         &mut self,
-        claim: &CheckedProbabilisticClaim,
+        claim: &ClaimDraft,
     ) -> Result<(Option<NodeKey>, Vec<Binder>), SemanticCheckRefusal> {
         let mut scope = Vec::new();
         let over = match &claim.over {
@@ -472,7 +471,7 @@ impl Lowering<'_> {
     #[implements("FR-531-AC-65")]
     fn claim_statement(
         &mut self,
-        claim: &CheckedProbabilisticClaim,
+        claim: &ClaimDraft,
         over: Option<&NodeKey>,
         mut scope: Vec<Binder>,
         reward_unit: Option<&NodeKey>,
@@ -480,8 +479,8 @@ impl Lowering<'_> {
         let at = claim.declaration_location();
         let boolean = self.type_node(&ValueType::Boolean, &at)?;
         let trigger = match &claim.activation {
-            ClaimActivation::Origin => None,
-            ClaimActivation::Each {
+            ActivationDraft::Origin => None,
+            ActivationDraft::Each {
                 binder, value_type, ..
             } => {
                 let trigger_at = claim.declaration_location();
@@ -513,7 +512,7 @@ impl Lowering<'_> {
         );
         let activation = match (&claim.activation, trigger) {
             (
-                ClaimActivation::Each {
+                ActivationDraft::Each {
                     guard,
                     guard_slot_names,
                     ..
@@ -624,7 +623,7 @@ impl Lowering<'_> {
     #[implements("FR-254-AC-14")]
     fn predicate_statement(
         &mut self,
-        predicate: &CheckedPredicate,
+        predicate: &PredicateDraft,
         cx: &StatementCx<'_>,
     ) -> Result<Statement, SemanticCheckRefusal> {
         fold(
@@ -698,7 +697,7 @@ impl Lowering<'_> {
 
     fn fraction_statement(
         &mut self,
-        fraction: &FractionMeasure,
+        fraction: &FractionDraft,
         cx: &StatementCx<'_>,
     ) -> Result<Statement, SemanticCheckRefusal> {
         let predicate = self.predicate_statement(&fraction.predicate, cx)?;
@@ -717,7 +716,7 @@ impl Lowering<'_> {
     /// The statement of `measure` and the type of a bound on it.
     fn measure_statement(
         &mut self,
-        measure: &BoundedMeasure,
+        measure: &MeasureDraft,
         cx: &StatementCx<'_>,
     ) -> Result<(Statement, Threshold), SemanticCheckRefusal> {
         let time = || {
@@ -727,30 +726,28 @@ impl Lowering<'_> {
                 .ok_or_else(|| stage_fault(cx.at, "elapsed-claim-has-a-time-unit"))
         };
         let threshold = match measure {
-            BoundedMeasure::Accumulate { .. } => {
-                cx.reward_unit.map_or(Threshold::Rational, |unit| {
-                    Threshold::Quantity(unit.clone())
-                })
-            }
-            BoundedMeasure::Steps { .. } => Threshold::Integer,
-            BoundedMeasure::Elapsed { .. } => Threshold::Quantity(time()?),
-            BoundedMeasure::Fraction(_) => Threshold::Rational,
+            MeasureDraft::Accumulate { .. } => cx.reward_unit.map_or(Threshold::Rational, |unit| {
+                Threshold::Quantity(unit.clone())
+            }),
+            MeasureDraft::Steps { .. } => Threshold::Integer,
+            MeasureDraft::Elapsed { .. } => Threshold::Quantity(time()?),
+            MeasureDraft::Fraction(_) => Threshold::Rational,
         };
         let statement = match measure {
-            BoundedMeasure::Accumulate {
+            MeasureDraft::Accumulate {
                 from,
                 until,
                 within,
                 timed_within,
                 ..
             }
-            | BoundedMeasure::Steps {
+            | MeasureDraft::Steps {
                 from,
                 until,
                 within,
                 timed_within,
             } => {
-                let kind = if matches!(measure, BoundedMeasure::Steps { .. }) {
+                let kind = if matches!(measure, MeasureDraft::Steps { .. }) {
                     "steps"
                 } else {
                     "accumulate"
@@ -765,7 +762,7 @@ impl Lowering<'_> {
                     ("within", within),
                 ])
             }
-            BoundedMeasure::Elapsed {
+            MeasureDraft::Elapsed {
                 from,
                 until,
                 within,
@@ -780,7 +777,7 @@ impl Lowering<'_> {
                     ("within", Statement::quantity(time()?, within)),
                 ])
             }
-            BoundedMeasure::Fraction(fraction) => self.fraction_statement(fraction, cx)?,
+            MeasureDraft::Fraction(fraction) => self.fraction_statement(fraction, cx)?,
         };
         Ok((statement, threshold))
     }
@@ -798,9 +795,9 @@ impl Lowering<'_> {
             })
         };
         Ok(match &cx.claim.form {
-            ProbForm::Probability { bound, event } => {
+            ProbFormDraft::Probability { bound, event } => {
                 let event = match event {
-                    Event::Formula { formula, .. } => {
+                    EventDraft::Formula { formula, .. } => {
                         let (root, nodes, capture) = self.formula_statement(formula, cx)?;
                         uses.formula = Some(capture);
                         Statement::Aggregate(vec![
@@ -808,7 +805,7 @@ impl Lowering<'_> {
                             ("formula", Statement::Formula { root, nodes }),
                         ])
                     }
-                    Event::Compare { measure, bound } => {
+                    EventDraft::Compare { measure, bound } => {
                         let (measure, threshold) = self.measure_statement(measure, cx)?;
                         let bound = self.bound_statement(bound, &threshold, cx)?;
                         Statement::Aggregate(vec![
@@ -825,7 +822,7 @@ impl Lowering<'_> {
                     ("bound", bound),
                 ])
             }
-            ProbForm::Quantile {
+            ProbFormDraft::Quantile {
                 q,
                 measure,
                 threshold,
@@ -840,7 +837,7 @@ impl Lowering<'_> {
                     ("bound", bound),
                 ])
             }
-            ProbForm::MeanOfFraction { bound, fraction } => {
+            ProbFormDraft::MeanOfFraction { bound, fraction } => {
                 let measure = self.fraction_statement(fraction, cx)?;
                 let bound = self.bound_statement(bound, &Threshold::Rational, cx)?;
                 Statement::Aggregate(vec![
@@ -849,7 +846,7 @@ impl Lowering<'_> {
                     ("bound", bound),
                 ])
             }
-            ProbForm::LongRunFraction {
+            ProbFormDraft::LongRunFraction {
                 bound,
                 predicate,
                 weight,
@@ -863,10 +860,10 @@ impl Lowering<'_> {
                     ("bound", bound),
                 ])
             }
-            ProbForm::Reach { bound, target } => {
+            ProbFormDraft::Reach { bound, target } => {
                 let target = match target {
-                    ReachTarget::Eventually(predicate) | ReachTarget::Always(predicate) => {
-                        let name = if matches!(target, ReachTarget::Always(_)) {
+                    ReachDraft::Eventually(predicate) | ReachDraft::Always(predicate) => {
+                        let name = if matches!(target, ReachDraft::Always(_)) {
                             "always"
                         } else {
                             "eventually"
@@ -874,7 +871,7 @@ impl Lowering<'_> {
                         let predicate = self.predicate_statement(predicate, cx)?;
                         Statement::Aggregate(vec![kind(name), ("predicate", predicate)])
                     }
-                    ReachTarget::Until(left, right) => {
+                    ReachDraft::Until(left, right) => {
                         let left = self.predicate_statement(left, cx)?;
                         let right = self.predicate_statement(right, cx)?;
                         Statement::Aggregate(vec![kind("until"), ("left", left), ("right", right)])
@@ -883,7 +880,7 @@ impl Lowering<'_> {
                 let bound = self.bound_statement(bound, &Threshold::Rational, cx)?;
                 Statement::Aggregate(vec![kind("reach"), ("target", target), ("bound", bound)])
             }
-            ProbForm::ExpectedReward { bound, until, .. } => {
+            ProbFormDraft::ExpectedReward { bound, until, .. } => {
                 let until = self.predicate_statement(until, cx)?;
                 let bound = self.bound_statement(bound, &reward(), cx)?;
                 Statement::Aggregate(vec![
@@ -892,7 +889,7 @@ impl Lowering<'_> {
                     ("bound", bound),
                 ])
             }
-            ProbForm::MeanTime { bound, until } => {
+            ProbFormDraft::MeanTime { bound, until } => {
                 let unit = cx
                     .claim
                     .time_unit
@@ -914,7 +911,7 @@ impl Lowering<'_> {
     #[implements("FR-531-AC-65")]
     fn formula_statement(
         &mut self,
-        formula: &CheckedTemporalFormula,
+        formula: &TemporalFormulaDraft,
         cx: &StatementCx<'_>,
     ) -> Result<(NodeKey, Vec<NodeKey>, usize), SemanticCheckRefusal> {
         let conditions: BTreeMap<usize, FormulaCondition<'_>> = formula
@@ -1011,7 +1008,7 @@ fn place_step_order(step: &ClockPlaceStep) -> ClockStepOrder {
 /// a part with no data predicate.
 #[derive(Clone, Copy)]
 enum PredicateNode<'p> {
-    Predicate(&'p CheckedPredicate),
+    Predicate(&'p PredicateDraft),
     True,
 }
 
@@ -1030,7 +1027,7 @@ struct PredicateWalk<'w, 'l, 'p> {
 /// An open clock-reading predicate: what the parts lower against, and the
 /// parts lowered so far.
 struct OpenParts<'p> {
-    parts: &'p [ClaimClockPart],
+    parts: &'p [ClockPartDraft],
     fields: Vec<ClockFieldDraft>,
     owner: NodeKey,
     unit: NodeKey,
@@ -1202,8 +1199,7 @@ mod stack_safe_tests {
     use super::*;
     use crate::check::family::fixtures::{empty_scope, root_location};
     use crate::check::probabilistic::{
-        ModelSubjectRef, OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
-        ProbScheduler,
+        OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
     };
     use crate::check::timed_model::ClockConstraintDraft;
     use crate::check::{AdmittedModel, OccurrenceKey};
@@ -1216,6 +1212,7 @@ mod stack_safe_tests {
     use crate::small_stack::on_small_stack;
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
+    use filament_checked::model::probabilistic::{ModelSubjectRef, ProbScheduler};
     use filament_checked::model::timed::ClockId;
     use filament_exact::{Meter, Origin, Role};
     use filament_semantic_value::selection::DefinitionRef;
@@ -1227,7 +1224,7 @@ mod stack_safe_tests {
     impl Lowering<'_> {
         fn predicate_statement_recursive(
             &mut self,
-            predicate: &CheckedPredicate,
+            predicate: &PredicateDraft,
             cx: &StatementCx<'_>,
         ) -> Result<Statement, SemanticCheckRefusal> {
             if let Some(parts) = predicate.clock_parts() {
@@ -1243,7 +1240,7 @@ mod stack_safe_tests {
 
         fn clock_predicate_statement_recursive(
             &mut self,
-            parts: &[ClaimClockPart],
+            parts: &[ClockPartDraft],
             cx: &StatementCx<'_>,
         ) -> Result<Statement, SemanticCheckRefusal> {
             let broken = |rule: &'static str| stage_fault(cx.at, rule);
@@ -1369,7 +1366,9 @@ mod stack_safe_tests {
         OccurrenceKey::new(fixture_key("claim"), Origin::new(Role::new("claim"), 0))
     }
 
-    fn constraint(&(clock, op, bound): &(usize, ClockOp, i64)) -> filament_checked::model::timed::CheckedClockConstraint {
+    fn constraint(
+        &(clock, op, bound): &(usize, ClockOp, i64),
+    ) -> filament_checked::model::timed::CheckedClockConstraint {
         filament_checked::construct::checked_clock_constraint(
             ClockId::from_index(clock),
             Vec::new(),
@@ -1419,13 +1418,11 @@ mod stack_safe_tests {
         BODY.with(Clone::clone)
     }
 
-    fn predicate(shape: &Shape) -> CheckedPredicate {
+    fn predicate(shape: &Shape) -> PredicateDraft {
         match shape {
-            Shape::Data => CheckedPredicate::of_source_body(data_body(), 0),
-            Shape::Package => {
-                CheckedPredicate::of_package(occurrence(), fixture_key("predicate"), 0)
-            }
-            Shape::Clocked(parts) => CheckedPredicate::clocked(
+            Shape::Data => PredicateDraft::of_source_body(data_body(), 0),
+            Shape::Package => PredicateDraft::of_package(occurrence(), fixture_key("predicate"), 0),
+            Shape::Clocked(parts) => PredicateDraft::clocked(
                 0,
                 parts
                     .iter()
@@ -1575,8 +1572,8 @@ mod stack_safe_tests {
             .with_alias("m")
     }
 
-    fn claim(context: Context) -> CheckedProbabilisticClaim {
-        let mut claim = CheckedProbabilisticClaim::of_package_claim(PackageProbabilityClaimForm {
+    fn claim(context: Context) -> ClaimDraft {
+        let mut claim = ClaimDraft::of_package_claim(PackageProbabilityClaimForm {
             occurrence: occurrence(),
             name: "C".to_owned(),
             span: fsl_foundation::Span { start: 0, end: 0 },
@@ -1620,7 +1617,7 @@ mod stack_safe_tests {
     /// every node the lowering holds afterwards, which is the log of what
     /// was inserted.
     fn lowered(
-        checked: &CheckedPredicate,
+        checked: &PredicateDraft,
         context: Context,
         walk: bool,
     ) -> (Result<NodeKey, String>, BTreeSet<NodeKey>) {
@@ -1747,9 +1744,9 @@ mod stack_safe_tests {
         const DEPTH: usize = 10_000;
         on_small_stack(|| {
             // Built in a loop; dropped by the predicate's iterative drop.
-            let mut checked = CheckedPredicate::clocked(0, vec![(None, Vec::new())]);
+            let mut checked = PredicateDraft::clocked(0, vec![(None, Vec::new())]);
             for _ in 0..DEPTH {
-                checked = CheckedPredicate::clocked(0, vec![(Some(checked), Vec::new())]);
+                checked = PredicateDraft::clocked(0, vec![(Some(checked), Vec::new())]);
             }
             let (outcome, nodes) = lowered(&checked, FULL, true);
             outcome.expect("the nesting lowers");

@@ -18,10 +18,13 @@ use fsl_forms::{AnchorSite, JoinPolicy, ParallelForm, ProtocolDeclarationForm, R
 use fsl_foundation::Span;
 
 use super::refusal;
-use super::types::{CausalEdge, CheckedControl, CheckedControlTree, EdgeKind, Port, PortRef};
 use crate::check::refusal::{internal::semantic_key, KeyFault};
 use crate::check::refusal::{ProtocolAnchorCause, SemanticCheckRefusal};
+use filament_checked::construct;
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::protocol::{
+    CausalEdge, CheckedControl, CheckedControlTree, EdgeKind, Port, PortRef,
+};
 
 /// A protocol form the structural edges need and S2 did not supply.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -106,7 +109,7 @@ pub(crate) fn repeat_body(
     form: &RepeatForm,
 ) -> Option<ProtocolNodeId> {
     control
-        .children
+        .children()
         .iter()
         .copied()
         .find(|child| contains(form.body, protocol.declarations[child.index()].name.span))
@@ -117,17 +120,11 @@ fn contains(outer: Span, inner: Span) -> bool {
 }
 
 fn enter(node: usize) -> PortRef {
-    PortRef {
-        node: ProtocolNodeId::new(node),
-        port: Port::Enter,
-    }
+    construct::protocol_port(ProtocolNodeId::new(node), Port::Enter)
 }
 
 fn exit(node: usize) -> PortRef {
-    PortRef {
-        node: ProtocolNodeId::new(node),
-        port: Port::Exit,
-    }
+    construct::protocol_port(ProtocolNodeId::new(node), Port::Exit)
 }
 
 /// The direct children of every declaration, in authored order, read from
@@ -174,7 +171,7 @@ struct Builder<'p> {
 
 impl Builder<'_> {
     fn edge(&mut self, kind: EdgeKind, from: PortRef, to: PortRef) {
-        self.edges.push(CausalEdge { kind, from, to });
+        self.edges.push(construct::causal_edge(kind, from, to));
     }
 
     fn children(&self, node: usize) -> &[usize] {
@@ -345,17 +342,17 @@ pub(super) fn compile(
         for &child in children.iter().rev() {
             stack.push((child, path.clone()));
         }
-        controls.push(CheckedControl {
-            node: ProtocolNodeId::new(node),
-            kind: declaration.kind,
-            name: declaration.name.name.clone(),
+        controls.push(construct::checked_control(
+            ProtocolNodeId::new(node),
+            declaration.kind,
+            declaration.name.name.clone(),
             path,
-            children: children.into_iter().map(ProtocolNodeId::new).collect(),
-            observe_only: declaration.observe_only,
-        });
+            children.into_iter().map(ProtocolNodeId::new).collect(),
+            declaration.observe_only,
+        ));
     }
     for control in &controls {
-        if let Err(shape) = builder.structural(control.node.index()) {
+        if let Err(shape) = builder.structural(control.node().index()) {
             return Err(fault(shape.invariant()));
         }
     }
@@ -396,7 +393,7 @@ pub(super) fn compile(
         }
     }
 
-    let tree = CheckedControlTree { controls };
+    let tree = construct::checked_control_tree(controls);
     let refusals = cycles(protocol, &tree, &builder.edges);
     if refusals.is_empty() {
         Ok(Compiled {
@@ -423,12 +420,9 @@ impl PortGraph {
     ) -> Self {
         let mut index = BTreeMap::new();
         let mut ports = Vec::new();
-        for control in &tree.controls {
+        for control in tree.controls() {
             for port in [Port::Enter, Port::Exit] {
-                let port = PortRef {
-                    node: control.node,
-                    port,
-                };
+                let port = construct::protocol_port(control.node(), port);
                 index.insert(port, ports.len());
                 ports.push(port);
             }
@@ -439,22 +433,16 @@ impl PortGraph {
                 next[from].push(to);
             }
         };
-        for control in &tree.controls {
-            if is_leaf(control.kind) {
+        for control in tree.controls() {
+            if is_leaf(control.kind()) {
                 link(
-                    PortRef {
-                        node: control.node,
-                        port: Port::Enter,
-                    },
-                    PortRef {
-                        node: control.node,
-                        port: Port::Exit,
-                    },
+                    construct::protocol_port(control.node(), Port::Enter),
+                    construct::protocol_port(control.node(), Port::Exit),
                 );
             }
         }
         for edge in edges.iter().filter(|edge| keep(edge)) {
-            link(edge.from, edge.to);
+            link(edge.from(), edge.to());
         }
         Self { ports, next }
     }
@@ -478,18 +466,18 @@ fn cycles(
     tree: &CheckedControlTree,
     edges: &[CausalEdge],
 ) -> Vec<(Span, SemanticCheckRefusal)> {
-    let graph = PortGraph::new(tree, edges, |edge| edge.kind != EdgeKind::RepeatBack);
+    let graph = PortGraph::new(tree, edges, |edge| edge.kind() != EdgeKind::RepeatBack);
     let position: BTreeMap<ProtocolNodeId, usize> = tree
-        .controls
+        .controls()
         .iter()
         .enumerate()
-        .map(|(position, control)| (control.node, position))
+        .map(|(position, control)| (control.node(), position))
         .collect();
     let mut refusals = Vec::new();
     for component in graph.cycles() {
         let mut nodes: Vec<ProtocolNodeId> = component
             .iter()
-            .map(|&port| graph.ports[port].node)
+            .map(|&port| graph.ports[port].node())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -523,17 +511,17 @@ pub(super) fn progress(
     // Children follow their parent in tree order, so a reverse walk sees
     // every child before its parent.
     let mut steps: BTreeMap<ProtocolNodeId, bool> = BTreeMap::new();
-    for control in tree.controls.iter().rev() {
+    for control in tree.controls().iter().rev() {
         let child = |index: usize| {
             control
-                .children
+                .children()
                 .get(index)
                 .and_then(|child| steps.get(child))
                 .copied()
                 .unwrap_or(false)
         };
         use ProtocolNodeKind as K;
-        let necessarily = match control.kind {
+        let necessarily = match control.kind() {
             K::Send | K::Receive | K::Attempt | K::Effect | K::Event | K::Commit | K::Fence => true,
             K::Await | K::Parallel => true,
             K::Check | K::Finish | K::CompensateTemplate => false,
@@ -545,12 +533,12 @@ pub(super) fn progress(
                 let form = protocol
                     .repeats
                     .iter()
-                    .find(|repeat| repeat.declaration == control.node.index());
+                    .find(|repeat| repeat.declaration == control.node().index());
                 let entered = form
                     .and_then(|form| form.max.as_ref())
                     .is_none_or(|max| max.value >= 1);
                 !nested_false_feasible
-                    .get(&control.node)
+                    .get(&control.node())
                     .copied()
                     .unwrap_or(false)
                     && entered
@@ -560,25 +548,25 @@ pub(super) fn progress(
             }
             K::Branch | K::Case => child(0),
             K::Sequence => control
-                .children
+                .children()
                 .iter()
                 .any(|child| steps.get(child).copied().unwrap_or(false)),
             K::Choice => control
-                .children
+                .children()
                 .iter()
                 .all(|child| steps.get(child).copied().unwrap_or(false)),
         };
-        steps.insert(control.node, necessarily);
+        steps.insert(control.node(), necessarily);
     }
     let mut refusals = Vec::new();
-    for control in &tree.controls {
-        if control.kind != ProtocolNodeKind::Repeat {
+    for control in tree.controls() {
+        if control.kind() != ProtocolNodeKind::Repeat {
             continue;
         }
         let Some(form) = protocol
             .repeats
             .iter()
-            .find(|repeat| repeat.declaration == control.node.index())
+            .find(|repeat| repeat.declaration == control.node().index())
         else {
             continue;
         };
@@ -647,18 +635,18 @@ pub(crate) fn dominates(
     let mut passes: BTreeMap<ProtocolNodeId, bool> = BTreeMap::new();
     // Children follow their parent in tree order, so the reverse order
     // decides every child before its parent.
-    for control in tree.controls.iter().rev() {
+    for control in tree.controls().iter().rev() {
         let child = |node: &ProtocolNodeId| passes.get(node).copied().unwrap_or(false);
-        let passed = match control.kind {
-            K::Sequence | K::Branch | K::Case => control.children.iter().any(child),
+        let passed = match control.kind() {
+            K::Sequence | K::Branch | K::Case => control.children().iter().any(child),
             K::Parallel => {
                 let required = protocol
                     .parallels
                     .iter()
-                    .find(|parallel| parallel.declaration == control.node.index())
+                    .find(|parallel| parallel.declaration == control.node().index())
                     .map(required_labels)
                     .unwrap_or_default();
-                control.children.iter().any(|branch| {
+                control.children().iter().any(|branch| {
                     protocol
                         .declarations
                         .get(branch.index())
@@ -680,27 +668,27 @@ pub(crate) fn dominates(
             | K::Check
             | K::Fence
             | K::Finish
-            | K::CompensateTemplate => control.node == commit,
+            | K::CompensateTemplate => control.node() == commit,
         };
-        passes.insert(control.node, passed);
+        passes.insert(control.node(), passed);
     }
 
     let mut parent: BTreeMap<ProtocolNodeId, &CheckedControl> = BTreeMap::new();
-    for control in &tree.controls {
-        for child in &control.children {
+    for control in tree.controls() {
+        for child in control.children() {
             parent.insert(*child, control);
         }
     }
     let mut current = effect;
     // Each step moves to a strict ancestor, so the walk ends within the
     // tree's size; the bound guards a malformed parent map.
-    for _ in 0..tree.controls.len() {
+    for _ in 0..tree.controls().len() {
         let Some(holder) = parent.get(&current) else {
             return false;
         };
-        if holder.kind == K::Sequence {
+        if holder.kind() == K::Sequence {
             let earlier = holder
-                .children
+                .children()
                 .iter()
                 .take_while(|child| **child != current);
             if earlier
@@ -710,7 +698,7 @@ pub(crate) fn dominates(
                 return true;
             }
         }
-        current = holder.node;
+        current = holder.node();
     }
     false
 }

@@ -5592,12 +5592,12 @@ fn a_whole_model_role_on_a_shared_alias_selects_its_own_units_package() {
         let protocol = checked
             .protocols()
             .iter()
-            .find(|protocol| protocol.name == name)
+            .find(|protocol| protocol.name() == name)
             .unwrap_or_else(|| panic!("{name} is checked"));
-        let [role] = protocol.roles.as_slice() else {
-            panic!("{name} has one role: {:?}", protocol.roles);
+        let [role] = protocol.roles() else {
+            panic!("{name} has one role: {:?}", protocol.roles());
         };
-        role.model_selection.clone()
+        role.model_selection().clone()
     };
     assert_eq!(selection("Pa").as_deref(), Some("example/config-version"));
     assert_eq!(

@@ -44,12 +44,11 @@ use crate::check::node_key::{
     BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, NodeTag, Operation,
     OperationLaw, Operator, TupleMember, TupleTerm,
 };
-use crate::check::protocol_clause::{CheckedControl, CheckedControlTree};
-use crate::check::protocol_obligation::CheckedCommit;
-use crate::check::protocol_slots::CheckedNodeBody;
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::value::member::Member;
-use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::protocol::{
+    CheckedCommit, CheckedControl, CheckedControlTree, CheckedNodeBody, ProtocolNodeId,
+};
 use filament_checked::CheckedBody;
 
 /// The nodes one protocol `attempt` names, which are keyed after the
@@ -153,11 +152,15 @@ impl Lowering<'_> {
                 .collect(),
             own: BTreeMap::new(),
             anchored: BTreeMap::new(),
-            bodies: slots.bodies.iter().map(|body| (body.node, body)).collect(),
+            bodies: slots
+                .bodies
+                .iter()
+                .map(|body| (body.node(), body))
+                .collect(),
             slot_names: slots
                 .binders
                 .iter()
-                .map(|binder| binder.name.clone())
+                .map(|binder| binder.name().to_owned())
                 .collect(),
         };
         for (anchor, target) in protocol
@@ -187,22 +190,22 @@ impl Lowering<'_> {
             .binders
             .iter()
             .enumerate()
-            .filter_map(|(slot, binder)| binder.node.map(|node| (node, slot)))
+            .filter_map(|(slot, binder)| binder.node().map(|node| (node, slot)))
             .collect();
-        for control in &tree.controls {
-            let Some(&slot) = introduced.get(&control.node) else {
+        for control in tree.controls() {
+            let Some(&slot) = introduced.get(&control.node()) else {
                 continue;
             };
-            let location = protocol_location(name, ProtocolSite::Control(&control.path));
+            let location = protocol_location(name, ProtocolSite::Control(&control.path()));
             let level = slots
                 .entries
-                .get(&control.node)
+                .get(&control.node())
                 .ok_or_else(unchecked)?
                 .len();
             let declared = slots.binders.get(slot).ok_or_else(unchecked)?;
             let binder = self.protocol_binder(declared, slot, level, &location)?;
             controls.binders.insert(slot, binder.clone());
-            controls.own.insert(control.node, binder);
+            controls.own.insert(control.node(), binder);
         }
 
         let declarations = control_declarations(name, tree);
@@ -213,12 +216,12 @@ impl Lowering<'_> {
             // A branch's or a case's body is held by its `parallel` or its
             // `choice`, which reads it.
             if matches!(
-                control.kind,
+                control.kind(),
                 ProtocolNodeKind::Branch | ProtocolNodeKind::Case
             ) {
                 continue;
             }
-            let location = protocol_location(name, ProtocolSite::Control(&control.path));
+            let location = protocol_location(name, ProtocolSite::Control(&control.path()));
             let declaration = declarations
                 .get(&node)
                 .ok_or_else(unchecked)?
@@ -271,7 +274,7 @@ impl Lowering<'_> {
             .iter()
             .map(|slot| controls.binders.get(slot).cloned().ok_or_else(unchecked))
             .collect::<Result<Vec<_>, _>>()?;
-        let root = keys.get(&root.node).cloned().ok_or_else(unchecked)?;
+        let root = keys.get(&root.node()).cloned().ok_or_else(unchecked)?;
         Ok(Run {
             root,
             readable,
@@ -324,23 +327,23 @@ impl Lowering<'_> {
             let via = checked
                 .vias
                 .iter()
-                .find(|via| via.node == node)
+                .find(|via| via.node() == node)
                 .ok_or_else(unchecked)?;
             controls
                 .inputs
                 .channels
                 .iter()
-                .find(|(declared, _)| *declared == via.channel)
+                .find(|(declared, _)| *declared == via.channel())
                 .map(|(_, key)| MemberTerm::bound("channel", LeafTerm::reference(key.clone())))
                 .ok_or_else(unchecked)
         };
         let entry = checked.slots.entries.get(&node).ok_or_else(unchecked)?;
         let related = self.related_arguments(controls, node, entry, location)?;
 
-        let mut result = match control.kind {
+        let mut result = match control.kind() {
             ProtocolNodeKind::Sequence => {
                 let children = control
-                    .children
+                    .children()
                     .iter()
                     .map(key_of)
                     .collect::<Result<Vec<_>, _>>()?;
@@ -509,7 +512,7 @@ impl Lowering<'_> {
                 let awaited = checked
                     .awaits
                     .iter()
-                    .find(|awaited| awaited.node == node)
+                    .find(|awaited| awaited.node() == node)
                     .ok_or_else(unchecked)?;
                 let (kind, target) = match controls.template_of(node) {
                     Some(index) => (
@@ -526,15 +529,15 @@ impl Lowering<'_> {
                     member("kind", self.text_literal(kind, location)?),
                     member("target", LeafTerm::reference_node(target)),
                 ]);
-                let clock = self.text_literal(&awaited.clock, location)?;
+                let clock = self.text_literal(&awaited.clock(), location)?;
                 let within = GroupTerm::new(vec![
                     member(
                         "lower",
-                        self.integer_literal(Integer::from(awaited.within.lower), location)?,
+                        self.integer_literal(Integer::from(awaited.within().lower()), location)?,
                     ),
                     member(
                         "upper",
-                        self.integer_literal(Integer::from(awaited.within.upper), location)?,
+                        self.integer_literal(Integer::from(awaited.within().upper()), location)?,
                     ),
                 ]);
                 (
@@ -570,7 +573,7 @@ impl Lowering<'_> {
             | ProtocolNodeKind::Finish
             | ProtocolNodeKind::CompensateTemplate => return Err(unchecked()),
         };
-        if control.observe_only {
+        if control.observe_only() {
             result.1.push(MemberTerm::bound(
                 "boundary",
                 self.text_literal("observe-only", location)?,
@@ -596,21 +599,21 @@ impl Lowering<'_> {
             .form
             .parallels
             .iter()
-            .find(|parallel| parallel.declaration == control.node.index())
+            .find(|parallel| parallel.declaration == control.node().index())
             .ok_or_else(unchecked)?;
-        let mut branches: Vec<(&str, NodeRef)> = Vec::with_capacity(control.children.len());
-        for branch in &control.children {
+        let mut branches: Vec<(&str, NodeRef)> = Vec::with_capacity(control.children().len());
+        for branch in control.children() {
             let branch = protocol
                 .checked
                 .controls
                 .control(*branch)
-                .filter(|branch| branch.kind == ProtocolNodeKind::Branch)
+                .filter(|branch| branch.kind() == ProtocolNodeKind::Branch)
                 .ok_or_else(unchecked)?;
-            let [body] = branch.children[..] else {
+            let [body] = branch.children()[..] else {
                 return Err(unchecked());
             };
             let body = keys.get(&body).cloned().ok_or_else(unchecked)?;
-            branches.push((branch.name.as_str(), body));
+            branches.push((branch.name(), body));
         }
         branches.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
         let mut records = Vec::with_capacity(branches.len());
@@ -639,7 +642,7 @@ impl Lowering<'_> {
                     .checked
                     .pending_predicate_joins
                     .iter()
-                    .find(|join| join.node == control.node)
+                    .find(|join| join.node == control.node())
                     .and_then(|join| self.functions.get(join.function).cloned().flatten())
                     .ok_or_else(unchecked)?;
                 join.push(member("predicate", LeafTerm::reference_node(function)));
@@ -697,36 +700,37 @@ impl Lowering<'_> {
             .form
             .choices
             .iter()
-            .find(|choice| choice.declaration == control.node.index())
+            .find(|choice| choice.declaration == control.node().index())
             .ok_or_else(unchecked)?;
         let checked = protocol
             .checked
             .slots
             .choices
             .iter()
-            .find(|choice| choice.node == control.node)
+            .find(|choice| choice.node() == control.node())
             .ok_or_else(unchecked)?;
         let owner = controls.role(&form.owner.name).ok_or_else(unchecked)?;
-        let visible = self.visible_entries(controls, &checked.visible, entry, location)?;
-        let mut cases: Vec<(&str, LeafTerm, NodeRef)> = Vec::with_capacity(control.children.len());
-        for case in &control.children {
+        let visible = self.visible_entries(controls, &checked.visible(), entry, location)?;
+        let mut cases: Vec<(&str, LeafTerm, NodeRef)> =
+            Vec::with_capacity(control.children().len());
+        for case in control.children() {
             let case = protocol
                 .checked
                 .controls
                 .control(*case)
-                .filter(|case| case.kind == ProtocolNodeKind::Case)
+                .filter(|case| case.kind() == ProtocolNodeKind::Case)
                 .ok_or_else(unchecked)?;
-            let [body] = case.children[..] else {
+            let [body] = case.children()[..] else {
                 return Err(unchecked());
             };
             let body = keys.get(&body).cloned().ok_or_else(unchecked)?;
             let guard = checked
-                .cases
+                .cases()
                 .iter()
-                .find(|checked| checked.name == case.name)
+                .find(|checked| checked.name() == case.name())
                 .ok_or_else(unchecked)?;
-            let guard = self.scoped_body(controls, &guard.guard, entry, location)?;
-            cases.push((case.name.as_str(), guard, body));
+            let guard = self.scoped_body(controls, &guard.guard(), entry, location)?;
+            cases.push((case.name(), guard, body));
         }
         cases.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
         let mut records = Vec::with_capacity(cases.len());
@@ -765,18 +769,18 @@ impl Lowering<'_> {
             .form
             .repeats
             .iter()
-            .find(|repeat| repeat.declaration == control.node.index())
+            .find(|repeat| repeat.declaration == control.node().index())
             .ok_or_else(unchecked)?;
         let checked = protocol
             .checked
             .slots
             .repeats
             .iter()
-            .find(|repeat| repeat.node == control.node)
+            .find(|repeat| repeat.node() == control.node())
             .ok_or_else(unchecked)?;
         let within = |span: fsl_foundation::Span| {
             control
-                .children
+                .children()
                 .iter()
                 .copied()
                 .find(|child| {
@@ -798,34 +802,34 @@ impl Lowering<'_> {
             Some(span) => BindingValue::Group(GroupTerm::references_nodes([within(span)?])),
         };
         let owner = controls.role(&form.owner.name).ok_or_else(unchecked)?;
-        let decision_readable = &checked.decision_readable;
+        let decision_readable = &checked.decision_readable();
         let visible =
-            self.visible_entries(controls, &checked.visible, decision_readable, location)?;
-        let maximum = match checked.max {
+            self.visible_entries(controls, &checked.visible(), decision_readable, location)?;
+        let maximum = match checked.maximum() {
             None => empty_group(),
             Some(max) => BindingValue::Group(GroupTerm::new(vec![GroupMember::Leaf(
                 self.integer_literal(Integer::from(max), location)?,
             )])),
         };
-        let proof = match &checked.loop_proof {
+        let proof = match &checked.loop_proof() {
             None => Vec::new(),
             Some(proof) => vec![
                 member(
                     "invariant",
-                    self.scoped_body(controls, &proof.invariant, decision_readable, location)?,
+                    self.scoped_body(controls, &proof.invariant(), decision_readable, location)?,
                 ),
                 member(
                     "variant",
-                    self.scoped_body(controls, &proof.variant, decision_readable, location)?,
+                    self.scoped_body(controls, &proof.variant(), decision_readable, location)?,
                 ),
             ],
         };
-        let guard_readable = if checked.post_test {
+        let guard_readable = if checked.post_test() {
             decision_readable
         } else {
             entry
         };
-        let guard = self.scoped_body(controls, &checked.guard, guard_readable, location)?;
+        let guard = self.scoped_body(controls, &checked.guard(), guard_readable, location)?;
         let mut arguments = vec![
             MemberTerm::bound("owner", LeafTerm::reference(owner)),
             MemberTerm::binding("visible", visible),
@@ -835,7 +839,7 @@ impl Lowering<'_> {
             MemberTerm::bound("body", LeafTerm::reference_node(body)),
             MemberTerm::binding("exhausted", exhausted),
         ];
-        if checked.post_test {
+        if checked.post_test() {
             arguments.push(MemberTerm::bound(
                 "test",
                 self.text_literal("post", location)?,
@@ -933,7 +937,7 @@ impl Lowering<'_> {
                 .relationships
                 .get(related.relationship)
                 .ok_or_else(unchecked)?;
-            let relationship = self.model_node(&relationship.key, location)?;
+            let relationship = self.model_node(&relationship.key(), location)?;
             let from = self.scoped_body(controls, &related.ends[0], &readable, location)?;
             let to = self.scoped_body(controls, &related.ends[1], &readable, location)?;
             let canonical = |term: &LeafTerm| {
@@ -973,7 +977,7 @@ impl Lowering<'_> {
             .controls
             .control(node)
             .ok_or_else(unchecked)?
-            .path;
+            .path();
         let protocol = &controls.protocol.form.name.name;
         let mut position = 0;
         let mut canonical_positions = vec![0; records.len()];
@@ -1058,9 +1062,9 @@ impl Lowering<'_> {
         if own {
             scope.push(controls.own.get(&node).cloned().ok_or_else(unchecked)?);
         }
-        let slot_names = checked_slot_names(&body.slot_names, &controls.slot_names, location)?;
+        let slot_names = checked_slot_names(&body.slot_names(), &controls.slot_names, location)?;
         let mut binders = Binders::new(slot_names, &scope);
-        self.expression(body.body.root(), &mut binders)
+        self.expression(body.body().root(), &mut binders)
     }
 }
 
@@ -1081,26 +1085,26 @@ fn control_declarations(
 ) -> BTreeMap<ProtocolNodeId, Vec<String>> {
     let mut holder: BTreeMap<ProtocolNodeId, Vec<String>> = BTreeMap::new();
     let mut declarations = BTreeMap::new();
-    for (index, control) in tree.controls.iter().enumerate() {
-        let base = match holder.remove(&control.node) {
+    for (index, control) in tree.controls().iter().enumerate() {
+        let base = match holder.remove(&control.node()) {
             Some(base) => base,
             None if index == 0 => vec![protocol.to_owned(), "run".to_owned()],
             None => continue,
         };
         let mut own = base.clone();
-        own.push(control.name.clone());
+        own.push(control.name().to_owned());
         let held = if matches!(
-            control.kind,
+            control.kind(),
             ProtocolNodeKind::Branch | ProtocolNodeKind::Case
         ) {
             base
         } else {
             own.clone()
         };
-        for child in &control.children {
+        for child in control.children() {
             holder.insert(*child, held.clone());
         }
-        declarations.insert(control.node, own);
+        declarations.insert(control.node(), own);
     }
     declarations
 }
@@ -1135,16 +1139,16 @@ impl AwaitParts {
     /// apart by the spans S2 records for them.
     fn of(
         protocol: &fsl_forms::ProtocolDeclarationForm,
-        control: &crate::check::protocol_clause::CheckedControl,
+        control: &filament_checked::model::protocol::CheckedControl,
     ) -> Option<Self> {
         let form = protocol
             .awaits
             .iter()
-            .find(|form| form.declaration == control.node.index())?;
+            .find(|form| form.declaration == control.node().index())?;
         let mut event = None;
         let mut then = None;
         let mut timeout = None;
-        for &child in &control.children {
+        for &child in control.children() {
             let span = protocol.declarations.get(child.index())?.name.span;
             if span == form.matched.span {
                 event = Some(child);
@@ -1175,9 +1179,9 @@ impl Controls<'_, '_> {
         self.protocol
             .checked
             .obligations
-            .compensations
+            .compensations()
             .iter()
-            .position(|template| template.name == declaration.name.name)
+            .position(|template| template.name() == declaration.name.name)
     }
 
     /// The node of the role named `name`.
@@ -1199,10 +1203,10 @@ impl Controls<'_, '_> {
         let tree = &self.protocol.checked.controls;
         let unchecked = || fault(&self.protocol.location(), KeyFault::UncheckedProtocolFact);
         let root = tree.root().ok_or_else(unchecked)?;
-        let mut order = Vec::with_capacity(tree.controls.len());
+        let mut order = Vec::with_capacity(tree.controls().len());
         // `false`: its names are being keyed; `true`: it is keyed.
         let mut state: BTreeMap<ProtocolNodeId, bool> = BTreeMap::new();
-        let mut stack = vec![(root.node, false)];
+        let mut stack = vec![(root.node(), false)];
         while let Some((node, expanded)) = stack.pop() {
             if expanded {
                 state.insert(node, true);
@@ -1217,7 +1221,7 @@ impl Controls<'_, '_> {
             state.insert(node, false);
             stack.push((node, true));
             let control = tree.control(node).ok_or_else(unchecked)?;
-            let mut names: Vec<ProtocolNodeId> = control.children.clone();
+            let mut names: Vec<ProtocolNodeId> = control.children().to_vec();
             match self.template_of(node) {
                 // A compensation anchor is keyed from its forward effect and
                 // its commit control (FSpec FR-466 "Compensation templates").
@@ -1226,11 +1230,11 @@ impl Controls<'_, '_> {
                         .protocol
                         .checked
                         .obligations
-                        .compensations
+                        .compensations()
                         .get(index)
                         .ok_or_else(unchecked)?;
-                    names.push(template.effect);
-                    if let CheckedCommit::Node(commit) = template.commit {
+                    names.push(template.effect());
+                    if let CheckedCommit::Node(commit) = template.commit() {
                         names.push(commit);
                     }
                 }

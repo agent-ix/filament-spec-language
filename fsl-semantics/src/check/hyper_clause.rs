@@ -859,7 +859,7 @@ impl OperationContractClaim {
 
 /// The code claim of a step relation (ADR-023 XC-1), present only when every
 /// execution's operation is bound to an implementation by `abstraction`.
-pub(crate) fn relation_code_claim(
+pub fn relation_code_claim(
     executions: &[filament_checked::model::hyper::RelationExecution],
     facts: &RelationFacts,
     abstraction: &CheckedAbstractionRelation,

@@ -10,7 +10,6 @@ use fsl_foundation::SourceIdentity;
 use super::super::{
     CheckCause, FslCheckedGraph, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures,
 };
-use super::CheckedProtocol;
 use crate::check::refusal::ProtocolAnchorCause;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::checking::CheckingLimits;
@@ -103,7 +102,8 @@ fn empty_scope_and_signatures() -> (Scope, Signatures) {
 /// [`super::check`]'s own result, for [`resolve_protocol`]'s return type
 /// (clippy's `type_complexity`: three levels of nesting is easier read
 /// as one name than inline).
-type CheckResult = Result<(CheckedProtocol, Vec<super::BoundAttempt>), Vec<SemanticCheckRefusal>>;
+type CheckResult =
+    Result<(super::ProtocolDraft, Vec<super::BoundAttempt>), Vec<SemanticCheckRefusal>>;
 
 fn resolve_protocol(declarations: &str) -> (String, ProtocolDeclarationForm, CheckResult) {
     let (text, assembled) = assemble(declarations);

@@ -231,7 +231,7 @@ pub struct TemporalDeclarations<'a> {
     pub(crate) models: &'a [AdmittedModel],
     /// The unit's checked protocol clauses, whose attempt nodes, branches
     /// and roots a fairness constraint may name (FR-212 "Targets at S3").
-    pub(crate) protocols: &'a [super::CheckedProtocol],
+    pub(crate) protocols: &'a [super::protocol_clause::ProtocolDraft],
     /// What a clause under the timed profile reads (FR-234).
     pub(crate) timed: TimedContext<'a>,
 }
@@ -1313,7 +1313,10 @@ enum TargetLookup {
 /// FR-430's form, with the protocol it names: `<protocol>` the root,
 /// `<protocol>::<node>` an attempt or compensation template and
 /// `<protocol>::<parallel>::<branch>` a branch.
-fn resolve_protocol_target(name: &str, protocols: &[super::CheckedProtocol]) -> TargetLookup {
+fn resolve_protocol_target(
+    name: &str,
+    protocols: &[super::protocol_clause::ProtocolDraft],
+) -> TargetLookup {
     let segments: Vec<&str> = name.split("::").collect();
     let Some((first, rest)) = segments.split_first() else {
         return TargetLookup::Missing;
@@ -1326,37 +1329,42 @@ fn resolve_protocol_target(name: &str, protocols: &[super::CheckedProtocol]) -> 
         [] => vec![CheckedProtocolTarget::Root],
         [node] => {
             let attempts = tree
-                .controls
+                .controls()
                 .iter()
                 .filter(|control| {
-                    control.step() == super::ControlStep::Attempt && control.name == *node
+                    control.step() == filament_checked::model::protocol::ControlStep::Attempt
+                        && control.name() == *node
                 })
-                .map(|control| CheckedProtocolTarget::AttemptNode { node: control.node });
+                .map(|control| CheckedProtocolTarget::AttemptNode {
+                    node: control.node(),
+                });
             let compensations = protocol
                 .obligations
-                .compensations
+                .compensations()
                 .iter()
                 .enumerate()
-                .filter(|(_, compensation)| compensation.name == *node)
+                .filter(|(_, compensation)| compensation.name() == *node)
                 .map(|(index, _)| CheckedProtocolTarget::CompensationTemplate { index });
             attempts.chain(compensations).collect()
         }
         [parallel, branch] => tree
-            .controls
+            .controls()
             .iter()
             .filter(|control| {
-                control.step() == super::ControlStep::Parallel && control.name == *parallel
+                control.step() == filament_checked::model::protocol::ControlStep::Parallel
+                    && control.name() == *parallel
             })
             .flat_map(|control| {
                 control
-                    .children
+                    .children()
                     .iter()
                     .filter_map(|child| tree.control(*child))
                     .filter(|child| {
-                        child.step() == super::ControlStep::Branch && child.name == *branch
+                        child.step() == filament_checked::model::protocol::ControlStep::Branch
+                            && child.name() == *branch
                     })
                     .map(|_| CheckedProtocolTarget::Branch {
-                        parallel: control.node,
+                        parallel: control.node(),
                         branch: (*branch).to_owned(),
                     })
             })

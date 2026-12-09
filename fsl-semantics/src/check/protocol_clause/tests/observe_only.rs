@@ -30,14 +30,12 @@ fn an_observe_only_step_checks() {
     assert_eq!(located_refusals(&by_role).len(), 0, "{by_role}");
     let graph = super::checks(&by_role);
     let checked_role = graph.protocol("Flow").expect("checked protocol");
-    assert!(
-        checked_role
-            .roles
-            .iter()
-            .find(|role| role.name == "R")
-            .unwrap()
-            .observe_only
-    );
+    assert!(checked_role
+        .roles()
+        .iter()
+        .find(|role| role.name() == "R")
+        .unwrap()
+        .observe_only());
 
     let by_control = protocol(
         "",
@@ -47,15 +45,13 @@ fn an_observe_only_step_checks() {
     assert_eq!(located_refusals(&by_control).len(), 0, "{by_control}");
     let graph = super::checks(&by_control);
     let checked_control = graph.protocol("Flow").expect("checked protocol");
-    assert!(
-        checked_control
-            .controls
-            .controls
-            .iter()
-            .find(|control| control.name == "Review")
-            .unwrap()
-            .observe_only
-    );
+    assert!(checked_control
+        .controls()
+        .controls()
+        .iter()
+        .find(|control| control.name() == "Review")
+        .unwrap()
+        .observe_only());
 
     let named = protocol(
         "capture observe: Boolean = true;",
@@ -72,23 +68,48 @@ fn an_observe_only_step_checks() {
     let plain = plain_graph
         .protocol("Flow")
         .expect("plain protocol checked");
-    let mut observed_roles = checked_role.roles.clone();
-    for role in &mut observed_roles {
-        role.observe_only = false;
-    }
+    let observed_roles: Vec<_> = checked_role
+        .roles()
+        .iter()
+        .map(|role| {
+            filament_checked::construct::checked_role(
+                role.name().to_owned(),
+                role.context().cloned(),
+                role.model_member().cloned(),
+                role.model_selection().map(str::to_owned),
+                role.replicated(),
+                false,
+            )
+        })
+        .collect();
     assert_eq!(
-        observed_roles, plain.roles,
+        observed_roles,
+        plain.roles(),
         "marking the role changes only its mark"
     );
-    let mut observed_controls = checked_control.controls.clone();
-    for control in &mut observed_controls.controls {
-        control.observe_only = false;
-    }
+    let observed_controls = filament_checked::construct::checked_control_tree(
+        checked_control
+            .controls()
+            .controls()
+            .iter()
+            .map(|control| {
+                filament_checked::construct::checked_control(
+                    control.node(),
+                    control.kind(),
+                    control.name().to_owned(),
+                    control.path().to_vec(),
+                    control.children().to_vec(),
+                    false,
+                )
+            })
+            .collect(),
+    );
     assert_eq!(
-        observed_controls, plain.controls,
+        &observed_controls,
+        plain.controls(),
         "marking the control changes only its mark"
     );
-    assert_eq!(checked_control.recommendations, plain.recommendations);
+    assert_eq!(checked_control.recommendations(), plain.recommendations());
 
     let source = protocol(
         "",
@@ -125,13 +146,13 @@ fn an_observe_only_step_checks() {
         "sequence Main { sequence EventScope { event recommend by observe as (seen: Boolean) { true }; } sequence RecommendScope { recommend recommend by observe on M::Actor::op contracts [] as (advice: Boolean) { true }; } }",
     ));
     let contextual = contextual_names.protocol("Flow").expect("protocol checked");
-    assert_eq!(contextual.roles[0].name, "observe");
-    assert!(!contextual.roles[0].observe_only);
-    assert_eq!(contextual.recommendations.len(), 1);
-    assert_eq!(contextual.recommendations[0].role, "observe");
-    assert!(contextual.controls.controls.iter().any(|control| {
-        control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Event
-            && control.name == "recommend"
+    assert_eq!(contextual.roles()[0].name(), "observe");
+    assert!(!contextual.roles()[0].observe_only());
+    assert_eq!(contextual.recommendations().len(), 1);
+    assert_eq!(contextual.recommendations()[0].role(), "observe");
+    assert!(contextual.controls().controls().iter().any(|control| {
+        control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Event
+            && control.name() == "recommend"
     }));
 }
 

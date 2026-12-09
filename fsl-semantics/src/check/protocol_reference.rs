@@ -5,7 +5,7 @@
 use fsl_forms::ProtocolDeclarationForm;
 
 use super::lowering::ProtocolInput;
-use super::protocol_clause::CheckedProtocol;
+use super::protocol_clause::ProtocolDraft;
 use super::refusal::SemanticCheckRefusal;
 
 /// Each successfully checked protocol as lowering reads it. A protocol S3
@@ -13,7 +13,7 @@ use super::refusal::SemanticCheckRefusal;
 pub(super) fn inputs<'a>(
     protocols: &'a [ProtocolDeclarationForm],
     places: &[Option<usize>],
-    checked: &'a [CheckedProtocol],
+    checked: &'a [ProtocolDraft],
 ) -> Result<Vec<ProtocolInput<'a>>, SemanticCheckRefusal> {
     Ok(protocols
         .iter()

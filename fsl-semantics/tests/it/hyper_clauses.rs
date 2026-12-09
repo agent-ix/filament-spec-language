@@ -10,18 +10,26 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::hyper::HyperUnsupported;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_checked::node::NodeKind;
+use filament_checked::node::{CheckedNode, NodeKind};
 use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{
-    check_hyper_clauses, CheckCause, CheckedHyper, CheckedHyperClause, CheckedModelRelation,
-    HyperCause, HyperTraceFamily, PackageDeclarations, SemanticCheckRefusal, StepRead,
-    TemporalCause,
+    check_hyper_clauses, claim_requirements, relation_code_claim, CheckCause, CheckedHyper, HyperCause,
+    PackageDeclarations, SemanticCheckRefusal, TemporalCause,
 };
-use fsl_semantics::family::{ClaimExtent, FamilyContract};
+use filament_checked::model::hyper::{
+    AtomSlot, CheckedAtomCondition, CheckedHyperClause, CheckedModelRelation, CheckedQuantifier,
+    CheckedStepPredicate, CopyGroup, HyperIdentity, ObjectParameter, QuantifierKind, StepRead,
+};
+use filament_checked::model::operation::OperationKey;
+use filament_checked::model::temporal::{CheckedFormula, FormulaNode, FormulaNodeId};
+use filament_semantic_value::location::ExpressionLocation;
+use std::collections::BTreeMap;
+use fsl_semantics::source::{HyperClauseFacts, RelationFacts};
+use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
 use ix_trace_rs::trace;
@@ -175,18 +183,85 @@ fn check_under(aliases: &[&str], profile: &str, declaration: &str) -> (String, O
     (text, outcome)
 }
 
-fn clause_under(aliases: &[&str], profile: &str, declaration: &str) -> CheckedHyperClause {
+type Clause = (CheckedHyperClause, HyperClauseFacts);
+
+/// The provider record's accessors, read through the (record, facts) pair.
+trait ClauseView {
+    fn aliases(&self) -> &[String];
+    fn form(&self) -> Option<HyperForm>;
+    fn profile(&self) -> TemporalProfile;
+    fn quantifiers(&self) -> &[CheckedQuantifier];
+    fn parameters(&self) -> &[ObjectParameter];
+    fn mu_universal(&self) -> &[CheckedStepPredicate];
+    fn mu_existential(&self) -> &[CheckedStepPredicate];
+    fn align_skip(&self) -> &[OperationKey];
+    fn copy_group(&self) -> &CopyGroup;
+    fn atom_slots(&self) -> &[AtomSlot];
+    fn identity(&self) -> &HyperIdentity;
+    fn condition(&self, atom: FormulaNodeId) -> Option<(CheckedNode<'_>, usize)>;
+    fn component_reads(&self, atom: FormulaNodeId) -> Option<&BTreeMap<ExpressionLocation, usize>>;
+    fn body(&self) -> &CheckedFormula;
+}
+
+impl ClauseView for Clause {
+    fn aliases(&self) -> &[String] {
+        self.0.identity().aliases()
+    }
+    fn form(&self) -> Option<HyperForm> {
+        self.0.form()
+    }
+    fn profile(&self) -> TemporalProfile {
+        self.0.profile()
+    }
+    fn quantifiers(&self) -> &[CheckedQuantifier] {
+        self.0.quantifiers()
+    }
+    fn parameters(&self) -> &[ObjectParameter] {
+        self.0.parameters()
+    }
+    fn mu_universal(&self) -> &[CheckedStepPredicate] {
+        self.0.mu_universal()
+    }
+    fn mu_existential(&self) -> &[CheckedStepPredicate] {
+        self.0.mu_existential()
+    }
+    fn align_skip(&self) -> &[OperationKey] {
+        self.0.align_skip()
+    }
+    fn copy_group(&self) -> &CopyGroup {
+        self.0.copy_group()
+    }
+    fn atom_slots(&self) -> &[AtomSlot] {
+        self.0.atom_slots()
+    }
+    fn identity(&self) -> &HyperIdentity {
+        self.0.identity()
+    }
+    fn condition(&self, atom: FormulaNodeId) -> Option<(CheckedNode<'_>, usize)> {
+        self.0
+            .condition(atom)
+            .map(|condition| (condition.body().root(), condition.slots()))
+    }
+    fn component_reads(&self, atom: FormulaNodeId) -> Option<&BTreeMap<ExpressionLocation, usize>> {
+        self.0.condition(atom).map(CheckedAtomCondition::components)
+    }
+    fn body(&self) -> &CheckedFormula {
+        self.0.formula()
+    }
+}
+
+fn clause_under(aliases: &[&str], profile: &str, declaration: &str) -> Clause {
     match check_under(aliases, profile, declaration) {
         (_, Ok(CheckedHyper::Behaviours(clause))) => *clause,
         (_, other) => panic!("{declaration}: a checked hyper clause, not {other:?}"),
     }
 }
 
-fn clause(aliases: &[&str], declaration: &str) -> CheckedHyperClause {
+fn clause(aliases: &[&str], declaration: &str) -> Clause {
     clause_under(aliases, INFINITE, declaration)
 }
 
-fn relation(declaration: &str) -> CheckedModelRelation {
+fn relation(declaration: &str) -> (CheckedModelRelation, RelationFacts) {
     match check_under(&["V"], INFINITE, declaration) {
         (_, Ok(CheckedHyper::Relation(relation))) => *relation,
         (_, other) => panic!("{declaration}: a checked relation, not {other:?}"),
@@ -264,14 +339,15 @@ fn fixture_node(name: &str) -> NodeKey {
 }
 
 fn unbounded(clause: &CheckedHyper) -> bool {
-    let [claim] = HyperTraceFamily::requirements(clause)
-        .try_into()
-        .expect("one claim");
+    let claim = match clause {
+        CheckedHyper::Behaviours(clause) => clause.0.claim(),
+        CheckedHyper::Relation(relation) => relation.0.claim(),
+        CheckedHyper::Finite(_) => panic!("a finite clause has no checked claim here"),
+    };
     let params: Vec<NodeKey> = (0..4_u8)
         .map(|index| fixture_node(&format!("parameter{index}")))
         .collect();
-    let record = claim
-        .requirements(fixture_node("clause"), &params, &[], &[])
+    let record = claim_requirements(claim, None, fixture_node("clause"), &params, &[], &[])
         .expect("the record is keyed");
     assert_eq!(record.kind(), Capability::TemporalSatisfaction);
     matches!(record.extent(), ClaimExtent::Unbounded(_))
@@ -292,22 +368,27 @@ fn the_adr_clauses_bind_their_aliases_parameters_and_match_conjuncts() {
         .collect();
     assert_eq!(aliases, ["V"]);
     let prefix: Vec<_> = noninterference
-        .quantifiers()
+        .identity()
+        .prefix()
         .iter()
-        .map(|quantifier| (quantifier.kind, quantifier.variable.as_str()))
+        .zip(noninterference.quantifiers())
+        .map(|((kind, _, _), quantifier)| (*kind, quantifier.variable()))
         .collect();
     assert_eq!(
         prefix,
-        [
-            (fsl_forms::QuantifierKind::Forall, "a"),
-            (fsl_forms::QuantifierKind::Forall, "b"),
-        ]
+        [(QuantifierKind::Forall, "a"), (QuantifierKind::Forall, "b")]
     );
+    let variables: Vec<_> = noninterference
+        .quantifiers()
+        .iter()
+        .map(|quantifier| quantifier.variable())
+        .collect();
+    assert_eq!(variables, ["a", "b"]);
     let [parameter] = noninterference.parameters() else {
         panic!("one object parameter");
     };
     assert_eq!(
-        (parameter.name.as_str(), parameter.alias.as_str()),
+        (parameter.name(), parameter.alias()),
         ("v", "V")
     );
     assert_eq!(noninterference.mu_universal().len(), 2);
@@ -316,7 +397,7 @@ fn the_adr_clauses_bind_their_aliases_parameters_and_match_conjuncts() {
         .reads()
         .iter()
         .map(|read| match read {
-            StepRead::Argument(argument) => (argument.trace.as_str(), argument.parameter.as_str()),
+            StepRead::Argument(argument) => (argument.trace(), argument.parameter()),
             other => panic!("an argument read, not {other:?}"),
         })
         .collect();
@@ -536,12 +617,16 @@ fn an_align_skip_list_checks_and_its_ill_formed_variants_refuse() {
 fn a_relation_binds_its_executions_and_a_clause_identity_binds_its_meaning() {
     let det = relation(DET);
     let executions: Vec<_> = det
+        .0
         .executions()
         .iter()
-        .map(|(variable, operation)| (variable.as_str(), operation.operation.as_str()))
+        .map(|execution| (execution.alias(), execution.operation().operation.as_str()))
         .collect();
     assert_eq!(executions, [("x", "step"), ("y", "step")]);
-    assert_eq!(det.executions()[0].1, det.executions()[1].1);
+    assert_eq!(
+        det.0.executions()[0].operation(),
+        det.0.executions()[1].operation()
+    );
 
     let fair_a = "forall trace a of V fair weak V::ConfigVersion::step; forall trace b of V";
     let fair_b = "forall trace a of V forall trace b of V fair weak V::ConfigVersion::step;";
@@ -587,14 +672,13 @@ fn the_adr_clauses_classify_into_their_forms() {
         (single.to_owned(), HyperForm::SingleExistential),
     ] {
         let checked = clause(&["V"], &declaration);
-        assert_eq!(checked.form(), Some(&form), "{declaration}");
+        assert_eq!(checked.form(), Some(form), "{declaration}");
         assert!(
             unbounded(&CheckedHyper::Behaviours(Box::new(checked))),
             "{declaration}"
         );
     }
     let det = relation(DET);
-    assert_eq!(det.form(), HyperForm::StepRelation);
     assert!(unbounded(&CheckedHyper::Relation(Box::new(det))));
 }
 
@@ -645,7 +729,7 @@ fn a_clause_outside_the_admitted_forms_names_its_rule() {
         let checked = clause(&["V"], &declaration);
         assert_eq!(
             checked.form(),
-            Some(&HyperForm::Other { reason }),
+            Some(HyperForm::Other { reason }),
             "{declaration}"
         );
     }
@@ -684,7 +768,7 @@ fn a_single_existential_clause_admits_no_match_and_the_event_profile_classifies(
         event.profile(),
         TemporalProfile::EventPositionFalseExtension
     );
-    assert_eq!(event.form(), Some(&HyperForm::Universal));
+    assert_eq!(event.form(), Some(HyperForm::Universal));
 
     let fixed = clause_under(&["V"], FIXED, &non_interference());
     assert_eq!(fixed.profile(), TemporalProfile::FixedSampleFalseExtension);
@@ -698,7 +782,7 @@ fn a_single_existential_clause_admits_no_match_and_the_event_profile_classifies(
 #[trace("TC-598")]
 #[test]
 fn a_clause_names_one_subject_alias_per_distinct_model() {
-    let aliases = |checked: &CheckedHyperClause| -> Vec<String> {
+    let aliases = |checked: &Clause| -> Vec<String> {
         checked
             .aliases()
             .iter()
@@ -734,11 +818,11 @@ fn an_other_hyper_clause_keeps_its_supported_universal_sibling() {
     };
     assert_eq!(
         unsupported.form(),
-        Some(&HyperForm::Other {
+        Some(HyperForm::Other {
             reason: HyperUnsupported::ExistentialOutsideSafety,
         })
     );
-    assert_eq!(sibling.form(), Some(&HyperForm::Universal));
+    assert_eq!(sibling.form(), Some(HyperForm::Universal));
     assert_eq!(
         sibling
             .aliases()
@@ -755,7 +839,7 @@ fn an_other_hyper_clause_keeps_its_supported_universal_sibling() {
 #[trace("TC-599", "FR-174-AC-1")]
 #[test]
 fn a_symmetric_clause_has_a_copy_group_and_an_asymmetric_one_has_none() {
-    let classes = |checked: &CheckedHyperClause| checked.copy_group().classes.clone();
+    let classes = |checked: &Clause| checked.copy_group().classes().to_vec();
     let expected = vec![vec!["a".to_owned(), "b".to_owned()]];
     assert_eq!(classes(&clause(&["V"], &non_interference())), expected);
 
@@ -821,21 +905,18 @@ fn a_symmetric_clause_has_a_copy_group_and_an_asymmetric_one_has_none() {
 #[trace("TC-599")]
 #[test]
 fn a_copy_group_carries_the_exchange_of_the_body_s_atoms() {
-    use fsl_semantics::check::CopyGenerator;
-    let generator = |first, second, atoms: &[usize]| CopyGenerator {
-        first,
-        second,
-        atoms: atoms.to_vec(),
-    };
+    use filament_checked::construct::copy_generator;
+    let generator =
+        |first, second, atoms: &[usize]| copy_generator(first, second, atoms.to_vec());
     assert_eq!(
-        clause(&["V"], &non_interference()).copy_group().generators,
+        clause(&["V"], &non_interference()).copy_group().generators(),
         [generator(0, 1, &[0])]
     );
     let each = "hyper H using inf over behaviours (v: V::ConfigVersion) \
          forall trace a of V forall trace b of V \
          { always (holds(v.versionNumber @ a = 0) and holds(v.versionNumber @ b = 0)) }";
     assert_eq!(
-        clause(&["V"], each).copy_group().generators,
+        clause(&["V"], each).copy_group().generators(),
         [generator(0, 1, &[1, 0])]
     );
     let pairs = "hyper H using inf over behaviours (v: V::ConfigVersion) \
@@ -845,7 +926,7 @@ fn a_copy_group_carries_the_exchange_of_the_body_s_atoms() {
          and holds(v.versionNumber @ a = v.versionNumber @ c)) }";
     let three = clause(&["V"], pairs);
     assert_eq!(
-        three.copy_group().classes,
+        three.copy_group().classes(),
         [["a", "b", "c"].map(str::to_owned).to_vec()]
     );
     // The atoms in arena order are `a = c`, `a = b` and `b = c`. Exchanging
@@ -853,14 +934,14 @@ fn a_copy_group_carries_the_exchange_of_the_body_s_atoms() {
     // exchanging `b` and `c` takes `a = c` to `a = b` and back, and fixes
     // `b = c`.
     assert_eq!(
-        three.copy_group().generators,
+        three.copy_group().generators(),
         [generator(0, 1, &[2, 1, 0]), generator(1, 2, &[1, 0, 2])]
     );
     // A body one copy alone reads has none.
     let one = "hyper H using inf over behaviours (v: V::ConfigVersion) \
          forall trace a of V forall trace b of V \
          { always holds(v.versionNumber @ a = 0) }";
-    assert!(clause(&["V"], one).copy_group().generators.is_empty());
+    assert!(clause(&["V"], one).copy_group().generators().is_empty());
 }
 
 /// TC-605: a bound relation exposes an operation-contract claim, while an
@@ -874,7 +955,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
     };
 
     let det = relation(DET);
-    let (_, step) = det.executions()[0].clone();
+    let step = det.0.executions()[0].operation().clone();
     let (_, package) = assemble(&["V"], INFINITE, DET);
     let graph = package
         .check(
@@ -899,10 +980,11 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
     let bound = graph
         .check_abstraction(&[binding])
         .expect("the binding checks");
-    let code = det.code_claim(&bound).expect("every operation is bound");
+    let code = relation_code_claim(det.0.executions(), &det.1, &bound)
+        .expect("every operation is bound");
     assert_eq!(code.kind(), Capability::OperationContract);
-    assert_ne!(code.kind(), det.model_claim().kind());
-    assert_eq!(det.model_claim().kind(), Capability::TemporalSatisfaction);
+    assert_ne!(code.kind(), det.0.claim().kind());
+    assert_eq!(det.0.claim().kind(), Capability::TemporalSatisfaction);
 
     let declaration = format!(
         "{DET} abstraction A using v {{ \
@@ -939,7 +1021,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
     let unbound = graph
         .check_abstraction(&[])
         .expect("the empty relation checks");
-    assert!(det.code_claim(&unbound).is_none());
+    assert!(relation_code_claim(det.0.executions(), &det.1, &unbound).is_none());
     let [unbound_relation] = graph.step_relations() else {
         panic!("one unbound relation");
     };
@@ -1163,7 +1245,7 @@ fn a_relation_body_is_typed_under_the_value_profile() {
 
     let checked = relation(DET);
     assert!(matches!(
-        checked.body().root_node(),
+        checked.1.body().root_node(),
         fsl_forms::ExprNode::Binary {
             operator: fsl_forms::BinaryOperator::Implies,
             ..
@@ -1577,12 +1659,12 @@ fn a_let_binder_may_not_shadow_a_binder_or_a_variable() {
 }
 
 /// The one `holds` atom of `clause`'s body.
-fn the_atom(clause: &CheckedHyperClause) -> filament_checked::model::temporal::FormulaNodeId {
+fn the_atom(clause: &Clause) -> FormulaNodeId {
     let nodes = clause.body().nodes();
     let atoms: Vec<_> = nodes
         .iter()
         .enumerate()
-        .filter(|(_, node)| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+        .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
         .collect();
     let [(index, _)] = atoms[..] else {
         panic!("one holds atom");
@@ -1612,7 +1694,7 @@ fn an_atom_lowers_to_a_condition_over_per_trace_parameter_slots() {
     let slots: Vec<_> = noninterference
         .atom_slots()
         .iter()
-        .map(|slot| (slot.trace, slot.parameter))
+        .map(|slot| (slot.trace(), slot.parameter()))
         .collect();
     assert_eq!(slots, [(0, 0), (1, 0)]);
     let atom = the_atom(&noninterference);
@@ -1634,7 +1716,7 @@ fn an_atom_lowers_to_a_condition_over_per_trace_parameter_slots() {
     let slots: Vec<_> = power
         .atom_slots()
         .iter()
-        .map(|slot| (slot.trace, slot.parameter))
+        .map(|slot| (slot.trace(), slot.parameter()))
         .collect();
     assert_eq!(slots, [(0, 0), (1, 1)]);
     assert_eq!(power.condition(the_atom(&power)).expect("lowered").1, 2);
@@ -1916,7 +1998,7 @@ fn a_conjunct_s_slots_have_the_types_of_their_labels() {
             panic!("an argument read, not {slot:?}");
         };
         assert_eq!(
-            (read.operation.operation.as_str(), read.parameter.as_str()),
+            (read.operation().operation.as_str(), read.parameter()),
             ("step", "i")
         );
     }
@@ -2144,7 +2226,7 @@ fn a_step_relations_executions_are_its_own_units_packages_operations() {
     let packages: Vec<&str> = relation
         .executions()
         .iter()
-        .map(|(_, key)| key.declaring.package.as_str())
+        .map(|execution| execution.operation().declaring.package.as_str())
         .collect();
     assert_eq!(packages, [VAULT, VAULT]);
 }
@@ -2391,5 +2473,5 @@ fn an_event_position_clause_refuses_an_operator_without_a_closed_upper_bound() {
                    forall trace a of V forall trace b of V \
                    { always [0, 2] holds(v.versionNumber @ a = v.versionNumber @ b) }";
     let checked = clause_under(&["V"], EVENT, bounded);
-    assert_eq!(checked.form(), Some(&HyperForm::Universal));
+    assert_eq!(checked.form(), Some(HyperForm::Universal));
 }

@@ -518,6 +518,28 @@ pub struct PopulationDomain {
 }
 
 impl PopulationDomain {
+    /// The provider's population domain of this domain (FR-400): protocol
+    /// compensation records are provider records, and this domain type still
+    /// has its own definition here.
+    pub(crate) fn to_provider(&self) -> filament_checked::model::population::PopulationDomain {
+        filament_checked::construct::population_domain(
+            self.object.clone(),
+            self.ordinal,
+            self.maximum,
+        )
+    }
+
+    /// The domain of the provider's population domain `domain`.
+    pub(crate) fn of_provider(
+        domain: &filament_checked::model::population::PopulationDomain,
+    ) -> Self {
+        Self {
+            object: domain.object(),
+            ordinal: domain.ordinal(),
+            maximum: domain.maximum(),
+        }
+    }
+
     /// The population's own declared member object type: the type of an
     /// object parameter bound to it, whose instances a model check lists
     /// from the subject's universe (FR-125 Instancing).

@@ -326,7 +326,7 @@ fn the_base_protocol_gives_no_obligation_refusal() {
 fn the_activation_is_checked_and_recorded() {
     let graph = checked(&plain(TICK, "capture order: M::Total = view.total;"));
     let CheckedActivation::OnEach { binder, guard, .. } =
-        &graph.protocols()[0].obligations.activation
+        &graph.protocols()[0].obligations().activation()
     else {
         panic!("an `on each` activation");
     };
@@ -335,12 +335,12 @@ fn the_activation_is_checked_and_recorded() {
 
     let graph = checked(&plain("on origin", "capture order: M::Total = view.total;"));
     assert_eq!(
-        graph.protocols()[0].obligations.activation,
-        CheckedActivation::Origin
+        graph.protocols()[0].obligations().activation(),
+        &CheckedActivation::Origin
     );
 
     let graph = checked(&plain("on each (opened: M::Tick)", ""));
-    let CheckedActivation::OnEach { guard, .. } = &graph.protocols()[0].obligations.activation
+    let CheckedActivation::OnEach { guard, .. } = &graph.protocols()[0].obligations().activation()
     else {
         panic!("an `on each` activation");
     };
@@ -407,16 +407,13 @@ fn protocol_captures_are_recorded_in_source_order() {
         TICK,
         "capture order: M::Total = view.total;\ncapture again: M::Total = order;",
     ));
-    let captures = &graph.protocols()[0].obligations.captures;
-    let names: Vec<&str> = captures
-        .iter()
-        .map(|capture| capture.name.as_str())
-        .collect();
+    let captures = &graph.protocols()[0].obligations().captures();
+    let names: Vec<&str> = captures.iter().map(|capture| capture.name()).collect();
     assert_eq!(names, ["order", "again"]);
-    for capture in captures {
-        assert_eq!(capture.stage, CaptureStage::Protocol);
-        assert_eq!(capture.owner, CaptureOwner::Protocol);
-        assert!(matches!(capture.declared_type, ValueType::Int(_)));
+    for capture in *captures {
+        assert_eq!(capture.stage(), CaptureStage::Protocol);
+        assert_eq!(capture.owner(), CaptureOwner::Protocol);
+        assert!(matches!(capture.declared_type(), ValueType::Int(_)));
     }
 }
 
@@ -1238,19 +1235,19 @@ fn a_compensation_with_each_guard_and_capture_checks_as_a_template() {
         )
         .expect("the compensation and its protocol check");
     let protocol = &graph.protocols()[0];
-    assert_eq!(protocol.name, "Refunds");
-    assert_eq!(protocol.obligations.compensations.len(), 1);
-    assert_eq!(protocol.obligations.compensations[0].name, "Refund");
+    assert_eq!(protocol.name(), "Refunds");
+    assert_eq!(protocol.obligations().compensations().len(), 1);
+    assert_eq!(protocol.obligations().compensations()[0].name(), "Refund");
     assert_eq!(
-        protocol.obligations.compensations[0].registration_captures,
+        protocol.obligations().compensations()[0].registration_captures(),
         [1]
     );
     assert_eq!(
-        protocol.obligations.compensations[0].activation_captures,
+        protocol.obligations().compensations()[0].activation_captures(),
         [2]
     );
     assert!(matches!(
-        protocol.obligations.activation,
+        protocol.obligations().activation(),
         super::CheckedActivation::OnEach { guard: Some(_), .. }
     ));
 }

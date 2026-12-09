@@ -1106,18 +1106,18 @@ fn a_protocol_roles_and_over_resolve_to_the_source_or_the_model_by_spelling() {
     };
     let role = |name: &str| {
         protocol
-            .roles
+            .roles()
             .iter()
-            .find(|role| role.name == name)
+            .find(|role| role.name() == name)
             .unwrap_or_else(|| panic!("role {name}"))
     };
     // `w` is on the whole model `M`: it names the model's package and no
     // object type. `Seller` is on the source `Order`: an object type of the
     // source package.
-    assert_eq!(role("w").model_selection.as_deref(), Some("test/orders"));
-    assert_eq!(role("w").context, None);
-    assert!(role("Seller").context.is_some());
-    assert_eq!(role("Seller").model_selection, None);
+    assert_eq!(role("w").model_selection(), Some("test/orders"));
+    assert_eq!(role("w").context(), None);
+    assert!(role("Seller").context().is_some());
+    assert_eq!(role("Seller").model_selection(), None);
 
     // The same protocol over the model's `Order` cannot read `extra`.
     let refusals = finish(

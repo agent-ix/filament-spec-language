@@ -19,7 +19,7 @@ use filament_exact::{NodeKey, PathSegment, ValueType};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use ix_trace_rs::implements;
 
-use super::protocol_clause::CheckedProtocol;
+use super::protocol_clause::ProtocolDraft;
 use filament_checked::model::protocol::ProtocolNodeId;
 
 /// The reserved call spelling of a step identity read.
@@ -170,7 +170,7 @@ impl StepReadTargets {
     /// `index_of` gives its name.
     pub(crate) fn of(
         package: &str,
-        protocols: &[CheckedProtocol],
+        protocols: &[ProtocolDraft],
         index_of: impl Fn(&str) -> Option<usize>,
     ) -> Self {
         let mut table = BTreeMap::new();
@@ -180,13 +180,13 @@ impl StepReadTargets {
             };
             let controls = protocol
                 .controls
-                .controls
+                .controls()
                 .iter()
                 .map(|control| Control {
-                    path: control.path.clone(),
-                    name: control.name.clone(),
-                    node: control.node,
-                    kind: control.kind,
+                    path: control.path().to_vec(),
+                    name: control.name().to_owned(),
+                    node: control.node(),
+                    kind: control.kind(),
                 })
                 .collect();
             table
