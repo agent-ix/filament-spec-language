@@ -52,6 +52,56 @@ pub fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
+/// Whether the `cfg` atom is `test`.
+#[must_use]
+pub fn is_test_atom(atom: &syn::Meta) -> bool {
+    matches!(atom, syn::Meta::Path(path) if path.is_ident("test"))
+}
+
+/// Whether the `cfg` predicate holds only where an atom `atom` admits holds:
+/// such an atom, an `all` with one that implies it, or a non-empty `any`
+/// whose members all do.
+#[implements("FR-356-AC-10")]
+#[must_use]
+pub fn cfg_implies(predicate: &syn::Meta, atom: impl Fn(&syn::Meta) -> bool) -> bool {
+    use syn::punctuated::Punctuated;
+    // `Some(true)` for `all`, `Some(false)` for `any`.
+    let junction = |list: &syn::MetaList| {
+        if list.path.is_ident("all") {
+            Some(true)
+        } else {
+            list.path.is_ident("any").then_some(false)
+        }
+    };
+    enum Task {
+        Read(syn::Meta),
+        Join(bool, usize),
+    }
+    let mut tasks = vec![Task::Read(predicate.clone())];
+    let mut values = Vec::new();
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Read(syn::Meta::List(list)) if junction(&list).is_some() => {
+                let members = list
+                    .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                    .unwrap_or_default();
+                tasks.push(Task::Join(junction(&list) == Some(true), members.len()));
+                tasks.extend(members.into_iter().map(Task::Read));
+            }
+            Task::Read(meta) => values.push(atom(&meta)),
+            Task::Join(all, count) => {
+                let members = values.split_off(values.len().saturating_sub(count));
+                values.push(if all {
+                    members.contains(&true)
+                } else {
+                    !members.is_empty() && !members.contains(&false)
+                });
+            }
+        }
+    }
+    values.pop().unwrap_or(false)
+}
+
 /// What one leaf of a `use` tree binds.
 #[derive(Clone, Copy)]
 pub enum UseLeafKind<'a> {

@@ -29,6 +29,30 @@ pub(crate) enum DigitalItem<'a, 's, 'm> {
     StateGraph(&'a CheckedStateGraphClaim),
 }
 
+/// An invariant the digitisation reading found broken.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{}", self.invariant())]
+pub(crate) enum DigitalInvariant {
+    /// Digital-admission-table.
+    DigitalAdmissionTable,
+    /// Digital-formula-node.
+    DigitalFormulaNode,
+    /// Digital-source-span.
+    DigitalSourceSpan,
+}
+
+impl DigitalInvariant {
+    /// The failure's message.
+    #[must_use]
+    pub(crate) const fn invariant(self) -> &'static str {
+        match self {
+            Self::DigitalAdmissionTable => "digital-admission-table",
+            Self::DigitalFormulaNode => "digital-formula-node",
+            Self::DigitalSourceSpan => "digital-source-span",
+        }
+    }
+}
+
 /// The decline FR-243 gives `item`, or `None` when digitisation preserves
 /// its verdict.
 ///
@@ -51,8 +75,8 @@ pub(crate) enum DigitalItem<'a, 's, 'm> {
 #[implements("FR-243-AC-5", "FR-243-AC-6", "FR-243-AC-7")]
 pub(crate) fn digitisation_decline(
     item: DigitalItem<'_, '_, '_>,
-) -> Result<Option<NotDigitisable>, &'static str> {
-    const NO_SPAN: &str = "digital-source-span";
+) -> Result<Option<NotDigitisable>, DigitalInvariant> {
+    const NO_SPAN: DigitalInvariant = DigitalInvariant::DigitalSourceSpan;
     let (subject, clause) = match item {
         DigitalItem::Temporal { subject, clause } => (subject, clause),
         DigitalItem::StateGraph(claim) => {
@@ -72,7 +96,7 @@ pub(crate) fn digitisation_decline(
                 }
                 SearchItem::DigitisableTemporalClaim
                 | SearchItem::Possible
-                | SearchItem::DeadlockFreedom => Err("digital-admission-table"),
+                | SearchItem::DeadlockFreedom => Err(DigitalInvariant::DigitalAdmissionTable),
             };
         }
     };
@@ -85,7 +109,9 @@ pub(crate) fn digitisation_decline(
     // (node, negated, nested): an explicit stack, however deep the formula.
     let mut pending = vec![(formula.root(), false, false)];
     while let Some((id, negated, nested)) = pending.pop() {
-        let node = nodes.get(id.index()).ok_or("digital-formula-node")?;
+        let node = nodes
+            .get(id.index())
+            .ok_or(DigitalInvariant::DigitalFormulaNode)?;
         // Whether the interval is other than `[0, *]`, and whether it is
         // two-sided.
         let bounds = |interval: Option<&CheckedInterval>| match interval {

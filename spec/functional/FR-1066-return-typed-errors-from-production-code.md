@@ -26,8 +26,8 @@ a text pattern, and report each string-typed error.
 ## Outputs
 
 - One finding per string-typed error, naming its file, line and type.
-- Exit 0 with no finding, exit 1 with findings, and exit 2 when the scan cannot
-  be completed.
+- Exit 0 with no finding, exit 1 with findings, and a failing exit above 1 when
+  the scan cannot be completed.
 
 ## Behavior
 

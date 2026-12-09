@@ -23,7 +23,6 @@ external = [
     "filament-plugin-host",
     "filament-semantic-value",
     "filament-specification-qualification",
-    "filament-observation",
     "filament-verification-contracts",
     "filament-walk",
     "fsl-aot",

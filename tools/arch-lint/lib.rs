@@ -29,6 +29,8 @@ mod size_baseline;
 pub mod size_ratchet;
 /// String comparison edge source guard.
 pub mod string_edge;
+/// Typed production errors source guard.
+pub mod string_errors;
 /// Workspace requirement-citation integrity check.
 pub mod trace_ids;
 /// Shipped Rust source scanner used by workspace architecture guards.

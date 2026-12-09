@@ -3388,7 +3388,7 @@ impl Run<'_, '_> {
                     &candidate_enables(target_candidates),
                     classes,
                 )
-                .map_err(fault)?;
+                .map_err(|broken| fault(broken.invariant()))?;
             }
             Taken::Stutter => {
                 relation = candidate_stutter_relation(

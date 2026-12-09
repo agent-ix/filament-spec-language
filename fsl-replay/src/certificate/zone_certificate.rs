@@ -2489,10 +2489,8 @@ impl<O> Checker<'_, '_, O> {
         };
         let limits = self.timed.system().meter_limits();
         let mut atoms = |instance: usize, atom| {
-            let instance = claim
-                .instances
-                .get(instance)
-                .ok_or(WindowAtomStop::Instance)?;
+            let instance = claim.instances.get(instance);
+            let instance = instance.ok_or(WindowAtomStop::Instance)?;
             claim
                 .letters
                 .atom(atom, instance, state, &mut Meter::new(limits))

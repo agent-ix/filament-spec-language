@@ -70,7 +70,7 @@ use crate::checked::EmitLimits;
 use crate::checked_v2::{
     CheckedClockConstraint, CheckedClockGuard, CheckedClockPlace, CheckedClockReset,
     CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget, CheckedTimeInvariant,
-    CheckedTimedModel, CheckedUrgency, ClockComparison, TimedNodeMetadata,
+    CheckedTimedModel, CheckedUrgency, ClockComparison, ClockPlaces, TimedNodeMetadata,
 };
 use crate::source_operation::{
     declared_source_operations, source_identity_segment, source_node_for_declaration,
@@ -8686,9 +8686,7 @@ pub fn emit_timed_models(
         .collect::<BTreeSet<_>>();
     let mut timed = BTreeMap::new();
     for model in models {
-        let written = model
-            .write_nodes()
-            .map_err(EmitRefusal::TimedModelWriterInvariant)?;
+        let written = model.write_nodes()?;
         for node in written {
             if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::TimedModel) {
                 return Err(EmitRefusal::TimedModelNodeSetMismatch);
@@ -9653,10 +9651,7 @@ fn emit_package_nodes(
     if !graph.time_sources().is_empty() {
         let mut existing_node_ids: BTreeSet<CheckedNodeId> =
             nodes.iter().map(|node| node.node_id.clone()).collect();
-        let mut clock_place_nodes: BTreeMap<
-            CheckedNodeId,
-            Result<CheckedClockPlace, &'static str>,
-        > = BTreeMap::new();
+        let mut clock_place_nodes = ClockPlaces::new();
         for node in &nodes {
             clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
         }
@@ -9769,9 +9764,7 @@ fn emit_package_nodes(
                     let written = clock_place_nodes.get(&id).ok_or(
                         EmitRefusal::TimedModelWriterInvariant("a clock place S3 wrote is emitted"),
                     )?;
-                    written
-                        .clone()
-                        .map_err(EmitRefusal::TimedModelWriterInvariant)
+                    written.clone().map_err(EmitRefusal::from)
                 })
                 .collect::<Result<_, _>>()?;
             // FSpec FR-322 "Timed-model nodes": one `urgency` node for each
@@ -9926,10 +9919,7 @@ fn emit_package_nodes(
                     &mut source_map,
                 )?;
             }
-            for node in model
-                .write_nodes()
-                .map_err(EmitRefusal::TimedModelWriterInvariant)?
-            {
+            for node in model.write_nodes()? {
                 // A clock place is S3's node, emitted with the graph.
                 if existing_node_ids.contains(&node.node_id) {
                     continue;
@@ -10692,7 +10682,7 @@ struct TimedSourceContext<'a, 'g> {
     graph: &'a CheckedGraph,
     timed_models_by_source:
         &'a BTreeMap<(String, NodeKey), Vec<&'g fsl_semantics::check::TimedModel>>,
-    clock_place_nodes: &'a BTreeMap<CheckedNodeId, Result<CheckedClockPlace, &'static str>>,
+    clock_place_nodes: &'a ClockPlaces,
     text_type: &'a CheckedNodeId,
     rational_type: &'a CheckedNodeId,
 }
@@ -10718,8 +10708,7 @@ fn emit_time_source_models(
     let mut timed_substitutions = Vec::new();
     let mut existing_node_ids: BTreeSet<CheckedNodeId> =
         nodes.iter().map(|node| node.node_id.clone()).collect();
-    let mut clock_place_nodes: BTreeMap<CheckedNodeId, Result<CheckedClockPlace, &'static str>> =
-        BTreeMap::new();
+    let mut clock_place_nodes = ClockPlaces::new();
     for node in nodes.iter() {
         clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
     }
@@ -10887,9 +10876,7 @@ fn write_time_source(
                     .ok_or(EmitRefusal::TimedModelWriterInvariant(
                         "a clock place S3 wrote is emitted",
                     ))?;
-            written
-                .clone()
-                .map_err(EmitRefusal::TimedModelWriterInvariant)
+            written.clone().map_err(EmitRefusal::from)
         })
         .collect::<Result<_, _>>()?;
     // FSpec FR-322 "Timed-model nodes": one `urgency` node for each
@@ -11035,10 +11022,7 @@ fn write_time_source(
     for nominal in &source.nominal_nodes {
         write_time_nominal(ids, graph, nominal, &source_region, nodes, source_map)?;
     }
-    for node in model
-        .write_nodes()
-        .map_err(EmitRefusal::TimedModelWriterInvariant)?
-    {
+    for node in model.write_nodes()? {
         // A clock place is S3's node, emitted with the graph.
         if existing_node_ids.contains(&node.node_id) {
             continue;

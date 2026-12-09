@@ -12,6 +12,11 @@ use filament_contract_model::{
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 
+mod error;
+
+pub(crate) use error::ClockPlaces;
+pub use error::TimedModelError;
+
 /// One admitted timed model, reconstructed from its closed graph nodes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckedTimedModel {
@@ -362,7 +367,7 @@ pub struct CheckedClockConstraint {
 
 impl CheckedClockPlace {
     /// The typed place of the emitted `clock_place` node `node`.
-    pub(crate) fn project(node: &CheckedSemanticNodeV2) -> Result<Self, &'static str> {
+    pub(crate) fn project(node: &CheckedSemanticNodeV2) -> Result<Self, TimedModelError> {
         project_place(node)
     }
 
@@ -371,9 +376,9 @@ impl CheckedClockPlace {
     #[implements("FR-940-AC-29")]
     pub(crate) fn direct_union_presence_path(
         node: &CheckedSemanticNodeV2,
-    ) -> Result<Option<(String, String)>, &'static str> {
+    ) -> Result<Option<(String, String)>, TimedModelError> {
         if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Place) {
-            return Err("clock place reference has wrong form");
+            return Err(TimedModelError::ClockPlaceReferenceHasWrongForm);
         }
         let path = aggregate(binding(&node.body, "path")?)?;
         let [field, union] = path else {
@@ -474,7 +479,7 @@ impl CheckedTimedModel {
     /// IR admission has already checked each closed body and all typed edges;
     /// this projection nevertheless returns an error if its internal view no
     /// longer agrees with that admitted shape.
-    pub fn from_admitted(package: &CheckedPackageV2) -> Result<Vec<Self>, &'static str> {
+    pub fn from_admitted(package: &CheckedPackageV2) -> Result<Vec<Self>, TimedModelError> {
         let nodes = package
             .resolved_graph()
             .nodes
@@ -491,7 +496,7 @@ impl CheckedTimedModel {
     /// round-trip conformance tests.
     pub(crate) fn from_nodes(
         wire_nodes: &[CheckedSemanticNodeV2],
-    ) -> Result<Vec<Self>, &'static str> {
+    ) -> Result<Vec<Self>, TimedModelError> {
         let nodes = wire_nodes
             .iter()
             .filter(|node| {
@@ -511,7 +516,8 @@ impl CheckedTimedModel {
             return Ok(Vec::new());
         }
         let literal_types = TimedLiteralTypes {
-            text: find_literal_type(&nodes, "text").ok_or("timed nodes lack a text type")?,
+            text: find_literal_type(&nodes, "text")
+                .ok_or(TimedModelError::TimedNodesLackATextType)?,
             integer: find_literal_type(&nodes, "integer"),
         };
         roots
@@ -521,7 +527,7 @@ impl CheckedTimedModel {
     }
 
     /// Write all timed nodes from this typed model in FR-322 graph order.
-    pub fn write_nodes(&self) -> Result<Vec<CheckedSemanticNodeV2>, &'static str> {
+    pub fn write_nodes(&self) -> Result<Vec<CheckedSemanticNodeV2>, TimedModelError> {
         let types = &self.literal_types;
         let mut nodes = Vec::with_capacity(
             2 + self.clock_places.len()
@@ -616,11 +622,11 @@ fn write_source(source: &CheckedTimeSource, types: &TimedLiteralTypes) -> Checke
 fn write_place(
     place: &CheckedClockPlace,
     types: &TimedLiteralTypes,
-) -> Result<CheckedSemanticNodeV2, &'static str> {
+) -> Result<CheckedSemanticNodeV2, TimedModelError> {
     let path = place
         .path
         .iter()
-        .map(|step| -> Result<CheckedTerm, &'static str> {
+        .map(|step| -> Result<CheckedTerm, TimedModelError> {
             Ok(match step {
                 ClockPathStep::Field(name) => aggregate_term(vec![
                     binding_term("kind", text_literal(&types.text, "field")),
@@ -659,7 +665,7 @@ fn write_place(
     let resolved_path = place
         .resolved_path
         .iter()
-        .map(|step| -> Result<CheckedTerm, &'static str> {
+        .map(|step| -> Result<CheckedTerm, TimedModelError> {
             Ok(aggregate_term(vec![
                 binding_term("path_step", integer_literal(types, step.path_step)?),
                 binding_term(
@@ -961,11 +967,11 @@ fn text_literal(type_id: &CheckedNodeId, value: &str) -> CheckedTerm {
     CheckedTerm::literal_text(type_id.clone(), value)
 }
 
-fn integer_literal(types: &TimedLiteralTypes, value: u64) -> Result<CheckedTerm, &'static str> {
+fn integer_literal(types: &TimedLiteralTypes, value: u64) -> Result<CheckedTerm, TimedModelError> {
     let type_id = types
         .integer
         .as_ref()
-        .ok_or("timed model needs an integer literal type to write this clock path")?;
+        .ok_or(TimedModelError::TimedModelNeedsAnIntegerLiteralTypeToWriteThisClockPath)?;
     Ok(CheckedTerm::literal_integer(type_id.clone(), value))
 }
 
@@ -973,7 +979,7 @@ fn project_root(
     root: &CheckedSemanticNodeV2,
     nodes: &BTreeMap<CheckedNodeId, &CheckedSemanticNodeV2>,
     literal_types: &TimedLiteralTypes,
-) -> Result<CheckedTimedModel, &'static str> {
+) -> Result<CheckedTimedModel, TimedModelError> {
     let body = &root.body;
     let model = reference(binding(body, "model")?)?;
     let time_dimension = reference(binding(body, "time_dimension")?)?;
@@ -1022,9 +1028,9 @@ fn project_root(
 // The wire literal is consumed once into CheckedTimeSourceKind; unknown or
 // mistyped payloads refuse instead of escaping as a dispatch string.
 #[ix_trace_rs::string_edge]
-fn project_source(node: &CheckedSemanticNodeV2) -> Result<CheckedTimeSource, &'static str> {
+fn project_source(node: &CheckedSemanticNodeV2) -> Result<CheckedTimeSource, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Source) {
-        return Err("timed source reference has wrong form");
+        return Err(TimedModelError::TimedSourceReferenceHasWrongForm);
     }
     let body = &node.body;
     let kind = literal_text(binding(body, "kind")?)?;
@@ -1039,7 +1045,7 @@ fn project_source(node: &CheckedSemanticNodeV2) -> Result<CheckedTimeSource, &'s
             )?)?)?),
         ),
         "dense" => (CheckedTimeSourceKind::Dense, None, None, None),
-        _ => return Err("unknown timed source kind"),
+        _ => return Err(TimedModelError::UnknownTimedSourceKind),
     };
     Ok(CheckedTimeSource {
         metadata: TimedNodeMetadata::from_node(node),
@@ -1056,9 +1062,9 @@ fn project_source(node: &CheckedSemanticNodeV2) -> Result<CheckedTimeSource, &'s
     })
 }
 
-fn project_place(node: &CheckedSemanticNodeV2) -> Result<CheckedClockPlace, &'static str> {
+fn project_place(node: &CheckedSemanticNodeV2) -> Result<CheckedClockPlace, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Place) {
-        return Err("clock place reference has wrong form");
+        return Err(TimedModelError::ClockPlaceReferenceHasWrongForm);
     }
     let body = &node.body;
     let path_value = binding(body, "path")?;
@@ -1081,7 +1087,7 @@ fn project_place(node: &CheckedSemanticNodeV2) -> Result<CheckedClockPlace, &'st
 // Intake proof: clock_path_intake_is_total_for_each_closed_step_and_rejects_unknown_or_mistyped.
 // Every accepted wire kind becomes a ClockPathStep variant; unknown kinds refuse.
 #[ix_trace_rs::string_edge]
-fn project_path_step(value: &CheckedTerm) -> Result<ClockPathStep, &'static str> {
+fn project_path_step(value: &CheckedTerm) -> Result<ClockPathStep, TimedModelError> {
     let kind = literal_text(binding(value, "kind")?)?;
     match kind {
         "field" => Ok(ClockPathStep::Field(
@@ -1108,11 +1114,11 @@ fn project_path_step(value: &CheckedTerm) -> Result<ClockPathStep, &'static str>
                 maximum,
             })
         }
-        _ => Err("unknown clock path step"),
+        _ => Err(TimedModelError::UnknownClockPathStep),
     }
 }
 
-fn project_resolved_step(value: &CheckedTerm) -> Result<ResolvedClockPathStep, &'static str> {
+fn project_resolved_step(value: &CheckedTerm) -> Result<ResolvedClockPathStep, TimedModelError> {
     Ok(ResolvedClockPathStep {
         path_step: literal_u64(binding(value, "path_step")?)?,
         declaring_type: literal_text(binding(value, "declaring_type")?)?.to_owned(),
@@ -1128,9 +1134,9 @@ fn project_resolved_step(value: &CheckedTerm) -> Result<ResolvedClockPathStep, &
 // The `kind` word is consumed once into CheckedResetTarget; an unknown kind
 // refuses.
 #[ix_trace_rs::string_edge]
-fn project_reset(node: &CheckedSemanticNodeV2) -> Result<CheckedClockReset, &'static str> {
+fn project_reset(node: &CheckedSemanticNodeV2) -> Result<CheckedClockReset, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Reset) {
-        return Err("clock reset reference has wrong form");
+        return Err(TimedModelError::ClockResetReferenceHasWrongForm);
     }
     let body = &node.body;
     let target = match literal_text(binding(body, "kind")?)? {
@@ -1144,7 +1150,7 @@ fn project_reset(node: &CheckedSemanticNodeV2) -> Result<CheckedClockReset, &'st
         "parameter" => CheckedResetTarget::Parameter {
             parameter: literal_text(binding(body, "parameter")?)?.to_owned(),
         },
-        _ => return Err("unknown clock reset kind"),
+        _ => return Err(TimedModelError::UnknownClockResetKind),
     };
     Ok(CheckedClockReset {
         metadata: TimedNodeMetadata::from_node(node),
@@ -1161,21 +1167,23 @@ fn project_reset(node: &CheckedSemanticNodeV2) -> Result<CheckedClockReset, &'st
 // Intake proof: clause_intake_is_total_and_round_trips_the_clause_fixture.
 // A part's leading binding must be `predicate`; any other name refuses.
 #[ix_trace_rs::string_edge]
-fn project_guard(node: &CheckedSemanticNodeV2) -> Result<CheckedClockGuard, &'static str> {
+fn project_guard(node: &CheckedSemanticNodeV2) -> Result<CheckedClockGuard, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Guard) {
-        return Err("clock guard reference has wrong form");
+        return Err(TimedModelError::ClockGuardReferenceHasWrongForm);
     }
     let body = &node.body;
     let parts = aggregate(binding(body, "parts")?)?
         .iter()
         .map(|part| {
             let members = aggregate(part)?;
-            let (predicate, remaining) = members.split_first().ok_or("a guard part is empty")?;
+            let (predicate, remaining) = members
+                .split_first()
+                .ok_or(TimedModelError::AGuardPartIsEmpty)?;
             let CheckedTerm::Binding { name, value, .. } = predicate else {
-                return Err("a guard part does not begin with its predicate");
+                return Err(TimedModelError::AGuardPartDoesNotBeginWithItsPredicate);
             };
             if name.as_ref() != "predicate" {
-                return Err("a guard part does not begin with its predicate");
+                return Err(TimedModelError::AGuardPartDoesNotBeginWithItsPredicate);
             }
             let (binders, remaining) = match remaining.split_first() {
                 Some((CheckedTerm::Binding { name, value, .. }, rest))
@@ -1192,14 +1200,14 @@ fn project_guard(node: &CheckedSemanticNodeV2) -> Result<CheckedClockGuard, &'st
                     let quantifier = match literal_text(value)? {
                         "each" => CheckedGuardQuantifier::Each,
                         "some" => CheckedGuardQuantifier::Some,
-                        _ => return Err("a guard part has an unknown quantifier"),
+                        _ => return Err(TimedModelError::AGuardPartHasAnUnknownQuantifier),
                     };
                     (Some(quantifier), rest)
                 }
                 _ => (None, remaining),
             };
             if quantifier.is_some() && (binders.is_empty() || constraints.is_empty()) {
-                return Err("a family guard part needs binders and constraints");
+                return Err(TimedModelError::AFamilyGuardPartNeedsBindersAndConstraints);
             }
             Ok(CheckedGuardPart {
                 predicate: reference(value)?,
@@ -1222,9 +1230,11 @@ fn project_guard(node: &CheckedSemanticNodeV2) -> Result<CheckedClockGuard, &'st
     })
 }
 
-fn project_invariant(node: &CheckedSemanticNodeV2) -> Result<CheckedTimeInvariant, &'static str> {
+fn project_invariant(
+    node: &CheckedSemanticNodeV2,
+) -> Result<CheckedTimeInvariant, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Invariant) {
-        return Err("time invariant reference has wrong form");
+        return Err(TimedModelError::TimeInvariantReferenceHasWrongForm);
     }
     let body = &node.body;
     let binders = optional_binding(body, "binders")
@@ -1242,9 +1252,9 @@ fn project_invariant(node: &CheckedSemanticNodeV2) -> Result<CheckedTimeInvarian
 // Intake proof: urgency_intake_is_total_and_preserves_both_variants_or_refuses_unknown.
 // No wire kind escapes the CheckedUrgency variant conversion.
 #[ix_trace_rs::string_edge]
-fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<CheckedUrgency, &'static str> {
+fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<CheckedUrgency, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Urgency) {
-        return Err("urgency reference has wrong form");
+        return Err(TimedModelError::UrgencyReferenceHasWrongForm);
     }
     let body = &node.body;
     match literal_text(binding(body, "kind")?)? {
@@ -1257,7 +1267,7 @@ fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<CheckedUrgency, &'sta
             model: reference(binding(body, "model")?)?,
             operation_name: literal_text(binding(body, "operation_name")?)?.to_owned(),
         }),
-        _ => Err("unknown urgency kind"),
+        _ => Err(TimedModelError::UnknownUrgencyKind),
     }
 }
 
@@ -1267,9 +1277,9 @@ fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<CheckedUrgency, &'sta
 #[ix_trace_rs::string_edge]
 fn project_constraint(
     node: &CheckedSemanticNodeV2,
-) -> Result<CheckedClockConstraint, &'static str> {
+) -> Result<CheckedClockConstraint, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Constraint) {
-        return Err("clock constraint reference has wrong form");
+        return Err(TimedModelError::ClockConstraintReferenceHasWrongForm);
     }
     let body = &node.body;
     let target = match literal_text(binding(body, "kind")?)? {
@@ -1282,13 +1292,13 @@ fn project_constraint(
             operation: reference(binding(body, "operation")?)?,
             parameter: literal_text(binding(body, "parameter")?)?.to_owned(),
         },
-        _ => return Err("unknown clock constraint kind"),
+        _ => return Err(TimedModelError::UnknownClockConstraintKind),
     };
     Ok(CheckedClockConstraint {
         metadata: TimedNodeMetadata::from_node(node),
         target,
         comparison: ClockComparison::from_wire(literal_text(binding(body, "comparison")?)?)
-            .ok_or("unknown clock comparison")?,
+            .ok_or(TimedModelError::UnknownClockComparison)?,
         bound: normalized_rational(literal_string(binding(body, "bound")?)?)?,
         bound_type: literal_type(binding(body, "bound")?)?,
     })
@@ -1297,7 +1307,7 @@ fn project_constraint(
 fn referenced_node<'a>(
     value: &CheckedTerm,
     nodes: &'a BTreeMap<CheckedNodeId, &'a CheckedSemanticNodeV2>,
-) -> Result<&'a CheckedSemanticNodeV2, &'static str> {
+) -> Result<&'a CheckedSemanticNodeV2, TimedModelError> {
     let id = reference(value)?;
     referenced_node_by_id(&id, nodes)
 }
@@ -1305,14 +1315,14 @@ fn referenced_node<'a>(
 fn referenced_node_by_id<'a>(
     id: &CheckedNodeId,
     nodes: &'a BTreeMap<CheckedNodeId, &'a CheckedSemanticNodeV2>,
-) -> Result<&'a CheckedSemanticNodeV2, &'static str> {
+) -> Result<&'a CheckedSemanticNodeV2, TimedModelError> {
     nodes
         .get(id)
         .copied()
-        .ok_or("admitted timed-model edge is absent")
+        .ok_or(TimedModelError::AdmittedTimedModelEdgeIsAbsent)
 }
 
-fn binding<'a>(value: &'a CheckedTerm, name: &str) -> Result<&'a CheckedTerm, &'static str> {
+fn binding<'a>(value: &'a CheckedTerm, name: &str) -> Result<&'a CheckedTerm, TimedModelError> {
     aggregate(value)?
         .iter()
         .find_map(|member| match member {
@@ -1323,7 +1333,7 @@ fn binding<'a>(value: &'a CheckedTerm, name: &str) -> Result<&'a CheckedTerm, &'
             } if member_name.as_ref() == name => Some(value.as_ref()),
             _ => None,
         })
-        .ok_or("admitted timed-model binding is absent")
+        .ok_or(TimedModelError::AdmittedTimedModelBindingIsAbsent)
 }
 
 fn optional_binding<'a>(value: &'a CheckedTerm, name: &str) -> Option<&'a CheckedTerm> {
@@ -1340,67 +1350,74 @@ fn optional_binding<'a>(value: &'a CheckedTerm, name: &str) -> Option<&'a Checke
         })
 }
 
-fn aggregate(value: &CheckedTerm) -> Result<&[CheckedTerm], &'static str> {
+fn aggregate(value: &CheckedTerm) -> Result<&[CheckedTerm], TimedModelError> {
     match value {
         CheckedTerm::Aggregate { members, .. } => Ok(members),
-        _ => Err("admitted timed-model term is not an aggregate"),
+        _ => Err(TimedModelError::AdmittedTimedModelTermIsNotAnAggregate),
     }
 }
 
-fn reference(value: &CheckedTerm) -> Result<CheckedNodeId, &'static str> {
+fn reference(value: &CheckedTerm) -> Result<CheckedNodeId, TimedModelError> {
     match value {
         CheckedTerm::Reference { target } => Ok(target.clone()),
-        _ => Err("admitted timed-model term is not a reference"),
+        _ => Err(TimedModelError::AdmittedTimedModelTermIsNotAReference),
     }
 }
 
-fn reference_list(value: &CheckedTerm) -> Result<Vec<CheckedNodeId>, &'static str> {
+fn reference_list(value: &CheckedTerm) -> Result<Vec<CheckedNodeId>, TimedModelError> {
     aggregate(value)?.iter().map(reference).collect()
 }
 
-fn literal_text(value: &CheckedTerm) -> Result<&str, &'static str> {
+fn literal_text(value: &CheckedTerm) -> Result<&str, TimedModelError> {
     match value {
         CheckedTerm::Literal {
             value_kind: LiteralKind::Text,
             value,
             ..
-        } => value.as_str().ok_or("text literal is malformed"),
-        _ => Err("admitted timed-model term is not text"),
+        } => value
+            .as_str()
+            .ok_or(TimedModelError::TextLiteralIsMalformed),
+        _ => Err(TimedModelError::AdmittedTimedModelTermIsNotText),
     }
 }
 
-fn literal_string(value: &CheckedTerm) -> Result<&str, &'static str> {
+fn literal_string(value: &CheckedTerm) -> Result<&str, TimedModelError> {
     match value {
-        CheckedTerm::Literal { value, .. } => value.as_str().ok_or("literal string is malformed"),
-        _ => Err("admitted timed-model term is not a literal"),
+        CheckedTerm::Literal { value, .. } => value
+            .as_str()
+            .ok_or(TimedModelError::LiteralStringIsMalformed),
+        _ => Err(TimedModelError::AdmittedTimedModelTermIsNotALiteral),
     }
 }
 
-fn literal_type(value: &CheckedTerm) -> Result<CheckedNodeId, &'static str> {
+fn literal_type(value: &CheckedTerm) -> Result<CheckedNodeId, TimedModelError> {
     match value {
         CheckedTerm::Literal { type_id, .. } => Ok(type_id.clone()),
-        _ => Err("admitted timed-model term is not a literal"),
+        _ => Err(TimedModelError::AdmittedTimedModelTermIsNotALiteral),
     }
 }
 
-fn literal_u64(value: &CheckedTerm) -> Result<u64, &'static str> {
+fn literal_u64(value: &CheckedTerm) -> Result<u64, TimedModelError> {
     match value {
         CheckedTerm::Literal {
             value_kind: LiteralKind::Integer,
             value,
             ..
-        } => value.as_u64().ok_or("integer literal is malformed"),
-        _ => Err("admitted timed-model term is not an integer"),
+        } => value
+            .as_u64()
+            .ok_or(TimedModelError::IntegerLiteralIsMalformed),
+        _ => Err(TimedModelError::AdmittedTimedModelTermIsNotAnInteger),
     }
 }
 
-fn normalized_rational(value: &str) -> Result<String, &'static str> {
+fn normalized_rational(value: &str) -> Result<String, TimedModelError> {
     let (numerator, denominator) = value.split_once('/').unwrap_or((value, "1"));
-    let numerator = Integer::from_str(numerator).map_err(|_| "rational numerator is malformed")?;
-    let denominator =
-        Integer::from_str(denominator).map_err(|_| "rational denominator is malformed")?;
-    let rational =
-        Rational::new(numerator, denominator).map_err(|_| "rational denominator is zero")?;
+    let numerator =
+        Integer::from_str(numerator).map_err(|_| TimedModelError::RationalNumeratorIsMalformed)?;
+    let denominator = Integer::from_str(denominator)
+        .map_err(|_| TimedModelError::RationalDenominatorIsMalformed)?;
+    let rational = Rational::new(numerator, denominator)
+        .map_err(|_| TimedModelError::RationalDenominatorIsZero)?;
     Ok(format!(
         "{}/{}",
         rational.numerator(),
@@ -1528,7 +1545,10 @@ mod intake_proofs {
             "kind",
             CheckedTerm::literal_text(text_type.clone(), "other"),
         );
-        assert_eq!(project_reset(&reset), Err("unknown clock reset kind"));
+        assert_eq!(
+            project_reset(&reset),
+            Err(TimedModelError::UnknownClockResetKind)
+        );
         let mut constraint = timed
             .iter()
             .find(|node| node.semantic_form.as_ref() == "clock_constraint")
@@ -1541,7 +1561,7 @@ mod intake_proofs {
         );
         assert_eq!(
             project_constraint(&constraint),
-            Err("unknown clock comparison")
+            Err(TimedModelError::UnknownClockComparison)
         );
         replace_binding(
             &mut constraint.body,
@@ -1550,7 +1570,7 @@ mod intake_proofs {
         );
         assert_eq!(
             project_constraint(&constraint),
-            Err("unknown clock constraint kind")
+            Err(TimedModelError::UnknownClockConstraintKind)
         );
     }
 
@@ -1584,7 +1604,10 @@ mod intake_proofs {
             "kind",
             CheckedTerm::literal_text(text_type.clone(), "other"),
         );
-        assert_eq!(project_source(&unknown), Err("unknown timed source kind"));
+        assert_eq!(
+            project_source(&unknown),
+            Err(TimedModelError::UnknownTimedSourceKind)
+        );
         replace_binding(
             &mut unknown.body,
             "kind",
@@ -1592,7 +1615,7 @@ mod intake_proofs {
         );
         assert_eq!(
             project_source(&unknown),
-            Err("admitted timed-model term is not text")
+            Err(TimedModelError::AdmittedTimedModelTermIsNotText)
         );
         let CheckedTerm::Aggregate { members, .. } = &mut unknown.body else {
             panic!("fixture body is aggregate")
@@ -1600,7 +1623,7 @@ mod intake_proofs {
         members.retain(|member| !matches!(member, CheckedTerm::Binding { name, .. } if name.as_ref() == "unit"));
         assert_eq!(
             project_source(&unknown),
-            Err("admitted timed-model term is not text"),
+            Err(TimedModelError::AdmittedTimedModelTermIsNotText),
             "kind decoding still precedes the unit lookup"
         );
     }
@@ -1666,11 +1689,11 @@ mod intake_proofs {
         }
         assert_eq!(
             project_path_step(&step("other", "name", text("clock"))),
-            Err("unknown clock path step")
+            Err(TimedModelError::UnknownClockPathStep)
         );
         assert_eq!(
             project_path_step(&step("tuple", "index", text("2"))),
-            Err("admitted timed-model term is not an integer")
+            Err(TimedModelError::AdmittedTimedModelTermIsNotAnInteger)
         );
     }
 
@@ -1697,7 +1720,10 @@ mod intake_proofs {
             matches!(project_urgency(&node), Ok(CheckedUrgency::Operation { model, operation_name, .. }) if model == target && operation_name == "advance")
         );
         replace_binding(&mut node.body, "kind", text("other"));
-        assert_eq!(project_urgency(&node), Err("unknown urgency kind"));
+        assert_eq!(
+            project_urgency(&node),
+            Err(TimedModelError::UnknownUrgencyKind)
+        );
         replace_binding(
             &mut node.body,
             "kind",
@@ -1705,7 +1731,7 @@ mod intake_proofs {
         );
         assert_eq!(
             project_urgency(&node),
-            Err("admitted timed-model term is not text")
+            Err(TimedModelError::AdmittedTimedModelTermIsNotText)
         );
     }
 }

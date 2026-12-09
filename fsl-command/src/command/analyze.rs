@@ -3211,7 +3211,7 @@ fn read_run_members(
     if let Some(protocol) = &subject.protocol {
         protocol
             .validate_quire_assignments()
-            .map_err(|reason| invalid("subject.protocol.roles", reason))?;
+            .map_err(|reason| invalid("subject.protocol.roles", reason.message()))?;
     }
     Ok(RunMembers {
         documents,

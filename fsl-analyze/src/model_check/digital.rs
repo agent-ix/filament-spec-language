@@ -195,7 +195,7 @@ pub fn check_digital<L: ModelLetters>(
         subject: request.subject,
         clause: request.clause,
     })
-    .map_err(DigitalRefusal::Fault)?
+    .map_err(|broken| DigitalRefusal::Fault(broken.invariant()))?
     {
         return Err(DigitalRefusal::NotDigitisable(declined));
     }
