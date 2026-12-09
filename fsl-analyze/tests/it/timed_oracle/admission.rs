@@ -145,7 +145,7 @@ fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget:
 
 fn checker(world: &World, claim: &str) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
     world.checker().timed_certificate_route(
-        crate.claim()::claims::claim_ref(world.package.graph(), claim),
+        crate::claims::claim_ref(world.package.graph(), claim).claim(),
         ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 16_000_000,

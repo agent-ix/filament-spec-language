@@ -32,13 +32,8 @@ fn check(
     doc: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let claims = world.package.graph().probabilistic_model().claims();
-    let identity = claim_identity(
-        claims
-            .iter()
-            .find(|item| item.name() == claim)
-            .expect("checked claim"),
-    )
-    .expect("claim identity");
+    let identity = claim_identity(crate::claims::claim_ref(world.package.graph(), claim))
+        .expect("claim identity");
     world.checker().check_document(
         claims,
         &identity,

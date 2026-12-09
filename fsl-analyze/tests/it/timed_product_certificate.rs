@@ -4396,7 +4396,7 @@ fn certificate_route(
     claim: &str,
 ) -> Result<fsl_replay::TimedProbabilityRoute, ProbabilityDocumentError> {
     world.checker().timed_certificate_route(
-        crate.claim()::claims::claim_ref(world.package.graph(), claim),
+        crate::claims::claim_ref(world.package.graph(), claim).claim(),
         fsl_replay::ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 16_000_000,

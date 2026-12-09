@@ -45,7 +45,7 @@ fn declaring(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> (St
 
 fn derive(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
     let limits = limits();
@@ -73,7 +73,7 @@ fn bounded_fair_records_are_canonical_sorted_and_deduplicated() {
         let claim = world.claim("Likely");
         let (package, node) = declaring(&system, claim.claim());
         assert_eq!(
-            derive(&system, claim.claim(), &Cancel::new()).unwrap(),
+            derive(&system, claim, &Cancel::new()).unwrap(),
             vec![
                 record("strong", "each", &package, &node, "send_b"),
                 record("weak", "whole", &package, &node, "send_a"),
@@ -116,7 +116,7 @@ fn cyclic_mdp_fair_records() {
     let claim = world.claim("Fair");
     let (package, node) = declaring(&system, claim.claim());
     assert_eq!(
-        derive(&system, claim.claim(), &Cancel::new()).unwrap(),
+        derive(&system, claim, &Cancel::new()).unwrap(),
         vec![record("strong", "whole", &package, &node, "send_a")]
     );
 }
@@ -168,7 +168,7 @@ fn timed_expected_elapsed_fair_records() {
     let claim = timed_claim(&world);
     let (package, node) = declaring(&system, claim.claim());
     assert_eq!(
-        derive(&system, claim.claim(), &Cancel::new()).unwrap(),
+        derive(&system, claim, &Cancel::new()).unwrap(),
         vec![record("strong", "whole", &package, &node, "send")]
     );
 }
@@ -177,10 +177,10 @@ fn timed_expected_elapsed_fair_records() {
 /// the writer encodes only what it is given.
 fn elapsed_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     form: fsl_replay::TimedProbabilityForm,
 ) -> fsl_replay::ProbabilityCertificateDocument {
-    let timed = fsl_eval::si()mulation::model::TimedSystem::new(system, &claim.subject().alias)
+    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
         .unwrap_or_else(|_| panic!("a timed subject"));
     fsl_replay::ProbabilityCertificateDocument {
         cyclic_dtmc: false,
@@ -218,7 +218,7 @@ fn timed_fair_writer_carries_the_records() {
     let cancel = Cancel::new();
     let elapsed = elapsed_document(
         &system,
-        claim.claim(),
+        claim,
         fsl_replay::TimedProbabilityForm::ExpectedElapsed,
     );
     let bytes = write_timed_fair_document(&system, claim, &elapsed, limits, &cancel).unwrap();
@@ -247,7 +247,7 @@ fn timed_fair_writer_carries_the_records() {
     )
     .unwrap();
     assert_eq!(decoded, expected);
-    let reach = elapsed_document(&system, claim.claim(), fsl_replay::TimedProbabilityForm::Reach);
+    let reach = elapsed_document(&system, claim, fsl_replay::TimedProbabilityForm::Reach);
     assert!(matches!(
         write_timed_fair_document(&system, claim, &reach, limits, &cancel),
         Err(ProbabilityDocumentError::ObjectiveMismatch)
@@ -257,7 +257,7 @@ fn timed_fair_writer_carries_the_records() {
     let unfair_claim = timed_claim(&unfair);
     let elapsed = elapsed_document(
         &unfair_system,
-        unfair_claim.claim(),
+        unfair_claim,
         fsl_replay::TimedProbabilityForm::ExpectedElapsed,
     );
     assert!(matches!(
@@ -612,7 +612,7 @@ fn weighted_long_run_document_carries_the_reward_objective() {
     assert_eq!(document.weight.name.as_str(), "cost");
     assert_eq!(document.weight.unit, None);
     let root = weighted
-        .p()ackage
+        .package
         .graph()
         .model_roots()
         .find(|(selection, _)| **selection == claim.subject().package)
@@ -654,7 +654,7 @@ fn producer_octets_read_back_as_the_checkers_record() {
     let world = World::new(&prob_world::link(BOUNDED_FAIR));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim("Likely");
-    let octets = derive(&system, claim.claim(), &Cancel::new()).unwrap();
+    let octets = derive(&system, claim, &Cancel::new()).unwrap();
     assert_eq!(octets.len(), 2);
     let cancel = Cancel::new();
     let limits = limits();

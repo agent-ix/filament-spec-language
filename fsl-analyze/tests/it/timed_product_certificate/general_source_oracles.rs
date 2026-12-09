@@ -2265,14 +2265,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
         let initial_key = key(&first);
         let delay_key = key(&pre);
         let post_key = key(&post);
-        let claim = candidate_world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claims()
-            .iter()
-            .find(|claim| claim.name() == "Source")
-            .unwrap();
+        let claim = crate::claims::claim_ref(candidate_world.package.graph(), "Source");
         let mut candidate = undefined.clone();
         candidate.path.item = claim_identity(claim).unwrap();
         candidate.path.binding = Some(binding);

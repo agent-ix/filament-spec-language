@@ -2171,7 +2171,7 @@ fn branching_timed_formula_stops_at_the_longest_path_horizon() {
         ..
     } = &claim.form()
     else {
-        panic!("the claim has a timed formula horizon: {claim:?}");
+        panic!("the claim has a timed formula horizon: {:?}", claim.claim());
     };
     assert_eq!(horizon, &ratio(3, 1));
 
@@ -5069,8 +5069,7 @@ fn replay_recorded(
 ) -> Result<SampledWitnessReplay, fsl_replay::statistical::SampledWitnessRefusal> {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let model = world.package.graph().probabilistic_model();
-    let claim = model.claim(claim).expect("the claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), claim);
     let workload = world
         .package
         .graph()
@@ -6565,9 +6564,11 @@ mod time_window_exact {
         document: &Json,
     ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
         let claims = world.package.graph().probabilistic_model();
-        let identity =
-            fsl_analyze::analyze::claim_identity(claims.claim("Probe").expect("the claim checks"))
-                .expect("an identity");
+        let identity = fsl_analyze::analyze::claim_identity(crate::claims::claim_ref(
+            world.package.graph(),
+            "Probe",
+        ))
+        .expect("an identity");
         world.checker().check_document(
             claims.claims(),
             &identity,

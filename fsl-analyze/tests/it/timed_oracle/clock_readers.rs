@@ -145,7 +145,7 @@ fn wake() -> World {
 }
 
 fn template<'w>(world: &'w World, name: &str) -> fsl_replay::ClaimRef<'w> {
-    crate.claim()::claims::claim_ref(world.package.graph(), name)
+    crate::claims::claim_ref(world.package.graph(), name)
 }
 
 /// The checked `phase = 0` and `phase = 1` predicates of the `Ge` template.

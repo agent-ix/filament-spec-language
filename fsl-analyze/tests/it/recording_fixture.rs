@@ -169,7 +169,7 @@ fn origin_prefix(
         .roles()
         .iter()
         .map(|role| fsl_eval::model_subject::RoleBinding {
-            role: role.name()().clone(),
+            role: role.name().to_owned(),
             model: crate::litmus::PACKAGE.to_owned(),
         })
         .collect();

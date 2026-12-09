@@ -567,8 +567,9 @@ fn duration_certificate_rejects_changed_sum_unit_phase_and_clock_reading_claim()
     // The delivered monitor retains the clock-free profile. A clock P can
     // change during a delay while its held observation stays unchanged.
     let clock = source("2 ms", "10 ms", "5 ms", "c.x >= 3 ms", "0.6");
-    assert!(crate::claims::claim_ref(clock.package.graph(), "Claim")
-        .reads_clock());
+    assert!(fsl_semantics::check::claim_reads_clock(
+        crate::claims::claim_ref(clock.package.graph(), "Claim").claim()
+    ));
     let stopped = settle(&clock, "Claim");
     assert!(stopped.terminal().is_none_or(|terminal| !matches!(
         terminal.value(),

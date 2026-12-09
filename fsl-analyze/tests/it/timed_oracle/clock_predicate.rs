@@ -148,7 +148,7 @@ fn admitted() -> crate::timed_world::World {
 }
 
 fn checked<'w>(world: &'w crate::timed_world::World, name: &str) -> fsl_replay::ClaimRef<'w> {
-    crate.claim()::claims::claim_ref(world.package.graph(), name)
+    crate::claims::claim_ref(world.package.graph(), name)
 }
 
 /// FSpec FR-420-AC-20: each claim of FR-254-AC-11, checked from source,
@@ -625,12 +625,9 @@ fn an_own_clock_scalar_read_retains_its_invalid_timed_model_cause() {
 
 /// The occurrence of the checked claim `name` of `world`.
 fn source_claim_occurrence<'w>(world: &'w timed_world::World, name: &str) -> &'w OccurrenceKey {
-    world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim(name)
-        .and_then(CheckedProbabilisticClaim::occurrence)
+    crate::claims::claim_ref(world.package.graph(), name)
+        .facts()
+        .occurrence()
         .expect("the source claim holds its occurrence")
 }
 
@@ -1009,7 +1006,7 @@ fn wake(still: bool) -> crate::timed_world::World {
 
 /// The `phase = 0` predicate of [`wake`]'s claim.
 fn phase_zero(world: &crate::timed_world::World) -> &CheckedPredicate {
-    let claim = crate::claims::claim_ref(world.package.graph(), "Clk");
+    let claim = crate::claims::claim_ref(world.package.graph(), "Clk").claim();
     let ProbForm::Probability {
         event:
             Event::Compare {
@@ -1041,14 +1038,10 @@ fn run_and_replay(
         .probabilistic_model()
         .workload("W")
         .expect("the workload checks");
-    let object = match &world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Clk")
-        .and_then(|claim| claim.over.as_ref())
+    let object = match crate::claims::claim_ref(world.package.graph(), "Clk")
+        .over()
         .expect("an over binder")
-        .value_type
+        .1
     {
         ValueType::Reference(object) => object.clone(),
         other => panic!("an object type: {other:?}"),
