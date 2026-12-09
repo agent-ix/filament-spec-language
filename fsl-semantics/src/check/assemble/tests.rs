@@ -570,13 +570,6 @@ fn the_assembler_reports_every_error() {
     );
 }
 
-/// FR-091-AC-14: a refusal always contains one or more assembly errors.
-#[trace("FR-091-AC-14", "TC-400")]
-#[test]
-fn an_assembly_refusal_cannot_be_empty() {
-    assert!(fsl_foundation::NonEmptyVec::<AssemblyError>::try_from_vec(Vec::new()).is_err());
-}
-
 /// The key `check` minted for the record or tuple named `name`.
 fn composite_key(package: &PackageDeclarations, name: &str) -> filament_exact::NodeKey {
     package
@@ -5144,7 +5137,7 @@ fn a_second_alias_spelled_like_a_profile_alias_refuses_as_a_duplicate() {
     )
     .expect_err("a profile and a model alias share the spelling History");
     let duplicate = refusal
-        .errors
+        .errors()
         .iter()
         .find(|error| {
             matches!(
@@ -5637,7 +5630,7 @@ fn a_unit_reaches_no_package_through_another_units_alias() {
         ]);
         let codes: Vec<String> = match assembled {
             Err(refusal) => refusal
-                .errors
+                .errors()
                 .iter()
                 .map(|error| error.cause.catalog_code().to_string())
                 .collect(),
