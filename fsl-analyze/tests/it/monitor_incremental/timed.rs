@@ -159,7 +159,9 @@ fn late_ack_settles_at_the_observation_and_keeps_the_batch_report() {
 #[test]
 #[trace("TC-2320", "FR-820-AC-3")]
 fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
-    use fsl_replay::spine::{ClauseLimits, ClauseOpen, ClauseState, ClauseTraceKind, OverObject};
+    use fsl_replay::spine::{
+        CarriedClauseLimits, ClauseOpen, ClauseState, ClauseTraceKind, OverObject,
+    };
 
     let document = timed_world::document(&[], &[]);
     let profiles = "profile tt = \"filament.temporal.timed/v1\";\n";
@@ -175,7 +177,7 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
         SourceIdentity::new("test", "fr-239"),
         "fr-239.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the unit parses");
     let source = parsed.source().clone();
@@ -207,7 +209,7 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
             population: timed_world::ident("calls"),
             key: "c".to_owned(),
         }),
-        limits: ClauseLimits {
+        limits: CarriedClauseLimits {
             model: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             accounting: filament_exact::ScalarLimits {

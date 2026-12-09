@@ -119,7 +119,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
         SourceIdentity::new("agent-ix", "test:modulo-claim-bounds"),
         "modulo.native",
         SOURCE.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

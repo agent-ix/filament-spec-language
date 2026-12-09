@@ -433,7 +433,7 @@ fn assembled(
         fsl_foundation::SourceIdentity::new("qualification", "package-vector"),
         "package-vector.native",
         unit_source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source intake");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -647,7 +647,7 @@ fn unit_graph_error(
         fsl_foundation::SourceIdentity::new("qualification", "package-vector"),
         "package-vector.native",
         unit_source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source intake");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1130,7 +1130,7 @@ fn imported_dimensions_from_two_packages_match_u35() {
         fsl_foundation::SourceIdentity::new("qualification", "u35-conflict"),
         "u35-conflict.native",
         unit_source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("U35 source intake");
     let unit = fsl_forms::build_unit(&parsed).expect("U35 source forms");

@@ -47,7 +47,7 @@ fn forms(text: &str) -> fsl_forms::ParsedUnit {
         SourceIdentity::new("agent-ix", "test:qsl-2094-fr393-ac4"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -84,7 +84,7 @@ fn s3_result(text: &str) -> Result<fsl_replay::spine::CheckedUnit, Box<CompileRe
             path: "unit.native",
             bytes: text.as_bytes(),
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("S1 and S2 admit the source")
@@ -256,7 +256,7 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
         SourceIdentity::new("agent-ix", "test:qsl-2094-fr393-ac4"),
         "unit.native",
         malformed.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 completes with a diagnostic");
     assert!(!parsed.is_admissible(), "the upper bound token is invalid");

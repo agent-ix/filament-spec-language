@@ -49,7 +49,7 @@ fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> 
         SourceIdentity::new("test", "type-decisions"),
         "type-decisions.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -85,7 +85,7 @@ fn check_selected(
         SourceIdentity::new("test", "type-decisions"),
         "type-decisions.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -231,7 +231,7 @@ fn a_dotted_tuple_position_is_a_syntax_error() {
         SourceIdentity::new("test", "type-decisions"),
         "type-decisions.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     );
     let admissible = parsed.as_ref().is_ok_and(|parsed| parsed.is_admissible());
     assert!(!admissible, "p.0 is invalid_syntax at S1");

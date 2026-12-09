@@ -5,7 +5,7 @@
 //! messages spell their required terminals; a missing type uses the parser's
 //! bounded category for the large TypeReference alternative set.
 
-use fsl_cst::{CompleteCause, CompleteCode, Limits, ParsedSource, Production};
+use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -23,7 +23,7 @@ fn parse(source: &str) -> ParsedSource {
         identity(),
         PATH,
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("original UTF-8 input and valid source labels")
 }

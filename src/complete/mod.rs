@@ -22,7 +22,7 @@ pub use editor::{
 use ix_trace_rs::implements;
 
 use fsl_cst::ParserContext;
-use fsl_cst::{CompleteDiagnostic, Limits, ParsedSource};
+use fsl_cst::{CompleteDiagnostic, SyntaxLimits, ParsedSource};
 use fsl_foundation::selection::ProfileCatalog;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::library::extension::HeldExtensions;
@@ -51,7 +51,7 @@ impl CompleteParser {
         path: impl Into<String>,
         bytes: &[u8],
         catalog: &ProfileCatalog,
-        limits: Limits,
+        limits: SyntaxLimits,
     ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
         parse_with_catalog_using(&self.context, identity, path, bytes, catalog, limits)
     }
@@ -64,7 +64,7 @@ impl CompleteParser {
         path: impl Into<String>,
         bytes: &[u8],
         held: &HeldExtensions,
-        limits: Limits,
+        limits: SyntaxLimits,
     ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
         parse_with_extensions_using(&self.context, identity, path, bytes, held, limits)
     }
@@ -101,7 +101,7 @@ pub fn parse_with_catalog(
     path: impl Into<String>,
     bytes: &[u8],
     catalog: &ProfileCatalog,
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     parser.parse_with_catalog(identity, path, bytes, catalog, limits)
 }
@@ -112,7 +112,7 @@ fn parse_with_catalog_using(
     path: impl Into<String>,
     bytes: &[u8],
     catalog: &ProfileCatalog,
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     let source = fsl_cst::diagnostic::read_source(identity, path, bytes, limits.source_bytes)?;
     let mut base = context.parse_source(source.clone(), limits)?;
@@ -145,7 +145,7 @@ pub fn parse_with_extensions(
     path: impl Into<String>,
     bytes: &[u8],
     held: &HeldExtensions,
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     parser.parse_with_extensions(identity, path, bytes, held, limits)
 }
@@ -156,7 +156,7 @@ fn parse_with_extensions_using(
     path: impl Into<String>,
     bytes: &[u8],
     held: &HeldExtensions,
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     let forms = fsl_replay::spine::extension_forms(held);
     context.parse_with_extensions(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analysis declarations retain their grammatical roles, source order and spans.
 
-use fsl_cst::{CompleteCause, CompleteCode, CstElement, CstNode, Limits, ParsedSource, Production};
+use fsl_cst::{CompleteCause, CompleteCode, CstElement, CstNode, SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -16,7 +16,7 @@ fn parse(source: &str) -> ParsedSource {
         SourceIdentity::new("test", "test:analysis-production-forms"),
         "analysis-production-forms.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("authored UTF-8 and source metadata")
 }

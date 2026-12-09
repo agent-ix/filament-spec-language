@@ -483,7 +483,7 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
 #[test]
 #[trace("TC-721")]
 fn an_entry_point_refuses_the_limits_of_another_operation() {
-    use fsl_command::command::{CommandLimits, MonitorPreparationLimits, RunLimits};
+    use fsl_command::command::{CommandLimits, MonitorPreparationLimits, CommandRunLimits};
     let absent = Path::new("absent-request.json");
     let monitor = CommandLimits::monitor(MonitorPreparationLimits {
         work: 1,
@@ -491,7 +491,7 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
     });
     let error = fsl_command::command::analyze_with_limits(
         absent,
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &CommandLimits::replay(),
         &crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
@@ -503,7 +503,7 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
     );
     let error = fsl_command::command::replay_with_limits(
         absent,
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &CommandLimits::analyze(),
     )
     .expect_err("replay refuses analyze limits");
@@ -520,7 +520,7 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &CommandLimits::analyze(),
         &filament_exact::Cancel::new(),
     )
@@ -529,7 +529,7 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
         error.cause.to_string(),
         "invalid clause request member limits: the `monitor` operation was given the limits of the `analyze` operation",
     );
-    let error = fsl_command::command::replay_with_limits(absent, RunLimits::default(), &monitor)
+    let error = fsl_command::command::replay_with_limits(absent, CommandRunLimits::default(), &monitor)
         .expect_err("replay refuses monitor limits");
     assert_eq!(
         error.cause.to_string(),
@@ -543,7 +543,7 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
     );
     let error = fsl_command::command::replay_with_limits(
         &other,
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &CommandLimits::replay(),
     )
     .expect_err("replay refuses a native-run/1 document");
@@ -560,13 +560,13 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
 #[test]
 #[trace("TC-721", "FR-121-AC-12", "FR-255-AC-24")]
 fn replay_with_limits_applies_the_callers_settings() {
-    use fsl_command::command::{CommandLimits, RunLimits};
+    use fsl_command::command::{CommandLimits, CommandRunLimits};
     use fsl_foundation::{AccountingSetting, SettingName};
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(&fixture.package);
     let settled = fsl_command::command::replay_with_limits(
         &path,
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &CommandLimits::replay(),
     )
     .expect("the request replays");
@@ -590,7 +590,7 @@ fn replay_with_limits_applies_the_callers_settings() {
             1,
         )
         .unwrap();
-    let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &reader)
+    let error = fsl_command::command::replay_with_limits(&path, CommandRunLimits::default(), &reader)
         .expect_err("a one-byte reader bound refuses the request");
     assert_eq!(
         error.cause.to_string(),
@@ -601,7 +601,7 @@ fn replay_with_limits_applies_the_callers_settings() {
     accounting
         .set(SettingName::Accounting(AccountingSetting::WorkUnits), 0)
         .unwrap();
-    let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &accounting)
+    let error = fsl_command::command::replay_with_limits(&path, CommandRunLimits::default(), &accounting)
         .expect_err("zero work refuses before source-observation admission");
     let envelope = error.value().unwrap();
     assert_eq!(envelope["code"], "resource_exhausted", "{envelope}");
@@ -618,7 +618,7 @@ fn replay_with_limits_applies_the_callers_settings() {
     stage
         .set(SettingName::Stage(fsl_foundation::Setting::S1Tokens), 1)
         .unwrap();
-    let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &stage)
+    let error = fsl_command::command::replay_with_limits(&path, CommandRunLimits::default(), &stage)
         .expect_err("one token cannot recompile the program");
     let outcome = error.outcome_document(fsl_replay::Operation::Replay);
     let document: Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
@@ -640,7 +640,7 @@ fn replay_with_limits_applies_the_callers_settings() {
         1,
     )
     .expect("replay exposes the emit limit");
-    let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &emit)
+    let error = fsl_command::command::replay_with_limits(&path, CommandRunLimits::default(), &emit)
         .expect_err("one byte cannot hold the recompiled package");
     let outcome = error.outcome_document(fsl_replay::Operation::Replay);
     let document: Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use fsl_cst::{CompleteCause, CompleteCode, Limits, ParsedSource, Production};
+use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::{SourceIdentity, Span};
 
 pub(super) fn unit(fragment: &str) -> String {
@@ -17,7 +17,7 @@ pub(super) fn parse(text: &str) -> ParsedSource {
         SourceIdentity::new("claim-contracts", "claim-near-misses"),
         "claims.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("bounded authored source and valid metadata")
 }

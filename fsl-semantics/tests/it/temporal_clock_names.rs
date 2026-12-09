@@ -184,7 +184,7 @@ fn forms_refusal(body: &str) -> (Code, Option<&'static str>, String) {
         SourceIdentity::new("test", "fr-612"),
         "unit.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(

@@ -356,7 +356,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) type_invariants: Late<Vec<CheckedTypeInvariant>>,
     pub(in crate::check) typed_clauses: Late<Vec<state_clause::TypedStateClause>>,
     pub(in crate::check) contract_diagnostics: Late<crate::family::DiagnosticSink>,
-    pub(in crate::check) contract_limits: Late<crate::family::StageLimits>,
+    pub(in crate::check) contract_limits: Late<crate::family::FamilyContractStageLimits>,
     pub(in crate::check) contract_scopes: Late<crate::family::ScopeStack>,
     pub(in crate::check) function_check_modes: Late<BTreeMap<usize, CheckMode>>,
     pub(in crate::check) function_kinds: Late<Vec<(String, fsl_forms::DeclarationKind)>>,

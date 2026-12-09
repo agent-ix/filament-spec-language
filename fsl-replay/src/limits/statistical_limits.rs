@@ -2,6 +2,8 @@
 //! EN-4's caller-set statistical budgets (FR-191), owned by the limits layer;
 //! `statistical` re-exports them at their public path.
 
+use fsl_foundation::setting::{Setting, SettingLimits};
+
 /// EN-4's caller-set budgets (FR-191; ADR-024 ST-8), each an ADR-014 B-5
 /// budget with a published default. None enters the obligation identity.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -36,6 +38,27 @@ impl StatisticalLimits {
             StatisticalLimit::MaxCycleSteps => self.max_cycle_steps,
             StatisticalLimit::MaxSampleSteps { value } => value,
         }
+    }
+}
+
+impl SettingLimits for StatisticalLimits {
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        vec![
+            (Setting::StatisticalMaxSamples, self.max_samples),
+            (Setting::StatisticalMaxDraws, self.max_draws),
+            (Setting::StatisticalMaxCycleSteps, self.max_cycle_steps),
+        ]
+    }
+
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        let slot = match setting {
+            Setting::StatisticalMaxSamples => &mut self.max_samples,
+            Setting::StatisticalMaxDraws => &mut self.max_draws,
+            Setting::StatisticalMaxCycleSteps => &mut self.max_cycle_steps,
+            _ => return false,
+        };
+        *slot = bound;
+        true
     }
 }
 

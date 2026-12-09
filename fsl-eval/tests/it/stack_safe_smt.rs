@@ -159,11 +159,11 @@ fn world(formula: &str) -> World {
          model M = \"{PACKAGE}\";\n\
          temporal C using t over (c: M::Counter) clock \"model-steps\" on origin {{ always holds({formula} <= 3) }}\n",
     );
-    let limits = fsl_cst::Limits {
+    let limits = fsl_cst::SyntaxLimits {
         source_bytes: unit.len() + 1,
         tokens: 8 * DEPTH,
         nodes: 64 * DEPTH,
-        ..fsl_cst::Limits::default()
+        ..fsl_cst::SyntaxLimits::default()
     };
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -185,7 +185,7 @@ fn world(formula: &str) -> World {
         fsl_forms::parse_clause_text(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
     })
     .expect("the operation clauses parse");

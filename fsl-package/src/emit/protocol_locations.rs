@@ -633,7 +633,7 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
             fsl_foundation::SourceIdentity::new("agent-ix", "test:query-locations"),
             "query.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("the source parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

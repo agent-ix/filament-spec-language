@@ -34,6 +34,8 @@ use fsl_eval::simulation::model::{
     TimedState, TimedStop, TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::setting::Setting;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_replay::{
     ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
@@ -466,6 +468,7 @@ fn configured_with_starts<'s, 'a, 'c>(
         max_clocks: limits.max_clocks,
         max_states: limits.model.limits.max_states,
         max_transitions: limits.model.limits.max_transitions,
+        budget: Budget::from_settings(limits, system.meter_limits(), cancel),
         cancel,
         locals: SourceMap::new(false),
         nodes: Vec::new(),
@@ -2503,6 +2506,7 @@ struct Builder<'r, 'a, 'c> {
     max_clocks: u64,
     max_states: usize,
     max_transitions: usize,
+    budget: Budget,
     cancel: &'r Cancel,
     locals: SourceMap<Vec<u8>, Rc<Local>>,
     nodes: Vec<Node>,
@@ -2708,6 +2712,16 @@ impl<'c> Builder<'_, '_, 'c> {
             limit,
             value: u64::try_from(value).unwrap_or(u64::MAX),
         }))
+    }
+
+    fn budget_stop(&self, stop: BudgetStop, limit: ModelCheckLimit, value: usize) -> Halt {
+        match stop {
+            BudgetStop::Cancelled(cause) => {
+                ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into()
+            }
+            BudgetStop::Limit(_) => Self::stopped(limit, value),
+            BudgetStop::Accounting(_) => Halt::Refusal(fault("engine-budget-accounting-is-valid")),
+        }
     }
 
     #[implements("FR-877-AC-10")]
@@ -5783,6 +5797,19 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             StateAdmission::New => {}
         }
+        let prospective = ProductStateStore::state_count(&self.nodes)
+            .saturating_add(self.pending_keys.len())
+            .saturating_add(1);
+        if let Err(stop) = self.budget.admit_size(
+            Setting::ExactProbMaxStates,
+            u64::try_from(prospective).unwrap_or(u64::MAX),
+        ) {
+            return Err(self.budget_stop(
+                stop,
+                ModelCheckLimit::ExactProbMaxStates,
+                self.max_states,
+            ));
+        }
         if self.symbolic_elapsed || self.lattice_probe {
             let bytes = u64::try_from(key.model.len())
                 .unwrap_or(u64::MAX)
@@ -5810,14 +5837,18 @@ impl<'c> Builder<'_, '_, 'c> {
             self.edge_working_bytes()
                 .saturating_mul(u64::try_from(pending).unwrap_or(u64::MAX).saturating_add(1)),
         )?;
-        if self
+        let prospective = self
             .edges
             .len()
             .saturating_add(self.omitted.len())
             .saturating_add(pending)
-            >= self.max_transitions
-        {
-            return Err(Self::stopped(
+            .saturating_add(1);
+        if let Err(stop) = self.budget.admit_size(
+            Setting::ExactProbMaxTransitions,
+            u64::try_from(prospective).unwrap_or(u64::MAX),
+        ) {
+            return Err(self.budget_stop(
+                stop,
                 ModelCheckLimit::ExactProbMaxTransitions,
                 self.max_transitions,
             ));
@@ -6295,8 +6326,17 @@ impl<'c> Builder<'_, '_, 'c> {
             self.time_locked.push(at);
         }
         for edge in planned {
-            if self.edges.len().saturating_add(self.omitted.len()) >= self.max_transitions {
-                return Err(Self::stopped(
+            let prospective = self
+                .edges
+                .len()
+                .saturating_add(self.omitted.len())
+                .saturating_add(1);
+            if let Err(stop) = self.budget.admit_size(
+                Setting::ExactProbMaxTransitions,
+                u64::try_from(prospective).unwrap_or(u64::MAX),
+            ) {
+                return Err(self.budget_stop(
+                    stop,
                     ModelCheckLimit::ExactProbMaxTransitions,
                     self.max_transitions,
                 ));

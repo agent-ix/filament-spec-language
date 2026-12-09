@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original syntactic near-neighbours of timed declarations; no S2/S3 admission oracle.
 
-use fsl_cst::{CompleteCause, CompleteCode, Limits, Production};
+use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -15,7 +15,7 @@ pub(super) fn accepts(declaration: &str, production: Production) {
         SourceIdentity::new("test", "test:temporal-near-misses"),
         "near-misses.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("valid source identity and UTF-8");
     assert!(
@@ -55,7 +55,7 @@ pub(super) fn refuses_at(declaration: &str, token: &str, width: usize, expected:
         SourceIdentity::new("test", "test:temporal-near-misses"),
         "near-misses.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("valid source identity and UTF-8");
     assert!(!parsed.is_admissible(), "must refuse {declaration}");

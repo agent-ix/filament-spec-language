@@ -161,9 +161,11 @@ pub fn read_labelled<T: Labelled>(
             .unwrap_or(u64::MAX)
             .saturating_mul(2),
     )?;
-    let not_canonical = || NativeRunReadError::Invalid {
-        member: "document",
-        reason: "not the canonical form of its record (a record member is not a JSON object)",
+    let not_canonical = || {
+        NativeRunReadError::invalid(
+            "document",
+            "not the canonical form of its record (a record member is not a JSON object)",
+        )
     };
     let read: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| not_canonical())?;
     let written = fsl_foundation::canonical_json::encode(&record).map_err(|_| not_canonical())?;
@@ -203,12 +205,9 @@ pub fn read_route_result<T: Labelled>(
         }
         Some(WireFormat::RunResult) => match read_native_run_result_bounded(bytes, limits)? {
             NativeRunResult::CommandError(error) => Ok(RouteResult::CommandError(error)),
-            NativeRunResult::Clause(_) | NativeRunResult::ProtocolAnalysis(_) => {
-                Err(NativeRunReadError::Invalid {
-                    member: "format",
-                    reason: "not a command error of this route",
-                })
-            }
+            NativeRunResult::Clause(_) | NativeRunResult::ProtocolAnalysis(_) => Err(
+                NativeRunReadError::invalid("format", "not a command error of this route"),
+            ),
         },
         _ => Err(NativeRunReadError::UnsupportedFormat(label)),
     }

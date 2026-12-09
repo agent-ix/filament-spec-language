@@ -21,7 +21,7 @@ fn parsed(text: &str) -> ParsedSource {
         SourceIdentity::new("agent-ix", "test:format-outcome"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source reaches a CST")
 }

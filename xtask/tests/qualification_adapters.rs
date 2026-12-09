@@ -498,7 +498,7 @@ impl fsl_qualification::qualify::NativeAnalysis for MonitorHost {
     fn analyze(
         &self,
         _path: &Path,
-        _limits: fsl_command::command::RunLimits,
+        _limits: fsl_command::command::CommandRunLimits,
         _caller: &fsl_command::command::CommandLimits,
         _cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
@@ -508,7 +508,7 @@ impl fsl_qualification::qualify::NativeAnalysis for MonitorHost {
     fn run_specialized(
         &self,
         path: &Path,
-        limits: fsl_command::command::RunLimits,
+        limits: fsl_command::command::CommandRunLimits,
         overrides: &fsl_command::command::RequestOverrides<'_>,
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
@@ -1623,7 +1623,7 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
     )
     .expect("the function body checks under Kernel")
     .into_value();
-    let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
         .expect("the Kernel-checked function packages")
         .into_value();
     let graph = checked.package().graph();

@@ -98,7 +98,7 @@ fn format_then_emit_reads_back_the_same_package() {
             source,
             name,
             original.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap_or_else(|error| panic!("{name}: the fixture parses: {error}"));
         let formatted = fsl_cst::format::format(&parsed)

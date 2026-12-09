@@ -56,7 +56,7 @@ pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
             fsl_foundation::SourceIdentity::new("agent-ix", "fsl-bench"),
             "widening.native",
             text,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("the benchmark unit reads");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

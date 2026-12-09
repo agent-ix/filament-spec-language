@@ -11,7 +11,7 @@ use filament_observation::{
     RelationshipEndpointDeclaration, ResourceLimits, Revision, ScopeKind, ScopeSelection,
     StaticProducerBundle, SubjectIdentity, SubjectKind, PRODUCER_INTERFACE_VERSION,
 };
-use fsl_command::command::{self, RunLimits};
+use fsl_command::command::{self, CommandRunLimits};
 use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -25,7 +25,7 @@ fn refused_bytes(bytes: Vec<u8>) -> (Value, Value) {
     let path = directory.path().join("request.json");
     std::fs::write(&path, bytes).expect("request file");
     let error = command::run(&fsl_command::command::RunRequest {
-        limits: RunLimits::default(),
+        limits: CommandRunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .expect_err("malformed relationship selection refuses");

@@ -76,7 +76,7 @@ fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
         fsl_foundation::SourceIdentity::new("test", "key-purpose"),
         "key-purpose.native",
         b"language \"ix:native\" edition \"1-draft\"; profile v = \"filament.model.complete/v1\"; model M = \"example/config-version\"; function noop using v(): Boolean pure { true }",
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     ).expect("original native source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("original source forms");

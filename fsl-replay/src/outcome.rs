@@ -8709,7 +8709,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::UnfairLasso { .. }
         | ReplayRefusal::MissingFairnessPremise { .. }
         | ReplayRefusal::ObservedTemporalMismatch { .. }
-        | ReplayRefusal::ObservedTemporalInput { .. }
+        | ReplayRefusal::ObservedTemporalInput(_)
         | ReplayRefusal::ObservedTemporalRefusal(_)
         | ReplayRefusal::Input(_) => Some(OutcomeStage::S8),
         ReplayRefusal::RuntimeValuePathComparison(_) => Some(OutcomeStage::S8),
@@ -9571,7 +9571,7 @@ mod tests {
     };
     use crate::spine::{
         check, default_accounting, package, parse, run, select, Call, CallLocus, DependencyInput,
-        PackageLimits, ParseRequest, SpineLimits,
+        PackageEmissionLimits, ParseRequest, SpineLimits,
     };
 
     /// One unit of the `fixture` package.
@@ -9627,7 +9627,7 @@ mod tests {
         let emitted = checked
             .as_ref()
             .ok()
-            .map(|staged| package(staged.value(), PackageLimits::default(), &cancel));
+            .map(|staged| package(staged.value(), PackageEmissionLimits::default(), &cancel));
         (checked, emitted)
     }
 

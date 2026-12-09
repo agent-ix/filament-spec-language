@@ -54,7 +54,7 @@ fn assemble_units_with_models(
                 fsl_foundation::SourceIdentity::new("agent-ix", *identity),
                 filename,
                 text.as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .expect("original unit parses");
             assert!(parsed.diagnostics().is_empty());
@@ -1186,7 +1186,7 @@ fn a_float_sum_carries_the_ieee_law_and_its_rounding_mode() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1260,7 +1260,7 @@ fn a_carried_sum_lowers_to_its_identity_with_the_carriers_rounding_mode() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -2768,7 +2768,7 @@ fn source_text_compiles_through_the_spine_and_reads_back_verified() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         SPINE_TEXT.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -3130,7 +3130,7 @@ fn try_package_from_text(declarations: &str) -> Result<CheckedPackage, Vec<Seman
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     let raw = parsed.source().reference().clone();
@@ -3310,7 +3310,7 @@ fn spine_compile_package() -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         FIXTURE,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the fixture");
     assert_eq!(parsed.diagnostics(), []);
@@ -3359,7 +3359,7 @@ fn assemble_with_models_in(
     package_name: &str,
 ) -> Result<PackageDeclarations, String> {
     // S1's size and work limits are raised to fit a unit past their defaults.
-    let mut limits = fsl_cst::Limits::default();
+    let mut limits = fsl_cst::SyntaxLimits::default();
     limits.source_bytes = limits.source_bytes.max(unit.len());
     limits.tokens = limits.tokens.max(unit.len());
     limits.nodes = limits.nodes.max(unit.len().saturating_mul(16));
@@ -3383,7 +3383,7 @@ fn assemble_with_models_in(
     let clause_context = fsl_cst::ParserContext::new();
     let models = models
         .with_parsed_type_invariants(|text| {
-            fsl_forms::parse_clause_text(&clause_context, text, fsl_cst::Limits::default())
+            fsl_forms::parse_clause_text(&clause_context, text, fsl_cst::SyntaxLimits::default())
         })
         .map_err(|failure| format!("type invariant: {failure:?}"))?;
     PackageDeclarations::assemble(raw, package_name.to_owned(), unit, models, Vec::new())
@@ -3744,7 +3744,7 @@ fn an_unknown_model_type_refuses_at_the_assembler_and_a_missing_package_at_intak
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-model"),
         "program.native",
         unknown.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     let unit = fsl_forms::build_unit(&parsed).unwrap();
@@ -3791,7 +3791,7 @@ fn unit_selections(unit: &str) -> Vec<fsl_foundation::selection::ModelSelection>
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-model"),
         "program.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     fsl_forms::build_unit(&parsed)
@@ -3813,7 +3813,7 @@ fn a_model_declaration_with_no_admitted_package_refuses_at_the_assembler() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-model"),
         "program.native",
         fixture.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     let unit = fsl_forms::build_unit(&parsed).unwrap();
@@ -4467,7 +4467,7 @@ fn check_attempt_unit(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-309"),
         "program.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), []);
@@ -4528,7 +4528,7 @@ fn emit_attempt_unit(unit: &str, with_sub: bool) -> AttemptEmission {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-309"),
         "program.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the original attempt passed S1");
     let formatted = fsl_cst::format::format_with_limit(&parsed, usize::MAX)
@@ -4538,7 +4538,7 @@ fn emit_attempt_unit(unit: &str, with_sub: bool) -> AttemptEmission {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-309"),
         "program.native",
         formatted.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the formatted attempt parses");
     assert_eq!(
@@ -4890,7 +4890,7 @@ pub(crate) fn package_from_text(declarations: &str) -> (String, CheckedPackage) 
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), []);
@@ -4920,7 +4920,7 @@ pub(crate) fn package_from_text_prepared(declarations: &str) -> (String, Checked
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), []);

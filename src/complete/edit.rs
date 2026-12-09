@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::CompleteParser;
-use fsl_cst::{CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, Limits, ParsedSource};
+use fsl_cst::{CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, SyntaxLimits, ParsedSource};
 use fsl_foundation::selection::ProfileCatalog;
 use fsl_foundation::{Phase, SourceIdentity, Span, SyntaxLimit};
 use ix_trace_rs::implements;
@@ -21,7 +21,7 @@ pub fn apply_edit(
     parsed: &ParsedSource,
     new_identity: SourceIdentity,
     edit: SourceEdit,
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     apply_edits_selected(parser, parsed, new_identity, &[edit], limits, None)
 }
@@ -35,7 +35,7 @@ pub fn apply_edit_with_catalog(
     new_identity: SourceIdentity,
     edit: SourceEdit,
     catalog: &ProfileCatalog,
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     apply_edits_selected(parser, parsed, new_identity, &[edit], limits, Some(catalog))
 }
@@ -47,7 +47,7 @@ pub fn apply_edits(
     parsed: &ParsedSource,
     new_identity: SourceIdentity,
     edits: &[SourceEdit],
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     apply_edits_selected(parser, parsed, new_identity, edits, limits, None)
 }
@@ -60,7 +60,7 @@ pub fn apply_edits_with_catalog(
     new_identity: SourceIdentity,
     edits: &[SourceEdit],
     catalog: &ProfileCatalog,
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     apply_edits_selected(parser, parsed, new_identity, edits, limits, Some(catalog))
 }
@@ -71,7 +71,7 @@ fn apply_edits_selected(
     parsed: &ParsedSource,
     new_identity: SourceIdentity,
     edits: &[SourceEdit],
-    limits: Limits,
+    limits: SyntaxLimits,
     catalog: Option<&ProfileCatalog>,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     let source = parsed.source();
@@ -163,9 +163,9 @@ fn apply_edits_selected(
     if edits.len() == 1
         && edits[0].range.start == edits[0].range.end
         && fsl_cst::token::is_lexer_whitespace(&edits[0].replacement)
-        && limits.source_bytes == Limits::default().source_bytes
-        && limits.tokens == Limits::default().tokens
-        && limits.nodes == Limits::default().nodes
+        && limits.source_bytes == SyntaxLimits::default().source_bytes
+        && limits.tokens == SyntaxLimits::default().tokens
+        && limits.nodes == SyntaxLimits::default().nodes
     {
         if let Some(result) = parsed.with_whitespace_insertion(
             new_identity.clone(),

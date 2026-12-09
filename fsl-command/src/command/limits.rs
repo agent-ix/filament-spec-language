@@ -490,7 +490,7 @@ impl CommandLimits {
         self.stage
             .get(&Setting::EmitOutputBytes)
             .copied()
-            .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes)
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes)
     }
 
     /// The compile limits: the published defaults with each set stage

@@ -33,7 +33,7 @@ fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> 
         SourceIdentity::new("test", "text-to-number"),
         "text-to-number.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -403,7 +403,7 @@ fn bare_decimal_and_rational_conversion_targets_fail_at_s1() {
             SourceIdentity::new("test", "bare-numeric-conversion"),
             "text-conversion.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("the source bytes admit");
         assert!(!parsed.is_admissible(), "bare {target} fails during S1");

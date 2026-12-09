@@ -141,7 +141,7 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
         assert!(item.get("record").is_none(), "{item}");
         let input = fsl_command::command::prepare_analyze(
             &path,
-            fsl_command::command::RunLimits::default(),
+            fsl_command::command::CommandRunLimits::default(),
         )
         .expect("source request admits")
         .into_input();
@@ -323,7 +323,7 @@ fn caller_simulation_max_steps_bounds_the_item_on_both_routes() {
     let path = counter_request_with(&ws, &bounded(), request_members(Some(items)));
     assert_eq!(analyze(&path).item(0)["category"], "success");
     let input =
-        fsl_command::command::prepare_analyze(&path, fsl_command::command::RunLimits::default())
+        fsl_command::command::prepare_analyze(&path, fsl_command::command::CommandRunLimits::default())
             .expect("source request admits")
             .into_input();
     let request: Value =

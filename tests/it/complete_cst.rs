@@ -3,7 +3,7 @@
 //! apply_edits}`). The layer-1-only CST construction/recovery tests that used to
 //! live here moved to `fsl-cst/tests/it/complete_cst.rs`.
 use filament_spec_language::complete::{self, SourceEdit};
-use fsl_cst::{CompleteCause, CompleteCode, HostCause, Limits, SourceChange};
+use fsl_cst::{CompleteCause, CompleteCode, HostCause, SyntaxLimits, SourceChange};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -44,7 +44,7 @@ fn incremental_edit_reuses_only_unchanged_byte_correspondent_nodes() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let start = SOURCE.find("if true then").unwrap() + 3;
@@ -59,7 +59,7 @@ fn incremental_edit_reuses_only_unchanged_byte_correspondent_nodes() {
             },
             replacement: "false".into(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
 
@@ -102,7 +102,7 @@ fn stable_identity_survives_unrelated_preceding_sibling_insertion() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let record_start = SOURCE.find("record Reading").unwrap();
@@ -124,7 +124,7 @@ fn stable_identity_survives_unrelated_preceding_sibling_insertion() {
             },
             replacement: "record Earlier { datum: Integer; }\r\n".into(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let shifted_start = record_start + "record Earlier { datum: Integer; }\r\n".len();
@@ -168,7 +168,7 @@ fn stable_identity_survives_unrelated_whitespace_inside_one_ancestor() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let option = SOURCE.find("Option<Text").unwrap();
@@ -191,7 +191,7 @@ fn stable_identity_survives_unrelated_whitespace_inside_one_ancestor() {
             },
             replacement: " ".into(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let unchanged = edited
@@ -230,7 +230,7 @@ fn stale_and_overlapping_incremental_changes_refuse_with_typed_codes() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let edit = SourceEdit {
@@ -246,7 +246,7 @@ fn stale_and_overlapping_incremental_changes_refuse_with_typed_codes() {
                 ..identity()
             },
             std::slice::from_ref(&edit),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap_err()
         .cause,
@@ -258,7 +258,7 @@ fn stale_and_overlapping_incremental_changes_refuse_with_typed_codes() {
             &parsed,
             identity(),
             &[edit.clone(), edit],
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap_err()
         .cause,
@@ -275,7 +275,7 @@ fn invalid_caller_edit_ranges_refuse_without_panicking() {
         identity(),
         "complete.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let scalar = text.find('😀').unwrap();
@@ -310,7 +310,7 @@ fn invalid_caller_edit_ranges_refuse_without_panicking() {
                 range,
                 replacement: String::new(),
             },
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap_err();
         assert_eq!(
@@ -333,12 +333,12 @@ fn oversized_single_and_aggregate_replacements_refuse_before_reparse() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
-    let limits = Limits {
+    let limits = SyntaxLimits {
         source_bytes: SOURCE.len(),
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     let single = complete::apply_edit(
         &complete::CompleteParser::new(),
@@ -384,7 +384,7 @@ fn insertion_inside_crlf_falls_back_to_full_lexing() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let between = SOURCE.find("\r\n").unwrap() + 1;
@@ -399,7 +399,7 @@ fn insertion_inside_crlf_falls_back_to_full_lexing() {
             },
             replacement: " ".into(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert!(!edited.is_incremental_result());
@@ -408,7 +408,7 @@ fn insertion_inside_crlf_falls_back_to_full_lexing() {
         identity(),
         "complete.native",
         edited.source().text().as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert_eq!(edited.diagnostics(), full.diagnostics());
@@ -428,7 +428,7 @@ fn incremental_boundary_whitespace_keeps_the_root_on_the_full_document() {
             identity(),
             "complete.native",
             source.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap();
         let edited = complete::apply_edit(
@@ -439,7 +439,7 @@ fn incremental_boundary_whitespace_keeps_the_root_on_the_full_document() {
                 range: Span { start: at, end: at },
                 replacement: replacement.into(),
             },
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap();
         assert!(edited.is_incremental_result(), "{case}");
@@ -448,7 +448,7 @@ fn incremental_boundary_whitespace_keeps_the_root_on_the_full_document() {
             identity(),
             "complete.native",
             edited.source().text().as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap();
         let expected_span = Span {
@@ -474,7 +474,7 @@ fn adjacent_half_open_edits_are_not_overlaps() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let edited = complete::apply_edits(
@@ -491,7 +491,7 @@ fn adjacent_half_open_edits_are_not_overlaps() {
                 replacement: "a".into(),
             },
         ],
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert_eq!(edited.source().text(), SOURCE);
@@ -508,7 +508,7 @@ fn an_edit_that_changes_a_source_label_refuses() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let edit = SourceEdit {
@@ -531,7 +531,7 @@ fn an_edit_that_changes_a_source_label_refuses() {
                 &parsed,
                 next.clone(),
                 std::slice::from_ref(&edit),
-                Limits::default(),
+                SyntaxLimits::default(),
             )
             .unwrap_err()
             .cause,
@@ -544,7 +544,7 @@ fn an_edit_that_changes_a_source_label_refuses() {
         &parsed,
         identity(),
         std::slice::from_ref(&edit),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .is_ok());
 }
@@ -561,7 +561,7 @@ fn a_stale_edit_predecessor_refuses_as_a_source_map_with_no_region() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let edit = SourceEdit {
@@ -576,7 +576,7 @@ fn a_stale_edit_predecessor_refuses_as_a_source_map_with_no_region() {
             ..identity()
         },
         std::slice::from_ref(&edit),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap_err();
     assert_eq!(

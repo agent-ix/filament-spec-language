@@ -703,7 +703,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::RefinementSubject(_)
             | ReplayRefusal::MissingFairnessPremise { .. }
             | ReplayRefusal::ObservedTemporalMismatch { .. }
-            | ReplayRefusal::ObservedTemporalInput { .. }
+            | ReplayRefusal::ObservedTemporalInput(_)
             | ReplayRefusal::ObservedTemporalRefusal(_)
             | ReplayRefusal::ClauseIdentity(_)
             | ReplayRefusal::WrongObservation { .. }

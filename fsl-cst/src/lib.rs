@@ -38,7 +38,7 @@ pub use cst::{
 };
 pub use diagnostic::{CompleteCause, CompleteCode, CompleteDiagnostic, HostCause};
 pub use extension::{ExtensionForms, ExtensionProduction};
-pub use lexer::{declared_edition, declared_language, DeclaredEdition, DeclaredLanguage, Limits};
+pub use lexer::{declared_edition, declared_language, DeclaredEdition, DeclaredLanguage, SyntaxLimits};
 
 /// The one edition the complete-V1 grammar admits (its `Header` rule).
 pub const EDITION: &str = "1-draft";
@@ -120,7 +120,7 @@ pub struct ParsedSource {
     diagnostics: Vec<CompleteDiagnostic>,
     selections: SourceSelections,
     incremental: bool,
-    effective_limits: Limits,
+    effective_limits: SyntaxLimits,
 }
 
 impl ParsedSource {
@@ -129,13 +129,13 @@ impl ParsedSource {
         &self.source
     }
 
-    /// The [`Limits`] this parse was checked against, exactly as the caller
+    /// The [`SyntaxLimits`] this parse was checked against, exactly as the caller
     /// supplied them: every field is enforced as given, with no hidden
     /// ceiling beneath it, so a caller-raised ceiling is visible
     /// with the result it produced. A whitespace fast-path edit
     /// ([`Self::with_whitespace_insertion`]) records its predecessor's limits,
     /// which it applies only when they equal the edit's own.
-    pub fn effective_limits(&self) -> Limits {
+    pub fn effective_limits(&self) -> SyntaxLimits {
         self.effective_limits
     }
 
@@ -179,7 +179,7 @@ impl ParsedSource {
         diagnostics: Vec<CompleteDiagnostic>,
         selections: SourceSelections,
         incremental: bool,
-        effective_limits: Limits,
+        effective_limits: SyntaxLimits,
     ) -> Self {
         Self {
             source,
@@ -224,7 +224,7 @@ impl ParsedSource {
         at: usize,
         inserted: &str,
         bytes: &[u8],
-        limits: Limits,
+        limits: SyntaxLimits,
     ) -> Result<Option<Self>, Box<CompleteDiagnostic>> {
         if !self.is_admissible()
             || !token::is_lexer_whitespace(inserted)
@@ -317,7 +317,7 @@ impl ParserContext {
         identity: SourceIdentity,
         path: impl Into<String>,
         bytes: &[u8],
-        limits: Limits,
+        limits: SyntaxLimits,
     ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
         self.parse_with_cancel(identity, path, bytes, limits, &Cancel::new())
     }
@@ -329,7 +329,7 @@ impl ParserContext {
         identity: SourceIdentity,
         path: impl Into<String>,
         bytes: &[u8],
-        limits: Limits,
+        limits: SyntaxLimits,
         cancel: &Cancel,
     ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
         let source = diagnostic::read_source(identity, path, bytes, limits.source_bytes)?;
@@ -343,7 +343,7 @@ impl ParserContext {
         identity: SourceIdentity,
         path: impl Into<String>,
         bytes: &[u8],
-        limits: Limits,
+        limits: SyntaxLimits,
         forms: &ExtensionForms,
         cancel: &Cancel,
     ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
@@ -356,7 +356,7 @@ impl ParserContext {
     pub fn parse_source(
         &self,
         source: Source,
-        limits: Limits,
+        limits: SyntaxLimits,
     ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
         parser::parse(
             source,
@@ -384,7 +384,7 @@ pub fn parse(
     identity: SourceIdentity,
     path: impl Into<String>,
     bytes: &[u8],
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     context.parse(identity, path, bytes, limits)
 }
@@ -396,7 +396,7 @@ pub fn parse_with_cancel(
     identity: SourceIdentity,
     path: impl Into<String>,
     bytes: &[u8],
-    limits: Limits,
+    limits: SyntaxLimits,
     cancel: &Cancel,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     context.parse_with_cancel(identity, path, bytes, limits, cancel)
@@ -409,7 +409,7 @@ pub fn parse_with_extensions(
     identity: SourceIdentity,
     path: impl Into<String>,
     bytes: &[u8],
-    limits: Limits,
+    limits: SyntaxLimits,
     forms: &ExtensionForms,
     cancel: &Cancel,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
@@ -421,7 +421,7 @@ pub fn parse_with_extensions(
 pub fn parse_source(
     context: &ParserContext,
     source: Source,
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     context.parse_source(source, limits)
 }

@@ -493,8 +493,8 @@ pub(super) fn result_record(
     package: &str,
 ) -> Result<wire::ModelBasedTestResultRecord> {
     use wire::model_based_test_result::{
-        Cases, Checks, Count, ModelBasedTestDiagnostic, Profile, Provenance, RunLimits,
-        SizeBounded, Skipped, UnsignedDecimal, ValueBoundCuts, WireNodeId,
+        Cases, Checks, Count, ModelBasedTestDiagnostic, ModelBasedTestRequestLimits, Profile,
+        Provenance, SizeBounded, Skipped, UnsignedDecimal, ValueBoundCuts, WireNodeId,
     };
     let clause = result.clause_node.clone().ok_or_else(|| {
         invalid(
@@ -547,7 +547,7 @@ pub(super) fn result_record(
                 ),
             },
         },
-        limits: RunLimits {
+        limits: ModelBasedTestRequestLimits {
             max_cases: Count::try_from(result.max_cases)
                 .map_err(|_| refuse("max_cases", "invalid-value"))?,
             max_trace_length: state_model
@@ -732,7 +732,7 @@ pub(super) fn prepare(
         &parse_request,
         fsl_replay::spine::ProfileCatalogInput {
             catalog: &extension_catalog,
-            limits: fsl_semantics::library::bundle::PackageLimits::default(),
+            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
         },
         limits.source,
         &cancel,

@@ -48,8 +48,8 @@ mod trace_refusal;
 mod trace_subject;
 pub use clause_state::{
     assertion_json, assertion_of, incomplete_json, incomplete_of, pending_report, AdmittedPosition,
-    AdmittedValue, Advance, ClauseLimits, ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal,
-    ClauseState, ClauseTraceKind, CLAUSE_STATE_FORMAT,
+    AdmittedValue, Advance, CarriedClauseLimits, ClauseMark, ClauseOpen, ClauseProgress,
+    ClauseRefusal, ClauseState, ClauseTraceKind, CLAUSE_STATE_FORMAT,
 };
 pub(crate) use correction::run_correction;
 pub use correction::{
@@ -4825,7 +4825,7 @@ fn function_result_type_locus(
             source.identity().clone(),
             source.path().to_owned(),
             source.text().as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .ok()?;
         let cst = parsed.cst();

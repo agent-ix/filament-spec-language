@@ -5,7 +5,7 @@
 //! `complete::package_tests`; it parses and never resolves, so it is
 //! layer 1's.
 use filament_semantic_value::selection::{DefinitionRef, InvalidDefinitionComponent};
-use fsl_cst::{parse, Limits};
+use fsl_cst::{parse, SyntaxLimits};
 use fsl_foundation::{Code, SourceIdentity};
 use ix_trace_rs::trace;
 
@@ -57,7 +57,7 @@ fn selection_validation_locates_each_invalid_component_for_every_declaration_kin
                 },
                 "invalid-selection.native",
                 source.as_bytes(),
-                Limits::default(),
+                SyntaxLimits::default(),
             )
             .unwrap();
 
@@ -92,7 +92,7 @@ fn a_model_names_only_its_domain_package_identity() {
             SourceIdentity::new("test", "test:model"),
             "model.native",
             source.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap()
     };
@@ -132,7 +132,7 @@ fn an_import_names_only_its_library_identity() {
             SourceIdentity::new("a", "u"),
             "unit.native",
             source.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap()
     };
@@ -208,7 +208,7 @@ fn parse_unit(id: &str, text: &str) -> fsl_cst::ParsedSource {
         },
         format!("{id}.native"),
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("S1 reads the unit")
 }

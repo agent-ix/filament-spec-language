@@ -807,7 +807,7 @@ pub(super) struct AnalyzeRequest {
     #[serde(default)]
     pub items: Option<Vec<fsl_analyze::analyze::document::ItemSelection>>,
     #[serde(default, deserialize_with = "from_object")]
-    pub limits: AnalyzeLimits,
+    pub limits: AnalyzeRequestLimitOverrides,
     #[serde(default, deserialize_with = "deadline")]
     pub deadline_ms: Option<u64>,
 }
@@ -1002,11 +1002,11 @@ pub(super) struct DocumentFileSelection {
 /// The request-level `limits`: what every item of the run shares.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct AnalyzeLimits {
+pub(super) struct AnalyzeRequestLimitOverrides {
     #[serde(default, deserialize_with = "from_object")]
     pub accounting: Accounting,
     #[serde(default, deserialize_with = "from_object")]
-    pub observation: ObservationLimits,
+    pub observation: ObservationLimitOverrides,
     #[serde(default, deserialize_with = "from_object")]
     pub normalization: NormalizationLimits,
 }
@@ -1015,7 +1015,7 @@ pub(super) struct AnalyzeLimits {
 /// their names without the stage prefix, each omitted one at its default.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ObservationLimits {
+pub(super) struct ObservationLimitOverrides {
     #[serde(default, deserialize_with = "limit")]
     pub input_bytes: Option<u64>,
     #[serde(default, deserialize_with = "limit")]
@@ -1024,7 +1024,7 @@ pub(super) struct ObservationLimits {
     pub values: Option<u64>,
 }
 
-impl ObservationLimits {
+impl ObservationLimitOverrides {
     /// The published observation limits with each stated member applied.
     pub(super) fn resolve(&self) -> fsl_semantics::model::observation::ObservationLimits {
         let mut limits = fsl_semantics::model::observation::ObservationLimits::default();

@@ -4,7 +4,7 @@
 
 use crate::command_harness::{run_file, Output};
 use crate::workflow_population_aggregates::{rename, source};
-use fsl_command::command::{self, RunError, RunLimits};
+use fsl_command::command::{self, RunError, CommandRunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -297,7 +297,7 @@ pub(super) fn run_selected_typed(
     let request_path = path.join("request.json");
     std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
     command::run(&fsl_command::command::RunRequest {
-        limits: RunLimits::default(),
+        limits: CommandRunLimits::default(),
         ..fsl_command::command::RunRequest::new(&request_path, &crate::negotiation::Fr290)
     })
 }

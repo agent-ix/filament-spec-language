@@ -52,7 +52,7 @@ fn check(source: &str) -> Result<CheckedGraph, Vec<(Code, Option<&'static str>)>
         SourceIdentity::new("test", "readme-first-rule"),
         "readme-first-rule.fsl",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the README rule");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

@@ -279,7 +279,7 @@ pub struct Checks {
 /// The run's limits.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RunLimits {
+pub struct ModelBasedTestRequestLimits {
     /// The requested number of cases.
     pub max_cases: Count,
     /// The requested trace length, for a clause over a state model.
@@ -618,7 +618,7 @@ pub struct ModelBasedTestResultRecord {
     /// The check points.
     pub checks: Checks,
     /// The run's limits.
-    pub limits: RunLimits,
+    pub limits: ModelBasedTestRequestLimits,
     /// The sampling provenance.
     pub provenance: Provenance,
     /// The boundary partitions.

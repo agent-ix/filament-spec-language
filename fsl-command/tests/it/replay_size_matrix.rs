@@ -2,7 +2,7 @@
 //! Public replay-command cells for TC-3242.
 
 use filament_exact::Cancel;
-use fsl_command::command::{self, CommandLimits, RunLimits};
+use fsl_command::command::{self, CommandLimits, CommandRunLimits};
 use fsl_foundation::{Setting, SettingLimits, SourceIdentity};
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
@@ -116,7 +116,7 @@ fn package_bytes(
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
 ) -> (Vec<u8>, fsl_replay::FunctionSite, usize, CompilePhaseTimes) {
     let identity = SourceIdentity::new(AUTHORITY, SOURCE_ID);
-    let source_limits = fsl_cst::Limits {
+    let source_limits = fsl_cst::SyntaxLimits {
         source_bytes: 1 << 28,
         tokens: 2_000_000,
         nodes: 2_000_000,
@@ -129,7 +129,7 @@ fn package_bytes(
         checking: filament_semantic_value::checking::CheckingLimits::new(u64::MAX)
             .with_input_bytes(WIDE)
             .with_work_budget(WIDE),
-        package: spine::PackageLimits::default().with_output_bytes(WIDE),
+        package: spine::PackageEmissionLimits::default().with_output_bytes(WIDE),
         ..SpineLimits::default()
     };
     let parse_started = Instant::now();
@@ -446,7 +446,7 @@ fn command_replay_with_exact_input_bound(wire: &ReplayRequestWire) -> Value {
         };
     let mut caller = CommandLimits::replay();
     assert!(caller.set_bound(Setting::ReplayInputBytes, exact_input_bytes as u64));
-    let run_limits = RunLimits {
+    let run_limits = CommandRunLimits {
         request_bytes: 1 << 30,
         dependent_bytes: 1 << 30,
     };
@@ -499,7 +499,7 @@ fn timed_command_replay_with_exact_input_bound(
 
     let mut caller = CommandLimits::replay();
     assert!(caller.set_bound(Setting::ReplayInputBytes, exact_input_bytes as u64));
-    let run_limits = RunLimits {
+    let run_limits = CommandRunLimits {
         request_bytes: 1 << 30,
         dependent_bytes: 1 << 30,
     };

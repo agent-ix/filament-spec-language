@@ -485,7 +485,7 @@ fn compile(source: &str, mode: CheckMode) -> Result<CheckedPackage, Failure> {
         fsl_foundation::SourceIdentity::new("agent-ix", "value-properties"),
         "value.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .map_err(|d| Failure::Front(format!("parse: {d:?}")))?;
     if !parsed.is_admissible() {
@@ -1921,7 +1921,7 @@ fn parse(source: &str) -> Result<fsl_cst::ParsedSource, String> {
         fsl_foundation::SourceIdentity::new("agent-ix", "value-properties"),
         "value.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .map_err(|d| format!("{d:?}"))?;
     if parsed.is_admissible() {

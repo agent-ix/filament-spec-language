@@ -16,7 +16,7 @@ fn source(text: &str) -> FslCheckedGraph {
         SourceIdentity::new("node-keys", "unit"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
