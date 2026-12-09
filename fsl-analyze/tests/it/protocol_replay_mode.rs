@@ -347,22 +347,40 @@ fn documents_with(snapshots: usize, entry: Value) -> Value {
     Value::Array(documents)
 }
 
-/// Measured need of the largest incremental replay cases (sixteen
-/// observations, a result document of about 440 KiB): the default 1,000,000
-/// work units and 16 MiB of native-join storage are consumed by the
-/// per-prefix rows and by reading the result back.
-const REPLAY_WORK_UNITS: u64 = 64_000_000;
-const REPLAY_STORAGE_BYTES: u64 = 64 << 20;
+thread_local! {
+    static NEED: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+}
 
-/// The caller limits of a replay-mode run.
-fn replay_limits() -> [(fsl_foundation::Setting, u64); 2] {
-    [
-        (fsl_foundation::Setting::I2WorkUnits, REPLAY_WORK_UNITS),
-        (
-            fsl_foundation::Setting::I2NativeJoinStorage,
-            REPLAY_STORAGE_BYTES,
-        ),
-    ]
+/// Restores the default limits when a test that declared its measured need
+/// ends.
+struct Need;
+
+impl Drop for Need {
+    fn drop(&mut self) {
+        NEED.with(|need| need.set(None));
+    }
+}
+
+/// Declares the measured need of the running test beyond the default
+/// `i2.work_units` and `i2.native_join_storage` (1,000,000 units, 16 MiB):
+/// the least values at which the case settles, rounded up by under five
+/// percent. A case that fits the defaults declares nothing.
+fn need(work_units: u64, storage_bytes: u64) -> Need {
+    NEED.with(|need| need.set(Some((work_units, storage_bytes))));
+    Need
+}
+
+/// The caller limits of a replay-mode run: the defaults, or the running
+/// test's declared [`need`].
+fn replay_limits() -> Vec<(fsl_foundation::Setting, u64)> {
+    NEED.with(|need| need.get())
+        .map(|(work_units, storage_bytes)| {
+            vec![
+                (fsl_foundation::Setting::I2WorkUnits, work_units),
+                (fsl_foundation::Setting::I2NativeJoinStorage, storage_bytes),
+            ]
+        })
+        .unwrap_or_default()
 }
 
 /// `fsl analyze` of the replay-mode `items` of `Flow` in `protocol` over
@@ -404,9 +422,6 @@ fn replay_with(name: &str, protocol: &str, recording: &Value, entry: Value, item
         }
     }
     let snapshots = crate::litmus::Documents::new().snapshots.len();
-    // The assessment and the result read share `i2.work_units` and the native-join
-    // storage; an incremental
-    // result of eight observations costs more to read than the default allows.
     analyze_under(
         &litmus_request(
             &ws,
@@ -697,6 +712,8 @@ fn a_late_compensation_attempt_violates_its_window_and_an_unread_one_is_pending(
 #[trace("FSpec-FR-059-AC-11", "FR-636-AC-12", "FR-895-AC-47")]
 #[test]
 fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() {
+    // Measured: work 4.11M, storage within the default.
+    let _need = need(4_200_000, 16 << 20);
     let base = crate::protocol_compensation::pay("true");
     let second_definition =
         crate::protocol_compensation::refund("Main::Paid", "dec", 1, "false", "never", "true")
@@ -1905,6 +1922,8 @@ fn a_step_after_awaits_still_needs_the_steps_before_them() {
 #[trace("TC-2531", "FR-895-AC-26")]
 #[test]
 fn incremental_prefixes_follow_causal_order_so_a_verdict_never_returns_to_pending() {
+    // Measured: work 2.37M, storage 17.6 MiB.
+    let _need = need(2_450_000, 18 << 20);
     let observations = json!([
         looped("send", "Placed", "Buyer", "m-1"),
         looped("receive", "Got", "Seller", "m-1"),
@@ -2174,6 +2193,8 @@ fn a_branch_finishing_after_an_any_join_does_not_violate_the_step() {
 #[trace("TC-2531", "FR-895-AC-27")]
 #[test]
 fn an_iteration_begun_concurrently_with_the_step_does_not_reopen_it() {
+    // Measured: work 1.14M, storage within the default.
+    let _need = need(1_200_000, 16 << 20);
     let observations = json!([
         looped("send", "Placed", "Buyer", "m-1"),
         looped("receive", "Got", "Seller", "m-1"),
@@ -2936,6 +2957,8 @@ const BODY_RIGHT: &str = "Flow::Main::Loop::Body::Both::right::Right::R";
 #[trace("TC-2531", "FR-895-AC-37")]
 #[test]
 fn a_cancel_in_a_repeat_body_cancels_per_iteration() {
+    // Measured: work 4.43M, storage 33.4 MiB.
+    let _need = need(4_500_000, 36 << 20);
     let left = || body_event("left::Left::L");
     let right = || body_event("right::Right::R");
     let lead = || loop_event("P");
@@ -3135,6 +3158,8 @@ fn nested_cancel_recording(
 #[trace("TC-2531", "FR-895-AC-39")]
 #[test]
 fn a_cancel_in_nested_repeats_cancels_per_iteration_of_each() {
+    // Measured: work 8.26M, storage 50.0 MiB.
+    let _need = need(8_400_000, 51 << 20);
     let step = |path: &str| loop_event(path);
     let left = || step("Inner::IBody::Both::left::Left::L");
     let right = || step("Inner::IBody::Both::right::Right::R");
@@ -3304,6 +3329,8 @@ fn assert_nodes_satisfied(item: &Value, nodes: &[&str], count: usize) {
 #[trace("TC-2531", "FR-895-AC-40")]
 #[test]
 fn a_skipped_branch_step_does_not_shift_the_iteration() {
+    // Measured: work 4.16M, storage 33.7 MiB.
+    let _need = need(4_250_000, 35 << 20);
     let observations = || {
         json!([
             loop_event("P"),
@@ -3356,6 +3383,8 @@ fn second_repeat_cancel_protocol() -> String {
 #[trace("TC-2531", "FR-895-AC-41")]
 #[test]
 fn a_step_inside_an_inner_repeat_does_not_count_toward_the_iteration() {
+    // Measured: work 2.53M, storage within the default.
+    let _need = need(2_600_000, 16 << 20);
     let observations = || {
         let round = |message: &str| {
             [
@@ -3397,6 +3426,8 @@ fn a_step_inside_an_inner_repeat_does_not_count_toward_the_iteration() {
 #[trace("TC-2531", "FR-895-AC-42", "FSpec-FR-059-AC-4")]
 #[test]
 fn a_choice_before_an_inner_repeat_does_not_count_toward_the_iteration() {
+    // Measured: work 2.43M, storage within the default.
+    let _need = need(2_500_000, 16 << 20);
     let step = |path: &str| {
         json!({"kind": "event", "node": format!("Flow::Main::Loop::Body::{path}"),
                "role": "Buyer", "instance": workflow_key(), "keys": {}, "record": {"ok": true}})
@@ -3735,6 +3766,8 @@ fn counters_that_disagree_leave_the_iteration_not_determined() {
 #[trace("TC-2531", "FR-895-AC-44")]
 #[test]
 fn a_step_of_another_role_never_makes_the_iteration_read_low() {
+    // Measured: work 6.40M, storage 44.9 MiB.
+    let _need = need(6_500_000, 46 << 20);
     let source = repeat_protocol()
         .replace(
             "run sequence Main {",
@@ -3806,6 +3839,8 @@ fn a_step_of_another_role_never_makes_the_iteration_read_low() {
 #[trace("TC-2531", "FR-895-AC-44")]
 #[test]
 fn a_cross_role_counter_fixes_the_iteration_of_a_cancelled_parallel_step() {
+    // Measured: work 1.08M, storage within the default.
+    let _need = need(1_100_000, 16 << 20);
     let source = repeat_protocol()
         .replace(
             "run sequence Main {",

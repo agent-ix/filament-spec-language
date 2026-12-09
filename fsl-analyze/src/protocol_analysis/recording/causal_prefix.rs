@@ -1889,7 +1889,7 @@ fn operand_bytes(observation: &Observation) -> u128 {
 }
 
 /// The units of comparing two retained members: their encoded bytes plus one.
-#[implements("FR-895-AC-58")]
+#[implements("FR-895-AC-56")]
 pub(super) fn compared_units<T: serde::Serialize + ?Sized>(left: &T, right: &T) -> u128 {
     let mut count = OperandBytes(0);
     match serde_json::to_writer(&mut count, &(left, right)) {
@@ -1899,7 +1899,7 @@ pub(super) fn compared_units<T: serde::Serialize + ?Sized>(left: &T, right: &T) 
 }
 
 /// The units of comparing two observations.
-#[implements("FR-895-AC-58")]
+#[implements("FR-895-AC-56")]
 pub(super) fn observation_units(left: &Observation, right: Option<&Observation>) -> u128 {
     operand_bytes(left)
         .saturating_add(right.map_or(0, operand_bytes))
@@ -1908,7 +1908,7 @@ pub(super) fn observation_units(left: &Observation, right: Option<&Observation>)
 
 /// FR-255 Behavior 12: an observation comparison pays the bytes of its
 /// operands plus one immediately before it runs, with no refund.
-#[implements("FR-895-AC-58")]
+#[implements("FR-895-AC-56")]
 pub(super) fn charge_comparison(
     left: &Observation,
     right: Option<&Observation>,
@@ -1922,4 +1922,52 @@ pub(super) fn charge_comparison(
         filament_contract_model::NativeJoinChargeKind::Work,
         operands.saturating_add(1),
     )
+}
+
+/// The units of comparing the `key` member of two admitted observations.
+#[implements("FR-895-AC-56")]
+pub(super) fn key_units(
+    document: &AdmittedRecording,
+    left: usize,
+    right: usize,
+    key: &str,
+) -> u128 {
+    compared_units(
+        &document.observations[left].keys.get(key),
+        &document.observations[right].keys.get(key),
+    )
+}
+
+/// The units of comparing the registration of an admitted observation with an
+/// offered registration value.
+#[implements("FR-895-AC-56")]
+pub(super) fn offered_units(
+    document: &AdmittedRecording,
+    label: usize,
+    offered: &serde_json::Value,
+) -> u128 {
+    compared_units(
+        &document.observations[label].keys.get("registration"),
+        &Some(offered),
+    )
+}
+
+/// The units of comparing two admitted observations.
+#[implements("FR-895-AC-56")]
+pub(super) fn pair_units(document: &AdmittedRecording, left: usize, right: usize) -> u128 {
+    observation_units(
+        &document.observations[left],
+        Some(&document.observations[right]),
+    )
+}
+
+/// The encoded bytes of one retained value, counted without allocating: the
+/// extent a number inside it can have (FR-255 Behavior 12).
+#[implements("FR-895-AC-56")]
+pub(super) fn value_bytes(value: &serde_json::Value) -> usize {
+    let mut count = OperandBytes(0);
+    match serde_json::to_writer(&mut count, value) {
+        Ok(()) => usize::try_from(count.0).unwrap_or(usize::MAX),
+        Err(_) => usize::MAX,
+    }
 }

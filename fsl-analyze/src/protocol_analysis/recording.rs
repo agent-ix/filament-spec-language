@@ -30,7 +30,8 @@ pub(crate) use result_read::read_original_entry as read_original_result_entry;
 mod causal_prefix;
 use causal_prefix::causal_prefix_order_core;
 use causal_prefix::{causal_prefix_order_admitted, causal_storage, recording_prefix_bytes_funded};
-use causal_prefix::{charge_comparison, compared_units, observation_units};
+use causal_prefix::{charge_comparison, compared_units, key_units, observation_units};
+use causal_prefix::{offered_units, pair_units, value_bytes};
 pub(crate) use causal_prefix::{
     recording_counterexample_funded, recording_counterexample_payload_funded,
     recording_counterexample_retained_funded,

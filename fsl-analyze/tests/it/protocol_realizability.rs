@@ -37,23 +37,12 @@ use ix_trace_rs::trace;
 use crate::fill::{instance, model_subject, package, source_memory, PACKAGE};
 use crate::protocol_projection::{admitted, admitted_source, clause, named, root as assessed_root};
 
-/// The output owner of a request: at least the published limits, and more
-/// when its engine meter allows more. The engine meter bounds the search
-/// only, so a test that stops the engine keeps its output.
 fn request_output_admission(
     request: &RealizabilityRequest<'_>,
 ) -> fsl_foundation::budget::OutputAdmission {
-    let published = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let simulation = &request.subject.model.simulation;
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: simulation
-            .meter
-            .work_units
-            .max(published.accounting.work_units),
-        output_bytes: simulation
-            .emit
-            .output_bytes
-            .max(published.emit.output_bytes),
+        work_units: request.subject.model.simulation.meter.work_units,
+        output_bytes: request.subject.model.simulation.emit.output_bytes,
     })
 }
 
@@ -1630,9 +1619,9 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         &open.admitted,
         open.request(64),
     ));
-    // One owner covers all 13 items, so it gets one published allowance each.
+    // One owner covers all 13 items; their measured output Work is 1,291,984.
     let mut output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    output_limits.accounting.work_units *= 13;
+    output_limits.accounting.work_units = 1_291_984;
     let mut engine_output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(

@@ -98,9 +98,10 @@ is conforming. A pair of observations that lies on a cycle of that relation
 is misordered: when the target of a communication or edge precedes its
 source through local order and some other correlation, while the
 correlation itself orders the source first, the pair's causal-order
-obligation is `violated` with cause `misordered`, naming both observations,
-the item settles `refuted`, and the counterexample's `trace_position` is the
-index of the receiving (target) observation. A cycle is the only way two
+obligation is `violated` with cause `misordered`, naming both observations.
+No native prefix covers a cycle (Covering prefix), so the item is declined
+`incomplete-input` with every obligation row kept, and publishes no
+`trace_position` or counterexample. A cycle is the only way two
 observations can be out of causal order, because a relation with no cycle
 always has an order consistent with it.
 

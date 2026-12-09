@@ -2,6 +2,7 @@
 //! FR-991: replay evidence carried by a global-conformance result.
 
 mod pending_delivery;
+mod pointer_bound;
 mod recording_payload;
 
 use pending_delivery::{
@@ -701,45 +702,6 @@ type RecordingPrefixPublication = (
     fsl_replay::outcome::RecordingDiagnosticStorage,
 );
 
-/// The encoded length of the longest string token of `recording`, charged
-/// before the scan against the original native operation.
-#[implements("FR-895-AC-56", "FR-895-AC-58")]
-fn longest_string_token<M: fsl_eval::simulation::protocol::MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
-    recording: &[u8],
-) -> Result<usize, fsl_replay::NativeProtocolPrefixRefusal> {
-    fsl_replay::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
-        filament_contract_model::NativeJoinChargeKind::Work,
-        recording.len() as u128 + 1,
-        locus,
-    )?;
-    let (mut longest, mut current, mut inside, mut escaped) = (0_usize, 0_usize, false, false);
-    for byte in recording {
-        if !inside {
-            inside = *byte == b'"';
-            current = 0;
-        } else if escaped {
-            escaped = false;
-            current += 1;
-        } else if *byte == b'\\' {
-            escaped = true;
-            current += 1;
-        } else if *byte == b'"' {
-            inside = false;
-            longest = longest.max(current);
-        } else {
-            current += 1;
-        }
-    }
-    Ok(longest)
-}
-
 #[allow(
     clippy::too_many_arguments,
     reason = "The native entry consumes the actual original selected inputs without a context DTO."
@@ -810,13 +772,13 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             CatalogCode::new("invalid_runtime_input", "missing-member"),
         ));
     };
-    // A text member token is one string of the original encoded input, so the
-    // longest string token bounds it, doubled for RFC 6901 escaping. Separately
-    // selected indexed members add the fixed invocation path and at most three
-    // usize decimal spellings (the bit width bounds those lengths). The scan is
-    // charged before it runs and the reservation is charged before it grows.
-    let token_bound = match longest_string_token(system, original, cancel, locus, recording) {
-        Ok(longest) => longest,
+    // The pointer buffers are sized by the recording's longest string token
+    // and its nesting, charged before the scan runs.
+    let pointer_capacity = match pointer_bound::recording_pointer_capacity(
+        system, original, cancel, locus, recording,
+    ) {
+        Ok(Some(capacity)) => capacity,
+        Ok(None) => return internal_fault(),
         Err(error) => {
             return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
                 Box::new(super::recording::RecordingRefusal::native_prefix_failure(
@@ -824,15 +786,6 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                 )),
             ));
         }
-    };
-    let pointer_capacity = match token_bound.checked_mul(2).and_then(|bound| {
-        bound.checked_add(
-            "/request/items//workflow_bindings/entries//activation".len()
-                + 3 * usize::BITS as usize,
-        )
-    }) {
-        Some(capacity) => capacity,
-        None => return internal_fault(),
     };
     let terminal_storage = (|| {
         let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
@@ -1513,6 +1466,13 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
                 locus,
                 at_least,
             )?;
+        // FR-255 Behavior 12: each candidate replay pays the encoded bytes of its
+        // operands plus one for each kept observation, before it runs, with no
+        // refund; the search never replenishes the original allowance.
+        admit(
+            K::Work,
+            (bytes.len() as u128 + 1).saturating_mul(kept.len() as u128 + 1),
+        )?;
         // This is the actual raw candidate replay, over the same original model
         // input and its spent controls. It grants no native lifecycle authority.
         let (replayed, same_deciding) =
@@ -1533,6 +1493,7 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
             && same_deciding
             && (position.is_some() || replayed.absence_is_eligible())
         {
+            eprintln!("FLIPCHK done kept={} n={} at_least={}", kept.len(), admitted.observation_count(), at_least);
             break (bytes, semantic, kept, position);
         }
         if position.is_none() || kept.len() >= admitted.observation_count() {
