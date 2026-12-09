@@ -587,6 +587,9 @@ pub struct TemporalValuation {
     /// Declared member names, in declaration order, of the unions that checked
     /// `case` and union-value nodes in the conditions name (FR-931 "Binders").
     pub canonical_union_members: BTreeMap<filament_exact::NodeKey, Vec<String>>,
+    /// The unit's node facts, read for the aggregate type-argument spelling
+    /// the canonical labels print.
+    pub source_facts: fsl_semantics::source::SourceFactsCell,
     /// The valuation over the supplied trace; `None` when the trace is an
     /// empty finite trace, which asks for the clause alone, or a lasso beside a
     /// profile that does not read one.
@@ -656,6 +659,7 @@ impl TemporalValuation {
             canonical_functions,
             canonical_record_fields,
             canonical_union_members,
+            source_facts: graph.source_facts().clone(),
             positions,
             behaviours,
         }

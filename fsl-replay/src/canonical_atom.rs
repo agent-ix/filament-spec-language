@@ -161,7 +161,7 @@ impl CanonicalRows {
         projection: &fsl_package::ReaderProtocolProjection,
         declared: &[fsl_package::DeclaredComposite],
     ) -> Result<Self, CanonicalAtomError> {
-        let expression = CheckedExpression::from_projection(projection)?;
+        let expression = CanonicalExpression::from_projection(projection)?;
         let mut rows = Self::default();
         // The names the package's own declaration nodes list, for a declaration
         // no identity row selects.
@@ -219,15 +219,18 @@ impl CanonicalRows {
 }
 
 /// A checked expression arena with children remapped to its own indices.
-pub(super) struct CheckedExpression {
+pub(super) struct CanonicalExpression {
     nodes: Vec<ExpressionNode>,
     root: usize,
 }
 
-impl CheckedExpression {
+impl CanonicalExpression {
     /// Normalize a source condition from the checked tree, without reading
     /// the expression's source span.
-    pub(super) fn from_source(root: CheckedNode<'_>) -> Result<Self, CanonicalAtomError> {
+    pub(super) fn from_source(
+        root: CheckedNode<'_>,
+        facts: &fsl_semantics::source::SourceFactsCell,
+    ) -> Result<Self, CanonicalAtomError> {
         let mut pending = vec![(root, false)];
         let mut visited = HashSet::new();
         let mut postorder = Vec::new();
@@ -259,7 +262,7 @@ impl CheckedExpression {
                 ExpressionNode {
                     kind,
                     value_type: node.value_type().clone(),
-                    type_argument: node.type_argument().map(|alias| alias.node.clone()),
+                    type_argument: facts.type_argument(*node).map(|alias| alias.node),
                 }
             })
             .collect();
@@ -469,7 +472,7 @@ struct Printed {
 }
 
 struct Printer<'a> {
-    expression: &'a CheckedExpression,
+    expression: &'a CanonicalExpression,
     rows: &'a CanonicalRows,
     scopes: Vec<Scope>,
     memo: HashMap<Key, (String, u8)>,
@@ -1281,7 +1284,7 @@ pub fn source_labels(
         .checked_conditions
         .iter()
         .map(|(atom, body)| {
-            CheckedExpression::from_source(body.root())
+            CanonicalExpression::from_source(body.root(), &valuation.source_facts)
                 .and_then(|expression| expression.render(&binders, &rows))
                 .map(|label| (*atom, format!("holds({label})")))
         })
@@ -1300,7 +1303,7 @@ pub fn package_label(
         .named_binders()
         .map(|(slot, name)| (slot, name.to_owned()))
         .collect::<Vec<_>>();
-    CheckedExpression::from_projection(term.projection())?
+    CanonicalExpression::from_projection(term.projection())?
         .render_with_slots(&slots, rows)
         .map(|label| format!("holds({label})"))
 }
@@ -1472,7 +1475,7 @@ mod tests {
     fn reader_binder_slot_maps_to_the_clause_name() {
         let mut nodes = Vec::new();
         let root = ordinary(&mut nodes, NodeKind::Local(7));
-        let expression = CheckedExpression { nodes, root };
+        let expression = CanonicalExpression { nodes, root };
         assert_eq!(
             expression
                 .render_with_slots(&[(7, "clock".to_owned())], &CanonicalRows::default())
@@ -1533,7 +1536,7 @@ mod tests {
     }
 
     fn render(nodes: Vec<ExpressionNode>, root: usize) -> Result<String, CanonicalAtomError> {
-        CheckedExpression { nodes, root }.render(&[], &CanonicalRows::default())
+        CanonicalExpression { nodes, root }.render(&[], &CanonicalRows::default())
     }
 
     #[test]
@@ -1756,7 +1759,7 @@ mod tests {
                     optional: false,
                 },
             );
-            CheckedExpression { nodes, root }
+            CanonicalExpression { nodes, root }
                 .render(&[], &rows)
                 .unwrap()
         };
@@ -1809,7 +1812,7 @@ mod tests {
         let (key, rows) = union_rows();
         let mut nodes = Vec::new();
         let root = case_over(&mut nodes, &key, 1, 0);
-        let fault = CheckedExpression { nodes, root }
+        let fault = CanonicalExpression { nodes, root }
             .render(&[], &rows)
             .unwrap_err();
         assert!(matches!(fault, CanonicalAtomError::CaseArmOrder), "{fault}");
@@ -1892,7 +1895,7 @@ mod tests {
                 },
                 result_type,
             );
-            let expression = CheckedExpression { nodes, root };
+            let expression = CanonicalExpression { nodes, root };
             assert_eq!(
                 expression
                     .render(&["xs".to_owned()], &CanonicalRows::default())
@@ -1929,7 +1932,7 @@ mod tests {
             bounded,
         );
         nodes[root].type_argument = Some("ix://I/Small".to_owned());
-        let expression = CheckedExpression { nodes, root };
+        let expression = CanonicalExpression { nodes, root };
         let rows = CanonicalRows::default();
         assert_eq!(
             expression.render(&["xs".to_owned()], &rows).unwrap(),
@@ -1969,7 +1972,7 @@ mod tests {
                 },
                 ValueType::Integer,
             );
-            let expression = CheckedExpression { nodes, root };
+            let expression = CanonicalExpression { nodes, root };
             assert_eq!(
                 expression
                     .render(&["xs".to_owned()], &CanonicalRows::default())
@@ -2027,7 +2030,7 @@ mod tests {
             ValueType::Integer,
         );
         assert_eq!(
-            CheckedExpression {
+            CanonicalExpression {
                 nodes: nodes.clone(),
                 root: only,
             }
@@ -2048,7 +2051,7 @@ mod tests {
             ValueType::Integer,
         );
         assert_eq!(
-            CheckedExpression { nodes, root: count }
+            CanonicalExpression { nodes, root: count }
                 .render(&[], &CanonicalRows::default())
                 .unwrap(),
             "count<Integer>(x in ix://p/P)"
@@ -2107,7 +2110,7 @@ mod tests {
             ValueType::Integer,
         );
         assert_eq!(
-            CheckedExpression { nodes, root: sum }
+            CanonicalExpression { nodes, root: sum }
                 .render(&[], &CanonicalRows::default())
                 .unwrap(),
             "sum<Integer>(x in ix://p/P where true: 3)"
@@ -2147,7 +2150,7 @@ mod tests {
             ValueType::Integer,
         );
         assert_eq!(
-            CheckedExpression { nodes, root: count }
+            CanonicalExpression { nodes, root: count }
                 .render(&[], &CanonicalRows::default())
                 .unwrap(),
             "count<Integer>(x in ix://p/P where false)"
@@ -2191,7 +2194,7 @@ mod tests {
             ValueType::Integer,
         );
         assert_eq!(
-            CheckedExpression { nodes, root: count }
+            CanonicalExpression { nodes, root: count }
                 .render(&["xs".to_owned()], &CanonicalRows::default())
                 .unwrap(),
             "count<Integer>(x in filter(y in xs: true): false)"
@@ -2228,7 +2231,7 @@ mod tests {
         nodes[root].type_argument = Some("ix://D/Lib/Small".to_owned());
         let rows = CanonicalRows::default();
         assert_eq!(
-            CheckedExpression { nodes, root }
+            CanonicalExpression { nodes, root }
                 .render(&["xs".to_owned()], &rows)
                 .unwrap(),
             "count<ix://D/Lib/Small>(x in xs: true)"

@@ -528,7 +528,7 @@ fn unit_compile_carries_one_linked_table_per_called_operation() {
         .dispatch_tables()
         .iter()
         .map(|table| {
-            let linked = |subtype| named(table.linked_for(&subtype).expect("linked").body);
+            let linked = |subtype| named(table.linked_for(&subtype).expect("linked").body());
             (
                 linked(a.clone()),
                 linked(b.clone()),
@@ -558,7 +558,7 @@ fn unit_compile_carries_one_linked_table_per_called_operation() {
     // the `area` candidate, whichever table index each has.
     let linked_pair = |table: usize| {
         let table = &graph.dispatch_tables()[table];
-        let linked = |subtype| named(table.linked_for(&subtype).expect("linked").body);
+        let linked = |subtype| named(table.linked_for(&subtype).expect("linked").body());
         (linked(a.clone()), linked(b.clone()))
     };
     let mut found = Vec::new();
@@ -789,12 +789,12 @@ fn a_candidates_precondition_is_the_units_pre_clauses_not_the_domain_requires() 
     assert!(table
         .linked_for(&a)
         .expect("A links")
-        .precondition
+        .precondition()
         .is_some());
     assert!(table
         .linked_for(&b)
         .expect("B links")
-        .precondition
+        .precondition()
         .is_none());
 
     // Without the unit `pre` clauses no candidate has a precondition,
@@ -811,7 +811,7 @@ fn a_candidates_precondition_is_the_units_pre_clauses_not_the_domain_requires() 
         assert!(table
             .linked_for(&subtype)
             .expect("links")
-            .precondition
+            .precondition()
             .is_none());
     }
 }

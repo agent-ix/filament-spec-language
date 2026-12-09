@@ -84,29 +84,6 @@ impl<'a> Cursor<'a> for CheckedNode<'a> {
     }
 }
 
-impl<'a> Cursor<'a> for filament_checked::CheckedNode<'a> {
-    type Child = filament_checked::node::NodeId;
-    fn kind(self) -> &'a NodeKind<Self::Child, CheckedLiteral> {
-        self.kind()
-    }
-    fn at(self, child: Self::Child) -> Self {
-        self.at(child)
-    }
-    fn value_type(self) -> &'a ValueType {
-        self.value_type()
-    }
-    fn location(self) -> Option<&'a ExpressionLocation> {
-        Some(self.location())
-    }
-    fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<(Self, usize)> {
-        let function = graph?.function_state(function)?;
-        Some((function.body.evaluator_node(), function.slots))
-    }
-    fn callee_name(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<&'a str> {
-        Some(graph?.function_state(function)?.name)
-    }
-}
-
 /// An address in one actual admitted B1 projection, including its own callees.
 #[derive(Clone, Copy)]
 pub(super) struct BareCursor<'a> {
