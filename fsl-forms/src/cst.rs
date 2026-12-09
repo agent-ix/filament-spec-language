@@ -285,7 +285,7 @@ impl ParserContext {
         path: impl Into<String>,
         bytes: &[u8],
     ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
-        self.parse(identity, path, bytes, fsl_cst::Limits::default())
+        self.parse(identity, path, bytes, fsl_cst::SyntaxLimits::default())
     }
 
     /// Parse an already-labelled source with the standard parser limits.
@@ -294,7 +294,7 @@ impl ParserContext {
         &self,
         source: Source,
     ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
-        self.parse_source(source, fsl_cst::Limits::default())
+        self.parse_source(source, fsl_cst::SyntaxLimits::default())
     }
 
     /// [`crate::parse_type_text`] with these tables and the default limits.
@@ -345,7 +345,7 @@ pub mod diagnostic {
             identity,
             path,
             bytes,
-            fsl_cst::Limits::default().source_bytes,
+            fsl_cst::SyntaxLimits::default().source_bytes,
         )
     }
 
