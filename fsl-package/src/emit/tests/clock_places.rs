@@ -79,7 +79,12 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
         .clocks()
         .first()
         .expect("nested clock");
-    let source_rows: Vec<_> = source_clock
+    let source_clock_facts = graph
+        .timed_model_facts()
+        .first()
+        .and_then(|facts| facts.clock(0))
+        .expect("nested clock facts");
+    let source_rows: Vec<_> = source_clock_facts
         .resolved_path()
         .iter()
         .map(|row| {
@@ -93,7 +98,7 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
         })
         .collect();
     let source_template = normalization
-        .clock_template(source_clock)
+        .clock_template(source_clock, source_clock_facts)
         .expect("actual source path retains original declaration scopes");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the source emits");
     let wire = wire(&emission);
@@ -307,10 +312,11 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
         let mut source_templates = graph
             .timed_models()
             .iter()
-            .flat_map(|timed| timed.clocks().iter())
-            .map(|clock| {
+            .zip(graph.timed_model_facts())
+            .flat_map(|(timed, facts)| timed.clocks().iter().zip(facts.clocks()))
+            .map(|(clock, facts)| {
                 declarations
-                    .clock_template(clock)
+                    .clock_template(clock, facts)
                     .expect("source clock normalizes")
             })
             .collect::<Vec<_>>();
@@ -828,7 +834,7 @@ fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &
 )]
 #[test]
 fn model_tuple_and_union_clock_places_keep_resolved_rows() {
-    use fsl_semantics::check::PlaceStep;
+    use filament_checked::model::timed::ClockPlaceStep as PlaceStep;
     let mut document: Value = serde_json::from_slice(&clocked_document_with(false)).expect("JSON");
     let identity = |name: &str| format!("ix://example/config-version/{name}");
     let origin = |_name: &str| {
@@ -898,6 +904,11 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         )
         .expect("tuple and union clock places check");
     let model = graph.timed_model("Config").expect("the timed Config model");
+    let model_facts = &graph.timed_model_facts()[graph
+        .timed_models()
+        .iter()
+        .position(|timed| std::ptr::eq(timed, model))
+        .expect("the model is in the graph")];
     let paths: Vec<_> = model
         .clocks()
         .iter()
@@ -922,12 +933,16 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         ("s", "Slot/tuple/0", "Slot"),
         ("p", "variant/Phase-Armed", "Phase"),
     ] {
-        let place = model
+        let place_index = model
             .clocks()
             .iter()
-            .find(|place| place.path().first() == Some(&PlaceStep::Field(root.to_owned())))
+            .position(|place| place.path().first() == Some(&PlaceStep::Field(root.to_owned())))
             .expect("the aggregate clock place");
-        let [field, terminal] = place.resolved_path() else {
+        let [field, terminal] = model_facts
+            .clock(place_index)
+            .expect("the clock place facts")
+            .resolved_path()
+        else {
             panic!("one row per path step");
         };
         assert_eq!(

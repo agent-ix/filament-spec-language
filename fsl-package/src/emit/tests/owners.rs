@@ -3,6 +3,7 @@
 //! structural node's `owner` onto the node under FR-322's presence rule, and
 //! every package is read back through IR's v2 reader.
 
+use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{EffectiveId, Integer};
@@ -13,10 +14,7 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
-use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, Multiplicity, NativeValueType, ObjectTypeRecord,
-    OperationEffect, OperationMemberRecord, OperationResult, ValueTypeRef,
-};
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, Multiplicity, NativeValueType, ObjectTypeRecord, OperationMemberRecord, OperationResult, ValueTypeRef};
 use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
 use super::*;

@@ -774,7 +774,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         .find(|clause| clause.clause().name() == "Fair")
         .expect("source clause");
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        source.identity(),
+        source.identity().clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), named.occurrence.ordinal),
     );
     // The production metadata seam indexes this authentic owner once and

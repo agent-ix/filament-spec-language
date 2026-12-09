@@ -908,7 +908,7 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
         .map(|temporal| {
             crate::emit::TemporalClockSelection::new(
                 graph.source().clone(),
-                temporal.clause().span(),
+                crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
                     sequence_authority: "test-hyper-events".into(),
                 },

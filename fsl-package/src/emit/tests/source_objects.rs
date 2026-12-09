@@ -1932,7 +1932,7 @@ fn source_clock_place_keys_use_the_source_owner_identity() {
     let source_keys = super::super::SourceDeclarationKeys::from_graph(&graph)
         .expect("checked source declaration context");
     let row = graph
-        .timed_models()
+        .timed_model_facts()
         .first()
         .expect("timed Order")
         .clocks()

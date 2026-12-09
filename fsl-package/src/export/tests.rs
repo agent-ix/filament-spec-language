@@ -3,6 +3,7 @@
 //! abstraction relation (FR-304, FR-305) and its per-item export (FR-307),
 //! over relations built in the test from checked packages.
 
+use filament_checked::model::operation::OperationKey;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -12,11 +13,7 @@ use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::Code;
-use fsl_semantics::check::{
-    AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedBinding, FrameBinding,
-    MalformedEntry, ObjectBinding, OperationKey, PackageDeclarations, PopulationBinding, RustField,
-    RustParameter, RustPath, RustReceiver,
-};
+use fsl_semantics::check::{AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedBinding, FrameBinding, MalformedEntry, ObjectBinding, PackageDeclarations, PopulationBinding, RustField, RustParameter, RustPath, RustReceiver};
 use ix_trace_rs::trace;
 
 use super::{export_bindings, BoundItem, ExportRefusal};
@@ -154,7 +151,7 @@ fn sole(refusals: Vec<AbstractionRefusal>) -> AbstractionRefusal {
 
 fn clause_item(package: &CheckedPackage, clause: &str) -> OccurrenceKey {
     let clause = package.graph().state_clause(clause).expect("the clause");
-    OccurrenceKey::new(clause.identity(), clause.claim().clone())
+    OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())
 }
 
 fn frame_item(package: &CheckedPackage) -> OccurrenceKey {

@@ -79,7 +79,7 @@ fn native_use_slot_corpus(
                 .or_else(|| fixture_clock(clause.clause().profile()))?;
             Some(crate::emit::TemporalClockSelection::new(
                 graph.source().clone(),
-                clause.clause().span(),
+                crate::emit::tests::temporal_span(&graph, clause),
                 clock,
             ))
         })
@@ -954,7 +954,7 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
             .map(|node| {
                 TemporalClockSelection::new(
                     graph.source().clone(),
-                    node.clause().span(),
+                    crate::emit::tests::temporal_span(&graph, node),
                     fixture_clock(node.clause().profile()).expect("supported clock"),
                 )
             })

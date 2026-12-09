@@ -6,13 +6,11 @@
 //! `fsl-replay`'s model-gate tests), and the bytes are read back through IR's
 //! reader. The expected body is written here from FR-451.
 
+use filament_checked::model::operation::OperationKey;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckMode;
-use fsl_semantics::check::{
-    AuthoredBinding, FrameBinding, ObjectBinding, OperationKey, PopulationBinding, RustField,
-    RustParameter, RustPath, RustReceiver,
-};
+use fsl_semantics::check::{AuthoredBinding, FrameBinding, ObjectBinding, PopulationBinding, RustField, RustParameter, RustPath, RustReceiver};
 
 use super::*;
 

@@ -104,7 +104,7 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
             .map(|temporal| {
                 crate::emit::TemporalClockSelection::new(
                     graph.source().clone(),
-                    temporal.clause().span(),
+                    crate::emit::tests::temporal_span(&graph, temporal),
                     clock.clone(),
                 )
             }),
@@ -320,7 +320,7 @@ fn a_missing_await_clock_names_the_await() {
             .map(|temporal| {
                 crate::emit::TemporalClockSelection::new(
                     graph.source().clone(),
-                    temporal.clause().span(),
+                    crate::emit::tests::temporal_span(&graph, temporal),
                     clock.clone(),
                 )
             }),
