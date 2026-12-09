@@ -17,7 +17,7 @@ use filament_semantic_value::catalog::UndefinedReason;
 use fsl_eval::value::evaluate_refinement_row;
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedRefinement, PopulationValue};
+use filament_checked::model::refinement::{CheckedRefinement, PopulationValue};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead, ReadLog};
 use fsl_semantics::model::observation::{declared_type_universe_for, DocumentRef};
@@ -505,7 +505,7 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
         } => {
             assert_eq!(row, "Q::Queue.total");
             assert_eq!(population, "R::slots");
-            assert_eq!(*size, 2);
+            assert_eq!(size, 2);
         }
         cause => panic!("subject-admission population bound: {cause:?}"),
     }
