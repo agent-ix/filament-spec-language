@@ -641,7 +641,7 @@ mod plan_schedule_tests {
         };
 
         assert_eq!(
-            capability_wire(schedule).unwrap(),
+            schedule.to_wire().unwrap(),
             serde_json::json!({
                 "steps": [{
                     "delay": {"numerator": "8", "denominator": "1"},

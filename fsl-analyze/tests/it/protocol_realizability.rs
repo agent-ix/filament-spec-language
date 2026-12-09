@@ -2606,7 +2606,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
     };
     assert_eq!(
         substituted.wire.as_ref().unwrap(),
-        native.to_wire().unwrap()
+        &native.to_wire().unwrap()
     );
     assert_eq!(substituted.backend, found[0].backend);
     substituted.request_index = terminals[0].request_index();

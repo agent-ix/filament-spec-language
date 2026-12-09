@@ -288,7 +288,7 @@ impl Chain {
 
     /// The `kind` spelling of slot `slot`'s item.
     pub(crate) fn kind(&self, slot: usize) -> &'static str {
-        self.item(slot).item.kind().to_wire()
+        capability_wire(self.item(slot).item.kind())
     }
 
     /// A proved entry for slot `slot`.

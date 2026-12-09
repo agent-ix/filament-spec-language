@@ -210,9 +210,9 @@ fn capture_dispatch_decisions(checked: &CheckedUnit) -> Vec<CapturedDecision> {
                 .map(|(selection_key, candidate)| CapturedCandidate {
                     selection_key: selection_key.clone(),
                     operation_body: graph
-                        .function_identity_at(candidate.body)
+                        .function_identity_at(candidate.body())
                         .expect("linked candidate body has a checked function identity"),
-                    effective_precondition: candidate.precondition.map(|index| {
+                    effective_precondition: candidate.precondition().map(|index| {
                         graph
                             .function_identity_at(index)
                             .expect("effective precondition has a checked function identity")

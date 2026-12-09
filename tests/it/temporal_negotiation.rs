@@ -162,7 +162,10 @@ fn an_infinite_trace_items_candidates_follow_the_registry() {
     let graph = reaches();
 
     let (kind, none) = candidates_of(&graph, &Registry::new());
-    assert_eq!(kind.to_string(), "temporal-satisfaction");
+    assert_eq!(
+        fsl_semantics::check::capability_wire(kind),
+        "temporal-satisfaction"
+    );
     assert!(none.is_empty(), "{none:?}");
 
     let bounded = backend("bounded-only", Mode::Bounded);

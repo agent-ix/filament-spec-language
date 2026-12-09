@@ -19,7 +19,9 @@ use fsl_replay::planner::{
 use fsl_replay::CertificationPolicy;
 use fsl_route::declaration::ItemPremise;
 use fsl_route::request::{RequestItem, RequestWriter};
-use fsl_semantics::check::{AdmittedImport, CompositionSlotKey, PackageDeclarations, SlotRole};
+use fsl_semantics::check::{
+    capability_wire, AdmittedImport, CompositionSlotKey, PackageDeclarations, SlotRole,
+};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -224,7 +226,7 @@ fn component_key_wire(
         temporal["stutter_closure"] = json!(true);
     }
     json!({
-        "kind": key.key.kind.to_wire(),
+        "kind": capability_wire(key.key.kind),
         "claim": {"node": node_wire(&key.key.claim), "occurrence": {"role": "claim", "ordinal": key.key.ordinal}},
         "extent": {"classification": "unbounded"},
         "component_package": key.key.claim.package(),
@@ -250,7 +252,7 @@ fn request_item_wire(
 ) -> Value {
     let mut value = json!({
         "request_index": item.index().get(),
-        "kind": item.kind().to_wire(),
+        "kind": capability_wire(item.kind()),
         "claim": {"node": node_wire(item.node()), "occurrence": {"role": item.occurrence().origin().role().as_str(), "ordinal": item.occurrence().origin().ordinal()}},
         "extent": {"classification": item.extent().to_wire()},
         "candidates": {"type": "set", "backends": ["verus"]},
@@ -283,12 +285,12 @@ fn unsupported_entry(item: &RequestItem) -> Value {
     json!({
         "request_index": item.index().get(),
         "backend": "verus",
-        "kind": item.kind().to_wire(),
+        "kind": capability_wire(item.kind()),
         "result": "unsupported",
         "diagnostic": {
             "code": "unsupported_projection",
             "cause": "tool-unavailable",
-            "detail": {"kind": item.kind().to_wire(), "backend": "verus"},
+            "detail": {"kind": capability_wire(item.kind()), "backend": "verus"},
         },
     })
 }
@@ -297,7 +299,7 @@ fn proved_entry(item: &RequestItem) -> Value {
     json!({
         "request_index": item.index().get(),
         "backend": "verus",
-        "kind": item.kind().to_wire(),
+        "kind": capability_wire(item.kind()),
         "result": "proved",
         "basis": {"type": "inductive", "depth": 1},
         "certification": "certified",

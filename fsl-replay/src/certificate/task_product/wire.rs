@@ -967,7 +967,7 @@ mod tests {
         value["priority"] = json!(3);
         let template = TaskTransitionTemplate::from_wire(&value).expect("reads");
         assert_eq!(template.priority, Some(3));
-        assert_eq!(capability_wire(template).expect("writes"), value);
+        assert_eq!(template.to_wire().expect("writes"), value);
         let mut other = value.clone();
         other["priority"] = json!(4);
         let other = TaskTransitionTemplate::from_wire(&other).expect("reads");
@@ -1189,7 +1189,7 @@ mod tests {
         let read = TaskProductCertificate::from_wire(&value).expect("reads");
         assert_eq!(read.clock_ceilings[0].maximum.to_string(), huge);
         assert_eq!(read.subtractions[0].constant.to_string(), huge);
-        assert_eq!(capability_wire(read).expect("writes"), value);
+        assert_eq!(read.to_wire().expect("writes"), value);
         let zero = mutated(&value, |doc| {
             doc["clock_ceilings"][0]["maximum"] = json!("0")
         });
