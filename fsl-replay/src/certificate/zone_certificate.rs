@@ -97,7 +97,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use filament_checked::model::state_graph::StateGraphFormView;
+use filament_checked::model::state_graph::{CheckedStatePredicateView, StateGraphFormView};
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
@@ -1044,7 +1044,7 @@ fn package_state_graph_identity(
     let Some(form) = input.evaluator.package_state_graph_form(root.occurrence()) else {
         return ItemIdentity::Other;
     };
-    let Ok(own) = CheckedStateGraphClaim::of_package_form(
+    let Ok((own, own_facts)) = fsl_semantics::source::package_state_graph_claim(
         form,
         input.types,
         filament_semantic_value::checking::CheckingLimits::default().nodes(),
@@ -1054,27 +1054,27 @@ fn package_state_graph_identity(
     let same_predicate =
         |left: &filament_checked::model::state_graph::CheckedStatePredicate,
          right: &filament_checked::model::state_graph::CheckedStatePredicate| {
-            match (left, right) {
-                (
-                    filament_checked::model::state_graph::CheckedStatePredicate::ConstantTrue,
-                    filament_checked::model::state_graph::CheckedStatePredicate::ConstantTrue,
-                ) => true,
-                (
-                    filament_checked::model::state_graph::CheckedStatePredicate::Package(left),
-                    filament_checked::model::state_graph::CheckedStatePredicate::Package(right),
-                ) => left == right,
+            match (left.view(), right.view()) {
+                (CheckedStatePredicateView::ConstantTrue, CheckedStatePredicateView::ConstantTrue) => true,
+                (CheckedStatePredicateView::Package(left), CheckedStatePredicateView::Package(right)) => {
+                    left == right
+                }
                 _ => false,
             }
         };
-    let (own_from, own_target) = own.node_predicates();
-    let (from, target) = claim.node_predicates();
+    let (own_from, own_target) = fsl_semantics::source::node_predicates(own.form());
+    let (from, target) = fsl_semantics::source::node_predicates(claim.form());
+    let same_span = input.source_package().is_none_or(|package| {
+        crate::source_facts::state_graph_claim_span(package.graph(), claim)
+            == Some(own_facts.span())
+    });
     let same_from = match (own_from, from) {
         (None, None) => true,
         (Some(left), Some(right)) => same_predicate(left, right),
         _ => false,
     };
     if own.name() != claim.name()
-        || own.span() != claim.span()
+        || !same_span
         || own.over() != claim.over()
         || std::mem::discriminant(&own.form().view()) != std::mem::discriminant(&claim.form().view())
         || !same_from
@@ -1253,7 +1253,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 .graph()
                 .state_graph_claim(claim.name())
                 .filter(|own| own.occurrence() == claim.occurrence())
-                .and_then(fsl_semantics::source::schedule_claim_occurrence)
+                .and_then(|own| own.occurrence())
                 .map_or(ItemIdentity::Other, |occurrence| {
                     ItemIdentity::StateGraph(occurrence.clone())
                 }),

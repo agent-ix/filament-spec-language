@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 )]
 pub(in super::super) fn evaluate(
     package: &CheckedPackage,
-    expression: &CheckedExpression,
+    expression: &fsl_semantics::check::ExpressionRecord,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
     meter: &mut Meter,
@@ -55,7 +55,8 @@ pub(in super::super) fn evaluate(
             }),
         )));
     }
-    let mut pending = vec![expression.root()];
+    let expression = expression.term();
+    let mut pending = vec![expression.body().root()];
     while let Some(node) = pending.pop() {
         if matches!(node.kind(), NodeKind::Pre(_)) {
             return Err(CallFailure::Fault(InternalFault::new(
