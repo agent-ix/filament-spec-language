@@ -11,7 +11,8 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, SuppliedBackends};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -77,6 +78,7 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
+    let mut meter = Meter::new(UNLIMITED);
     let limits = ExecuteLimits {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
@@ -88,7 +90,7 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut filament_exact::Meter::new(UNLIMITED),
+        &mut meter,
         &mut run,
         &Cancel::new(),
     )

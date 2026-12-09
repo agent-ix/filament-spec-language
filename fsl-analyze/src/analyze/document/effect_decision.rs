@@ -759,6 +759,7 @@ impl SettledRun {
             *item = super::item_document(
                 written,
                 super::ItemMembers {
+                    recording_payload: None,
                     accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal(
                         record,
                     )

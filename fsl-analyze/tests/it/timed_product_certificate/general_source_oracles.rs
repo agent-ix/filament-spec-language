@@ -1541,12 +1541,12 @@ fn general_each_reset_rows_keep_both_original_roots_after_waiting_histories_conv
     );
     let mut world = timed_world::world(&package, PROFILES, &body);
     let mut second: Value =
-        serde_json::from_slice(world.snapshots.values().next().unwrap()).unwrap();
+        serde_json::from_slice(world.documents.snapshots.values().next().unwrap()).unwrap();
     second["identity"]["identity"] = json!("s1");
     second["populations"][0]["objects"][0]["fields"]["retried"] = json!({"boolean":true});
     let bytes = serde_json::to_vec(&second).unwrap();
     let reference = fsl_semantics::model::observation::document_reference(&bytes).unwrap();
-    world.snapshots.insert(reference.clone(), bytes);
+    world.documents.snapshots.insert(reference.clone(), bytes);
     let mut original = request(&world, "Each");
     original.subject.simulation.initial.push(reference.clone());
     let identity = claim_identity(original.claim).unwrap();

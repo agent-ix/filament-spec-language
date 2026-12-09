@@ -31,9 +31,10 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     Combined, ExactProbBuildIssue, ExactProbabilityGraphError, ExactProbabilityValue, InstanceFold,
-    InstanceVerdict, ModelCheckLimit, ProbabilisticCounterexample, ProbabilityDocumentError,
-    ProbabilityDocumentIoLimits, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
-    ProbabilityProductKey, ProbabilityWitnessPath, ProbabilityWitnessStep, ProductAction, Step,
+    InstanceRecordStep, InstanceVerdict, ModelCheckLimit, ProbabilisticCounterexample,
+    ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
+    ProbabilityDocumentLimits, ProbabilityProductKey, ProbabilityWitnessPath,
+    ProbabilityWitnessStep, ProductAction,
 };
 use fsl_semantics::check::{
     ActivationGuard, Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm,
@@ -697,7 +698,7 @@ pub fn on_each_outcome(
         } else {
             InstanceVerdict::Proved(None)
         };
-        if fold.push(verdict) == Step::Stop {
+        if fold.push(verdict) == InstanceRecordStep::Stop {
             break;
         }
     }

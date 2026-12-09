@@ -807,29 +807,40 @@ impl DeepSum {
     }
 
     fn request(&self, source: ReplaySource) -> ReplayRequestWire {
+        let invocation = self
+            .target
+            .members
+            .function
+            .as_ref()
+            .map(|_| crate::test_invocation_ref());
+        let observation = self.target.members.function.as_ref().map(|_| {
+            filament_semantic_value::value_path::ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "composite-observation".to_owned(),
+            }
+        });
+        let source_invocation = self
+            .target
+            .members
+            .function
+            .as_ref()
+            .filter(|_| matches!(&source, ReplaySource::Input(_) | ReplaySource::Witness(_)))
+            .map(|_| crate::test_invocation_ref());
+        let documents = source_invocation
+            .as_ref()
+            .zip(observation.as_ref())
+            .map(|(invocation, observation)| {
+                crate::test_support::function_source_documents(invocation, observation)
+            })
+            .unwrap_or_default();
         ReplayRequestWire {
             package: crate::ReplayPackage::read(&self.package_bytes, 1 << 30)
                 .expect("actual emitted replay package"),
             replay_target: self.target.clone(),
             source,
-            invocation: self
-                .target
-                .members
-                .function
-                .as_ref()
-                .map(|_| crate::test_invocation_ref()),
-            observation: self.target.members.function.as_ref().map(|_| {
-                filament_semantic_value::value_path::ObservationIdentity {
-                    authority: "test".to_owned(),
-                    identity: "composite-observation".to_owned(),
-                }
-            }),
-            source_invocation: self
-                .target
-                .members
-                .function
-                .as_ref()
-                .map(|_| crate::test_invocation_ref()),
+            invocation,
+            observation,
+            source_invocation,
             certificate: None,
             profile_selections: vec![],
             dependencies: vec![],
@@ -846,7 +857,7 @@ impl DeepSum {
                 IDENTITY.to_owned(),
                 self.source_bytes.clone(),
             )],
-            documents: vec![],
+            documents,
         }
     }
 
@@ -1298,7 +1309,7 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
          record Holder { flag: Boolean; pair: Pair; }\n\
          function p using v(x: Holder): Boolean pure { x.flag }\n",
     );
-    let admitted = crate::compile_admitted(
+    let admitted = crate::compile_admitted(crate::CompileRequest::new(
         crate::CompileUnit {
             source: SourceIdentity::new(AUTHORITY, IDENTITY),
             package_name: "fixture".to_owned(),
@@ -1309,7 +1320,7 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
         &crate::spine::DependencyInput::default(),
         crate::request::StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the unit compiles");
     let find = |name: &str| {
         admitted
@@ -1353,7 +1364,7 @@ fn admitted_union_node_is_what_replay_converts_a_union_witness_against() {
          function p using v(x: Shape): Boolean pure \
          { case x { Empty: false; Circle(r): r > 3; } }\n",
     );
-    let admitted = crate::compile_admitted(
+    let admitted = crate::compile_admitted(crate::CompileRequest::new(
         crate::CompileUnit {
             source: SourceIdentity::new(AUTHORITY, IDENTITY),
             package_name: "fixture".to_owned(),
@@ -1364,7 +1375,7 @@ fn admitted_union_node_is_what_replay_converts_a_union_witness_against() {
         &crate::spine::DependencyInput::default(),
         crate::request::StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the unit compiles");
     let shape = admitted
         .context()
@@ -1401,7 +1412,7 @@ fn admitted_unit_ids_are_the_units_replay_converts_against() {
          unit km : Length = rational(1000, 1) * m;\n\
          function p using v(x: Quantity<m>): Boolean pure { false }\n",
     );
-    let admitted = crate::compile_admitted(
+    let admitted = crate::compile_admitted(crate::CompileRequest::new(
         crate::CompileUnit {
             source: SourceIdentity::new(AUTHORITY, IDENTITY),
             package_name: "fixture".to_owned(),
@@ -1412,7 +1423,7 @@ fn admitted_unit_ids_are_the_units_replay_converts_against() {
         &crate::spine::DependencyInput::default(),
         crate::request::StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the unit compiles");
     let unit_id = |name: &str| {
         admitted

@@ -114,8 +114,8 @@ protocol Flow using p over (input: M::Widget) on origin {{
 }
 
 fn departure(sidecar: &Value, package: &CheckedPackageV2, axis: SelectionAxis, name: Option<&str>) {
-    let selected =
-        Selection::read(&serde_json::to_vec(sidecar).unwrap()).expect("a shaped sidecar");
+    let selected = CheckedHandoffSelection::read(&serde_json::to_vec(sidecar).unwrap())
+        .expect("a shaped sidecar");
     let refused = selected
         .check(package)
         .expect_err("the exact axis must disagree");
@@ -166,12 +166,12 @@ fn await_absence_keeps_the_old_sidecar_encoding() {
     let fixture = Fixture::new(&[]);
     let (mut sidecar, package) = fixture.write("old");
     assert!(sidecar.get("awaits").is_none());
-    let old = Selection::read(&serde_json::to_vec(&sidecar).unwrap())
+    let old = CheckedHandoffSelection::read(&serde_json::to_vec(&sidecar).unwrap())
         .unwrap()
         .to_bytes()
         .unwrap();
     sidecar["awaits"] = json!([]);
-    let selected = Selection::read(&serde_json::to_vec(&sidecar).unwrap()).unwrap();
+    let selected = CheckedHandoffSelection::read(&serde_json::to_vec(&sidecar).unwrap()).unwrap();
     selected.check(&package).unwrap();
     assert_eq!(selected.to_bytes().unwrap(), old);
 }
@@ -253,7 +253,7 @@ fn await_rows_require_each_member_and_unique_occurrences() {
         let mut changed = sidecar.clone();
         changed["awaits"][0].as_object_mut().unwrap().remove(member);
         assert!(
-            Selection::read(&serde_json::to_vec(&changed).unwrap()).is_err(),
+            CheckedHandoffSelection::read(&serde_json::to_vec(&changed).unwrap()).is_err(),
             "missing {member}"
         );
     }
@@ -265,7 +265,7 @@ fn await_rows_require_each_member_and_unique_occurrences() {
         let mut changed = sidecar.clone();
         changed["awaits"][0][member] = value;
         assert!(
-            Selection::read(&serde_json::to_vec(&changed).unwrap()).is_err(),
+            CheckedHandoffSelection::read(&serde_json::to_vec(&changed).unwrap()).is_err(),
             "{member}"
         );
     }
@@ -274,13 +274,13 @@ fn await_rows_require_each_member_and_unique_occurrences() {
         .as_array_mut()
         .unwrap()
         .push(sidecar["awaits"][0].clone());
-    assert!(Selection::read(&serde_json::to_vec(&duplicate).unwrap()).is_err());
+    assert!(CheckedHandoffSelection::read(&serde_json::to_vec(&duplicate).unwrap()).is_err());
     let bytes = serde_json::to_string(&sidecar).unwrap();
     let repeated = bytes.replace("\"binding\":", "\"binding\":null,\"binding\":");
-    assert!(Selection::read(repeated.as_bytes()).is_err());
+    assert!(CheckedHandoffSelection::read(repeated.as_bytes()).is_err());
     let mut nullable = sidecar;
     nullable["awaits"][0]["binding"] = Value::Null;
-    assert!(Selection::read(&serde_json::to_vec(&nullable).unwrap()).is_ok());
+    assert!(CheckedHandoffSelection::read(&serde_json::to_vec(&nullable).unwrap()).is_ok());
 }
 
 #[test]

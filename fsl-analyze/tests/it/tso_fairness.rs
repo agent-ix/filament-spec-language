@@ -30,12 +30,12 @@ use fsl_eval::temporal::AtomReading;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    check_protocol_closure, check_protocol_components, replay_protocol_trace,
-    settle_protocol_check, CertificateRule, ClosureRefusal, ComponentCertificate,
-    CounterexampleKind, Lasso, MemoryBound, MemoryBoundMember, MemoryCause, ModelCheckItem,
-    ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceRefusal, ModelTraceSubject,
-    ProofCertificate, ProtocolCertificateRequest, ProtocolTraceSubject, ReductionCause,
-    ReplayLimits, ReplayRefusal, TemporalCertificateCheck, TemporalCounterexample,
+    check_protocol_closure, check_protocol_components, settle_protocol_check, CertificateRule,
+    ClosureRefusal, ComponentCertificate, CounterexampleKind, Lasso, MemoryBound,
+    MemoryBoundMember, MemoryCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelStep,
+    ModelTraceRefusal, ModelTraceSubject, ProofCertificate, ProtocolCertificateRequest,
+    ProtocolTraceSubject, ReductionCause, ReplayLimits, ReplayRefusal, TemporalCertificateCheck,
+    TemporalCounterexample,
 };
 use ix_trace_rs::trace;
 
@@ -637,8 +637,7 @@ fn ignoring_memory_fairness_returns_a_non_replayable_diagnostic() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let mut output_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = settle_protocol_check(
         outcome,
         &ModelCheckLimits::default(),
@@ -1099,7 +1098,7 @@ impl ModelLetters for UndefinedAtOne {
 
 static UNDEFINED_AT_ONE: UndefinedAtOne = UndefinedAtOne;
 
-/// FR-128's authored clause through `replay_protocol_trace` (FR-217): the
+/// FR-128's authored clause through protocol trace replay (FR-217): the
 /// undefined-evaluation counterexample of a protocol clause whose atom has no
 /// value once `r1` is 1 replays to `reproduced-with-evaluated-witness` with
 /// the undefined value; with `where` moved, another locus or another cause it

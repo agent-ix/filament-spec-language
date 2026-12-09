@@ -256,7 +256,10 @@ fn version(arguments: &[&str]) -> (u8, Value) {
         .chain(arguments.iter().copied())
         .collect();
     let path = case.json("argv.json", &json!({"argv": argv}));
-    match fsl_command::command::run(&path, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    )) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (
             error.category().exit_code(),

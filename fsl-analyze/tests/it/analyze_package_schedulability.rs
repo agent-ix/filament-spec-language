@@ -25,8 +25,8 @@ impl fsl_analyze::analyze::document::Negotiate for CandidateCapture {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         *self.backend.borrow_mut() = item
             .backend
@@ -375,6 +375,7 @@ fn package_release_backing_admits_task_product_candidates() {
             budget,
             certification: Default::default(),
             invocation: None,
+            source_observation: None,
         },
         &capture,
         &filament_exact::Cancel::new(),

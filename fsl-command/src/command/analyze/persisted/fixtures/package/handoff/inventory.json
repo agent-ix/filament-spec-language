@@ -1,0 +1,167 @@
+{
+  "format": "filament.checked-handoff.inventory/1",
+  "owner": "fsl",
+  "scope": "fsl_checked_requirements_and_pending_obligations",
+  "source": {
+    "document": "AnalyzeUnit",
+    "revision": 1
+  },
+  "completeness": "complete",
+  "observed_count": 12,
+  "rows": [
+    {
+      "kind": "requirement_record",
+      "node": {
+        "package": "analyze-unit",
+        "path": [
+          "state",
+          "frame"
+        ],
+        "ordinal": 0
+      },
+      "role": "generated",
+      "ordinal": 0
+    },
+    {
+      "kind": "requirement_record",
+      "node": {
+        "package": "analyze-unit",
+        "path": [
+          "state",
+          "frame"
+        ],
+        "ordinal": 0
+      },
+      "role": "generated",
+      "ordinal": 1
+    },
+    {
+      "kind": "requirement_record",
+      "node": {
+        "package": "analyze-unit",
+        "path": [
+          "state",
+          "state_clause",
+          "postcondition",
+          {
+            "node": 28
+          },
+          {
+            "node": 40
+          }
+        ],
+        "ordinal": 0
+      },
+      "role": "claim",
+      "ordinal": 0
+    },
+    {
+      "kind": "requirement_record",
+      "node": {
+        "package": "analyze-unit",
+        "path": [
+          "state",
+          "state_clause",
+          "postcondition",
+          {
+            "node": 29
+          },
+          {
+            "node": 42
+          }
+        ],
+        "ordinal": 0
+      },
+      "role": "claim",
+      "ordinal": 0
+    },
+    {
+      "kind": "requirement_record",
+      "node": {
+        "package": "analyze-unit",
+        "path": [
+          "state",
+          "state_clause",
+          "precondition",
+          {
+            "node": 28
+          },
+          {
+            "node": 36
+          }
+        ],
+        "ordinal": 0
+      },
+      "role": "claim",
+      "ordinal": 0
+    },
+    {
+      "kind": "requirement_record",
+      "node": {
+        "package": "analyze-unit",
+        "path": [
+          "state",
+          "state_clause",
+          "precondition",
+          {
+            "node": 29
+          },
+          {
+            "node": 37
+          }
+        ],
+        "ordinal": 0
+      },
+      "role": "claim",
+      "ordinal": 0
+    },
+    {
+      "kind": "pending_obligation",
+      "declaration": 0,
+      "unit": 0,
+      "start": 288,
+      "end": 300,
+      "capability_kind": "operation-contract"
+    },
+    {
+      "kind": "pending_obligation",
+      "declaration": 2,
+      "unit": 0,
+      "start": 404,
+      "end": 416,
+      "capability_kind": "operation-contract"
+    },
+    {
+      "kind": "pending_obligation",
+      "declaration": 3,
+      "unit": 0,
+      "start": 472,
+      "end": 496,
+      "capability_kind": "operation-contract"
+    },
+    {
+      "kind": "pending_obligation",
+      "declaration": 1,
+      "unit": 0,
+      "start": 355,
+      "end": 379,
+      "capability_kind": "operation-contract"
+    },
+    {
+      "kind": "pending_obligation",
+      "declaration": 2,
+      "unit": 0,
+      "start": 419,
+      "end": 430,
+      "capability_kind": "operation-contract"
+    },
+    {
+      "kind": "pending_obligation",
+      "declaration": 0,
+      "unit": 0,
+      "start": 303,
+      "end": 313,
+      "capability_kind": "operation-contract"
+    }
+  ]
+}

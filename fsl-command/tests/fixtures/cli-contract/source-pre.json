@@ -1,0 +1,7 @@
+{
+  "format": "filament.state.snapshot/v1",
+  "identity": {"authority": "example", "identity": "replay-example-pre"},
+  "invocation": {"authority": "example", "identity": "replay-example-invocation"},
+  "observation": "pre",
+  "populations": []
+}

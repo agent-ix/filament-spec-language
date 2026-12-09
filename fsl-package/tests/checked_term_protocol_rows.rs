@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_package::{emit_checked, CheckedPackage, EmitLimits};
+use fsl_package::{emit, CheckedPackage, EmitLimits};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
@@ -59,8 +59,11 @@ fn checked(source: &str, package: Option<&[u8]>) -> CheckedPackage {
 }
 
 fn wire(package: &CheckedPackage) -> Value {
-    let emission = emit_checked(package, EmitLimits::new(64 * 1024 * 1024))
-        .expect("the checked package emits");
+    let emission = emit(
+        package,
+        &fsl_package::EmitRequest::new(EmitLimits::new(64 * 1024 * 1024)),
+    )
+    .expect("the checked package emits");
     assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
     let mut wire: Value =
         serde_json::from_slice(emission.package().bytes()).expect("the emitted JSON parses");
@@ -220,8 +223,11 @@ fn assert_owner_operand_names(wire: &Value, target: &str) {
 
 fn protocol_owner_wire(over: &str, domain: &[u8]) -> Value {
     let package = checked(&owner_model_source(over), Some(domain));
-    let emission = emit_checked(&package, EmitLimits::new(64 * 1024 * 1024))
-        .expect("the owner-model package emits");
+    let emission = emit(
+        &package,
+        &fsl_package::EmitRequest::new(EmitLimits::new(64 * 1024 * 1024)),
+    )
+    .expect("the owner-model package emits");
     serde_json::from_slice(emission.package().bytes()).expect("the emitted JSON parses")
 }
 
@@ -566,8 +572,11 @@ fn repeating_the_second_related_clause_preserves_public_rows() {
     let domain = tc1070::document().to_string().into_bytes();
     let compile = |source: &str| {
         let package = checked(source, Some(&domain));
-        let emission =
-            emit_checked(&package, EmitLimits::new(64 * 1024 * 1024)).expect("the fixture emits");
+        let emission = emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::new(64 * 1024 * 1024)),
+        )
+        .expect("the fixture emits");
         assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
         let mut wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
         fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)

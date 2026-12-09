@@ -18,8 +18,8 @@ use fsl_eval::simulation::NotSimulated;
 use fsl_foundation::{RequestIndex, Setting, SettingLimits};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CertificateCheckLimits, CertifiedItem, ModelCheckLimit, ReplayTargetMembers, RequestTargetWire,
-    TimedReplay, ZoneCertificateRequest,
+    CertificateCheckLimits, CertifiedItem, ModelCheckLimit, ModelTraceSubject, ReplayTargetMembers,
+    RequestTargetWire, TimedReplay, ZoneCertificateRequest,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
@@ -28,8 +28,10 @@ use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
 use ix_trace_rs::implements;
 
-use super::clause_item::{clause_name, replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
-use super::derived_item::{derived_target, DEADLOCK_TRANSCRIPT};
+use super::clause_item::{
+    clause_name, replay_over, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
+    WireParts, CLAUSE_TRANSCRIPT,
+};
 use super::items::{
     admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY,
     INVALID_VALUE, NOT_YET,
@@ -183,12 +185,13 @@ fn run(
         max_candidates: form.max_candidates,
         timed: Some(TimedReplay {
             model: model.to_owned(),
-            exploration: fsl_eval::simulation::Limits::default(),
+            exploration: fsl_eval::simulation::ExplorationLimits::default(),
             max_clocks,
             digital: false,
         }),
         stutter_closure: false,
         invocation,
+        source_observation: None,
     };
     let reductions = form.reductions.clone();
     let Some(certificate_subject) = fsl_replay::checked_subject(
@@ -401,6 +404,7 @@ pub(super) fn certificate_simulation<'a>(
 /// Zeno behaviour is reported by it (FR-240).
 #[implements("FR-1051-AC-4")]
 #[implements("FR-237-AC-17")]
+#[implements("FR-626-AC-3")]
 pub(super) fn zone_derived_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -410,17 +414,17 @@ pub(super) fn zone_derived_item<'a>(
     index: RequestIndex,
     form: &TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
-    let (package, input, invocation) = (
+    let (package, input, invocation, source_observation) = (
         analysis.package,
         &analysis.model,
         analysis.invocation.clone(),
+        analysis.source_observation.clone(),
     );
     let model = timed_model(package)?;
     let kind = form.item_kind;
     if !matches!(kind, ItemKind::DeadlockFreedom | ItemKind::TimeLockFreedom) {
         return None;
     }
-    let target = derived_target()?;
     let claimed = claim.clone();
     let (binding, form, claim, input) =
         (binding.clone(), form.clone(), claim.clone(), input.clone());
@@ -454,12 +458,13 @@ pub(super) fn zone_derived_item<'a>(
                     max_candidates: form.max_candidates,
                     timed: Some(TimedReplay {
                         model: model.clone(),
-                        exploration: fsl_eval::simulation::Limits::default(),
+                        exploration: fsl_eval::simulation::ExplorationLimits::default(),
                         max_clocks,
                         digital: false,
                     }),
                     stutter_closure: false,
                     invocation: invocation.as_ref(),
+                    source_observation: source_observation.as_ref(),
                 };
                 let reductions = form.reductions.clone();
                 let (zone_item, certified, obligation) = match kind {
@@ -502,20 +507,59 @@ pub(super) fn zone_derived_item<'a>(
                     replay: joined_replay(
                         Box::new(|payload, cancel, output_owner| {
                             let inputs = ReplayInputs { cancel, ..inputs };
-                            replay_over(
-                                &inputs,
-                                ReplayShape {
-                                    target: RequestTargetWire::function(
-                                        target.clone(),
-                                        claim.clone(),
+                            super::clause_item::poll_replay_cancel(inputs.cancel)?;
+                            let emission = crate::provider::emit_selected(
+                                inputs.package,
+                                &super::clause_item::clock_selections(
+                                    inputs.package,
+                                    inputs.provision,
+                                ),
+                                inputs.limits.emit,
+                            )
+                            .map_err(|_| {
+                                fsl_replay::ReplayRefusal::Fault(
+                                    filament_semantic_value::catalog::InternalFault::new(
+                                        "analyze",
+                                        "package-emission",
                                     ),
-                                    members: ReplayTargetMembers::function(target.clone()),
-                                    node: claim.node().clone(),
-                                    occurrence: claim.clone(),
-                                    transcript: DEADLOCK_TRANSCRIPT,
+                                )
+                            })?;
+                            let package = super::clause_item::read_package(
+                                emission.package().bytes(),
+                                inputs.limits,
+                            )?;
+                            let (wire, target, envelope) = request_and_envelope_model_subject(
+                                WireParts {
+                                    package,
+                                    dependencies: super::request::dependency_wires(inputs.package),
+                                    binding: inputs.binding,
+                                    limits: inputs.limits,
+                                    byte_provision: inputs.provision.wire_entries(),
+                                    backend: inputs.backend,
+                                    invocation: None,
+                                    source_observation: inputs.source_observation,
                                 },
+                                &claim,
                                 payload,
                                 output_owner,
+                            )?;
+                            fsl_replay::replay_model_subject(
+                                wire,
+                                inputs.binding.packages,
+                                target,
+                                &ModelTraceSubject {
+                                    timed: inputs.timed.clone(),
+                                    initial: inputs.binding.initial.clone(),
+                                    universes: inputs.binding.universes.clone(),
+                                    expansion: ExpansionLimits {
+                                        max_candidates: inputs.max_candidates,
+                                    },
+                                    stutter_closure: inputs.stutter_closure,
+                                },
+                                &envelope,
+                                inputs.reference_budget.clone(),
+                                inputs.limits.replay,
+                                inputs.cancel,
                             )
                         }),
                         package.graph().terminal_keys(),

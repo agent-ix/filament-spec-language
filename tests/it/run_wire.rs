@@ -376,17 +376,32 @@ fn a_timestamped_trace_runs_from_a_request_file_and_returns_the_ledger() {
 
         // The same input built as a typed request: the envelope is the
         // file's, the selection is built by hand.
-        let prepared = fsl_command::command::prepare_run(&path, Default::default())
-            .unwrap_or_else(|error| panic!("the request prepares: {error:?}"));
+        let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+            limits: Default::default(),
+            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        })
+        .unwrap_or_else(|error| panic!("the request prepares: {error:?}"));
         let fsl_command::command::PreparedRun::Clause(mut typed) = prepared else {
             panic!("a clause run");
         };
         let stamped: Vec<(u64, i64)> = [0_u64, 2, 5].into_iter().zip(levels).collect();
         typed.selection = typed_timestamped(&stamped, &missing);
         let selection = typed.selection.clone();
+        let work_units = typed.accounting.work_units;
         let report = fsl_replay::spine::run_clause(*typed.into_request()).expect("a report");
-        let typed_bytes = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
-            .expect("the report writes");
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units,
+                output_bytes: fsl_replay::spine::PackageLimits::default().output_bytes,
+            },
+        );
+        let typed_bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
+            &report,
+            Some(&selection),
+            None,
+            &mut output_owner,
+        )
+        .expect("the report writes under its funded owner");
         let typed_document: Value = serde_json::from_slice(&typed_bytes).unwrap();
         assert_eq!(typed_document, document, "run {index}");
         assert_eq!(
@@ -1032,8 +1047,11 @@ fn an_in_process_trace_refusal_carries_no_request_pointer() {
         "lasso.json",
         &trace_request(json!({"name": "Reaches", "trace": {"lasso": {"prefix": [], "loop": []}}})),
     );
-    let prepared = fsl_command::command::prepare_run(&path, Default::default())
-        .unwrap_or_else(|error| panic!("the request prepares: {error:?}"));
+    let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+        limits: Default::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .unwrap_or_else(|error| panic!("the request prepares: {error:?}"));
     let fsl_command::command::PreparedRun::Clause(request) = prepared else {
         panic!("a clause run");
     };
@@ -1571,7 +1589,11 @@ impl fsl_analyze::provider::ExternalProvider for Silent {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
         panic!("monitor sent the provider {} items", request.items().len())
     }
 }
@@ -2099,7 +2121,11 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
         use std::sync::atomic::Ordering;
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             self.events_before
@@ -2108,20 +2134,29 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         self.items
             .fetch_add(request.items().len(), Ordering::SeqCst);
         std::thread::sleep(self.delay);
-        provider_answers(request, &self.verdict)
+        provider_answers(request, &self.verdict, output_admission)
     }
 }
 
 fn provider_answers(
     request: &fsl_analyze::provider::ProviderRequest<'_>,
     verdict: &fsl_analyze::provider::ProviderVerdict,
-) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<
+    Vec<fsl_analyze::provider::ProviderAnswer>,
+    fsl_foundation::budget::OutputAdmissionFailure,
+> {
     request
         .items()
         .iter()
         .map(|item| {
-            fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
-                .expect("a routed fixture index is an FR-331-safe count")
+            output_admission.admit_output_materialization(std::mem::size_of::<
+                fsl_analyze::provider::ProviderAnswer,
+            >())?;
+            Ok(
+                fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
+                    .expect("a routed fixture index is an FR-331-safe count"),
+            )
         })
         .collect()
 }
@@ -2262,7 +2297,11 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
         use std::sync::atomic::Ordering;
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             self.events_before
@@ -2280,7 +2319,7 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
                 .wait(released)
                 .expect("the provider release lock is not poisoned");
         }
-        provider_answers(request, &self.verdict)
+        provider_answers(request, &self.verdict, output_admission)
     }
 }
 
@@ -2380,7 +2419,9 @@ fn equivalent_package_analyze(items: Value, providers: Vec<fsl_analyze::analyze:
             "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, serde_json::to_vec(&compile).unwrap()).unwrap();
-    fsl_command::command::compile(&compile_path).expect("the monitor program compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the monitor program compiles");
     let path = directory.path().join("analyze.json");
     std::fs::write(
         &path,
@@ -2797,7 +2838,7 @@ fn an_items_deadline_expiring_mid_settlement_leaves_the_stream_unchanged() {
     let run_cancel = cancel.clone();
     let (finished, completed) = std::sync::mpsc::sync_channel(1);
     let run = std::thread::spawn(move || {
-        let result = monitor_with_members(
+        let (result, seen) = monitor_with_members(
             clauses,
             json!({"items": [{"claim": "Even", "kind": "value-validity", "backend": RECORDING}],
                 "deadline_ms": 600_000}),
@@ -2805,8 +2846,9 @@ fn an_items_deadline_expiring_mid_settlement_leaves_the_stream_unchanged() {
             &run_recorded,
             &run_cancel,
         );
+        let result = result.map_err(|error| error.to_string());
         let _ = finished.send(());
-        result
+        (result, seen)
     });
     let items_cancel = match in_flight.recv_timeout(std::time::Duration::from_secs(10)) {
         Ok(cancel) => cancel,

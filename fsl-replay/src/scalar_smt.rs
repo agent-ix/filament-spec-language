@@ -1,0 +1,699 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-1065's source-authenticated scalar definedness query.
+
+use std::sync::Arc;
+
+#[path = "scalar_smt/script.rs"]
+mod script;
+
+use filament_checked::node::{
+    Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
+};
+use filament_exact::{Cancel, Integer, NodeKey, OrderingOperator, Value};
+use filament_semantic_value::declaration::EqualityOperator;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_semantics::source::CheckedNode;
+use ix_trace_rs::implements;
+
+use self::script::{Comparison, Script, Sort, Term};
+use crate::value_check::{ClaimForm, ParameterDomain, ValueTarget};
+use fsl_eval::smt::{ExpressionLocus, Measure, Refusal, SmtEncodingLimits, SmtEncodingRefusal};
+
+/// A canonical QF_LIA query bound to one authentic selected value target.
+///
+/// Cloning shares the immutable bytes and preserves the private target binding,
+/// so independent solver invocations consume identical input.
+#[derive(Clone)]
+pub struct ScalarSmtQuery {
+    function: String,
+    bytes: Arc<[u8]>,
+    claim: OccurrenceKey,
+    parameters: Arc<[NodeKey]>,
+    operation: ScalarSmtOperation,
+    binding: Arc<()>,
+    target_binding: Arc<()>,
+}
+
+/// The authentic integer operation at a scalar query's selected occurrence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScalarSmtOperation {
+    /// Integer quotient (`div`).
+    Div,
+    /// The selected division-law remainder (`rem`).
+    Rem,
+    /// The Euclidean modulus (`mod`).
+    Mod,
+}
+
+impl ScalarSmtQuery {
+    /// The exact canonical UTF-8 SMT-LIB bytes for this query.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The selected source occurrence whose definedness this query checks.
+    pub fn claim(&self) -> &OccurrenceKey {
+        &self.claim
+    }
+
+    /// The checked operation selected at this occurrence.
+    pub fn operation(&self) -> ScalarSmtOperation {
+        self.operation
+    }
+
+    /// The target parameters in declaration order.
+    pub fn parameters(&self) -> &[NodeKey] {
+        &self.parameters
+    }
+
+    /// Whether this query was encoded from this exact selected target object.
+    pub fn is_for_target(&self, target: &ValueTarget<'_>) -> bool {
+        Arc::ptr_eq(&self.target_binding, &target.scalar_smt_identity())
+            && self.claim == *target.claim()
+            && self.function == target.function_name().render_dotted()
+            && self.parameters.as_ref()
+                == target
+                    .parameters()
+                    .iter()
+                    .map(|parameter| parameter.node())
+                    .collect::<Vec<_>>()
+            && target.form() == ClaimForm::ScalarOperation
+    }
+
+    /// Whether two opaque query handles came from the same encoding event.
+    /// Equal bytes from another target selection do not carry this binding.
+    pub fn has_same_binding(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.binding, &other.binding)
+    }
+}
+
+/// Why scalar query encoding refused before emitting a query.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ScalarSmtEncodingRefusal {
+    /// The checked target or an expression does not belong to the initial
+    /// total-linear div/rem/mod fragment.
+    #[error(transparent)]
+    Unsupported(#[from] SmtEncodingRefusal),
+    /// The original request owner refused encoding work or retained bytes.
+    #[error("output admission refused: {0:?}")]
+    OutputAdmission(OutputAdmissionFailure),
+    /// Encoding stopped when the caller cancelled.
+    #[error("scalar SMT encoding was cancelled")]
+    Cancelled,
+}
+
+enum ScalarTerm {
+    Boolean(Term),
+    Integer(Term),
+}
+
+/// Encode the selected authentic `div`, `rem` or `mod` occurrence as a
+/// canonical zero-divisor reachability query.
+///
+/// The current encoder reads the source-checked function body directly; the
+/// admitted target and claim are never reconstructed from display names.
+#[implements(
+    "FR-1065-AC-1",
+    "FR-1065-AC-2",
+    "FR-1065-AC-3",
+    "FR-1065-AC-4",
+    "FR-1065-AC-9"
+)]
+pub fn encode_scalar_smt_query(
+    target: &ValueTarget<'_>,
+    limits: &SmtEncodingLimits,
+    owner: &mut OutputAdmission,
+    cancel: &Cancel,
+) -> Result<ScalarSmtQuery, ScalarSmtEncodingRefusal> {
+    if cancel.cause().is_some() {
+        return Err(ScalarSmtEncodingRefusal::Cancelled);
+    }
+    if target.form() != ClaimForm::ScalarOperation {
+        return Err(unsupported("non-scalar claim", target, 0));
+    }
+    let Some((graph, root)) = target.scalar_smt_source() else {
+        return Err(unsupported("non-source target", target, 0));
+    };
+    let occurrence_location = graph
+        .occurrence(target.claim().node().clone(), target.claim().origin())
+        .ok_or_else(|| unsupported("unlocated scalar occurrence", target, 0))?;
+    let mut pending = vec![(
+        root,
+        Vec::<(CheckedNode<'_>, fsl_semantics::source::NodeId)>::new(),
+    )];
+    let mut selected = None;
+    while let Some((node, path)) = pending.pop() {
+        if cancel.cause().is_some() {
+            return Err(ScalarSmtEncodingRefusal::Cancelled);
+        }
+        owner
+            .admit_work(1)
+            .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
+        let exact_node = graph
+            .node_key(node)
+            .is_some_and(|key| key == target.claim().node())
+            && node.location() == occurrence_location;
+        if exact_node {
+            selected = Some((node, path));
+            break;
+        }
+        let children: Vec<_> = node.children_iter().collect();
+        for child in children.into_iter().rev() {
+            let mut child_path = path.clone();
+            child_path.push((node, child.id()));
+            pending.push((child, child_path));
+        }
+    }
+    let Some((division, path)) = selected else {
+        return Err(unsupported(
+            "selected occurrence is not in the function body",
+            target,
+            0,
+        ));
+    };
+    let (operator, dividend_node, right) = match division.kind() {
+        NodeKind::IntegerDivision {
+            operator,
+            left,
+            right,
+            ..
+        } => (*operator, division.at(*left), division.at(*right)),
+        _ => {
+            return Err(unsupported(
+                "selected occurrence is not integer div/rem/mod",
+                target,
+                division.id().index(),
+            ))
+        }
+    };
+    if target.result_bound() != Some(&filament_exact::ValueType::Integer) {
+        return Err(unsupported(
+            "bounded or missing result bound",
+            target,
+            division.id().index(),
+        ));
+    }
+    validate_fragment(root, division, target, owner, cancel)?;
+    let parameters = target.parameters();
+    let parameter_count = u64::try_from(parameters.len()).unwrap_or(u64::MAX);
+    if parameter_count > limits.max_constants {
+        return Err(ScalarSmtEncodingRefusal::Unsupported(
+            SmtEncodingRefusal::Refused(Refusal::TooLarge {
+                measure: Measure::Constants,
+                value: parameter_count,
+                limit: limits.max_constants,
+                setting: Measure::Constants.setting(),
+            }),
+        ));
+    }
+    let mut script = Script::with_max_bytes(limits.max_script_bytes);
+    let mut assumptions = Vec::new();
+    for (index, parameter) in parameters.iter().enumerate() {
+        if cancel.cause().is_some() {
+            return Err(ScalarSmtEncodingRefusal::Cancelled);
+        }
+        owner
+            .admit_work(1)
+            .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
+        match parameter.domain() {
+            ParameterDomain::Boolean => script.declare(&format!("p{index}"), Sort::Bool),
+            ParameterDomain::Unbounded => script.declare(&format!("p{index}"), Sort::Int),
+            ParameterDomain::Integers(Some(interval)) => {
+                script.declare(&format!("p{index}"), Sort::Int);
+                let value = Term::constant(format!("p{index}"));
+                assumptions.push(Term::all([
+                    Term::Int(interval.lower().clone())
+                        .compare(Comparison::LessOrEqual, value.clone()),
+                    value.compare(Comparison::LessOrEqual, Term::Int(interval.upper().clone())),
+                ]));
+            }
+            ParameterDomain::Integers(None) => {
+                script.declare(&format!("p{index}"), Sort::Int);
+                assumptions.push(Term::truth(false));
+            }
+            _ => {
+                return Err(unsupported(
+                    "non-Boolean or non-integer parameter",
+                    target,
+                    division.id().index(),
+                ))
+            }
+        }
+    }
+    let mut path_terms = Vec::new();
+    let mut locals = Vec::new();
+    for (ancestor, child_id) in path {
+        let child_position = ancestor
+            .children_iter()
+            .position(|child| child.id() == child_id)
+            .ok_or_else(|| {
+                unsupported(
+                    "checked child is not in its parent",
+                    target,
+                    ancestor.id().index(),
+                )
+            })?;
+        for prefix in ancestor.children_iter().take(child_position) {
+            let prefix_term = encode_term(prefix, graph, parameters, target, &mut locals, 0)?;
+            if !matches!(prefix_term, ScalarTerm::Boolean(_) | ScalarTerm::Integer(_)) {
+                return Err(unsupported(
+                    "non-scalar evaluation prefix",
+                    target,
+                    prefix.id().index(),
+                ));
+            }
+        }
+        match ancestor.kind() {
+            NodeKind::If {
+                condition,
+                then,
+                otherwise,
+            } if child_position == 1 || child_position == 2 => {
+                let condition = encode_term(
+                    ancestor.at(*condition),
+                    graph,
+                    parameters,
+                    target,
+                    &mut locals,
+                    0,
+                )?;
+                let ScalarTerm::Boolean(condition) = condition else {
+                    return Err(unsupported(
+                        "non-Boolean conditional guard",
+                        target,
+                        ancestor.id().index(),
+                    ));
+                };
+                path_terms.push(if child_position == 1 {
+                    condition
+                } else {
+                    !condition
+                });
+                let selected_child = if child_position == 1 {
+                    *then
+                } else {
+                    *otherwise
+                };
+                if selected_child != child_id {
+                    return Err(unsupported(
+                        "conditional path identity mismatch",
+                        target,
+                        ancestor.id().index(),
+                    ));
+                }
+            }
+            NodeKind::Connective(Connective::And, _, left, _) if child_position == 1 => {
+                let left = encode_term(
+                    ancestor.at(*left),
+                    graph,
+                    parameters,
+                    target,
+                    &mut locals,
+                    0,
+                )?;
+                let ScalarTerm::Boolean(left) = left else {
+                    return Err(unsupported(
+                        "non-Boolean conjunction prefix",
+                        target,
+                        ancestor.id().index(),
+                    ));
+                };
+                path_terms.push(left);
+            }
+            NodeKind::Connective(Connective::Or, _, left, _) if child_position == 1 => {
+                let left = encode_term(
+                    ancestor.at(*left),
+                    graph,
+                    parameters,
+                    target,
+                    &mut locals,
+                    0,
+                )?;
+                let ScalarTerm::Boolean(left) = left else {
+                    return Err(unsupported(
+                        "non-Boolean disjunction prefix",
+                        target,
+                        ancestor.id().index(),
+                    ));
+                };
+                path_terms.push(!left);
+            }
+            NodeKind::Connective(Connective::Implies, _, left, _) if child_position == 1 => {
+                let left = encode_term(
+                    ancestor.at(*left),
+                    graph,
+                    parameters,
+                    target,
+                    &mut locals,
+                    0,
+                )?;
+                let ScalarTerm::Boolean(left) = left else {
+                    return Err(unsupported(
+                        "non-Boolean implication prefix",
+                        target,
+                        ancestor.id().index(),
+                    ));
+                };
+                path_terms.push(left);
+            }
+            _ => {}
+        }
+        if let NodeKind::Let {
+            slot, value, body, ..
+        } = ancestor.kind()
+        {
+            if child_id == *body {
+                let value = encode_term(
+                    ancestor.at(*value),
+                    graph,
+                    parameters,
+                    target,
+                    &mut locals,
+                    0,
+                )?;
+                locals.push((*slot, value));
+            }
+        }
+    }
+    let dividend = encode_term(dividend_node, graph, parameters, target, &mut locals, 0)?;
+    if !matches!(dividend, ScalarTerm::Integer(_)) {
+        return Err(unsupported(
+            "non-integer dividend",
+            target,
+            division.id().index(),
+        ));
+    }
+    let divisor = encode_term(right, graph, parameters, target, &mut locals, 0)?;
+    let ScalarTerm::Integer(divisor) = divisor else {
+        return Err(unsupported(
+            "non-integer divisor",
+            target,
+            division.id().index(),
+        ));
+    };
+    let mut assertion = assumptions;
+    assertion.extend(path_terms);
+    assertion.push(divisor.equal(Term::Int(Integer::zero())));
+    script.assert(&Term::all(assertion));
+    if script.closing_command_exceeded() {
+        return Err(unsupported(
+            "scalar query exceeds script byte bound",
+            target,
+            division.id().index(),
+        ));
+    }
+    owner
+        .admit_output_bytes(script.rendered_len())
+        .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
+    if cancel.cause().is_some() {
+        return Err(ScalarSmtEncodingRefusal::Cancelled);
+    }
+    let bytes: Arc<[u8]> = Arc::from(script.render());
+    let parameter_nodes: Arc<[NodeKey]> = parameters
+        .iter()
+        .map(|parameter| parameter.node())
+        .collect();
+    Ok(ScalarSmtQuery {
+        function: target.function_name().render_dotted(),
+        bytes,
+        claim: target.claim().clone(),
+        parameters: parameter_nodes,
+        operation: match operator {
+            IntegerDivisionOperator::Div => ScalarSmtOperation::Div,
+            IntegerDivisionOperator::Rem => ScalarSmtOperation::Rem,
+            IntegerDivisionOperator::Mod => ScalarSmtOperation::Mod,
+        },
+        binding: Arc::new(()),
+        target_binding: target.scalar_smt_identity(),
+    })
+}
+
+fn validate_fragment(
+    root: CheckedNode<'_>,
+    selected: CheckedNode<'_>,
+    target: &ValueTarget<'_>,
+    owner: &mut OutputAdmission,
+    cancel: &Cancel,
+) -> Result<(), ScalarSmtEncodingRefusal> {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if cancel.cause().is_some() {
+            return Err(ScalarSmtEncodingRefusal::Cancelled);
+        }
+        owner
+            .admit_work(1)
+            .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
+        let allowed = match node.kind() {
+            NodeKind::Literal(_)
+            | NodeKind::Local(_)
+            | NodeKind::Let { .. }
+            | NodeKind::If { .. }
+            | NodeKind::Arithmetic(Arithmetic::Add | Arithmetic::Subtract, ..)
+            | NodeKind::Negate(_)
+            | NodeKind::Order(..)
+            | NodeKind::Equality(..)
+            | NodeKind::Connective(..)
+            | NodeKind::Not(_) => true,
+            NodeKind::Arithmetic(Arithmetic::Multiply, left, right) => {
+                matches!(
+                    node.at(*left).kind(),
+                    NodeKind::Literal(CheckedLiteral(Value::Integer(_)))
+                ) || matches!(
+                    node.at(*right).kind(),
+                    NodeKind::Literal(CheckedLiteral(Value::Integer(_)))
+                )
+            }
+            NodeKind::IntegerDivision { .. } => node.id() == selected.id(),
+            _ => false,
+        };
+        if !allowed {
+            return Err(unsupported(
+                "expression outside total linear scalar fragment",
+                target,
+                node.id().index(),
+            ));
+        }
+        pending.extend(node.children_iter());
+    }
+    Ok(())
+}
+
+fn encode_term(
+    node: CheckedNode<'_>,
+    graph: &fsl_semantics::check::FslCheckedGraph,
+    parameters: &[crate::value_check::TargetParameter],
+    target: &ValueTarget<'_>,
+    locals: &mut Vec<(usize, ScalarTerm)>,
+    depth: usize,
+) -> Result<ScalarTerm, ScalarSmtEncodingRefusal> {
+    if depth > 4096 {
+        return Err(unsupported(
+            "scalar expression nesting exceeds bound",
+            target,
+            node.id().index(),
+        ));
+    }
+    macro_rules! child {
+        ($id:expr) => {
+            encode_term(node.at($id), graph, parameters, target, locals, depth + 1)
+        };
+    }
+    match node.kind() {
+        NodeKind::Literal(CheckedLiteral(Value::Boolean(value))) => {
+            Ok(ScalarTerm::Boolean(Term::literal(*value)))
+        }
+        NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => {
+            Ok(ScalarTerm::Integer(Term::Int(value.clone())))
+        }
+        NodeKind::Local(_) => {
+            if let NodeKind::Local(slot) = node.kind() {
+                if let Some((_, value)) = locals.iter().rev().find(|(bound, _)| bound == slot) {
+                    return Ok(match value {
+                        ScalarTerm::Boolean(term) => ScalarTerm::Boolean(term.clone()),
+                        ScalarTerm::Integer(term) => ScalarTerm::Integer(term.clone()),
+                    });
+                }
+            }
+            let Some(key) = graph.node_key(node) else {
+                return Err(unsupported(
+                    "local is not a declared parameter",
+                    target,
+                    node.id().index(),
+                ));
+            };
+            let Some(position) = parameters
+                .iter()
+                .position(|parameter| parameter.node() == *key)
+            else {
+                return Err(unsupported(
+                    "local is foreign to target parameters",
+                    target,
+                    node.id().index(),
+                ));
+            };
+            let symbol = Term::constant(format!("p{position}"));
+            match node.value_type() {
+                filament_exact::ValueType::Boolean => Ok(ScalarTerm::Boolean(symbol)),
+                filament_exact::ValueType::Integer | filament_exact::ValueType::Int(_) => {
+                    Ok(ScalarTerm::Integer(symbol))
+                }
+                _ => Err(unsupported(
+                    "local has unsupported scalar type",
+                    target,
+                    node.id().index(),
+                )),
+            }
+        }
+        NodeKind::Negate(operand) => match child!(*operand)? {
+            ScalarTerm::Integer(value) => Ok(ScalarTerm::Integer(value.negated())),
+            _ => Err(unsupported(
+                "negation of non-integer",
+                target,
+                node.id().index(),
+            )),
+        },
+        NodeKind::Arithmetic(operator, left, right) => {
+            let (ScalarTerm::Integer(left), ScalarTerm::Integer(right)) =
+                (child!(*left)?, child!(*right)?)
+            else {
+                return Err(unsupported(
+                    "arithmetic of non-integers",
+                    target,
+                    node.id().index(),
+                ));
+            };
+            match operator {
+                Arithmetic::Add => Ok(ScalarTerm::Integer(left.plus(right))),
+                Arithmetic::Subtract => Ok(ScalarTerm::Integer(left.minus(right))),
+                Arithmetic::Multiply => {
+                    left.times(right).map(ScalarTerm::Integer).ok_or_else(|| {
+                        unsupported("nonlinear multiplication", target, node.id().index())
+                    })
+                }
+            }
+        }
+        NodeKind::Equality(operator, _, left, right) => {
+            let left = child!(*left)?;
+            let right = child!(*right)?;
+            let equality = match (left, right) {
+                (ScalarTerm::Boolean(left), ScalarTerm::Boolean(right))
+                | (ScalarTerm::Integer(left), ScalarTerm::Integer(right)) => left.equal(right),
+                _ => {
+                    return Err(unsupported(
+                        "mixed-sort equality",
+                        target,
+                        node.id().index(),
+                    ))
+                }
+            };
+            Ok(ScalarTerm::Boolean(
+                if *operator == EqualityOperator::Equal {
+                    equality
+                } else {
+                    !equality
+                },
+            ))
+        }
+        NodeKind::Order(operator, OrderedKind::Integers, left, right) => {
+            let (ScalarTerm::Integer(left), ScalarTerm::Integer(right)) =
+                (child!(*left)?, child!(*right)?)
+            else {
+                return Err(unsupported(
+                    "ordering of non-integers",
+                    target,
+                    node.id().index(),
+                ));
+            };
+            let op = match operator {
+                OrderingOperator::Less => Comparison::Less,
+                OrderingOperator::LessOrEqual => Comparison::LessOrEqual,
+                OrderingOperator::Greater => Comparison::Greater,
+                OrderingOperator::GreaterOrEqual => Comparison::GreaterOrEqual,
+            };
+            Ok(ScalarTerm::Boolean(left.compare(op, right)))
+        }
+        NodeKind::Connective(connective, _, left, right) => {
+            let (ScalarTerm::Boolean(left), ScalarTerm::Boolean(right)) =
+                (child!(*left)?, child!(*right)?)
+            else {
+                return Err(unsupported(
+                    "connective of non-Booleans",
+                    target,
+                    node.id().index(),
+                ));
+            };
+            let term = match connective {
+                Connective::And => Term::all([left, right]),
+                Connective::Or => Term::any([left, right]),
+                Connective::Implies => left.implies(right),
+            };
+            Ok(ScalarTerm::Boolean(term))
+        }
+        NodeKind::Not(operand) => match child!(*operand)? {
+            ScalarTerm::Boolean(value) => Ok(ScalarTerm::Boolean(!value)),
+            _ => Err(unsupported("not of non-Boolean", target, node.id().index())),
+        },
+        NodeKind::If {
+            condition,
+            then,
+            otherwise,
+        } => {
+            let (ScalarTerm::Boolean(condition), then, otherwise) =
+                (child!(*condition)?, child!(*then)?, child!(*otherwise)?)
+            else {
+                return Err(unsupported(
+                    "conditional has mixed sorts",
+                    target,
+                    node.id().index(),
+                ));
+            };
+            match (then, otherwise) {
+                (ScalarTerm::Boolean(then), ScalarTerm::Boolean(otherwise)) => {
+                    Ok(ScalarTerm::Boolean(condition.select(then, otherwise)))
+                }
+                (ScalarTerm::Integer(then), ScalarTerm::Integer(otherwise)) => {
+                    Ok(ScalarTerm::Integer(condition.select(then, otherwise)))
+                }
+                _ => Err(unsupported(
+                    "conditional has mixed sorts",
+                    target,
+                    node.id().index(),
+                )),
+            }
+        }
+        NodeKind::Let {
+            slot, value, body, ..
+        } => {
+            let value = child!(*value)?;
+            locals.push((*slot, value));
+            let result = child!(*body);
+            locals.pop();
+            result
+        }
+        _ => Err(unsupported(
+            "unsupported scalar term",
+            target,
+            node.id().index(),
+        )),
+    }
+}
+
+fn unsupported(
+    form: &'static str,
+    target: &ValueTarget<'_>,
+    node: usize,
+) -> ScalarSmtEncodingRefusal {
+    let clause = target.function_name().render_dotted();
+    ScalarSmtEncodingRefusal::Unsupported(
+        Refusal::OutOfFragment {
+            form,
+            locus: ExpressionLocus {
+                clause,
+                node,
+                component: None,
+            },
+        }
+        .into(),
+    )
+}

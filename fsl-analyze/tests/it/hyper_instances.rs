@@ -5,6 +5,8 @@
 //! over several claim instances"). Every expected value is read from those
 //! requirements and worked by hand over the fixtures here.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use std::collections::BTreeSet;
 
 use filament_exact::{Cancel, ValueType};
@@ -35,7 +37,7 @@ use serde_json::{json, Value as Json};
 use crate::analyze_cli_support::{
     analyze, counter_snapshot, label, package_selection, request_over, Run, Workspace,
 };
-use crate::counter::{declarations_in, unit_text_in, Documents, UNLIMITED};
+use crate::counter::{declarations_in, unit_text_in, UNLIMITED};
 use crate::hyper_world::{Vault, World as VaultWorld};
 use crate::model_instances::{
     hex_key, ident, the_admitted_lamp, typed_key, universes, world, Held, World, PACKAGE,
@@ -140,6 +142,7 @@ impl Pets<'_> {
         let listed = world(self.populations, self.listed);
         let universe = String::from_utf8(
             listed
+                .documents
                 .snapshots
                 .values()
                 .next()
@@ -149,7 +152,12 @@ impl Pets<'_> {
         .expect("snapshot text")
         .replace("\"identity\":\"s0\"", "\"identity\":\"u0\"")
         .into_bytes();
-        let held = initial.snapshots.values().next().expect("one snapshot");
+        let held = initial
+            .documents
+            .snapshots
+            .values()
+            .next()
+            .expect("one snapshot");
         let unit = unit_text_in(PACKAGE, &format!("{TERMINAL}{declaration}")).replace(
             "profile t0 = \"filament.temporal.infinite-trace/v1\";",
             &format!(
@@ -161,7 +169,7 @@ impl Pets<'_> {
         let path = request_over(
             &workspace,
             &unit,
-            &initial.document,
+            &initial.documents.document,
             &[held.clone(), universe],
             json!({
                 "invocation": noop_invocation(name),
@@ -221,7 +229,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
     let held = Pets::LAMP.initial();
     for body in [GUARD, READ] {
         let declaration = exists("Thing", &always(body));
-        let graph = declarations_in(PACKAGE, &held.document, &declaration)
+        let graph = declarations_in(PACKAGE, &held.documents.document, &declaration)
             .check(
                 CheckMode::Linked,
                 CheckingLimits::default(),
@@ -318,7 +326,10 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 &mut output_owner,
                 &Cancel::new()
             ),
-            Err(ProductClosureRefusal::Input("HP-5-instance"))
+            Err(fsl_replay::ExistentialSettlementRefusal::InvalidInstance { instance })
+                if instance.instance == [("v".to_owned(), "m".to_owned())]
+                    && instance.certificate.is_none()
+                    && matches!(instance.outcome, ExistentialOutcome::Witnessed { .. })
         ));
         assert_eq!(
             system
@@ -861,7 +872,7 @@ fn a_single_existential_item_takes_the_refuted_instance_past_an_undecided_one() 
 /// `declaration` over the `test/things` document of `held`, checked and
 /// linked.
 fn checked(held: &World, declaration: &str) -> CheckedPackage {
-    let graph = declarations_in(PACKAGE, &held.document, declaration)
+    let graph = declarations_in(PACKAGE, &held.documents.document, declaration)
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
@@ -1151,7 +1162,11 @@ fn a_projected_certificate_member_of_a_released_state_keeps_its_key() {
     let outcome = world
         .run(ModelCheckLimits::default(), &Cancel::new())
         .expect("the run is not refused");
-    let members = accepted_members(&world.clause, world.subject(), &held_certificate(outcome));
+    let members = accepted_members(
+        &world.extra.clause,
+        world.subject(),
+        &held_certificate(outcome),
+    );
     assert_distinct(&members, 5, 3);
     for member in &members {
         assert_eq!(member["states"][0], member["states"][1], "{member}");
@@ -1356,7 +1371,7 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
     }
 
     let package = crate::counter::package(&document, &format!("{MAKE_UNIT}{existential}"));
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let start = documents.start("start", &[("c", 0), ("d", 0)]);
     let [clause] = package.graph().hyper_clauses() else {
         panic!("one hyper clause");
@@ -1414,7 +1429,8 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
 fn an_empty_initial_list_reports_no_initial_state() {
     let held = Pets::LAMP.initial();
     let universe = String::from_utf8(
-        held.snapshots
+        held.documents
+            .snapshots
             .values()
             .next()
             .expect("one snapshot")
@@ -1431,7 +1447,7 @@ fn an_empty_initial_list_reports_no_initial_state() {
         let run = analyze(&request_over(
             &workspace,
             &unit_text_in(PACKAGE, &format!("{TERMINAL}{declaration}")),
-            &held.document,
+            &held.documents.document,
             std::slice::from_ref(&universe),
             json!({
                 "invocation": noop_invocation(&format!("hyper-empty-initial-{name}")),

@@ -31,7 +31,7 @@ use crate::arith::{bounded, box_round, widen};
 use crate::box_arithmetic::{box_hull, box_tube, box_within};
 use crate::model_kernel::{Reader, Stop};
 use crate::options::Settings;
-use crate::wire::{self, Step};
+use crate::wire::{self, HybridReferenceWireStep};
 
 /// The work units the reader and the solver's own certificate checks may spend.
 const WORK_UNITS: u64 = 1 << 60;
@@ -91,7 +91,7 @@ pub(crate) struct Start {
 
 /// The dwells of a flowpipe.
 pub(crate) struct Pipe {
-    pub(crate) steps: Vec<Step>,
+    pub(crate) steps: Vec<HybridReferenceWireStep>,
     pub(crate) dwells: Vec<Dwell>,
     pub(crate) starts: Vec<Start>,
     /// The covered duration the proof reports.
@@ -384,7 +384,7 @@ impl<'a> Run<'a, '_> {
     /// reached, and the dwells of depth `n` run until they reach it.
     pub(crate) fn pipe(&mut self, starts: &[Start], cap: &Cap) -> Result<Pipe, Halt> {
         let bits = self.set.bits;
-        let mut steps: Vec<Step> = Vec::new();
+        let mut steps: Vec<HybridReferenceWireStep> = Vec::new();
         let mut starts_of: Vec<(Rational, Rational)> = Vec::new();
         let mut dwells: Vec<Dwell> = Vec::new();
         let mut horizon: Option<Rational> = match cap {
@@ -427,7 +427,7 @@ impl<'a> Run<'a, '_> {
                 };
                 let time = stored.take().unwrap_or_else(|| (s.0.clone(), s.1.add(&h)));
                 let next = self.reader.next_box(p.mode, &bx, &ap, &h)?;
-                steps.push(Step {
+                steps.push(HybridReferenceWireStep {
                     mode: p.mode,
                     time,
                     bx: bx.clone(),

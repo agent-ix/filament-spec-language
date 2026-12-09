@@ -37,11 +37,11 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{
-    replay_protocol_trace, IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember,
-    MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ReachedLimit, ReductionCause,
-    ReplayLimits, ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity,
-    TemporalCounterexample, TerminalValue, UndecidedCause,
+    IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember, MemoryCause,
+    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal,
+    ModelTraceReplayResult, ModelTraceSettlement, ReachedLimit, ReductionCause, ReplayLimits,
+    ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity, TemporalCounterexample,
+    TerminalValue, UndecidedCause,
 };
 use fsl_route::deadlock::{ItemObligation, ProtocolTemporalItem};
 use fsl_route::model_request::ModelRequest;
@@ -254,10 +254,13 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
         sb_protocol_obligation(&tso, &[])
     );
     let checked_value = |case: &Case| {
-        let emitted = fsl_package::emit_checked_with_temporal_selections_for_fixture(
+        let emitted = fsl_package::emit(
             case.checked(),
-            case.temporal_clock_selections(),
-            fsl_package::EmitLimits::fixture(),
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(case.temporal_clock_selections()),
+                ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            }
+            .through_original_operation(),
         )
         .expect("the checked SB package emits");
         let value: Json =
@@ -3157,7 +3160,7 @@ fn reachable_refuses_with_the_expansion_stop_on_any_worker_count() {
     let ra_system = case
         .system_within(&ra, Ra::default(), 6, 0)
         .expect("the bound fits construction");
-    let max_states = fsl_eval::simulation::Limits::default().max_states;
+    let max_states = fsl_eval::simulation::ExplorationLimits::default().max_states;
     let refusals = [
         tso_system.reachable(one, max_states).err(),
         tso_system.reachable(four, max_states).err(),

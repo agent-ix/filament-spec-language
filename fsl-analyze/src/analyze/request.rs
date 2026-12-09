@@ -12,7 +12,7 @@ use fsl_route::{Candidate, EvidenceKind};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
-use super::Diagnostic;
+use super::DispositionDiagnostic;
 
 /// Source bytes keyed only by the package's declared source labels.
 #[derive(Clone, Default, Eq, PartialEq)]
@@ -147,6 +147,15 @@ pub struct ItemOptions {
     pub traces: Option<fsl_semantics::model::observation::DocumentRef>,
     /// The provisioned FR-737 execution assessed by `global-conformance`.
     pub recording: Option<fsl_semantics::model::observation::DocumentRef>,
+    /// The caller's original object-root wire value for a recording claim.
+    pub assessed_root: Option<serde_json::Value>,
+    /// The checked root draft consumed by the recording producer.
+    pub assessed_root_draft: Option<fsl_replay::protocol_analysis::AssessedRootDraft>,
+    /// The explicitly selected origin workflow key (FSpec FR-520-AC-22).
+    pub execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
+    /// The unadmitted on-each workflow selection (FSpec FR-520-AC-23).
+    pub workflow_bindings:
+        Option<crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings>,
     /// The caller's activated role population for a recording assessment.
     pub population: Option<serde_json::Value>,
     /// How the recording is assessed, when the item names a mode.
@@ -604,9 +613,9 @@ pub struct NegotiatedItem {
     /// The typed requested item.
     pub item: ClaimItem,
     /// The caller's negotiated disposition.
-    pub disposition: fsl_route::routing::Disposition,
+    pub disposition: fsl_route::routing::RouteDisposition,
     /// The disposition's catalog diagnostic.
-    pub diagnostic: Option<Diagnostic>,
+    pub diagnostic: Option<DispositionDiagnostic>,
 }
 
 /// Analyze negotiated items using only the admitted package, subject and supplied bytes.
@@ -671,7 +680,10 @@ pub(crate) fn analyze_bound<'a>(
 
 #[implements("FR-620-AC-21")]
 #[implements("FR-620-AC-19")]
+#[implements("FR-620-AC-22")]
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
+#[implements("FR-621-AC-17", "FR-621-AC-42")]
+#[implements("FR-507-AC-1", "FR-627-AC-4")]
 pub(crate) fn with_analyze_bound<'a, R>(
     mut analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
@@ -698,9 +710,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
         source_read,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
-    let needs_invocation = requested
-        .iter()
-        .any(|requested| super::claim_requires_function_invocation(&requested.item));
+    let needs_invocation = requested.iter().any(|requested| {
+        let family = super::claim_item_family(analysis.package, &requested.item);
+        super::claim_requires_function_invocation(&analysis.model, binding, &requested.item, family)
+    });
     match (needs_invocation, analysis.invocation.as_ref()) {
         (true, None) => {
             return Err(StageFailure::Refused(
@@ -710,6 +723,21 @@ pub(crate) fn with_analyze_bound<'a, R>(
         (true, Some(reference)) if !reference.is_named() => {
             return Err(StageFailure::Refused(
                 super::AnalyzeRefusal::InvocationInvalid,
+            ));
+        }
+        _ => {}
+    }
+    match (needs_invocation, analysis.source_observation.as_ref()) {
+        (true, None) => {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::SourceObservationRequired,
+            ));
+        }
+        (true, Some(reference))
+            if reference.authority.is_empty() || reference.identity.is_empty() =>
+        {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::SourceObservationInvalid,
             ));
         }
         _ => {}
@@ -880,7 +908,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
             },
         );
         let mut settled = super::analyze_items_with_diagnostics(
@@ -894,12 +922,23 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);
         let details = settled.iter_mut().map(super::ItemDetail::of).collect();
-        let protocol_conformance = settled
+        let shared_recording_outputs = settled
             .iter()
             .filter_map(|record| {
                 record
+                    .recording_owner
+                    .as_ref()
+                    .map(|owner| owner.publication.clone())
+                    .or_else(|| record.shared_recording_output.clone())
+                    .map(|output| (record.request_index, output))
+            })
+            .collect();
+        let protocol_conformance = settled
+            .iter_mut()
+            .filter_map(|record| {
+                record
                     .protocol_conformance
-                    .clone()
+                    .take()
                     .map(|output| (record.request_index, output))
             })
             .collect();
@@ -934,8 +973,11 @@ pub(crate) fn with_analyze_bound<'a, R>(
         } else {
             Vec::new()
         };
-        let (records, counterexamples) = super::split_records(settled, package);
+        let (records, counterexamples, recording_settlements) =
+            super::split_records_retaining(settled, package);
         Ok(Staged::new(super::AnalyzeOutcome {
+            recording_settlements,
+            shared_recording_outputs,
             records,
             diagnostic_items,
             counterexamples,
@@ -1042,7 +1084,8 @@ fn add_dependencies(
         let Some((_, Some(identity))) = open.pop() else {
             continue;
         };
-        let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
+        let emission =
+            fsl_package::emit(root, &fsl_package::EmitRequest::new(emit).linked(identity))?.ok()?;
         closure.push(fsl_replay::HybridProcessDependency {
             identity: identity.to_string(),
             package: emission.package().bytes().to_vec(),
@@ -1358,6 +1401,7 @@ pub(super) fn protocol_analysis_item<'a>(
 #[implements("FR-940-AC-55")]
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-520-AC-11")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -1455,35 +1499,44 @@ fn work<'a>(
                                 .as_ref()
                                 .and_then(|reference| binding.snapshots.get(reference));
                             let recording_identity = item.options.recording.as_ref().cloned();
-                            match recording {
-                                Some(recording) => {
-                                    crate::protocol_analysis::conformance::global_recording_item(
-                                        item.request_index,
-                                        package,
-                                        protocol.name.clone(),
-                                        _form.protocol.as_ref().map_or_else(Vec::new, |binding| {
-                                            binding.capacities.clone()
-                                        }),
-                                        None,
-                                        recording_identity,
-                                        Some(recording),
-                                        item.options.population.clone(),
-                                        item.options.assessment
-                                            == Some(AssessmentMode::Incremental),
-                                        limits.replay,
-                                        _form.recording_compensation_limits,
-                                    )
-                                }
-                                None => {
-                                    crate::protocol_analysis::conformance::global_behavior_item(
-                                        item.request_index,
-                                        analysis,
-                                        binding.clone(),
-                                        *limits,
-                                        protocol,
-                                        _form,
-                                    )
-                                }
+                            if item.options.recording.is_some() {
+                                let subject = match crate::protocol_analysis::conformance::recording_subject(
+                                    input, binding, limits, _form,
+                                ) {
+                                    Ok(subject) => subject,
+                                    Err(refusal) => return crate::protocol_analysis::conformance::recording_subject_refusal(
+                                        item.request_index, refusal,
+                                    ),
+                                };
+                                crate::protocol_analysis::conformance::global_recording_item(
+                                    item.request_index,
+                                    package,
+                                    protocol.name.clone(),
+                                    _form.protocol.as_ref().map_or_else(Vec::new, |binding| {
+                                        binding.capacities.clone()
+                                    }),
+                                    subject,
+                                    recording_identity,
+                                    recording.map(Vec::as_slice),
+                                    item.options.population.clone(),
+                                    item.options.assessment == Some(AssessmentMode::Incremental),
+                                    limits.replay,
+                                    _form.recording_compensation_limits,
+                                    item.options.execution_instance.clone(),
+                                    item.options.workflow_bindings.clone(),
+                                    _form.max_messages,
+                                    _form.max_live_instances,
+                                    item.options.assessed_root_draft.as_ref(),
+                                )
+                            } else {
+                                crate::protocol_analysis::conformance::global_behavior_item(
+                                    item.request_index,
+                                    analysis,
+                                    binding.clone(),
+                                    *limits,
+                                    protocol,
+                                    _form,
+                                )
                             }
                         }
                     }
@@ -1706,7 +1759,7 @@ fn work<'a>(
                     )
                     .ok()
                 })
-                .ok_or(fsl_replay::value_check::Selection::NoForm)
+                .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm)
                 .map(|target| target.with_limits(fsl_replay::AccountingLimits(limits.accounting)));
             if let Some(backend) = negotiated.disposition.target().filter(|backend| {
                 engines
@@ -1804,17 +1857,13 @@ fn work<'a>(
             )
             .unwrap_or_else(absent)
         }
-        None if item.kind == Capability::OperationContract
-            && negotiated.disposition.target().is_some_and(|backend| {
-                engines
+        None if let Some(backend) = negotiated.disposition.target().filter(|backend| {
+            item.kind == Capability::OperationContract
+                && engines
                     .get(backend.id())
                     .is_some_and(|engine| engine.provider().is_some())
-            }) =>
+        }) =>
         {
-            let backend = negotiated
-                .disposition
-                .target()
-                .expect("the provider target");
             let routed = crate::provider::routed_contract_item(
                 package,
                 engines.registrations(),
@@ -2019,7 +2068,7 @@ fn work<'a>(
         }
         None => None,
     };
-    if let (Some(expected), fsl_route::routing::Disposition::Supported(candidate)) =
+    if let (Some(expected), fsl_route::routing::RouteDisposition::Supported(candidate)) =
         (expected, &negotiated.disposition)
     {
         if candidate.id().as_str() != expected {
@@ -2081,7 +2130,7 @@ fn work<'a>(
 pub(super) fn contract_checker_bound<'a>(
     mut built: super::AnalyzeItem<'a>,
     item: &ClaimItem,
-    disposition: &fsl_route::routing::Disposition,
+    disposition: &fsl_route::routing::RouteDisposition,
 ) -> super::AnalyzeItem<'a> {
     let target = item.kind == Capability::OperationContract
         && disposition.target().is_some_and(|backend| {
@@ -2172,11 +2221,13 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            "probability-default".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "probability-default".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the Link claim checks")
         .into_value();
@@ -2304,11 +2355,13 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            "operation-contract-extent".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "operation-contract-extent".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the Link package checks")
         .into_value();
@@ -2358,7 +2411,7 @@ mod tests {
                         options: super::ItemOptions::default(),
                         form: None,
                     },
-                    disposition: fsl_route::routing::Disposition::Supported(candidate.clone()),
+                    disposition: fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                     diagnostic: None,
                 };
                 let built = super::work(
@@ -2572,7 +2625,9 @@ mod dependency_walk_tests {
                 continue;
             }
             add_dependencies_recursive(root, dependency, emit, seen, closure)?;
-            let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
+            let emission =
+                fsl_package::emit(root, &fsl_package::EmitRequest::new(emit).linked(identity))?
+                    .ok()?;
             closure.push(fsl_replay::HybridProcessDependency {
                 identity: identity.to_string(),
                 package: emission.package().bytes().to_vec(),

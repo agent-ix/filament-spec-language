@@ -48,7 +48,7 @@ use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, ConnectiveOrigin, NodeKind, OrderedKind, RecordField,
     RecordSlot, Visit,
 };
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList,
 };
 use fsl_foundation::Span;
@@ -1196,7 +1196,7 @@ pub struct Scope {
     imports: BTreeMap<String, super::AdmittedImport>,
 }
 
-fsl_foundation::debug_with_struct!(Scope, "Scope" { types: plain, model_records: with, relationships: plain, enums: plain, variant_types: with, operations: plain, ieee_profile: plain, ieee_operation: plain, integer_division: plain, complete_value: plain, known_populations: plain, clock_places: plain, clock_presence_places: plain, clock_reading: plain, history_names: plain, complete_model: plain, dispatch_operations: plain, symmetric_objects: plain, index: plain, imports: values });
+filament_semantic_value::debug_with_struct!(Scope, "Scope" { types: plain, model_records: with, relationships: plain, enums: plain, variant_types: with, operations: plain, ieee_profile: plain, ieee_operation: plain, integer_division: plain, complete_value: plain, known_populations: plain, clock_places: plain, clock_presence_places: plain, clock_reading: plain, history_names: plain, complete_model: plain, dispatch_operations: plain, symmetric_objects: plain, index: plain, imports: values });
 
 /// Drops the chain of imported checked graphs over an explicit stack
 /// (ADR-030): each import holds its library's graph, whose scope holds that
@@ -2725,7 +2725,7 @@ pub(crate) fn source_import_key(
 /// functions, with a by-name index built once so resolving a call
 /// is a map lookup, not a scan of every signature.
 #[derive(Clone, Debug, Default)]
-pub struct Signatures {
+pub(crate) struct Signatures {
     entries: Vec<Signature>,
     /// Each declared name's first positions in `entries`.
     names: BTreeMap<String, NamePositions>,
@@ -2742,7 +2742,7 @@ struct NamePositions {
 
 impl Signatures {
     /// Index `entries` by name.
-    pub fn new(entries: Vec<Signature>) -> Self {
+    pub(crate) fn new(entries: Vec<Signature>) -> Self {
         let mut names: BTreeMap<String, NamePositions> = BTreeMap::new();
         for (index, signature) in entries.iter().enumerate() {
             let callable = signature.callable_by_name.then_some(index);
@@ -2778,7 +2778,7 @@ impl Signatures {
     }
 
     /// Every signature, in declaration order.
-    pub fn as_slice(&self) -> &[Signature] {
+    pub(crate) fn as_slice(&self) -> &[Signature] {
         &self.entries
     }
 }
@@ -2800,7 +2800,7 @@ pub(crate) struct SignatureBounds {
 
 /// A function's declared signature.
 #[derive(Clone, Debug)]
-pub struct Signature {
+pub(crate) struct Signature {
     pub(crate) name: String,
     pub(crate) parameters: Vec<(String, ValueType)>,
     pub(crate) result: ValueType,
@@ -4269,6 +4269,7 @@ impl<'a> Typer<'a> {
 
     /// Check a declared type: its named declarations, reference targets, keyed
     /// element types and enum declarations.
+    #[implements("FR-534-AC-1")]
     pub(crate) fn check_declared_type(
         &self,
         value_type: &ValueType,
@@ -4300,6 +4301,58 @@ impl<'a> Typer<'a> {
             .try_reserve(1)
             .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
         pending.push(value_type);
+        if matches!(
+            &original_check,
+            Err(filament_semantic_value::declaration::TypeCheckError::Refused(_))
+        ) {
+            // The owner walk preserves the first kernel-level refusal, but
+            // its compact IllTyped result does not distinguish an unresolved
+            // declaration from other type mismatches. Preserve FSL's
+            // existing missing-name diagnostic before rechecking collection
+            // eligibility, which can otherwise mask that declaration.
+            while let Some(value_type) = pending.pop() {
+                match value_type {
+                    ValueType::Composite(key)
+                        if crate::check::step_read::identity_of_key(key).is_none()
+                            && self.scope.types.composite(key.clone()).is_none() =>
+                    {
+                        return Err(refuse(location, CheckCause::MissingName(key.to_string())));
+                    }
+                    ValueType::Reference(key)
+                        if self.scope.types.object_type(key.clone()).is_none() =>
+                    {
+                        return Err(refuse(
+                            location,
+                            CheckCause::MissingName(key.original().node().to_owned()),
+                        ));
+                    }
+                    ValueType::Option(payload) => {
+                        pending.try_reserve(1).map_err(|_| {
+                            refuse(location, CheckCause::TypeCheckAllocation(request))
+                        })?;
+                        pending.push(payload);
+                    }
+                    ValueType::Collection(collection) => {
+                        pending.try_reserve(1).map_err(|_| {
+                            refuse(location, CheckCause::TypeCheckAllocation(request))
+                        })?;
+                        pending.push(collection.element());
+                    }
+                    ValueType::Map(map) => {
+                        pending.try_reserve(2).map_err(|_| {
+                            refuse(location, CheckCause::TypeCheckAllocation(request))
+                        })?;
+                        pending.push(map.key());
+                        pending.push(map.values());
+                    }
+                    _ => {}
+                }
+            }
+            pending
+                .try_reserve(1)
+                .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+            pending.push(value_type);
+        }
         while let Some(value_type) = pending.pop() {
             match value_type {
                 ValueType::Enum(shape) => {

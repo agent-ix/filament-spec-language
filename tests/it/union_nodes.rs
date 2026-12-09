@@ -60,7 +60,7 @@ fn a_union_unit_recompiles_to_its_emitted_package() {
     }
 
     let stages: StageLimits = [(Setting::S1InputBytes, 1 << 20)].into_iter().collect();
-    let recompiled = compile_package(
+    let recompiled = compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
             package_name: "union-nodes".to_owned(),
@@ -71,7 +71,7 @@ fn a_union_unit_recompiles_to_its_emitted_package() {
         &DependencyInput::default(),
         stages,
         ReplayLimits::default(),
-    )
+    ))
     .expect("the retained source recompiles");
     assert_eq!(recompiled.bytes(), original.package().bytes());
 }

@@ -8,9 +8,10 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
 use super::{disagreement, ModelTraceSettlement, ModelTraceValue};
+use crate::outcome::TaskProductTraceReplayRefusal;
 use crate::{
-    replay_task_product_trace, CheckedSubject, TaskProductTraceReplayRefusal,
-    TaskProductTransition, TaskTransitionAction, TemporalCounterexample,
+    replay_task_product_trace, CheckedSubject, TaskProductTransition, TaskTransitionAction,
+    TemporalCounterexample,
 };
 
 /// Replay a schedulability refutation from its checked claim and subject.

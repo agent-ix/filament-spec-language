@@ -43,8 +43,9 @@ use filament_semantic_value::location::{
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, SuppliedBackends};
-use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration, TypeForm};
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     AdmittedModel, CheckCause, CheckedExpression, PackageDeclarations, SemanticCheckRefusal,
@@ -108,6 +109,7 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
             backend: ExecutionBackendChoice::Interpreter,
         };
         let cancel = filament_exact::Cancel::new();
+        let mut meter = Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone());
         let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
             filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             cancel.clone(),
@@ -118,7 +120,7 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
             &request,
             &SuppliedBackends::default(),
             &limits,
-            &mut filament_exact::Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone()),
+            &mut meter,
             &mut run,
             &cancel,
         )?;
@@ -217,7 +219,7 @@ pub(super) fn no_std_unrecorded_population_is_wrong_value_kind() -> Result<(), C
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut filament_exact::Meter::new(SCALAR_UNLIMITED),
+        &mut Meter::new(SCALAR_UNLIMITED),
         &mut run,
         &filament_exact::Cancel::new(),
     ) {
@@ -866,7 +868,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
             &request,
             &SuppliedBackends::default(),
             &limits,
-            &mut filament_exact::Meter::new(SCALAR_UNLIMITED),
+            &mut Meter::new(SCALAR_UNLIMITED),
             &mut supplied_run,
             &filament_exact::Cancel::new(),
         )
@@ -934,7 +936,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut filament_exact::Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone()),
+        &mut Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone()),
         &mut supplied_run,
         &cancel,
     );
@@ -972,7 +974,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut filament_exact::Meter::new(SCALAR_UNLIMITED),
+        &mut Meter::new(SCALAR_UNLIMITED),
         &mut supplied_run,
         &filament_exact::Cancel::new(),
     );

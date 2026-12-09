@@ -124,7 +124,7 @@ fn time_lock_freedom_proves_and_refutes_over_a_timed_subject() {
     assert_eq!(label(&items[0]), "proved");
     assert_eq!(items[0]["record"]["certification"], "certified");
     let (run, items) = run("timed-lock", &rpc_unit_with(3, "> 3", ">", ""), item);
-    assert_eq!(label(&items[0]), "refuted");
+    assert_eq!(label(&items[0]), "refuted", "{}", items[0]);
     assert_eq!(items[0]["counterexample"]["kind"], "time-lock");
     assert_eq!(items[0]["replay"]["reproduced"], true);
     assert_eq!(run.exit, 10);
@@ -1857,7 +1857,7 @@ fn an_undefined_reading_only_on_a_time_locked_branch_leaves_the_claim_proved() {
 fn digital_clocks_pass_an_undefined_time_locked_initial_state() {
     let world = partial_world("always holds(mod_defined(c.phase))");
     let locked = snapshot_at("locked", 2);
-    let mut snapshots = world.snapshots.clone();
+    let mut snapshots = world.documents.snapshots.clone();
     snapshots.insert(
         fsl_semantics::model::observation::document_reference(&locked)
             .expect("a document names itself"),
@@ -2083,7 +2083,7 @@ fn a_zone_certificate_over_no_instance_is_refused() {
     let empty = snapshot.to_string().into_bytes();
     let reference = fsl_semantics::model::observation::document_reference(&empty)
         .expect("a document names itself");
-    let mut snapshots = world.snapshots.clone();
+    let mut snapshots = world.documents.snapshots.clone();
     snapshots.insert(reference, empty);
     let mut request = world.request();
     request.snapshots = &snapshots;

@@ -19,7 +19,7 @@
 
 use ix_trace_rs::implements;
 
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeList};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeList};
 use std::collections::{BTreeMap, HashMap, TryReserveError};
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -1159,10 +1159,8 @@ pub enum ComponentKeyRefusal {
 /// The package identity a `component-guarantee` key's subject identity
 /// carries: the subject identity of a component is `<package> using <model>`.
 /// `None` when the key carries no subject identity.
+#[implements("FR-1044-AC-15")]
 pub fn key_subject_package(key: &serde_json::Value) -> Option<&str> {
-    if let Some(package) = key.get("component_package") {
-        return package.as_str();
-    }
     let identity = key["temporal"]["subject"]["identity"].as_str()?;
     Some(
         identity
@@ -1276,6 +1274,7 @@ fn out_of_range_segment(value: &serde_json::Value, len: usize) -> Option<(String
 /// # Errors
 ///
 /// [`ComponentKeyRefusal::Package`].
+#[implements("FR-1044-AC-15")]
 #[implements("FSpec-FR-492-AC-18")]
 pub fn check_component_key_package(
     package: Option<&str>,
@@ -1284,10 +1283,11 @@ pub fn check_component_key_package(
     let Some(package) = package else {
         return Err(ComponentKeyRefusal::Package);
     };
-    if key
-        .get("component_package")
-        .and_then(serde_json::Value::as_str)
-        != Some(package)
+    if key_subject_package(key) != Some(package)
+        || key
+            .get("component_package")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|component_package| component_package != package)
     {
         return Err(ComponentKeyRefusal::Package);
     }
@@ -1412,7 +1412,7 @@ pub fn component_key_held(
 }
 
 /// The pointer of the component key's declaration-owned peer assumptions.
-const ASSUMPTIONS: &str = "/assumptions";
+const ASSUMPTIONS: &str = "/temporal/subject/assumptions";
 
 /// One checked-package document's `semantic_graph`: the rebuilt key of every
 /// node, by graph index, and the index of every key.
@@ -2222,17 +2222,8 @@ impl WireGraph {
     ///
     /// # Errors
     ///
-    /// The JSON reader's message when the bytes hold no such graph, or the
+    /// [`WireGraphError`] when the bytes hold no such graph, or the
     /// [`WireGraph::new`] refusal.
-    pub fn of_package_bytes(bytes: &[u8]) -> Result<Self, String> {
-        Self::read_package_bytes(bytes).map_err(|error| error.to_string())
-    }
-
-    /// [`WireGraph::of_package_bytes`] with its typed refusal.
-    ///
-    /// # Errors
-    ///
-    /// [`WireGraphError`].
     pub fn read_package_bytes(bytes: &[u8]) -> Result<Self, WireGraphError> {
         let envelope: PackageGraphEnvelope =
             serde_json::from_slice(bytes).map_err(WireGraphError::Document)?;
@@ -2287,7 +2278,7 @@ impl WireGraph {
     ///
     /// # Errors
     ///
-    /// As [`WireGraph::of_package_bytes`].
+    /// As [`WireGraph::read_package_bytes`].
     pub fn of_package_value(envelope: &serde_json::Value) -> Result<Self, WireGraphError> {
         let nodes = envelope["semantic_graph"]["nodes"]
             .as_array()
@@ -2309,7 +2300,7 @@ impl WireGraph {
     ///
     /// # Errors
     ///
-    /// As [`WireGraph::of_package_bytes`].
+    /// As [`WireGraph::read_package_bytes`].
     pub fn of_node_values(nodes: &[serde_json::Value]) -> Result<Self, WireGraphError> {
         let ids = nodes
             .iter()
@@ -2992,7 +2983,7 @@ mod tests {
         });
         let bytes = serde_json::to_vec(&envelope).expect("the package value encodes");
 
-        let from_bytes = WireGraph::of_package_bytes(&bytes).expect("the graph reads from bytes");
+        let from_bytes = WireGraph::read_package_bytes(&bytes).expect("the graph reads from bytes");
         let from_value =
             WireGraph::of_package_value(&envelope).expect("the graph reads from value");
         assert_eq!(from_bytes.keys(), keys);
@@ -3327,7 +3318,7 @@ mod tests {
             filament_specification::published_files("proposals/checked-package-v2/fixtures/")
                 .find(|(path, _)| path.ends_with("positive-dependency-library.json"))
                 .expect("the published library fixture");
-        WireGraph::of_package_bytes(bytes).expect("the library's graph")
+        WireGraph::read_package_bytes(bytes).expect("the library's graph")
     }
 
     const LIBRARY: &str = "test/predicates";
@@ -3336,10 +3327,10 @@ mod tests {
     /// `["composite_type", "set", {"node": index}]`.
     fn library_key(index: u64, identity: &str) -> serde_json::Value {
         serde_json::json!({"component_package": identity.split_once(" using ").map_or(identity, |(package, _)| package),
-            "assumptions": [], "claim": {"node": {"package": LIBRARY, "ordinal": 0,
+            "claim": {"node": {"package": LIBRARY, "ordinal": 0,
             "path": ["composite_type", "set", {"node": index}]},
             "occurrence": {"role": "claim", "ordinal": 0}},
-            "temporal": {"subject": {"identity": identity}}})
+            "temporal": {"subject": {"identity": identity, "assumptions": []}}})
     }
 
     /// FR-322-AC-520 (NI-25): the key's claim node, written with index
@@ -3650,8 +3641,8 @@ mod component_slot_tests {
         .expect("graph");
         let structural = serde_json::json!({"claim": {"node":
             {"package": "a", "path": ["g"], "ordinal": 0}},
-            "component_package": "a", "assumptions": [3, 7],
-            "temporal": {"subject": {"identity": "a using m"}}});
+            "component_package": "a",
+            "temporal": {"subject": {"identity": "a using m", "assumptions": [3, 7]}}});
         (own, structural)
     }
 
@@ -3659,7 +3650,10 @@ mod component_slot_tests {
     #[test]
     fn component_metadata_stays_separate_and_foreign_owners_refuse_in_both_forms() {
         let (graph, key) = assumed_key();
-        assert!(key["temporal"]["subject"].get("assumptions").is_none());
+        assert_eq!(
+            key["temporal"]["subject"]["assumptions"],
+            serde_json::json!([3, 7])
+        );
         let mut foreign = key.clone();
         foreign["component_package"] = serde_json::json!("foreign");
         assert!(matches!(
@@ -3692,7 +3686,10 @@ mod component_slot_tests {
     fn assumption_slot_indices_preserve_the_declaration_binding() {
         let (own, structural) = assumed_key();
         let held = component_key_held(&own, &structural, &[3, 7]).expect("held");
-        assert_eq!(held["assumptions"], serde_json::json!([3, 7]));
+        assert_eq!(
+            held["temporal"]["subject"]["assumptions"],
+            serde_json::json!([3, 7])
+        );
         assert_eq!(
             component_key_structural(&own, Some("a"), &held, &[3, 7]).expect("resolves"),
             structural
@@ -3717,7 +3714,7 @@ mod component_slot_tests {
             serde_json::json!([{"package": "a", "path": ["g"], "ordinal": 0}, 7]),
         ] {
             let mut key = structural.clone();
-            key["assumptions"] = malformed;
+            key["temporal"]["subject"]["assumptions"] = malformed;
             assert!(component_key_held(&own, &key, &[3, 7]).is_err());
             assert!(component_key_structural(&own, Some("a"), &key, &[3, 7]).is_err());
         }
@@ -3733,7 +3730,7 @@ mod component_slot_tests {
             Err(WireGraphError::Assumptions(AssumptionsRefusal::Differ))
         ));
         let mut key = structural.clone();
-        key["assumptions"] = serde_json::json!(null);
+        key["temporal"]["subject"]["assumptions"] = serde_json::json!(null);
         assert_eq!(
             check_component_assumptions(&key, &[3, 7]),
             Err(AssumptionsRefusal::NotSlotIndices)

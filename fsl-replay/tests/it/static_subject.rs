@@ -51,11 +51,13 @@ fn checked(
     let dependencies = DependencyInput::new(libraries).expect("dependency input");
     spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &admitted,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &admitted,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("check")
     .into_value()
@@ -364,11 +366,13 @@ fn aggregate_units_keep_sibling_imports_and_references_out_of_each_subject() {
     .into_value();
     let checked = spine::check_units(
         &admitted,
-        "aggregate-static-subject".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "aggregate-static-subject".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("aggregate units check")
     .into_value();
@@ -613,11 +617,13 @@ fn a_refused_check_produces_no_static_subject() {
         .into_value();
     let refusal = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &admitted,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &admitted,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect_err("invalid body is refused");
     assert!(matches!(

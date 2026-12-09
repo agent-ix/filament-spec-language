@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::ModelPackageDocument;
 
-/// A package identity held by both inputs of [`ModelPackageInput::append`].
+/// A package identity a [`ModelPackageInput`] already holds.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{0}")]
 pub struct DuplicatePackageIdentity(pub String);
@@ -35,9 +35,9 @@ impl ModelPackageInput {
         identity: String,
         document: ModelPackageDocument,
         source_bytes: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), DuplicatePackageIdentity> {
         if self.documents.contains_key(&identity) {
-            return Err(identity);
+            return Err(DuplicatePackageIdentity(identity));
         }
         self.documents
             .insert(identity, (Arc::new(document), source_bytes));
@@ -51,9 +51,9 @@ impl ModelPackageInput {
         identity: String,
         document: Arc<ModelPackageDocument>,
         source_bytes: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), DuplicatePackageIdentity> {
         if self.documents.contains_key(&identity) {
-            return Err(identity);
+            return Err(DuplicatePackageIdentity(identity));
         }
         self.documents.insert(identity, (document, source_bytes));
         self.parse_count += 1;

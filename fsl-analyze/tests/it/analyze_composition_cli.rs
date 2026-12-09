@@ -298,12 +298,18 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        self.0
-            .lock()
-            .expect("the record lock")
-            .push(serde_json::to_value(request).expect("the request serializes"));
-        (self.1 .0)(request)
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            self.0
+                .lock()
+                .expect("the record lock")
+                .push(serde_json::to_value(request).expect("the request serializes"));
+            (self.1 .0)(request)
+        })
     }
 }
 

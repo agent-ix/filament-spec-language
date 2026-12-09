@@ -20,39 +20,39 @@ const LEAN: &str = "filament.output.lean4/v1";
 // The published defaults (16 MiB read storage, 1,000,000 work units) are
 // unchanged; ADR-030 D-4: the deep cases set their own limits.
 pub(crate) const AND_CHAIN: DeepLimits = DeepLimits {
-    read_storage_bytes: 46360553,
+    read_storage_bytes: 46360569,
     work_units: 18312776,
 };
 pub(crate) const NOT_NEST: DeepLimits = DeepLimits {
-    read_storage_bytes: 23973045,
+    read_storage_bytes: 23973061,
     work_units: 3488534,
 };
 pub(crate) const SUM: DeepLimits = DeepLimits {
-    read_storage_bytes: 26318906,
+    read_storage_bytes: 26318922,
     work_units: 3481639,
 };
 pub(crate) const OPERATION_CLAUSE: DeepLimits = DeepLimits {
-    read_storage_bytes: 46446329,
+    read_storage_bytes: 46446345,
     work_units: 18014989,
 };
 pub(crate) const TEMPORAL_FORMULAS: DeepLimits = DeepLimits {
-    read_storage_bytes: 62467914,
+    read_storage_bytes: 62467930,
     work_units: 24555629,
 };
 pub(crate) const PAST_OPERATORS: DeepLimits = DeepLimits {
-    read_storage_bytes: 25258156,
+    read_storage_bytes: 25258172,
     work_units: 5560203,
 };
 pub(crate) const UNTIL_CHAIN: DeepLimits = DeepLimits {
-    read_storage_bytes: 62843116,
+    read_storage_bytes: 62843132,
     work_units: 26179486,
 };
 pub(crate) const TABLEAU_CONJUNCTION: DeepLimits = DeepLimits {
-    read_storage_bytes: 107020772,
+    read_storage_bytes: 107020788,
     work_units: 66680429,
 };
 pub(crate) const DENSE_PREDICATE: DeepLimits = DeepLimits {
-    read_storage_bytes: 141410792,
+    read_storage_bytes: 141410808,
     work_units: 49305258,
 };
 
@@ -122,7 +122,10 @@ fn run_at(
         limits: Some(limits),
         ..fsl_command::command::RequestOverrides::default()
     };
-    match fsl_command::command::run_with_overrides(path, &overrides, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides,
+        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).unwrap(),

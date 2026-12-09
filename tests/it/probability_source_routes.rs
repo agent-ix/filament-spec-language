@@ -50,8 +50,11 @@ fn original_probability_forms_compile_under_every_scheduler() {
         "scheduler-long-run",
     ] {
         let file = corpus(&format!("{name}.native"));
-        let output = command::compile_outcome(&write(directory.path(), &request(&file)))
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let output = command::compile(&fsl_command::command::CompileRequest::new(&write(
+            directory.path(),
+            &request(&file),
+        )))
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
         let package = crate::support::resolved_package(output.package_bytes());
         let nodes = package["semantic_graph"]["nodes"]
             .as_array()
@@ -163,7 +166,10 @@ fn invalid_probability_claim_forms_refuse_with_their_specific_causes() {
         assert!(original.contains(from));
         let file = directory.path().join(format!("{name}.native"));
         std::fs::write(&file, original.replacen(from, to, 1)).unwrap();
-        let error = match command::compile_outcome(&write(directory.path(), &request(&file))) {
+        let error = match command::compile(&fsl_command::command::CompileRequest::new(&write(
+            directory.path(),
+            &request(&file),
+        ))) {
             Ok(_) => panic!("{name}: expected {code}/{cause}"),
             Err(error) => error,
         };

@@ -49,12 +49,17 @@ pub(crate) fn compile(directory: &Path) -> Output {
     compile_file(&directory.join("compile.json"))
 }
 
-/// `command::compile_with_overrides` over `<directory>/compile.json`.
+/// `command::compile` with overrides over `<directory>/compile.json`.
 pub(crate) fn compile_with_overrides(
     directory: &Path,
     overrides: &command::RequestOverrides<'_>,
 ) -> Output {
-    match command::compile_with_overrides(&directory.join("compile.json"), overrides) {
+    match command::compile(&fsl_command::command::CompileRequest {
+        overrides: *overrides,
+        ..fsl_command::command::CompileRequest::new(&directory.join("compile.json"))
+    })
+    .map(|outcome| outcome.package_bytes().to_vec())
+    {
         Ok(bytes) => Output {
             status: Status(0),
             stdout: bytes,
@@ -66,7 +71,9 @@ pub(crate) fn compile_with_overrides(
 
 /// `command::compile` over the request file at `path`.
 pub(crate) fn compile_file(path: &Path) -> Output {
-    match command::compile(path) {
+    match command::compile(&fsl_command::command::CompileRequest::new(path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+    {
         Ok(bytes) => Output {
             status: Status(0),
             stdout: bytes,
@@ -81,9 +88,12 @@ pub(crate) fn run_file(path: &Path) -> Output {
     run_file_with_limits(path, RunLimits::default())
 }
 
-/// `command::run_with_limits` over the request file at `path`.
+/// `command::run` with byte ceilings over the request file at `path`.
 pub(crate) fn run_file_with_limits(path: &Path, limits: RunLimits) -> Output {
-    match command::run_with_limits(path, limits, &crate::negotiation::Fr290) {
+    match command::run(&fsl_command::command::RunRequest {
+        limits,
+        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => Output {
             status: Status(result.exit_code),
             stdout: format!("{}\n", result.value).into_bytes(),

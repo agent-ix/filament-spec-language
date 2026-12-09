@@ -340,7 +340,7 @@ mod owned_operation_tests;
 
 impl Drop for Exp {
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, Self::take_children);
+        filament_walk::drop_children(self, Self::take_children);
     }
 }
 

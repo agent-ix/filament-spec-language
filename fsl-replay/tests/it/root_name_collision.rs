@@ -93,8 +93,11 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
             )
             .expect("the unit checks"),
     );
-    let emission: Emission =
-        fsl_package::emit_checked(&checked, EmitLimits::fixture()).expect("the unit emits");
+    let emission: Emission = fsl_package::emit(
+        &checked,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the unit emits");
     let admitted: CheckedPackageV2 = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
@@ -251,6 +254,7 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         replay_target: RequestTargetWire::default(),
         source: ReplaySource::ModelGraph(Box::new(envelope)),
         invocation: None,
+        observation: None,
         source_invocation: None,
         obligation_identity: obligation,
         backend: "test-backend".to_owned(),
@@ -368,7 +372,7 @@ fn compile(
     let dependencies =
         DependencyInput::new(libraries.to_vec()).expect("the libraries are supplied");
     let text = format!("{HEADER}{}", importing(import));
-    compile_package(
+    compile_package(fsl_replay::CompileRequest::new(
         CompileUnit {
             source: fsl_replay::SourceIdentity::new("fixture", "unit"),
             package_name: root_name.to_owned(),
@@ -379,7 +383,7 @@ fn compile(
         &dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .map(|_| ())
 }
 

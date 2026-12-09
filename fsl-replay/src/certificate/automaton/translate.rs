@@ -38,7 +38,9 @@ use filament_checked::model::temporal::{
     Activation, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile,
 };
 
-use crate::certificate::automaton::counters::{DeadlineCounter, Expired, ExtentCounter, Violated};
+use crate::certificate::automaton::counters::{
+    CountedStep, DeadlineCounter, Expired, ExtentCounter, Violated,
+};
 use crate::certificate::automaton::dnf::Dnf;
 use crate::certificate::automaton::error::AutomatonError;
 use crate::certificate::automaton::formula::{
@@ -69,7 +71,7 @@ enum Counting {
 
 /// Which representation ADR-018 SM-6 gives a property.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AutomatonKind {
+pub(crate) enum AutomatonKind {
     /// A bounded-profile clause (TP-2): the automaton of the clause, whose
     /// bad-prefix monitor is deterministic and finite.
     Bounded,
@@ -95,7 +97,7 @@ pub enum AutomatonKind {
 /// it. A state number is storage local to this automaton, never a state's
 /// identity (ADR-018 section 12).
 #[derive(Debug)]
-pub struct PropertyAutomaton {
+pub(crate) struct PropertyAutomaton {
     kind: AutomatonKind,
     translator: Translator,
     initial: Config,
@@ -115,7 +117,7 @@ pub struct PropertyAutomaton {
 
 /// A symmetry of the body's atoms (ADR-023 CS-2), by which the automaton is
 /// built in normal form and its states are permuted.
-pub struct AtomSymmetry<'a> {
+pub(crate) struct AtomSymmetry<'a> {
     /// The generators: for each, the atom each atom becomes, in the order of
     /// [`PropertyAutomaton::atoms`], an involution.
     pub generators: &'a [Vec<usize>],
@@ -194,7 +196,7 @@ impl PropertyAutomaton {
         }
     }
     /// Which representation the property got.
-    pub fn kind(&self) -> AutomatonKind {
+    pub(crate) fn kind(&self) -> AutomatonKind {
         self.kind
     }
 
@@ -203,7 +205,7 @@ impl PropertyAutomaton {
     /// `StateId` and can be encoded under the clause's checked context.
     /// Its obligation and acceptance vectors are in engine order, so only the
     /// key octets are canonical (not equality with `admit`'s decoded state).
-    pub fn buchi_state(
+    pub(crate) fn buchi_state(
         &self,
         state: StateId,
         max_key_bytes: u64,
@@ -231,7 +233,7 @@ impl PropertyAutomaton {
     /// `max_key_bytes`, or [`AutomatonError::Invariant`] when a member has
     /// no source occurrence in the checked formula.
     #[implements("FR-338-AC-7")]
-    pub fn configuration(
+    pub(crate) fn configuration(
         &self,
         state: StateId,
         max_key_bytes: u64,
@@ -255,7 +257,7 @@ impl PropertyAutomaton {
     /// [`AutomatonError::KeyEncodingLimit`] when its canonical encoding is
     /// larger than `max_key_bytes`.
     #[implements("FR-338-AC-7")]
-    pub fn state_key(
+    pub(crate) fn state_key(
         &self,
         state: StateId,
         max_key_bytes: u64,
@@ -316,18 +318,18 @@ impl PropertyAutomaton {
 
     /// The `holds` atoms of the clause: atom `i` of the letter is
     /// `atoms()[i]`.
-    pub fn atoms(&self) -> &[FormulaNodeId] {
+    pub(crate) fn atoms(&self) -> &[FormulaNodeId] {
         &self.atoms
     }
 
     /// The atom that holds where the activation's `when` condition holds.
-    pub fn when(&self) -> Option<Atom> {
+    pub(crate) fn when(&self) -> Option<Atom> {
         self.when
     }
 
     /// The atom that holds at the represented positions of a bounded
     /// `on each` clause.
-    pub fn live(&self) -> Option<Atom> {
+    pub(crate) fn live(&self) -> Option<Atom> {
         self.live
     }
 
@@ -335,7 +337,7 @@ impl PropertyAutomaton {
     /// count for interval distance (ADR-027 PB-3). Only an automaton from
     /// [`translate_counted`] has it, and only for a clause with an interval
     /// operator; elsewhere every step counts.
-    pub fn uncounted(&self) -> Option<Atom> {
+    pub(crate) fn uncounted(&self) -> Option<Atom> {
         self.uncounted
     }
 
@@ -344,7 +346,7 @@ impl PropertyAutomaton {
     /// # Errors
     ///
     /// [`AutomatonError::StateLimit`] when the limit admits no state.
-    pub fn initial(&mut self) -> Result<StateId, AutomatonError> {
+    pub(crate) fn initial(&mut self) -> Result<StateId, AutomatonError> {
         Ok(self.reached.intern(self.initial.clone())?.state)
     }
 
@@ -356,7 +358,7 @@ impl PropertyAutomaton {
     /// # Errors
     ///
     /// [`AutomatonError::UnknownState`] when `state` has not been reached.
-    pub fn is_settled(&self, state: StateId) -> Result<bool, AutomatonError> {
+    pub(crate) fn is_settled(&self, state: StateId) -> Result<bool, AutomatonError> {
         let config = self
             .reached
             .key(state)
@@ -377,7 +379,7 @@ impl PropertyAutomaton {
     /// [`AutomatonError::UnknownState`] when `from` has not been reached;
     /// [`AutomatonError::StateLimit`] when reaching a state would exceed the
     /// limit, which counts the states reached so far.
-    pub fn successors(
+    pub(crate) fn successors(
         &mut self,
         from: StateId,
         letter: Letter,
@@ -404,7 +406,7 @@ impl PropertyAutomaton {
     /// Whether the automaton offers the generators of the atom symmetry it was
     /// translated with: it has one, and each generator maps the automaton onto
     /// itself, fixing the initial state and every acceptance set.
-    pub fn is_symmetric(&self) -> bool {
+    pub(crate) fn is_symmetric(&self) -> bool {
         !self.exchanges.is_empty()
     }
 
@@ -418,7 +420,7 @@ impl PropertyAutomaton {
     /// [`AutomatonError::UnknownState`] when `from` has not been reached;
     /// [`AutomatonError::StateLimit`] when numbering the state would exceed
     /// the limit.
-    pub fn exchange(&mut self, from: StateId, generator: usize) -> Result<StateId, AutomatonError> {
+    pub(crate) fn exchange(&mut self, from: StateId, generator: usize) -> Result<StateId, AutomatonError> {
         let config = self
             .reached
             .key(from)
@@ -441,7 +443,7 @@ impl PropertyAutomaton {
     /// [`AutomatonError::UnknownState`] when `from` has not been reached;
     /// [`AutomatonError::StateLimit`] when reaching a target would exceed the
     /// limit.
-    pub fn transitions(&mut self, from: StateId) -> Result<Vec<Transition>, AutomatonError> {
+    pub(crate) fn transitions(&mut self, from: StateId) -> Result<Vec<Transition>, AutomatonError> {
         self.expand(from)?;
         let row = self
             .expanded
@@ -463,7 +465,7 @@ impl PropertyAutomaton {
     /// counted step can close (ADR-027 PB-3): a pending `eventually` or
     /// `until` deadline, or one still waiting out its lower bound. A state
     /// that owes one and repeats on uncounted steps never discharges it.
-    pub fn owes_eventuality(&self, state: StateId) -> bool {
+    pub(crate) fn owes_eventuality(&self, state: StateId) -> bool {
         let Some(config) = self.reached.key(state) else {
             return false;
         };
@@ -483,13 +485,13 @@ impl PropertyAutomaton {
     /// The number of acceptance sets: one for each unbounded `eventually`
     /// or `until` of the translated formula. A run accepts when it visits
     /// every set infinitely often; with none it is a safety automaton.
-    pub fn acceptance_set_count(&self) -> usize {
+    pub(crate) fn acceptance_set_count(&self) -> usize {
         self.eventualities.len()
     }
 
     /// Whether the reached `state` belongs to acceptance set `set`: it does
     /// not carry that eventuality's promise.
-    pub fn is_accepting_in(&self, set: usize, state: StateId) -> bool {
+    pub(crate) fn is_accepting_in(&self, set: usize, state: StateId) -> bool {
         match (self.eventualities.get(set), self.reached.key(state)) {
             (Some(core), Some(config)) => !config.must.contains(core),
             _ => false,
@@ -497,13 +499,13 @@ impl PropertyAutomaton {
     }
 
     /// The number of states reached so far.
-    pub fn reached_states(&self) -> usize {
+    pub(crate) fn reached_states(&self) -> usize {
         self.reached.len()
     }
 
     /// The reached state numbered `index`; `None` when no state has that
     /// number yet.
-    pub fn reached_state(&self, index: usize) -> Option<StateId> {
+    pub(crate) fn reached_state(&self, index: usize) -> Option<StateId> {
         (index < self.reached.len()).then(|| StateId(index))
     }
 
@@ -517,7 +519,7 @@ impl PropertyAutomaton {
     ///
     /// [`AutomatonError::StateLimit`] when the reachable states exceed the
     /// limit.
-    pub fn explore(&mut self) -> Result<Gba, AutomatonError> {
+    pub(crate) fn explore(&mut self) -> Result<Gba, AutomatonError> {
         self.initial()?;
         let mut builder = GbaBuilder::new();
         let mut added = 1;
@@ -585,7 +587,7 @@ fn state_key_encoding_error(
 }
 
 #[implements("FR-338-AC-6")]
-pub fn translate(
+pub(crate) fn translate(
     clause: &CheckedTemporalClause,
     max_states: u64,
 ) -> Result<PropertyAutomaton, AutomatonError> {
@@ -611,7 +613,7 @@ pub fn translate(
 ///
 /// As [`translate`].
 #[implements("FR-338-AC-6")]
-pub fn translate_counted(
+pub(crate) fn translate_counted(
     clause: &CheckedTemporalClause,
     max_states: u64,
 ) -> Result<PropertyAutomaton, AutomatonError> {
@@ -658,7 +660,7 @@ pub(crate) fn translate_per_activation(
 /// # Errors
 ///
 /// As [`translate`].
-pub fn translate_negation(
+pub(crate) fn translate_negation(
     body: &CheckedFormula,
     profile: TemporalProfile,
     max_states: u64,
@@ -686,7 +688,7 @@ pub fn translate_negation(
 /// # Errors
 ///
 /// As [`translate`].
-pub fn translate_itself(
+pub(super) fn translate_itself(
     body: &CheckedFormula,
     profile: TemporalProfile,
     max_states: u64,
@@ -713,7 +715,7 @@ pub fn translate_itself(
 ///
 /// As [`translate`].
 #[implements("FR-315-AC-5")]
-pub fn translate_body(
+pub(crate) fn translate_body(
     body: &CheckedFormula,
     profile: TemporalProfile,
     max_states: u64,
@@ -741,7 +743,7 @@ pub fn translate_body(
 ///
 /// [`AutomatonError::ProfileNotTranslated`] for a timed-profile clause with
 /// an interval and for the timestamped profile; otherwise as [`translate`].
-pub fn translate_position_negation(
+pub(super) fn translate_position_negation(
     clause: &CheckedTemporalClause,
     max_states: u64,
 ) -> Result<PropertyAutomaton, AutomatonError> {
@@ -755,7 +757,7 @@ pub fn translate_position_negation(
 /// # Errors
 ///
 /// As [`translate_position_negation`].
-pub fn translate_position_clause(
+pub(super) fn translate_position_clause(
     clause: &CheckedTemporalClause,
     max_states: u64,
 ) -> Result<PropertyAutomaton, AutomatonError> {
@@ -1828,7 +1830,11 @@ impl Translator {
                 };
                 let step = |holds: bool| {
                     if exact {
-                        counter.step_counted(opens, holds, counted)
+                        counter.step_counted(CountedStep {
+                            opens,
+                            operand_holds: holds,
+                            counted,
+                        })
                     } else {
                         counter.step(opens, holds)
                     }
@@ -1868,7 +1874,11 @@ impl Translator {
                     return Ok(Progress::Continue(vec![branch]));
                 }
                 let stepped = if exact {
-                    counter.step_counted(opens, true, counted)
+                    counter.step_counted(CountedStep {
+                        opens,
+                        operand_holds: true,
+                        counted,
+                    })
                 } else {
                     counter.step(opens, true)
                 }

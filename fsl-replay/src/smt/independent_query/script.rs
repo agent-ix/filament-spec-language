@@ -18,9 +18,8 @@ use std::marker::PhantomData;
 use std::ops::Not;
 
 use filament_exact::Integer;
-use fsl_foundation::walk::{
-    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
-};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 
 use fsl_eval::smt::{Refusal, SmtEncodingRefusal};
 
@@ -728,6 +727,12 @@ impl Script {
             || u64::try_from(self.text.len().saturating_add("(check-sat)\n".len()))
                 .unwrap_or(u64::MAX)
                 > self.max_bytes
+    }
+
+    /// The exact number of bytes `render` will retain, including its final
+    /// check command and line feed.
+    pub(super) fn rendered_len(&self) -> usize {
+        self.text.len().saturating_add("(check-sat)\n".len())
     }
 
     /// The canonical printing: `(set-logic QF_LIA)`, the declarations in the

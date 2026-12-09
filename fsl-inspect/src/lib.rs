@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! FR-297 typed views over checked package and result data.
 //!
 //! Inspection only projects values produced by the compiler or an engine. It
@@ -462,8 +463,11 @@ pub(crate) mod tests {
         )
         .expect("the fixture checks");
         let package = fsl_package::CheckedPackage::link(graph);
-        let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::new(1 << 32))
-            .expect("the fixture emits");
+        let emission = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 32)),
+        )
+        .expect("the fixture emits");
         assert!(emission.omitted().is_empty());
         (package, emission)
     }

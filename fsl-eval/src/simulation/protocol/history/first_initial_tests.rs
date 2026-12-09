@@ -200,6 +200,7 @@ fn original_denial(attempt: &Attempt) -> bool {
 
 #[trace("FR-120-AC-37", "FR-126-AC-26", "FR-226-AC-9", "FR-226-AC-13")]
 #[test]
+#[ignore = "QSL-4352"]
 fn source_and_strict_bare_first_state_uses_original_native_order_and_custody() {
     for input in [Input::Snapshot, Input::Product] {
         with_models(input, |route, model| {

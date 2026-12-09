@@ -12,6 +12,7 @@ pub(crate) mod plan_model;
 pub(crate) mod probabilistic_model;
 #[path = "refinement_cas.rs"]
 pub mod refinement_cas;
+pub(crate) mod replay_source_documents;
 pub mod route_result;
 pub mod spine_model;
 pub mod workspace;
@@ -28,7 +29,18 @@ pub(crate) fn replay_with_model_input(
     limits: fsl_replay::ReplayLimits,
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
     let packages = replay_model_packages(&wire);
-    fsl_replay::replay(wire, &packages, limits)
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
+        wire,
+        &packages,
+        limits,
+        &mut output_owner,
+    ))
 }
 
 pub(crate) fn replay_model_trace(

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Context-bound analyze persistence through the existing native result readers.
 
+#[cfg(test)]
+mod recording_failure_tests;
+
 use ix_trace_rs::implements;
 use std::rc::Rc;
 
@@ -31,6 +34,9 @@ pub struct AnalyzeReadLimits {
 /// A persisted analyze value was not admitted; no partial typed value is returned.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeReadError {
+    /// Original recording-only settlement error, retaining its source and rows.
+    #[error("{0}")]
+    RecordingPreparation(#[from] fsl_analyze::analyze::document::RecordingPreparationFailure),
     /// The original caller cancellation or deadline was observed.
     #[error("analyze result reading stopped: {0:?}")]
     Cancelled(CancelCause),
@@ -42,6 +48,12 @@ pub enum AnalyzeReadError {
         /// The caller-supplied ceiling value.
         limit: u64,
     },
+    /// Original recording read work/storage denial, preserving its native owner.
+    #[error("{0}")]
+    NativeJoin(#[from] fsl_package::NativeJoinFailure),
+    /// The original resource-only native read owner, including precise first denial.
+    #[error("{0}")]
+    NativePrefix(#[from] fsl_replay::NativeProtocolPrefixRefusal),
     /// Native value replay exhausted the read's cumulative work allowance.
     #[error("analyze result replay exceeded its case allowance")]
     ReplayLimit,
@@ -55,7 +67,7 @@ pub enum AnalyzeReadError {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     /// The authoritative outcome reader retained its original source.
-    #[error(transparent)]
+    #[error("{0}")]
     Outcome(#[from] fsl_replay::OutcomeReadError),
     /// The authoritative record reader retained its original source.
     #[error(transparent)]
@@ -86,7 +98,7 @@ pub enum AnalyzeReadError {
     Identity(String),
     /// The source target's original selection refusal.
     #[error("native source target selection was refused: {0:?}")]
-    SourceTarget(Box<fsl_replay::value_check::Selection>),
+    SourceTarget(Box<fsl_replay::value_check::ValueCheckSelection>),
     /// The package target's original selection refusal.
     #[error("native package target selection was refused: {0:?}")]
     PackageTarget(Box<fsl_replay::value_check::PackageSelection>),
@@ -96,6 +108,7 @@ pub enum AnalyzeReadError {
 }
 
 /// Typed observations retained for downstream policy; this type makes no storage decision.
+#[derive(Debug)]
 pub struct AnalyzeFacts {
     /// Native terminal records in request order.
     pub records: Vec<TerminalRecord>,
@@ -106,6 +119,64 @@ pub struct AnalyzeFacts {
     /// Whether the outcome carries elapsed wall-clock measurements.
     /// Native analyze writers emit no such measurements; time-limit causes remain in `records`.
     pub contains_wall_time: bool,
+}
+
+/// Protected completion moved only inside the original one-shot wrapper.
+#[derive(Debug)]
+struct OriginalAnalyzeCompletion {
+    document: Option<Rc<crate::command::output::OriginalAnalyzeDocument>>,
+    failure_storage: std::cell::RefCell<Option<fsl_replay::outcome::RecordingFailureStorage>>,
+    observation_storage: Vec<(
+        fsl_foundation::RequestIndex,
+        fsl_replay::outcome::RecordingObservationStorage,
+    )>,
+    observation_records: Vec<TerminalRecord>,
+    recording_settlements: Vec<fsl_analyze::analyze::RecordingSettlement>,
+    records: Vec<TerminalRecord>,
+    origins: Vec<Option<ProviderOrigin>>,
+    category: Category,
+    contains_wall_time: bool,
+}
+impl OriginalAnalyzeCompletion {
+    fn into_observations(self) -> AnalyzeFacts {
+        AnalyzeFacts {
+            records: self.records,
+            origins: self.origins,
+            category: self.category,
+            contains_wall_time: self.contains_wall_time,
+        }
+    }
+}
+
+/// One immutable completion cell on the existing original operation session.
+/// No public facts value can initialize or replace this owner.
+#[derive(Debug)]
+pub(in crate::command) struct AnalyzeSession {
+    identity: Rc<()>,
+    completion: std::cell::OnceCell<OriginalAnalyzeCompletion>,
+}
+impl AnalyzeSession {
+    pub(super) fn new() -> Self {
+        Self {
+            identity: Rc::new(()),
+            completion: std::cell::OnceCell::new(),
+        }
+    }
+}
+
+/// The original computation and funded item storage, private to command.
+#[derive(Debug)]
+pub(in crate::command) struct RetainedRecordingResult {
+    // Accounting-publication errors retain their actual owner in RunCause;
+    // successful-completion acquisition failures retain this original session.
+    session: Option<Rc<AnalyzeSession>>,
+    items: std::sync::Arc<Vec<fsl_replay::OutcomeItem>>,
+}
+impl RetainedRecordingResult {
+    #[implements("FR-621-AC-42")]
+    pub(in crate::command) fn items(&self) -> &std::sync::Arc<Vec<fsl_replay::OutcomeItem>> {
+        &self.items
+    }
 }
 
 /// An owner-admitted result bound to one complete operation meaning.
@@ -130,11 +201,11 @@ impl AnalyzeValue {
 
 /// The original admitted context, retained while a one-shot execution is consumed.
 pub struct AnalyzeReadContext<'a> {
-    selection: AnalyzeSelection<'a>,
+    selection: Rc<AnalyzeSelection<'a>>,
     sources: crate::Sources,
     cancel: &'a Cancel,
     inputs: AnalyzeInputs<'a>,
-    session: Rc<()>,
+    session: Rc<AnalyzeSession>,
 }
 
 /// The original settlement continuation and source owner; it can be consumed once.
@@ -142,8 +213,9 @@ pub struct AnalyzeCompute<'a> {
     execute: Box<dyn FnOnce() -> Result<SettledRun, RunCause> + 'a>,
     sources: crate::Sources,
     cancel: &'a Cancel,
-    session: Rc<()>,
+    session: Rc<AnalyzeSession>,
     registry: &'a fsl_route::Registry,
+    selection: Rc<AnalyzeSelection<'a>>,
 }
 
 impl<'a> AnalyzeCompute<'a> {
@@ -153,8 +225,9 @@ impl<'a> AnalyzeCompute<'a> {
         execute: Box<dyn FnOnce() -> Result<SettledRun, RunCause> + 'a>,
         sources: crate::Sources,
         cancel: &'a Cancel,
-        session: Rc<()>,
+        session: Rc<AnalyzeSession>,
         registry: &'a fsl_route::Registry,
+        selection: Rc<AnalyzeSelection<'a>>,
     ) -> Self {
         Self {
             execute,
@@ -162,6 +235,7 @@ impl<'a> AnalyzeCompute<'a> {
             cancel,
             session,
             registry,
+            selection,
         }
     }
 
@@ -171,7 +245,15 @@ impl<'a> AnalyzeCompute<'a> {
     /// Preserves the original cause and source provisions.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> Result<RunResult, Box<RunError>> {
-        self.execute_with_facts().map(|(result, _)| result)
+        let session = self.session.clone();
+        let (result, owner) = self.execute_owned(false)?;
+        session.completion.set(owner).map_err(|_| {
+            Box::new(RunError::new(
+                RunCause::RecordingResultRead(AnalyzeReadError::Context("/recording-owner-reuse")),
+                result.sources().clone(),
+            ))
+        })?;
+        Ok(result)
     }
 
     /// Execute once and move the original native facts alongside the unchanged result.
@@ -181,12 +263,154 @@ impl<'a> AnalyzeCompute<'a> {
     /// Preserves the original cause and source provisions.
     #[implements("FR-620-AC-18", "FR-621-AC-36")]
     pub fn execute_with_facts(self) -> Result<(RunResult, AnalyzeFacts), Box<RunError>> {
-        let settled = (self.execute)().map_err(|cause| {
-            Box::new(RunError {
-                cause,
-                sources: self.sources.clone(),
+        let session = self.session.clone();
+        let selection = self.selection.clone();
+        let sources = self.sources.clone();
+        let (result, mut owner) = self.execute_owned(true)?;
+        if owner.document.is_none() {
+            return Ok((result, owner.into_observations()));
+        }
+        let locus = filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "recording_result_observation",
+        };
+        // Duplicate only native recording terminals under their original
+        // pre-execution-funded text/capacity. Ordinary records and origins move unchanged.
+        for slot in &owner.recording_settlements {
+            let record = owner
+                .records
+                .iter_mut()
+                .find(|record| record.request_index() == slot.request_index())
+                .expect("the original settlement belongs to its recorded terminal");
+            let at = owner
+                .observation_storage
+                .iter()
+                .position(|(index, _)| *index == slot.request_index())
+                .expect("the original selected recording observation was prepared");
+            let (_, prepared) = owner.observation_storage.swap_remove(at);
+            match selection.clone_recording_terminal_observation(record, prepared) {
+                Ok(observation) => owner.observation_records.push(observation),
+                Err(error) => {
+                    session
+                        .completion
+                        .set(owner)
+                        .expect("the original completion is bound once before observations escape");
+                    return Err(retain_bound_recording_read_error(
+                        &session,
+                        &sources,
+                        AnalyzeReadError::NativePrefix(error),
+                    ));
+                }
+            }
+        }
+        let records = std::mem::take(&mut owner.records);
+        owner.records = std::mem::take(&mut owner.observation_records);
+        let origins = std::mem::take(&mut owner.origins);
+        let category = owner.category;
+        let contains_wall_time = owner.contains_wall_time;
+        session
+            .completion
+            .set(owner)
+            .expect("the original completion is bound once before observations escape");
+        Ok((
+            result,
+            AnalyzeFacts {
+                records,
+                origins,
+                category,
+                contains_wall_time,
+            },
+        ))
+    }
+
+    #[implements("FR-621-AC-42")]
+    fn execute_owned(
+        self,
+        observe: bool,
+    ) -> Result<(RunResult, OriginalAnalyzeCompletion), Box<RunError>> {
+        let has_recording = self
+            .selection
+            .requests()
+            .iter()
+            .any(|request| request.get("recording").is_some());
+        let prepared_document = if has_recording {
+            Some(
+                crate::command::output::PreparedAnalyzeDocument::prepare(
+                    &self.selection,
+                    filament_contract_model::NativeJoinLocus {
+                        source: filament_contract_model::NativeJoinLocusSource::Package,
+                        form: "recording_result_owner",
+                    },
+                )
+                .map_err(|failure| {
+                    Box::new(RunError::new(
+                        RunCause::RecordingResultRead(AnalyzeReadError::NativePrefix(failure)),
+                        self.sources.clone(),
+                    ))
+                })?,
+            )
+        } else {
+            None
+        };
+        let failure_storage = if has_recording {
+            Some(
+                self.prepare_recording_storage(filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "recording_result_owner",
+                })
+                .map_err(|error| {
+                    Box::new(RunError::new(
+                        RunCause::RecordingResultRead(error),
+                        self.sources.clone(),
+                    ))
+                })?,
+            )
+        } else {
+            None
+        };
+        let (observation_storage, observation_records) = if has_recording && observe {
+            self.prepare_recording_observations(filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "recording_result_observation",
             })
-        })?;
+            .map_err(|error| {
+                Box::new(RunError::new(
+                    RunCause::RecordingResultRead(error),
+                    self.sources.clone(),
+                ))
+            })?
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let settled = match (self.execute)() {
+            Ok(settled) => settled,
+            Err(cause) => {
+                let mut failure = RunError::new(cause, self.sources.clone());
+                if let (
+                    RunCause::RecordingResultRead(
+                        error @ AnalyzeReadError::RecordingPreparation(_),
+                    ),
+                    Some(storage),
+                ) = (&failure.cause, failure_storage)
+                {
+                    let AnalyzeReadError::RecordingPreparation(original) = error else {
+                        unreachable!()
+                    };
+                    if let Ok(items) = retain_recording_failure_items(
+                        original.records(),
+                        original.recording_settlements(),
+                        error,
+                        storage,
+                    ) {
+                        failure.recording_retained = Some(RetainedRecordingResult {
+                            session: None,
+                            items,
+                        });
+                    }
+                }
+                return Err(Box::new(failure));
+            }
+        };
         let origins = settled
             .records
             .iter()
@@ -200,7 +424,24 @@ impl<'a> AnalyzeCompute<'a> {
                     .map(fsl_route::BackendDescriptor::origin)
             })
             .collect();
-        let facts = AnalyzeFacts {
+        let (native_result, document) = if let Some(prepared) = prepared_document {
+            let document = prepared.finish(settled.document);
+            (
+                NativeResult::analyze_document_bound(
+                    document.clone(),
+                    self.session.identity.clone(),
+                ),
+                Some(document),
+            )
+        } else {
+            (NativeResult::analyze_document(settled.document), None)
+        };
+        let facts = OriginalAnalyzeCompletion {
+            document,
+            failure_storage: std::cell::RefCell::new(failure_storage),
+            observation_storage,
+            observation_records,
+            recording_settlements: settled.recording_settlements,
             records: settled.records,
             origins,
             category: settled.category,
@@ -208,12 +449,146 @@ impl<'a> AnalyzeCompute<'a> {
         };
         let result = RunResult {
             exit_code: settled.exit_code,
-            value: NativeResult::analyze_document(settled.document),
+            value: native_result,
             outcome: None,
             requirements: None,
             sources: self.sources,
         };
         Ok((result, facts))
+    }
+
+    #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
+    fn prepare_recording_observations(
+        &self,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<
+        (
+            Vec<(
+                fsl_foundation::RequestIndex,
+                fsl_replay::outcome::RecordingObservationStorage,
+            )>,
+            Vec<TerminalRecord>,
+        ),
+        AnalyzeReadError,
+    > {
+        use filament_contract_model::NativeJoinChargeKind as K;
+        self.selection.admit_recording_read(
+            K::Work,
+            self.selection.requests().len() as u128,
+            locus,
+        )?;
+        let count = self
+            .selection
+            .requests()
+            .iter()
+            .filter(|request| request.get("recording").is_some())
+            .count();
+        let preparation_bytes = count
+            .checked_mul(std::mem::size_of::<(
+                fsl_foundation::RequestIndex,
+                fsl_replay::outcome::RecordingObservationStorage,
+            )>())
+            .ok_or_else(|| {
+                AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                ))
+            })?;
+        let record_bytes = count
+            .checked_mul(std::mem::size_of::<TerminalRecord>())
+            .ok_or_else(|| {
+                AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                ))
+            })?;
+        self.selection
+            .admit_recording_read(K::Storage, preparation_bytes as u128, locus)?;
+        let mut preparations = Vec::new();
+        preparations.try_reserve_exact(count).map_err(|_| {
+            AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                        requested: preparation_bytes,
+                    },
+                ),
+            ))
+        })?;
+        self.selection
+            .admit_recording_read(K::Storage, record_bytes as u128, locus)?;
+        let mut records = Vec::new();
+        records.try_reserve_exact(count).map_err(|_| {
+            AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                        requested: record_bytes,
+                    },
+                ),
+            ))
+        })?;
+        for request in self
+            .selection
+            .requests()
+            .iter()
+            .filter(|request| request.get("recording").is_some())
+        {
+            let index = request
+                .get("request_index")
+                .and_then(Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .map(fsl_foundation::RequestIndex::new)
+                .ok_or(AnalyzeReadError::Context("/request/items/request_index"))?;
+            let prepared = self
+                .selection
+                .prepare_recording_terminal_observation(index, locus)?;
+            preparations.push((index, prepared));
+        }
+        Ok((preparations, records))
+    }
+
+    /// Fund the existing safe item/header storage before any engine or read denial.
+    #[implements("FR-621-AC-42")]
+    fn prepare_recording_storage(
+        &self,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<fsl_replay::outcome::RecordingFailureStorage, AnalyzeReadError> {
+        use filament_contract_model::NativeJoinChargeKind as Kind;
+        let requests = self.selection.requests();
+        self.selection
+            .admit_recording_read(Kind::Work, requests.len() as u128, locus)?;
+        let count = requests
+            .iter()
+            .filter(|request| request.get("recording").is_some())
+            .count();
+        let bytes = count
+            .checked_mul(std::mem::size_of::<fsl_foundation::RequestIndex>())
+            .ok_or_else(|| {
+                AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                ))
+            })?;
+        self.selection
+            .admit_recording_read(Kind::Storage, bytes as u128, locus)?;
+        let mut indices = Vec::new();
+        indices.try_reserve_exact(count).map_err(|_| {
+            AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                ),
+            ))
+        })?;
+        for request in requests
+            .iter()
+            .filter(|request| request.get("recording").is_some())
+        {
+            let index = request
+                .get("request_index")
+                .and_then(Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .ok_or(AnalyzeReadError::Context("/request/items/request_index"))?;
+            indices.push(fsl_foundation::RequestIndex::new(index));
+        }
+        Ok(self
+            .selection
+            .prepare_recording_failure_storage(&indices, 0, locus)?)
     }
 
     /// Finish an admitted hit through the original source owner.
@@ -300,15 +675,448 @@ struct ReadItem {
     notes: Option<Value>,
 }
 
+/// Finalize from actual retained engine owners before exposing a command failure.
+/// The caller prepared `storage` before executing the original computation.
+#[implements("FR-621-AC-42")]
+fn retain_recording_failure_items(
+    records: &[TerminalRecord],
+    settlements: &[fsl_analyze::analyze::RecordingSettlement],
+    error: &AnalyzeReadError,
+    mut storage: fsl_replay::outcome::RecordingFailureStorage,
+) -> Result<std::sync::Arc<Vec<fsl_replay::OutcomeItem>>, AnalyzeReadError> {
+    storage.retain_admitted(|index| {
+        settlements
+            .iter()
+            .any(|slot| slot.request_index() == index && slot.safe_output().is_some())
+    });
+    for slot in settlements {
+        let Some(raw) = slot.safe_output() else {
+            continue;
+        };
+        if !storage.attach_original_rows(slot.request_index(), raw.clone()) {
+            return Err(AnalyzeReadError::Context("/recording-retention"));
+        }
+        // Complete is an original native coverage fact, never a terminal label.
+        let complete = slot
+            .assessment()
+            .native_facts()
+            .is_some_and(|facts| facts.instance_recovery().is_some());
+        if !complete {
+            let record = records
+                .iter()
+                .find(|record| record.request_index() == slot.request_index())
+                .ok_or(AnalyzeReadError::Context("/recording-retention"))?;
+            if !storage.retain_original_partial_record(record, slot.accounting_owner()) {
+                return Err(AnalyzeReadError::Context("/recording-retention"));
+            }
+        }
+    }
+    super::super::finish_recording_acquisition_headers(error, None, storage)
+        .ok_or(AnalyzeReadError::Context("/recording-retention"))
+}
+
+/// The original completion and safe rows are bound before facts/results escape.
+/// Only this private one-shot wrapper consumes the prepared failure display.
+#[implements("FR-621-AC-42")]
+fn retain_bound_recording_read_error(
+    session: &Rc<AnalyzeSession>,
+    sources: &crate::Sources,
+    error: AnalyzeReadError,
+) -> Box<RunError> {
+    let owner = session
+        .completion
+        .get()
+        .expect("original completion is bound before result acquisition");
+    let storage = owner
+        .failure_storage
+        .borrow_mut()
+        .take()
+        .expect("one original acquisition owns its prepared failure storage");
+    let items = retain_recording_failure_items(
+        &owner.records,
+        &owner.recording_settlements,
+        &error,
+        storage,
+    )
+    .ok();
+    Box::new(RunError {
+        cause: RunCause::RecordingResultRead(error),
+        sources: sources.clone(),
+        recording_retained: items.map(|items| RetainedRecordingResult {
+            session: Some(session.clone()),
+            items,
+        }),
+    })
+}
+
+fn recording_materialization_error(
+    error: fsl_replay::NativeProtocolPrefixRefusal,
+) -> AnalyzeReadError {
+    AnalyzeReadError::NativePrefix(error)
+}
+
 impl<'a> AnalyzeReadContext<'a> {
+    /// Admit recording references against this original one-shot completion.
+    /// The shared reader supplies structural admission; only this private
+    /// session binding supplies the original assessment and native ownership.
+    #[implements("FR-621-AC-34", "FR-621-AC-35", "FR-990-AC-17", "FR-990-AC-18")]
+    pub fn read_recording_result(
+        &self,
+        bytes: &[u8],
+        limits: AnalyzeReadLimits,
+    ) -> Result<OutcomeDocumentRead, AnalyzeReadError> {
+        let locus = filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "recording_result_read",
+        };
+        let document = self.read_bound_recording_shape(bytes, limits, locus)?;
+        self.validate_bound_recording_document(&document, limits, locus)?;
+        Ok(document)
+    }
+
+    /// This pass compares admitted fields to the protected original owners. It
+    /// does not parse JSON, replay the engine, or take facts from public state.
+    #[implements("FR-621-AC-34", "FR-621-AC-35", "FR-990-AC-17", "FR-990-AC-18")]
+    fn validate_bound_recording_document(
+        &self,
+        document: &OutcomeDocumentRead,
+        limits: AnalyzeReadLimits,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<(), AnalyzeReadError> {
+        let owner = self
+            .session
+            .completion
+            .get()
+            .ok_or(AnalyzeReadError::Context("/owner"))?;
+        let original = owner
+            .document
+            .as_ref()
+            .ok_or(AnalyzeReadError::Context("/owner"))?
+            .value();
+        if document.operation() != Operation::Analyze {
+            return Err(AnalyzeReadError::Context("/operation"));
+        }
+        if document.items().len() > limits.items {
+            return Err(AnalyzeReadError::Limit {
+                resource: "items",
+                limit: u64::try_from(limits.items).unwrap_or(u64::MAX),
+            });
+        }
+        let original_items = original
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or(AnalyzeReadError::Context("/items"))?;
+        if document.items().len() != original_items.len()
+            || original_items.len() != self.selection.requests().len()
+        {
+            return Err(AnalyzeReadError::Context("/items"));
+        }
+        for (position, (candidate, original)) in
+            document.items().iter().zip(original_items).enumerate()
+        {
+            let index = candidate
+                .get("request_index")
+                .and_then(Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .map(fsl_foundation::RequestIndex::new)
+                .ok_or(AnalyzeReadError::Context("/items/request_index"))?;
+            if candidate.get("request_index") != original.get("request_index") {
+                return Err(AnalyzeReadError::Context("/items/request_index"));
+            }
+            let request = self
+                .selection
+                .requests()
+                .get(index.get())
+                .ok_or(AnalyzeReadError::Context("/request/items/request_index"))?;
+            if request.get("recording").is_none() {
+                continue;
+            }
+            self.selection.admit_recording_read(
+                filament_contract_model::NativeJoinChargeKind::Work,
+                1,
+                locus,
+            )?;
+            if candidate.get("request_index") != original.get("request_index")
+                || candidate.get("request") != original.get("request")
+            {
+                return Err(AnalyzeReadError::Context("/items/request"));
+            }
+            let settlement = owner
+                .recording_settlements
+                .iter()
+                .find(|slot| slot.request_index() == index);
+            match settlement {
+                Some(settlement) => {
+                    if settlement.assessment().native_facts().is_none() {
+                        // Raw arithmetic is not native lifecycle authority.
+                        return Err(AnalyzeReadError::Context("/items/native-owner"));
+                    }
+                    settlement
+                        .validate_result_entry(candidate)
+                        .map_err(|error| match error {
+                            fsl_replay::OutcomeReadError::Recording { cause, pointer, .. } => {
+                                AnalyzeReadError::Outcome(fsl_replay::OutcomeReadError::Recording {
+                                    cause,
+                                    pointer,
+                                    locus: format!("/items/{position}"),
+                                })
+                            }
+                            error => AnalyzeReadError::Outcome(error),
+                        })?;
+                    // Terminal, diagnostic attribution, counterexample, accounting,
+                    // and publication policy belong to the original computation.
+                    // Comparing their immutable private output does not authorize
+                    // rows: those were checked against the typed assessment above.
+                    let payload = [
+                        "recording",
+                        "obligations",
+                        "closure",
+                        "global",
+                        "instance_recovery",
+                    ];
+                    let original_members = original
+                        .as_object()
+                        .ok_or(AnalyzeReadError::Context("/items"))?;
+                    let candidate_members = candidate
+                        .as_object()
+                        .ok_or(AnalyzeReadError::Context("/items"))?;
+                    for (field, value) in original_members {
+                        if !payload.contains(&field.as_str()) && candidate.get(field) != Some(value)
+                        {
+                            return Err(AnalyzeReadError::Context("/items/original-settlement"));
+                        }
+                    }
+                    for field in candidate_members.keys() {
+                        if !payload.contains(&field.as_str())
+                            && !original_members.contains_key(field)
+                        {
+                            return Err(AnalyzeReadError::Context("/items/original-settlement"));
+                        }
+                    }
+                }
+                None => {
+                    // Ordinary pre-admission refusal has no retained raw-row
+                    // exception. It may only preserve that original refusal.
+                    if original.get("obligations").is_some() || candidate != original {
+                        return Err(AnalyzeReadError::Context("/items/native-owner"));
+                    }
+                }
+            }
+        }
+        // Ordinary entries and the batch envelope remain governed by the same
+        // shared wire reader. Original native authority binds only the selected
+        // recording entries and their original request/assessment owners above.
+        Ok(())
+    }
+
+    /// Fund the one possible attributed pointer/value set before candidate read.
+    /// Oversize candidates reach the original canonical byte refusal directly.
+    #[implements("FR-621-AC-42")]
+    fn prepare_recording_read_detail(
+        &self,
+        bytes: usize,
+        limits: AnalyzeReadLimits,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<(), AnalyzeReadError> {
+        let owner = self
+            .session
+            .completion
+            .get()
+            .ok_or(AnalyzeReadError::Context("/owner"))?;
+        let ceiling = limits.bytes.min(
+            self.selection
+                .recording_read_byte_ceiling()
+                .ok_or(AnalyzeReadError::Context("/owner"))?,
+        );
+        if (bytes as u128) > u128::from(ceiling) {
+            return Ok(());
+        }
+        // Every RFC6901 escaped source byte takes at most two bytes. The
+        // original outer entry attribution has at most usize decimal digits
+        // plus its fixed /items/ prefix; 2*usize::BITS bounds those digits.
+        let capacity = bytes
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(8 + 2 * usize::BITS as usize))
+            .ok_or_else(|| {
+                AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                ))
+            })?;
+        let mut storage = owner
+            .failure_storage
+            .try_borrow_mut()
+            .map_err(|_| AnalyzeReadError::Context("/recording-owner-reuse"))?;
+        let storage = storage
+            .as_mut()
+            .ok_or(AnalyzeReadError::Context("/recording-owner-reuse"))?;
+        self.selection
+            .prepare_recording_failure_detail(storage, capacity, locus)
+            .map_err(AnalyzeReadError::NativePrefix)
+    }
+
+    /// Validate the original command wrapper's immutable recording result once.
+    /// The read uses the same original controls and never replays an evaluator.
+    #[implements("FR-621-AC-34", "FR-621-AC-35", "FR-621-AC-42", "FR-990-AC-17")]
+    pub(super) fn validate_original_recording_result(
+        &self,
+        result: &RunResult,
+    ) -> Result<(), AnalyzeReadError> {
+        if !self
+            .selection
+            .requests()
+            .iter()
+            .any(|request| request.get("recording").is_some())
+        {
+            return Ok(());
+        }
+        let bytes =
+            self.selection
+                .recording_read_byte_ceiling()
+                .ok_or(AnalyzeReadError::NativePrefix(
+                    fsl_replay::NativeProtocolPrefixRefusal::MissingBudget,
+                ))?;
+        let limits = AnalyzeReadLimits {
+            bytes,
+            items: self.selection.requests().len(),
+            // This owner performs reference validation, with no evaluator replay.
+            replay_cases: 0,
+        };
+        let locus = filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "recording_result_read",
+        };
+        let document = self.read_bound_fresh_recording_shape(result, limits, locus)?;
+        self.validate_bound_recording_document(&document, limits, locus)
+    }
+
+    /// Read shape from the actual immutable result. Native contextual admission
+    /// remains a separate check against this privately bound completion's facts.
+    #[implements("FR-621-AC-42", "FR-621-AC-35")]
+    fn read_bound_fresh_recording_shape(
+        &self,
+        result: &RunResult,
+        limits: AnalyzeReadLimits,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<OutcomeDocumentRead, AnalyzeReadError> {
+        if !result
+            .value
+            .is_original_analyze_result(&self.session.identity)
+        {
+            return Err(AnalyzeReadError::Context("/owner"));
+        }
+        let _owner = self
+            .session
+            .completion
+            .get()
+            .ok_or(AnalyzeReadError::Context("/owner"))?;
+        // Stop on the existing original resource owner before encoding allocates.
+        self.selection.admit_recording_read(
+            filament_contract_model::NativeJoinChargeKind::Work,
+            0,
+            locus,
+        )?;
+        let bytes = result.value.to_bytes()?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
+            return Err(AnalyzeReadError::Limit {
+                resource: "bytes",
+                limit: limits.bytes,
+            });
+        }
+        let original = _owner
+            .document
+            .as_ref()
+            .ok_or(AnalyzeReadError::Context("/owner"))?;
+        if !std::ptr::eq(result.value.as_value(), original.value()) {
+            return Err(AnalyzeReadError::Context("/owner"));
+        }
+        self.prepare_recording_read_detail(bytes.len(), limits, locus)?;
+        let owned = self
+            .selection
+            .materialize_recording_read_json(&bytes, limits.bytes, original.value(), locus)
+            .map_err(recording_materialization_error)?;
+        Ok(fsl_replay::outcome::read_outcome_document_owned(owned)?)
+    }
+
+    /// Validate candidate bytes against this operation's privately retained native
+    /// completion. Numeric hints authorize representation only, never row truth.
+    #[implements("FR-621-AC-34", "FR-621-AC-35", "FR-990-AC-20")]
+    fn read_bound_recording_shape(
+        &self,
+        bytes: &[u8],
+        limits: AnalyzeReadLimits,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<OutcomeDocumentRead, AnalyzeReadError> {
+        let original = self
+            .session
+            .completion
+            .get()
+            .and_then(|owner| owner.document.as_ref())
+            .ok_or(AnalyzeReadError::Context("/owner"))?;
+        self.prepare_recording_read_detail(bytes.len(), limits, locus)?;
+        let owned = self
+            .selection
+            .materialize_recording_read_json(bytes, limits.bytes, original.value(), locus)
+            .map_err(recording_materialization_error)?;
+        Ok(fsl_replay::outcome::read_outcome_document_owned(owned)?)
+    }
+
+    /// Bind only the original private compute result before observations escape.
+    #[implements("FR-621-AC-42")]
+    fn bind_recording_completion(
+        &self,
+        owner: OriginalAnalyzeCompletion,
+    ) -> Result<(), AnalyzeReadError> {
+        self.session
+            .completion
+            .set(owner)
+            .map_err(|_| AnalyzeReadError::Context("/recording-owner-reuse"))
+    }
+
+    /// Retain the same original session and pre-funded safe items on acquisition failure.
+    #[implements("FR-621-AC-42")]
+    fn recording_result_error_retaining(
+        &self,
+        error: AnalyzeReadError,
+        items: std::sync::Arc<Vec<fsl_replay::OutcomeItem>>,
+    ) -> Result<Box<RunError>, AnalyzeReadError> {
+        self.session
+            .completion
+            .get()
+            .ok_or(AnalyzeReadError::Context("/owner"))?;
+        Ok(Box::new(RunError {
+            cause: RunCause::RecordingResultRead(error),
+            sources: self.sources.clone(),
+            recording_retained: Some(RetainedRecordingResult {
+                session: Some(self.session.clone()),
+                items,
+            }),
+        }))
+    }
+
+    #[implements("FR-621-AC-35", "FR-621-AC-36")]
+    pub(super) fn recording_result_error(&self, error: AnalyzeReadError) -> Box<RunError> {
+        if self
+            .session
+            .completion
+            .get()
+            .is_some_and(|owner| !owner.recording_settlements.is_empty())
+        {
+            return retain_bound_recording_read_error(&self.session, &self.sources, error);
+        }
+        Box::new(RunError::new(
+            RunCause::RecordingResultRead(error),
+            self.sources.clone(),
+        ))
+    }
+
     #[implements("FR-621-AC-34")]
     #[implements("FR-621-AC-36")]
     pub(super) fn new(
-        selection: AnalyzeSelection<'a>,
+        selection: Rc<AnalyzeSelection<'a>>,
         sources: crate::Sources,
         cancel: &'a Cancel,
         inputs: AnalyzeInputs<'a>,
-        session: Rc<()>,
+        session: Rc<AnalyzeSession>,
     ) -> Self {
         Self {
             selection,
@@ -748,10 +1556,13 @@ impl<'a> AnalyzeReadContext<'a> {
         *remaining = remaining
             .checked_sub(cases)
             .ok_or(AnalyzeReadError::ReplayLimit)?;
-        if matches!(verdict, fsl_replay::value_check::Verdict::CaseLimit) {
+        if matches!(
+            verdict,
+            fsl_replay::value_check::ValueCheckVerdict::CaseLimit
+        ) {
             return Err(AnalyzeReadError::ReplayLimit);
         }
-        let fsl_replay::value_check::Verdict::Violated(violation) = verdict else {
+        let fsl_replay::value_check::ValueCheckVerdict::Violated(violation) = verdict else {
             return Err(AnalyzeReadError::Context("/items/counterexample/replay"));
         };
         let (reproduced, cases, exhausted) = target

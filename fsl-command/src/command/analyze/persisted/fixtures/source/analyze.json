@@ -1,0 +1,98 @@
+{
+  "format": "native-analyze/1",
+  "request": {
+    "clocks": {
+      "c": {
+        "kind": "timed",
+        "unit": "s"
+      }
+    },
+    "documents": [
+      {
+        "file": "snapshot-0.json"
+      },
+      {
+        "file": "recording.json",
+        "identity": {
+          "authority": "test",
+          "identity": "recording"
+        }
+      }
+    ],
+    "invocation": {
+      "authority": "agent-ix",
+      "identity": "ix://test/analyze-invocation",
+      "revision": "0123456789abcdef0123456789abcdef01234567",
+      "revision_namespace": "git"
+    },
+    "items": [
+      {
+        "assessed_root": {
+          "observation": {
+            "authority": "test/recording-claim",
+            "identity": "pay-recovery"
+          },
+          "subject": {
+            "object_identity": "c",
+            "tag": "object",
+            "type": "[{\"node\":\"ix://test/fill/Cell\",\"package\":\"test/fill\"}]",
+            "universe": "{\"ordinal\":0,\"package\":\"test/fill\",\"path\":[\"model\",\"object_type\",\"ix://test/fill/Cell\"]}"
+          }
+        },
+        "claim": "Pay",
+        "execution_instance": {
+          "authority": "test/workflow",
+          "identity": [
+            119,
+            45,
+            49
+          ],
+          "kind": "workflow-instance"
+        },
+        "kind": "global-conformance",
+        "recording": {
+          "authority": "test",
+          "identity": "recording"
+        }
+      }
+    ],
+    "models": [
+      {
+        "format": "semantic-ir/2.0.0",
+        "source": {
+          "authority": "test",
+          "document": "Counter",
+          "file": "model.json",
+          "formal_revision": 1,
+          "identity": "counter-model"
+        }
+      }
+    ],
+    "program": {
+      "source": {
+        "authority": "test",
+        "document": "AnalyzeUnit",
+        "file": "program.fsl",
+        "formal_revision": 1,
+        "identity": "analyze-unit"
+      }
+    },
+    "subject": {
+      "protocol": {
+        "over": {
+          "reference": {
+            "key": "c",
+            "population": "ix://test/fill/cells"
+          }
+        },
+        "protocol": "Pay",
+        "roles": {
+          "w": {
+            "selection": "test/fill",
+            "type": "model-binding"
+          }
+        }
+      }
+    }
+  }
+}

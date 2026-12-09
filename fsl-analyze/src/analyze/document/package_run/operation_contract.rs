@@ -13,7 +13,10 @@ use fsl_replay::contract_check::{
 };
 use fsl_replay::{OpenArgumentRows, PackageRefinement, RefinementRead, RefinementWorld};
 
+mod fact;
 mod simulation;
+
+pub use fact::OperationContractFact;
 
 use fsl_route::request::ExtentClassification;
 use fsl_semantics::model::observation::DocumentRef;
@@ -92,13 +95,13 @@ impl<'a> PackageOperationContractInput<'a> {
         claim: OccurrenceKey,
         input: &PackageModelInput<'_>,
         position_limit: u64,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, OperationContractFact> {
         if !std::ptr::eq(input.package(), package) {
-            return Err("relation model input owner");
+            return Err(OperationContractFact::RelationModelInputOwner);
         }
         let bindings = package
             .abstraction_bindings()
-            .map_err(|_| "abstraction bindings")?;
+            .map_err(|_| OperationContractFact::AbstractionBindings)?;
         if form.occurrence() != relation.occurrence()
             || !form
                 .body()
@@ -107,7 +110,7 @@ impl<'a> PackageOperationContractInput<'a> {
                 .map(|execution| execution.variable.as_ref())
                 .eq(relation.executions().iter().map(|(name, _)| name.as_str()))
         {
-            return Err("relation execution order");
+            return Err(OperationContractFact::RelationExecutionOrder);
         }
         let body = form.body();
         let mut clauses = BTreeSet::new();
@@ -139,13 +142,13 @@ impl<'a> PackageOperationContractInput<'a> {
                 })
                 .collect();
             if owned.is_empty() {
-                return Err("source-owned operation-contract record");
+                return Err(OperationContractFact::SourceOwnedOperationContractRecord);
             }
             for (owner, row) in owned {
                 let Some((record, _)) =
                     super::super::package_value::operation_contract_record(owner, row)
                 else {
-                    return Err("source-owned operation-contract record");
+                    return Err(OperationContractFact::SourceOwnedOperationContractRecord);
                 };
                 if record.invariant != invariant_clauses.contains(clause)
                     || (!record.invariant
@@ -154,7 +157,7 @@ impl<'a> PackageOperationContractInput<'a> {
                             .as_ref()
                             .is_some_and(|operation| execution_anchors.contains(operation)))
                 {
-                    return Err("effective operation-contract owner");
+                    return Err(OperationContractFact::EffectiveOperationContractOwner);
                 }
             }
         }
@@ -237,36 +240,36 @@ impl<'a> PackageOperationContractInput<'a> {
         occurrence: OccurrenceKey,
         abstract_initial: Vec<DocumentRef>,
         position_limit: u64,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, OperationContractFact> {
         if fsl_package::occurrence_role(occurrence.origin().role().as_str())
             != Some(filament_contract_model::CheckedOccurrenceRole::Generated)
             || package.node_key(declaration).as_ref() != Some(occurrence.node())
         {
-            return Err("generated refinement occurrence identity");
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
         }
         if !std::ptr::eq(input.package(), package) {
-            return Err("refinement model input owner");
+            return Err(OperationContractFact::RefinementModelInputOwner);
         }
         let view = package
             .operation_contract_refinement_view(declaration)
-            .map_err(|_| "admitted refinement view")?;
+            .map_err(|_| OperationContractFact::AdmittedRefinementView)?;
         let refinement = crate::model_check::refinement_kernel::read_package_refinement(
             view,
             package,
             input,
             OpenArgumentRows::Admit,
         )
-        .map_err(|_| "admitted package refinement")?;
+        .map_err(|_| OperationContractFact::AdmittedPackageRefinement)?;
         let facts = simulation_facts(view, input, &refinement, position_limit)?;
         let ordinal = usize::try_from(occurrence.origin().ordinal())
-            .map_err(|_| "generated refinement ordinal")?;
+            .map_err(|_| OperationContractFact::GeneratedRefinementOrdinal)?;
         if ordinal > crate::model_check::refinement_kernel::step_mappings(&refinement).count() {
-            return Err("generated refinement ordinal is outside its step family");
+            return Err(OperationContractFact::GeneratedRefinementOrdinalIsOutsideItsStepFamily);
         }
         let extent = facts
             .extents
             .get(ordinal)
-            .ok_or("generated refinement extent")?;
+            .ok_or(OperationContractFact::GeneratedRefinementExtent)?;
         let extent = ExtentClassification::of(extent);
         let claim = package_simulation_claim(occurrence);
         let simulation: Box<dyn ContractSimulationInput + 'a> = Box::new(PackageSimulationInput {
@@ -290,26 +293,21 @@ fn relation_operation_contract_extent(
     relation: &ModelRelationDescriptor,
     input: &PackageModelInput<'_>,
     position_limit: u64,
-) -> Result<ExtentClassification, &'static str> {
+) -> Result<ExtentClassification, OperationContractFact> {
     let model_input = input.input();
     let model = input.refinement_model();
     let mut roots = Vec::new();
     for (_, operation_key) in relation.executions() {
         let selected_type = model
             .type_identity(&operation_key.declaring)
-            .ok_or("relation operation declaring type")?;
-        let OperationLookup::Declared {
-            declaring,
-            operation,
-        } = model_input.operations.resolve(
+            .ok_or(OperationContractFact::RelationOperationDeclaringType)?;
+        let OperationLookup::Declared { operation, .. } = model_input.operations.resolve(
             model_input.types,
             selected_type,
             operation_key.operation.as_str(),
-        )
-        else {
-            return Err("relation operation signature");
+        ) else {
+            return Err(OperationContractFact::RelationOperationSignature);
         };
-        roots.push(filament_exact::ValueType::Reference(declaring));
         roots.extend(
             operation
                 .parameters()
@@ -320,7 +318,7 @@ fn relation_operation_contract_extent(
     let root_refs: Vec<_> = roots.iter().collect();
     let domains =
         fsl_semantics::family::classify_domains(&root_refs, model_input.types, position_limit)
-            .map_err(|_| "relation operation-contract extent")?;
+            .map_err(|_| OperationContractFact::RelationOperationContractExtent)?;
     if domains.is_empty() {
         Ok(ExtentClassification::Bounded)
     } else {
@@ -417,6 +415,6 @@ pub fn simulation_extents(
     input: &PackageModelInput<'_>,
     refinement: &PackageRefinement<'_>,
     position_limit: u64,
-) -> Result<Vec<fsl_semantics::family::ClaimExtent>, &'static str> {
+) -> Result<Vec<fsl_semantics::family::ClaimExtent>, OperationContractFact> {
     simulation_facts(view, input, refinement, position_limit).map(|facts| facts.extents)
 }

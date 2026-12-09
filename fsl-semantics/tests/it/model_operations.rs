@@ -53,7 +53,7 @@ fn package_input<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> ModelPack
     packages
 }
 /// The original tc464_step5_a_non_reference_parameter_requires_no_population input, before observation construction.
-pub fn tc464_flag_source() -> (Vec<u8>, String) {
+pub(crate) fn tc464_flag_source() -> (Vec<u8>, String) {
     let flag = operation(
         "flag",
         json!([operation_parameter(
@@ -75,7 +75,7 @@ pub fn tc464_flag_source() -> (Vec<u8>, String) {
 }
 
 /// The original a_supertype_object_refuses_a_subtype_parameter_with_wrong_value_kind input, before observation construction.
-pub fn tc464_sub_target_source() -> (Vec<u8>, String) {
+pub(crate) fn tc464_sub_target_source() -> (Vec<u8>, String) {
     let probe_sub = operation(
         "probeSub",
         json!([operation_parameter(
@@ -98,7 +98,7 @@ pub fn tc464_sub_target_source() -> (Vec<u8>, String) {
 }
 
 /// The original an_out_of_range_argument_refuses_whatever_the_limits input, before observation construction.
-pub fn tc464_integer_argument_source() -> (Vec<u8>, String) {
+pub(crate) fn tc464_integer_argument_source() -> (Vec<u8>, String) {
     let probe_int = operation(
         "probeInt",
         json!([operation_parameter(
@@ -121,7 +121,7 @@ pub fn tc464_integer_argument_source() -> (Vec<u8>, String) {
 }
 
 /// The original a_creation_of_a_subtype_of_a_creates_grant_admits input, before observation construction.
-pub fn tc465_creates_subtype_document() -> Vec<u8> {
+pub(crate) fn tc465_creates_subtype_document() -> Vec<u8> {
     let config_version = "ix://example/config-version/ConfigVersion";
     add_sub_type(
         tc465_document_with(operation(
@@ -139,7 +139,7 @@ pub fn tc465_creates_subtype_document() -> Vec<u8> {
 }
 
 /// The owning state test's original source/model fixture.
-pub fn frame_test_document() -> Vec<u8> {
+pub(crate) fn frame_test_document() -> Vec<u8> {
     config_version_document(
         attempt_update_modifies_version_number(),
         Vec::new(),
@@ -149,12 +149,12 @@ pub fn frame_test_document() -> Vec<u8> {
 }
 
 /// The owning state test's original source/model fixture.
-pub const FRAME_CLAUSES: &str =
+pub(crate) const FRAME_CLAUSES: &str =
     "pre AttemptUpdatePre using v on Config::ConfigVersion::attemptUpdate \
     { true }\npost AttemptUpdatePost using v on Config::ConfigVersion::attemptUpdate { true }\n";
 
 /// The owning state test's original source/model fixture.
-pub const TC465_CLAUSES: &str =
+pub(crate) const TC465_CLAUSES: &str =
     "invariant ParentOrder using v on Config::ConfigVersion at current { \
     present(self.parent) implies deref(value(self.parent)).versionNumber < self.versionNumber }\n\
     post VersionUnchanged using v on Config::ConfigVersion::attemptUpdate { \
@@ -163,7 +163,7 @@ pub const TC465_CLAUSES: &str =
     reaches(self, target, parent) }\n\
     post ProbeHolds using v on Config::ConfigVersion::probe { true }\n";
 /// The original TC465 hierarchy input, with the caller's exact depth.
-pub fn tc465_deep_hierarchy_document(depth: usize) -> Vec<u8> {
+pub(crate) fn tc465_deep_hierarchy_document(depth: usize) -> Vec<u8> {
     let config_version = "ix://example/config-version/ConfigVersion";
     let type_name = |level: usize| format!("ix://example/config-version/Deep{level}");
     let mut envelope: serde_json::Value =
@@ -201,7 +201,7 @@ pub fn tc465_deep_hierarchy_document(depth: usize) -> Vec<u8> {
 // Original state-clause model inputs, shared with the S4 formatter tests.
 /// `attemptUpdate` with `modifies: [versionNumber]`, no parameters, result
 /// `Boolean` -- TC-458's own operation, reused verbatim by name.
-pub fn attempt_update_modifies_version_number() -> serde_json::Value {
+pub(crate) fn attempt_update_modifies_version_number() -> serde_json::Value {
     operation(
         "attemptUpdate",
         json!([]),
@@ -215,7 +215,7 @@ pub fn attempt_update_modifies_version_number() -> serde_json::Value {
 }
 
 /// `attemptUpdate` with `modifies: [versionNumber, parent]` (TC-459 step 4).
-pub fn attempt_update_modifies_version_and_parent() -> serde_json::Value {
+pub(crate) fn attempt_update_modifies_version_and_parent() -> serde_json::Value {
     operation(
         "attemptUpdate",
         json!([]),
@@ -233,7 +233,7 @@ pub fn attempt_update_modifies_version_and_parent() -> serde_json::Value {
 
 /// `probe(target: ConfigVersion)`, no result, empty frame (TC-459 step 5,
 /// TC-466 step 3's fixture variant).
-pub fn probe_operation() -> serde_json::Value {
+pub(crate) fn probe_operation() -> serde_json::Value {
     let config_version = "ix://example/config-version/ConfigVersion";
     operation(
         "probe",
@@ -246,7 +246,7 @@ pub fn probe_operation() -> serde_json::Value {
 /// `document` with `Other`, an object type unrelated to `ConfigVersion` (no
 /// supertypes, nothing specializes it), and the population `others` whose
 /// only declared member is `Other`.
-pub fn with_unrelated_population(document: Vec<u8>) -> Vec<u8> {
+pub(crate) fn with_unrelated_population(document: Vec<u8>) -> Vec<u8> {
     let mut envelope: serde_json::Value = serde_json::from_slice(&document).expect("valid JSON");
     let other = "ix://example/config-version/Other";
     let others = "ix://example/config-version/others";
@@ -286,18 +286,18 @@ pub fn with_unrelated_population(document: Vec<u8>) -> Vec<u8> {
     serde_json::to_vec(&envelope).expect("valid JSON")
 }
 
-pub fn tc465_document_with(operation: serde_json::Value) -> Vec<u8> {
+pub(crate) fn tc465_document_with(operation: serde_json::Value) -> Vec<u8> {
     config_version_document_with_operations(vec![operation, probe_operation()])
 }
 
-pub fn tc465_document() -> Vec<u8> {
+pub(crate) fn tc465_document() -> Vec<u8> {
     tc465_document_with(attempt_update_modifies_version_and_parent())
 }
 
 /// [`tc465_document`], with `attemptUpdate` modifying `[parent]` only
 /// (row 27: an authorized-elsewhere change outside `modifies` must still
 /// refuse).
-pub fn tc465_document_with_frame_modifies_parent_only() -> Vec<u8> {
+pub(crate) fn tc465_document_with_frame_modifies_parent_only() -> Vec<u8> {
     tc465_document_with(operation(
         "attemptUpdate",
         json!([]),
@@ -316,7 +316,7 @@ pub fn tc465_document_with_frame_modifies_parent_only() -> Vec<u8> {
 /// operations` has no set-field builder), matching the ad hoc envelope
 /// patching [`config_version_document_with_population`] already uses for
 /// its own extra population.
-pub fn tc465_document_with_set_field() -> Vec<u8> {
+pub(crate) fn tc465_document_with_set_field() -> Vec<u8> {
     let document = tc465_document();
     let mut envelope: serde_json::Value = serde_json::from_slice(&document).expect("valid JSON");
     let config_version = "ix://example/config-version/ConfigVersion";
@@ -351,7 +351,7 @@ pub fn tc465_document_with_set_field() -> Vec<u8> {
 /// [`tc465_document`], with an extra object type `Note` declared but named
 /// by no population's `members` (row 32: check 6.1's wrong-role-mapping
 /// for an object whose type is not a member type of its population).
-pub fn tc465_document_with_note_type() -> Vec<u8> {
+pub(crate) fn tc465_document_with_note_type() -> Vec<u8> {
     let document = tc465_document();
     let mut envelope: serde_json::Value = serde_json::from_slice(&document).expect("valid JSON");
     let note = "ix://example/config-version/Note";
@@ -385,7 +385,7 @@ pub fn tc465_document_with_note_type() -> Vec<u8> {
 /// cross-type test: a grant on `ConfigVersion::versionNumber` must never
 /// authorize a write to `Tag::versionNumber`, a same-named field of an
 /// unrelated type).
-pub fn tc465_document_with_tag_type_sharing_a_field_name() -> Vec<u8> {
+pub(crate) fn tc465_document_with_tag_type_sharing_a_field_name() -> Vec<u8> {
     let document = tc465_document_with(attempt_update_modifies_version_number());
     let mut envelope: serde_json::Value = serde_json::from_slice(&document).expect("valid JSON");
     let tag = "ix://example/config-version/Tag";
@@ -435,7 +435,7 @@ pub fn tc465_document_with_tag_type_sharing_a_field_name() -> Vec<u8> {
 /// only, plus `Sub` (a subtype of `ConfigVersion` and a member of
 /// `config_history`) declaring `version`, which redefines
 /// `ConfigVersion::versionNumber` under another name.
-pub fn tc465_document_with_sub_redefining_version_number() -> Vec<u8> {
+pub(crate) fn tc465_document_with_sub_redefining_version_number() -> Vec<u8> {
     let document = add_sub_type(
         tc465_document_with(attempt_update_modifies_version_number()),
         &["ix://example/config-version/config_history"],
@@ -480,7 +480,7 @@ pub fn tc465_document_with_sub_redefining_version_number() -> Vec<u8> {
 /// type of `config_history`", `TC-465-admission-refuses-each-input-defect.md:67`
 /// -- not merely covered by conformance, so check 6.1 never refuses a `Sub`
 /// object as an undeclared member type).
-pub fn tc465_document_with_sub_subtype() -> Vec<u8> {
+pub(crate) fn tc465_document_with_sub_subtype() -> Vec<u8> {
     add_sub_type(
         tc465_document(),
         &["ix://example/config-version/config_history"],
@@ -490,7 +490,7 @@ pub fn tc465_document_with_sub_subtype() -> Vec<u8> {
 /// Appends object type `Sub` (`supertypes: [ConfigVersion]`, no fields or
 /// operations of its own) to `document`, and declares it a member of every
 /// population in `populations` (by identity).
-pub fn add_sub_type(document: Vec<u8>, populations: &[&str]) -> Vec<u8> {
+pub(crate) fn add_sub_type(document: Vec<u8>, populations: &[&str]) -> Vec<u8> {
     let mut envelope: serde_json::Value = serde_json::from_slice(&document).expect("valid JSON");
     let config_version = "ix://example/config-version/ConfigVersion";
     let sub = "ix://example/config-version/Sub";
@@ -537,14 +537,14 @@ pub fn add_sub_type(document: Vec<u8>, populations: &[&str]) -> Vec<u8> {
 /// so declaring `archive`'s member as `Sub` (not `ConfigVersion`) keeps
 /// `config_history` the sole population `ConfigVersion`'s own clauses
 /// resolve against -- no S3 `ambiguous_declaration`/`ambiguous-name`.
-pub fn tc465_document_with_archive_population() -> Vec<u8> {
+pub(crate) fn tc465_document_with_archive_population() -> Vec<u8> {
     with_archive_population(tc465_document())
 }
 
 /// `document` with `Sub` (see [`add_sub_type`]) and the unbounded
 /// population `archive` whose only declared member is `Sub`
 /// ([`tc465_document_with_archive_population`]).
-pub fn with_archive_population(document: Vec<u8>) -> Vec<u8> {
+pub(crate) fn with_archive_population(document: Vec<u8>) -> Vec<u8> {
     let document = add_sub_type(document, &[]);
     let mut envelope: serde_json::Value = serde_json::from_slice(&document).expect("valid JSON");
     let sub = "ix://example/config-version/Sub";
@@ -569,7 +569,7 @@ pub fn with_archive_population(document: Vec<u8>) -> Vec<u8> {
 /// [`tc465_document_with_archive_population`], with `attemptUpdate`
 /// modifying `[versionNumber]` only (row 40: a `parent` change anywhere,
 /// in any population, must be unauthorized).
-pub fn tc465_document_with_archive_population_and_narrow_frame() -> Vec<u8> {
+pub(crate) fn tc465_document_with_archive_population_and_narrow_frame() -> Vec<u8> {
     let document = tc465_document_with_archive_population();
     let mut envelope: serde_json::Value = serde_json::from_slice(&document).expect("valid JSON");
     let config_version = "ix://example/config-version/ConfigVersion";

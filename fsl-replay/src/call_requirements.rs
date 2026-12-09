@@ -9,21 +9,17 @@
 //! reaches [`run_with_requirements`] and its result types through the
 //! `fsl_replay` root and never names [`crate::spine`] (FR-060 T12-A).
 
-use filament_exact::{planned_equality, Cancel, Meter, Outcome, Value};
+use filament_exact::{planned_equality, Meter, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::{RequestIndex, SourceIdentity};
+use fsl_foundation::RequestIndex;
 use fsl_semantics::check::{Capability, RequirementMap};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-use crate::spine::{
-    default_accounting, Call, CallArgument, CallOutcome, DependencyInput, ProfileCatalogInput,
-    RunRefusal, SpineLimits,
-};
+use crate::spine::{default_accounting, Call, CallArgument, CallOutcome, RunRefusal, RunRequest};
 
 /// One requirement item of the selected call: the record's occurrence key and
 /// the item's request index (FR-075), the position of the key in the
@@ -175,124 +171,39 @@ impl RunWithRequirements {
     }
 }
 
-/// Compile `run.bytes` once, call `run.call`'s function as FR-100's
-/// [`run`](crate::spine::run) does, and return the call's
-/// outcome with the requirement items whose owner is the selected function
-/// (FR-395). Arguments do not select items: the members of a call whose
-/// outcome is refused, undefined or incomplete are those of a completed call.
+/// Compile the request's unit once, call its function as FR-100's
+/// [`run`](crate::spine::run) does, and return the call's outcome with the
+/// requirement items whose owner is the selected function (FR-395).
+/// Arguments do not select items: the members of a call whose outcome is
+/// refused, undefined or incomplete are those of a completed call.
+///
+/// `read` is handed the checked unit the call was compiled into and the
+/// call's requirement items once the call has run, and what it returns comes
+/// back beside the run (FR-961 step 3). It sees the same compile as the call,
+/// so what it settles describes the package that was executed; it is not
+/// called when the run refuses before the call.
+///
+/// # Errors
 ///
 /// The refusals are `run`'s, and a refusal before the call returns no
 /// members. A `value-validity` record with no owner, or one whose owner names
 /// no function of the package, is a `RunRefusal::Fault` of stage `spine-run`
 /// and invariant `requirement-owner-known`.
-pub fn run_with_requirements(
-    run: &RequirementsRun<'_>,
-) -> Result<RunWithRequirements, Box<RunRefusal>> {
-    run_with_requirements_reading(run, |_, _| ()).map(|(run, ())| run)
-}
-
-/// Read the selected call's requirement items from an already checked unit.
-/// This is the compile-reuse counterpart of `run_with_requirements` for a
-/// caller that has already executed the call against that checked package.
-pub fn call_requirements_for(
-    checked: &crate::spine::CheckedUnit,
-    call: &crate::spine::Call,
-) -> Result<CallRequirements, Box<RunRefusal>> {
-    let graph = checked.package().graph();
-    let members = associate(graph.requirements(), graph, &call.function)
-        .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
-    Ok(CallRequirements::new(call, members))
-}
-
-/// The inputs of one [`run_with_requirements`] or
-/// [`run_with_requirements_reading`] run: `run`'s
-/// arguments (FR-100), the request's fields, the object context and the
-/// cancel handle.
-pub struct RequirementsRun<'a> {
-    /// The program's source identity.
-    pub source: SourceIdentity,
-    /// The package name the program compiles under.
-    pub package_name: String,
-    /// The program's request-selected path.
-    pub path: &'a str,
-    /// The program's bytes.
-    pub bytes: &'a [u8],
-    /// The admitted domain packages.
-    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    /// The supplied library dependencies.
-    pub dependencies: &'a DependencyInput,
-    /// The spine's stage limits.
-    pub limits: SpineLimits,
-    /// The call.
-    pub call: &'a Call,
-    /// The call's object context.
-    pub objects: &'a ObjectEnvironment,
-    /// The run's cancel handle.
-    pub cancel: &'a Cancel,
-}
-
-/// [`run_with_requirements`], handing `read` the checked unit the call was
-/// compiled into and the call's requirement items once the call has run, and
-/// returning what `read` returns beside the run (FR-961 step 3). `read` sees
-/// the same compile as the call, so what it settles describes the package
-/// that was executed; it is not called when the run refuses before the call.
-///
-/// # Errors
-///
-/// As [`run_with_requirements`].
-pub fn run_with_requirements_reading<T>(
-    run: &RequirementsRun<'_>,
-    read: impl FnOnce(&crate::spine::CheckedUnit, &CallRequirements) -> T,
-) -> Result<(RunWithRequirements, T), Box<RunRefusal>> {
-    run_with_requirements_reading_and_profile_catalog(run, None, read)
-}
-
-/// [`run_with_requirements_reading`] with the request's optional extension
-/// catalog available while the program is parsed and checked.
-pub fn run_with_requirements_reading_and_profile_catalog<T>(
-    run: &RequirementsRun<'_>,
-    profile_catalog: Option<ProfileCatalogInput<'_>>,
-    read: impl FnOnce(&crate::spine::CheckedUnit, &CallRequirements) -> T,
-) -> Result<(RunWithRequirements, T), Box<RunRefusal>> {
-    run_with_requirements_reading_and_profile_catalog_and_integer_division(
-        run,
-        profile_catalog,
-        None,
-        read,
-    )
-}
-
-/// [`run_with_requirements_reading_and_profile_catalog`] with an optional
-/// caller-selected integer-division law for the program unit (FR-767).
 #[implements("FR-621-AC-31")]
-pub fn run_with_requirements_reading_and_profile_catalog_and_integer_division<T>(
-    run: &RequirementsRun<'_>,
-    profile_catalog: Option<ProfileCatalogInput<'_>>,
-    integer_division: Option<crate::AdmittedIntegerDivision>,
+pub fn run_with_requirements<T>(
+    request: RunRequest<'_>,
     read: impl FnOnce(&crate::spine::CheckedUnit, &CallRequirements) -> T,
 ) -> Result<(RunWithRequirements, T), Box<RunRefusal>> {
-    let library_name = package_name_of(&run.package_name)?;
-    let (outcome, (requirements, read)) = crate::spine::run_reading_with_integer_division(
-        run.source.clone(),
-        run.package_name.clone(),
-        run.path,
-        run.bytes,
-        run.packages,
-        run.dependencies,
-        run.limits,
-        run.call,
-        run.objects,
-        &fsl_eval::execution::SuppliedBackends::default(),
-        &fsl_eval::execution::PrepareLimits::default(),
-        profile_catalog,
-        integer_division,
+    let library_name = package_name_of(&request.unit.package_name)?;
+    let call = request.call;
+    let (outcome, (requirements, read)) = crate::spine::run_reading_with_policy(
+        request,
         crate::spine::CallEmissionPolicy::Requirements,
-        run.cancel,
         |checked, _, _, selections| {
             let graph = checked.package().graph();
-            let members = associate(graph.requirements(), graph, &run.call.function)
+            let members = associate(graph.requirements(), graph, &call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
-            let requirements = CallRequirements::new(run.call, members)
+            let requirements = CallRequirements::new(call, members)
                 .with_temporal_selections(Arc::from(selections));
             let read = read(checked, &requirements);
             Ok((requirements, read))
@@ -306,6 +217,19 @@ pub fn run_with_requirements_reading_and_profile_catalog_and_integer_division<T>
         },
         read,
     ))
+}
+
+/// Read the selected call's requirement items from an already checked unit.
+/// This is the compile-reuse counterpart of `run_with_requirements` for a
+/// caller that has already executed the call against that checked package.
+pub fn call_requirements_for(
+    checked: &crate::spine::CheckedUnit,
+    call: &crate::spine::Call,
+) -> Result<CallRequirements, Box<RunRefusal>> {
+    let graph = checked.package().graph();
+    let members = associate(graph.requirements(), graph, &call.function)
+        .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
+    Ok(CallRequirements::new(call, members))
 }
 
 /// The library name the manifest's package name spells.
@@ -353,7 +277,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::spine::{self, ParseRequest};
+    use crate::spine::{self, DependencyInput, ParseRequest, SpineLimits};
+    use filament_exact::Cancel;
 
     const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
@@ -385,11 +310,13 @@ mod tests {
         .into_value();
         let unit = spine::check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )
         .expect("checks")
         .into_value();

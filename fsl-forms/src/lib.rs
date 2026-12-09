@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! S2: parsed semantic forms, produced from a lossless CST with no error or
 //! recovery node (ADR-011 §2.1 E2; ADR-012 §3, §4.3).
 //!

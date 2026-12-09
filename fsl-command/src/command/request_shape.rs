@@ -21,7 +21,7 @@ use super::{CompleteRunSelection, ExportSelection, Result, RunCause};
 pub(super) enum Family {
     /// `run` and its variants.
     Run,
-    /// `prepare_run`, `prepare_run_with_overrides`, `read_clause_run_request`.
+    /// `prepare_run`, `read_clause_run_request`.
     RunReader,
     /// `compile` and its variants.
     Compile,
@@ -33,7 +33,7 @@ pub(super) enum Family {
     Generate,
     /// `monitor`.
     Monitor,
-    /// `export_with_limits_and_overrides`, with its selection.
+    /// `run` of an export request, with its selection.
     Export(ExportSelection),
 }
 
@@ -320,7 +320,7 @@ const EXPORT_EVIDENCE: &[Entry] = &[
     required(
         "export_evidence",
         Shape::Leaf(
-            "{\"artifact\":\"bounded.cfg\",\"obligation\":\"Bounded\",\"package\":{\"generator\":{\"identity\":\"filament-spec-language\",\"version\":\"0.3.0\"},\"limits\":{\"export.nodes\":100000,\"export.output_bytes\":16777216,\"export.work_units\":16777216},\"source_package\":{\"identity\":\"contracts:counter\",\"version\":\"1\"},\"target_profile\":\"filament.output.tla2/v1\"},\"tool\":\"tlc\"}",
+            "{\"artifact\":\"bounded.cfg\",\"obligation\":\"Bounded\",\"package\":{\"generator\":{\"identity\":\"filament-spec-language\",\"version\":\"0.2.4\"},\"limits\":{\"export.nodes\":100000,\"export.output_bytes\":16777216,\"export.work_units\":16777216},\"source_package\":{\"identity\":\"contracts:counter\",\"version\":\"1\"},\"target_profile\":\"filament.output.tla2/v1\"},\"tool\":\"tlc\"}",
         ),
     ),
 ];
@@ -437,11 +437,15 @@ const REPLAY: &[Entry] = &[
     required(
         crate::replay_request::MEMBERS[13],
         Shape::Leaf(
-            "[{\"authority\":\"example\",\"bytes_path\":\"entry.fsl\",\"identity\":\"entry\"}]",
+            "[{\"authority\":\"example\",\"bytes_path\":\"entry.fsl\",\"identity\":\"entry\"},{\"authority\":\"example\",\"bytes_path\":\"source-invocation.json\",\"identity\":\"replay-example-invocation\"},{\"authority\":\"example\",\"bytes_path\":\"source-pre.json\",\"identity\":\"replay-example-pre\"}]",
         ),
     ),
     // A function target replayed from an input names the invocation it replays.
     Entry::Conditional(field("invocation", Shape::Leaf(REPLAY_INVOCATION))),
+    Entry::Conditional(field(
+        "observation",
+        Shape::Leaf("{\"authority\":\"example\",\"identity\":\"replay-example-pre\"}"),
+    )),
 ];
 
 fn export_shape(selection: ExportSelection) -> &'static [Entry] {
@@ -1067,7 +1071,7 @@ const NODE_PACKAGE: &str = "{\"lock\":{\"sources\":[{\"authority\":\"example\",\
 const REPLAY_TARGET: &str = "{\"arguments\":false,\"members\":{\"function\":\"entry\"},\"occurrence_key\":{\"node_id\":{\"ordinal\":0,\"package\":\"example\",\"path\":[\"entry\"]},\"ordinal\":\"0\",\"role\":\"declaration\"},\"over\":null}";
 macro_rules! replay_invocation_json {
     () => {
-        "{\"authority\":\"example\",\"identity\":\"entry\",\"revision\":\"1\",\"revision_namespace\":\"example\"}"
+        "{\"authority\":\"example\",\"identity\":\"replay-example-invocation\",\"revision\":\"1\",\"revision_namespace\":\"example\"}"
     };
 }
 const REPLAY_INVOCATION: &str = replay_invocation_json!();
@@ -1134,6 +1138,22 @@ mod tests {
         assert!(!is_missing_member(&wrong));
     }
 
+    /// An export consults no negotiator.
+    struct Unconsulted;
+
+    impl fsl_analyze::analyze::document::Negotiate for Unconsulted {
+        fn negotiate(
+            &self,
+            _item: &fsl_analyze::analyze::ClaimItem,
+            _candidates: &fsl_route::CandidateOutcome,
+        ) -> (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ) {
+            panic!("an export negotiates no item")
+        }
+    }
+
     /// The public evidence example must bind against the package re-derived
     /// from the source and model it names before reaching FR-1022's pending
     /// capability result.
@@ -1192,12 +1212,12 @@ mod tests {
                 .all(|name| std::env::var_os(name).is_none()),
             "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
         );
-        let result = super::super::export_with_limits_and_overrides(
-            &path,
-            ExportSelection::Evidence,
-            RunLimits::default(),
-            &RequestOverrides::default(),
-        )
+        let result = super::super::run(&crate::command::RunRequest {
+            export: Some(ExportSelection::Evidence),
+            limits: RunLimits::default(),
+            overrides: RequestOverrides::default(),
+            ..crate::command::RunRequest::new(&path, &Unconsulted)
+        })
         .unwrap();
         // FR-1022 (QSL-4108): after binding, an absent tool settles the typed
         // `tool-unavailable` evidence result, which names the re-derived package.

@@ -14,8 +14,10 @@
 //! [`ModelSystem::actions`] and [`ModelSystem::weighted_steps`] give the
 //! probabilistic structure of a state's successors.
 
+mod admission_failure;
 mod application;
-pub(super) use crate::fault::admission_failure as fault;
+pub(super) use admission_failure::fault;
+use admission_failure::refused;
 mod behaviours;
 mod clock_domain;
 pub use clock_domain::ClockDomainRefusal;
@@ -88,6 +90,10 @@ pub use model_based_test::{
 mod key_budget;
 mod letters;
 pub use behaviours::{model_behaviours, BehaviourState, BehavioursEnd};
+pub(crate) use key_budget::{
+    own_clause_outcome, own_declaration, own_effective, own_reference, own_semantic_incomplete,
+    own_transition, own_value, OwnershipScope,
+};
 pub use key_budget::{
     ModelKeyBudget, ModelKeyError, ModelKeyExpansionError, ModelKeyPurpose, ModelKeyResultBudget,
 };
@@ -147,7 +153,9 @@ use fsl_semantics::model::state::{StateField, StateModel};
 
 use crate::model_subject::ModelInstance;
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop, StateFindings};
-use crate::simulation::explore::{explore_request, Exploration, Limits, TransitionSystem};
+use crate::simulation::explore::{
+    explore_request, Exploration, ExplorationLimits, TransitionSystem,
+};
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
 use crate::simulation::order::{expand, sorted_initial, Expanded};
@@ -159,8 +167,10 @@ use crate::simulation::sample::{
     sample_request, sample_request_observed_using, sample_request_until, ObservedSample,
     ObserverDecision, SampleObservation, SampleRequest,
 };
-use crate::simulation::trace::{ReplayError, SampleProvenance, Step, StopReason, Trace};
-use crate::value::QualifiedName;
+use crate::simulation::trace::{
+    ReplayError, SampleProvenance, SimulationTraceStep, StopReason, Trace,
+};
+use fsl_foundation::QualifiedName;
 
 struct UnmeteredModelKeyBudget;
 
@@ -263,13 +273,13 @@ pub use contract::{
     BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal,
     OperationCases, OperationStep, PreconditionCase, UndecidedContract,
 };
-pub use contracts::{verdict, Verdict};
+pub use contracts::{verdict, ClauseEvaluationVerdict};
 use encode::declaration_text;
 pub use encode::{
-    canonical_json, declaration_identity_text, encode_reference, package_value_json,
-    parse_reference, reference_canonical_text, run_declaration_name, run_value_bytes,
-    typed_value_json, typed_value_json_with_enum_members, value_json, ModelKey, RunValueBudget,
-    RunValueContext, SingleOwnerRunBudget,
+    admit_json_payload_ownership, canonical_json, declaration_identity_text, encode_reference,
+    package_value_json, parse_reference, reference_canonical_text, run_declaration_name,
+    run_value_bytes, typed_value_json, typed_value_json_with_enum_members, value_json, ModelKey,
+    RunValueBudget, RunValueContext, SingleOwnerRunBudget,
 };
 pub(crate) use footprints::DiagnosticFootprintError;
 pub use footprints::{FootprintError, FootprintViolation, WithinStop};
@@ -1955,6 +1965,16 @@ impl ModelSystem<'_> {
             .and_then(filament_exact::Cancel::cause)
     }
 
+    /// The actual shared cancellation handle of the active native request.
+    /// Cloning the handle neither clears its cause nor replaces its owner.
+    #[implements("FR-226-AC-13")]
+    pub fn plan_cancel_handle(&self) -> Option<filament_exact::Cancel> {
+        self.request_cancel
+            .lock()
+            .expect("request cancellation lock")
+            .clone()
+    }
+
     /// Share cancellation with expansion and every evaluation charge.
     /// Diagnostic systems observe the signal without adopting its token.
     #[implements("FR-226-AC-13")]
@@ -2185,10 +2205,6 @@ impl crate::simulation::ConflictingIdentity {
             ],
         )
     }
-}
-
-fn refused(code: Code, cause: &'static str, fields: &[(&'static str, String)]) -> AdmissionFailure {
-    AdmissionFailure::Refused(Box::new(record(code, cause, fields)))
 }
 
 fn record(code: Code, cause: &'static str, fields: &[(&'static str, String)]) -> AdmissionRecord {
@@ -3033,9 +3049,10 @@ impl<'a> ModelSystem<'a> {
             Some(StateModel::from_prepared_models(
                 request.input.model_inputs(),
                 request.input.types,
-                request.input.normalized_models().ok_or_else(|| {
-                    crate::fault::admission_failure("missing-prepared-model-owners")
-                })?,
+                request
+                    .input
+                    .normalized_models()
+                    .ok_or_else(|| fault("missing-prepared-model-owners"))?,
             )?)
         } else {
             None
@@ -3247,9 +3264,7 @@ impl<'a> ModelSystem<'a> {
                         .flatten()
                     {
                         let Some(type_key) = model.type_key(object.object_type().clone()) else {
-                            return Err(crate::fault::admission_failure(
-                                "admitted-universe-object-type",
-                            ));
+                            return Err(fault("admitted-universe-object-type"));
                         };
                         let key = (population.key.clone(), object.object().as_str().to_owned());
                         if supplied_types
@@ -3450,7 +3465,7 @@ impl<'a> ModelSystem<'a> {
         input
             .terminals
             .as_ref()
-            .map_err(|_| crate::fault::admission_failure("terminal-nodes-resolve"))?;
+            .map_err(|_| fault("terminal-nodes-resolve"))?;
         let clauses = Self::clauses_of(&input.state_clauses)?;
         let probabilistic = probabilistic::Tables::of(
             input.probabilistic,
@@ -3667,6 +3682,367 @@ impl<'a> ModelSystem<'a> {
         };
         let result = key_budget::admit_state_clone(state, Some(&scope)).map(|()| state.clone());
         scope.finish_key(result)
+    }
+
+    /// Write an admitted typed value using this model's original typing owner.
+    ///
+    /// # Errors
+    /// Original identity, work, storage and cancellation refusals.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
+    pub fn write_value_with_budget<S: filament_canonical::Sink + ?Sized>(
+        &self,
+        value: &Value,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), ModelKeyError> {
+        encode::write_value_into(value, self.typing(), identity, budget, cancel, writer)
+    }
+
+    /// Resolve only a genuine admitted population member, cloning its stored
+    /// identity after the existing reference-copy owner grants the allocation.
+    /// Unknown or ambiguous labels, foreign types and unheld identities return None.
+    ///
+    /// # Errors
+    /// Original work, storage and cancellation refusals.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
+    pub fn recording_reference_with_budget(
+        &self,
+        population: &str,
+        key: &str,
+        declared: &EffectiveId,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<ObjectReference>, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            // Labels are compared against complete original declaration text;
+            // no segment splitting or suffix matching creates a binding.
+            let mut selected = None;
+            let mut populations = self.populations.iter();
+            loop {
+                scope.work(1)?;
+                let Some(candidate) = populations.next() else {
+                    break;
+                };
+                if scope
+                    .compare(candidate.key.node.as_bytes(), population.as_bytes())?
+                    .is_eq()
+                {
+                    if selected.is_some() {
+                        return Ok(None);
+                    }
+                    selected = Some(candidate);
+                }
+            }
+            let Some(selected) = selected else {
+                return Ok(None);
+            };
+            let Some(actual_key) = self.recording_population_key(selected, key, &scope)? else {
+                return Ok(None);
+            };
+            let held = self.recording_reference_components(
+                selected,
+                actual_key,
+                declared,
+                &scope,
+                |_, _| Ok(true),
+            )?;
+            let Some((universe, actual)) = held else {
+                return Ok(None);
+            };
+            key_budget::admit_reference_components_clone(actual, actual_key, Some(&scope))?;
+            // All three components originate in original admitted metadata. The
+            // existing copy owner grants the Box/owner-chain/text allocations.
+            let object = filament_exact::ObjectId::new(actual_key.to_owned())
+                .expect("an original admitted object key is nonempty");
+            Ok(Some(ObjectReference::new(
+                universe.clone(),
+                actual.clone(),
+                object,
+            )))
+        })();
+        scope.finish_key(result)
+    }
+
+    /// Check a borrowed caller root against this model's original admitted objects.
+    ///
+    /// All three identity components must match one original member. Population
+    /// names are read only from this owner; the supplied root creates no binding.
+    /// No reference or identity component is copied by this operation.
+    ///
+    /// # Errors
+    /// Original caller work, storage, allocation or cancellation refusals.
+    #[implements("FR-896-AC-12", "FR-895-AC-57", "FR-895-AC-58")]
+    pub fn recording_root_reference_with_budget(
+        &self,
+        reference: &ObjectReference,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<bool, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            let mut populations = self.populations.iter();
+            loop {
+                scope.work(1)?;
+                let Some(selected) = populations.next() else {
+                    return Ok(false);
+                };
+                let Some(actual_key) =
+                    self.recording_population_key(selected, reference.object().as_str(), &scope)?
+                else {
+                    continue;
+                };
+                let held = self.recording_reference_components(
+                    selected,
+                    actual_key,
+                    reference.object_type(),
+                    &scope,
+                    |universe, actual| {
+                        let mut before =
+                            |request| Self::recording_reference_funding(&scope, request);
+                        let universe_order = universe
+                            .root_type()
+                            .compare_with_funding(reference.universe().root_type(), &mut before)
+                            .map_err(|error| {
+                                Self::recording_reference_comparison_error(&scope, error)
+                            })?;
+                        if universe_order.is_ne() {
+                            return Ok(false);
+                        }
+                        actual
+                            .compare_with_funding(reference.object_type(), &mut before)
+                            .map(std::cmp::Ordering::is_eq)
+                            .map_err(|error| {
+                                Self::recording_reference_comparison_error(&scope, error)
+                            })
+                    },
+                )?;
+                if held.is_some() {
+                    return Ok(true);
+                }
+            }
+        })();
+        scope.finish_key(result)
+    }
+
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
+    fn recording_reference_funding(
+        scope: &key_budget::KeyScope<'_>,
+        request: filament_exact::ValueFundingRequest,
+    ) -> Result<(), crate::simulation::ExpansionStop> {
+        use key_budget::KeyPolicy;
+        match request {
+            filament_exact::ValueFundingRequest::Work { units } => scope.work(units),
+            filament_exact::ValueFundingRequest::Reserve { bytes } => scope.admit(bytes),
+            // Borrowed type and identity comparison initializes no owned payload.
+            _ => Err(scope.fail(ModelKeyError::Unsupported("owned conformance projection"))),
+        }
+    }
+
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
+    fn recording_reference_comparison_error(
+        scope: &key_budget::KeyScope<'_>,
+        error: filament_exact::ValueFundingError<crate::simulation::ExpansionStop>,
+    ) -> crate::simulation::ExpansionStop {
+        use key_budget::KeyPolicy;
+        match error {
+            filament_exact::IdentityCopyError::Policy(error) => error,
+            filament_exact::IdentityCopyError::Allocation { requested } => {
+                scope.fail(ModelKeyError::Encoding(
+                    crate::simulation::EncodingRefusal::Allocation { requested },
+                ))
+            }
+            filament_exact::IdentityCopyError::Capacity { .. } => {
+                scope.fail(ModelKeyError::SizeOverflow)
+            }
+        }
+    }
+
+    #[implements("FR-895-AC-56", "FR-895-AC-57", "FR-896-AC-12")]
+    fn recording_population_key<'m>(
+        &'m self,
+        selected: &fsl_semantics::model::state::StatePopulation,
+        key: &str,
+        scope: &key_budget::KeyScope<'_>,
+    ) -> Result<Option<&'m str>, crate::simulation::ExpansionStop> {
+        use key_budget::KeyPolicy;
+        let mut members = None;
+        let mut universes = self.universes.iter();
+        loop {
+            scope.work(1)?;
+            let Some((candidate, keys)) = universes.next() else {
+                break;
+            };
+            if scope
+                .compare(
+                    candidate.package.as_bytes(),
+                    selected.key.package.as_bytes(),
+                )?
+                .is_eq()
+                && scope
+                    .compare(candidate.node.as_bytes(), selected.key.node.as_bytes())?
+                    .is_eq()
+            {
+                members = Some(keys);
+                break;
+            }
+        }
+        let Some(members) = members else {
+            return Ok(None);
+        };
+        let mut actual_key = None;
+        let mut keys = members.iter();
+        loop {
+            scope.work(1)?;
+            let Some(candidate) = keys.next() else { break };
+            if scope.compare(candidate.as_bytes(), key.as_bytes())?.is_eq() {
+                actual_key = Some(candidate.as_str());
+                break;
+            }
+        }
+        let Some(actual_key) = actual_key else {
+            return Ok(None);
+        };
+        Ok(Some(actual_key))
+    }
+
+    #[implements("FR-895-AC-56", "FR-895-AC-57", "FR-896-AC-12")]
+    fn recording_reference_components<'m>(
+        &'m self,
+        selected: &fsl_semantics::model::state::StatePopulation,
+        actual_key: &str,
+        declared: &EffectiveId,
+        scope: &key_budget::KeyScope<'_>,
+        mut accept: impl FnMut(
+            &UniverseId,
+            &EffectiveId,
+        ) -> Result<bool, crate::simulation::ExpansionStop>,
+    ) -> Result<Option<(&'m UniverseId, &'m EffectiveId)>, crate::simulation::ExpansionStop> {
+        use key_budget::KeyPolicy;
+        let conforms = |actual: &EffectiveId, expected: &EffectiveId| {
+            self.types
+                .conforms_with_funding_ref(actual, expected, &mut |request| {
+                    Self::recording_reference_funding(scope, request)
+                })
+                .map_err(|error| match error {
+                    filament_semantic_value::declaration::AdmissionWorkError::Caller(error) => {
+                        error
+                    }
+                    filament_semantic_value::declaration::AdmissionWorkError::Environment(_) => {
+                        scope.fail(ModelKeyError::Unsupported(
+                            "native reference type admission",
+                        ))
+                    }
+                })
+        };
+        let mut covered =
+            |actual_type: &DeclarationKey,
+             universe: &UniverseId|
+             -> Result<Option<&EffectiveId>, crate::simulation::ExpansionStop> {
+                let Some(actual) = self
+                    .model
+                    .type_identity_with_work(actual_type, &mut |units| scope.work(units))?
+                else {
+                    return Ok(None);
+                };
+                if !accept(universe, actual)? {
+                    return Ok(None);
+                }
+                if !conforms(actual, declared)? {
+                    return Ok(None);
+                }
+                let mut member_types = selected.member_types.iter();
+                loop {
+                    scope.work(1)?;
+                    let Some(member_type) = member_types.next() else {
+                        return Ok(None);
+                    };
+                    let Some(member_type) = self
+                        .model
+                        .type_identity_with_work(member_type, &mut |units| scope.work(units))?
+                    else {
+                        continue;
+                    };
+                    if conforms(actual, member_type)? {
+                        return Ok(Some(actual));
+                    }
+                }
+            };
+        let mut held = None;
+        let mut admitted = self.admitted_types.iter();
+        loop {
+            scope.work(1)?;
+            let Some(((universe, member), actual_type)) = admitted.next() else {
+                break;
+            };
+            if !scope
+                .compare(member.as_bytes(), actual_key.as_bytes())?
+                .is_eq()
+            {
+                continue;
+            }
+            if let Some(actual) = covered(actual_type, universe)? {
+                if held.is_some() {
+                    return Ok(None);
+                }
+                held = Some((universe, actual));
+            }
+        }
+        let mut split = self.split_identities.iter();
+        loop {
+            scope.work(1)?;
+            let Some(((universe, member), records)) = split.next() else {
+                break;
+            };
+            if !scope
+                .compare(member.as_bytes(), actual_key.as_bytes())?
+                .is_eq()
+            {
+                continue;
+            }
+            let mut records = records.iter();
+            loop {
+                scope.work(1)?;
+                let Some((population, actual_type)) = records.next() else {
+                    break;
+                };
+                if !scope
+                    .compare(
+                        population.package.as_bytes(),
+                        selected.key.package.as_bytes(),
+                    )?
+                    .is_eq()
+                    || !scope
+                        .compare(population.node.as_bytes(), selected.key.node.as_bytes())?
+                        .is_eq()
+                {
+                    continue;
+                }
+                if let Some(actual) = covered(actual_type, universe)? {
+                    if held.is_some() {
+                        return Ok(None);
+                    }
+                    held = Some((universe, actual));
+                }
+            }
+        }
+        Ok(held)
     }
 
     /// Copy an existing reference after admitting its owned identity storage.
@@ -4484,13 +4860,13 @@ impl<'a> ModelSystem<'a> {
             };
             let owner = model
                 .type_key(declaring.clone())
-                .ok_or_else(|| crate::fault::admission_failure("operation-owner"))?;
+                .ok_or_else(|| fault("operation-owner"))?;
             let key = DeclarationKey {
                 package: owner.package.clone(),
                 node: format!("{}/{name}", owner.node),
             };
             let text = declaration_text(&key, CanonicalLimits::new(u64::MAX))
-                .map_err(|_| crate::fault::admission_failure("operation-identity-text"))?;
+                .map_err(|_| fault("operation-identity-text"))?;
             applications.push(Application {
                 key,
                 name,
@@ -4509,7 +4885,7 @@ impl<'a> ModelSystem<'a> {
             let info = ClauseInfo {
                 name: clause.name.clone(),
                 qualified: QualifiedName::unqualified(&clause.name)
-                    .map_err(|_| crate::fault::admission_failure("clause-name"))?,
+                    .map_err(|_| fault("clause-name"))?,
                 identity: clause.identity.clone(),
                 context: clause.context.clone(),
                 operation: clause.operation.clone(),
@@ -6243,7 +6619,7 @@ pub(super) fn clock_reference_domains(
 pub fn explore_model(
     system: &ModelSystem<'_>,
     position_limit: u64,
-    limits: Limits,
+    limits: ExplorationLimits,
     poll: impl FnMut() -> bool,
 ) -> Result<Exploration<ModelFinding>, NotSimulated> {
     check_model_bounds(system, position_limit)?;
@@ -6529,7 +6905,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                 continue;
             };
             let mut steps = replayed.trace.steps.clone();
-            steps[index] = Step {
+            steps[index] = SimulationTraceStep {
                 transition,
                 ordinal: 0,
                 key: current.key.clone(),
@@ -6565,7 +6941,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
 fn rebuild_model_trace(
     system: &ModelSystem<'_>,
     initial_key: &crate::simulation::StateKey,
-    requested: &[Step<ModelTransition>],
+    requested: &[SimulationTraceStep<ModelTransition>],
     provenance: Option<&SampleProvenance>,
     omitted_clause: Option<&NodeKey>,
     context: &TraceInitial,
@@ -6624,7 +7000,8 @@ fn rebuild_model_trace(
                     findings.push(StateFindings {
                         state: state_key,
                         depth: index,
-                        findings: state_findings,
+                        findings: fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                            .expect("state findings are guarded by a non-empty check"),
                     });
                 }
                 stopped = Some(StopReason::Stopped(stop.cause));
@@ -6643,7 +7020,8 @@ fn rebuild_model_trace(
             findings.push(StateFindings {
                 state: state_key,
                 depth: index,
-                findings: at_state,
+                findings: fsl_foundation::NonEmptyVec::try_from_vec(at_state)
+                    .expect("state findings are guarded by a non-empty check"),
             });
         }
         if index == requested.len() {
@@ -6663,7 +7041,7 @@ fn rebuild_model_trace(
         else {
             return Ok(None);
         };
-        steps.push(Step {
+        steps.push(SimulationTraceStep {
             transition: wanted.transition.clone(),
             ordinal: wanted.ordinal,
             key: chosen.key,
@@ -7339,6 +7717,14 @@ pub(super) struct BoundedDomain {
 }
 
 impl BoundedDomain {
+    #[cfg(test)]
+    pub(super) fn empty_for_test() -> Self {
+        Self {
+            domain: domain::Domain::Listed(Vec::new()),
+            cardinality: 0,
+        }
+    }
+
     pub(super) fn single(value: filament_exact::Value) -> Self {
         Self {
             domain: domain::Domain::Listed(vec![value]),
@@ -7489,380 +7875,7 @@ impl Iterator for Staged<'_> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use fsl_semantics::model::state::ModelState;
-    use ix_trace_rs::trace;
-
-    fn incomplete_finding() -> ModelFinding {
-        ModelFinding::ProtocolExpressionUndetermined {
-            node: "receive".to_owned(),
-            evaluation: std::sync::Arc::new(ClauseOutcome::FamilyIncomplete(
-                crate::semantic_incomplete::snapshot(Box::new(
-                    filament_semantic_value::incomplete::UnavailableObservation::new(7),
-                )),
-            )),
-        }
-    }
-
-    #[test]
-    #[trace("FSpec-FR-331-AC-87")]
-    fn repeated_candidate_checks_share_the_request_output_allowance() {
-        let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 1024,
-        }));
-        let actual = [incomplete_finding()];
-        let recorded = [incomplete_finding()];
-        assert!(model_findings_equal_for_request(&actual, &recorded, &owner)
-            .expect("two original empty-field hooks fit"));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 2);
-        assert!(matches!(
-            model_findings_equal_for_request(&actual, &recorded, &owner),
-            Err(ModelFindingCompareFailure::SemanticIncomplete(
-                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::ValueFunding(
-                    filament_exact::ValueFundingError::Policy(
-                        fsl_foundation::budget::OutputAdmissionFailure::Work {
-                            limit: 3,
-                            consumed: 3,
-                            requested: 1,
-                        },
-                    ),
-                ),
-            ))
-        ));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 3);
-    }
-
-    #[test]
-    #[trace("FSpec-FR-331-AC-87")]
-    fn trace_and_finding_comparisons_share_the_request_output_allowance() {
-        let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 1024,
-        }));
-        let trace = || {
-            let initial = crate::simulation::StateKey::from_canonical_bytes(b"{}".to_vec());
-            ModelTrace {
-                initial_context: TraceInitial::default(),
-                trace: Trace {
-                    findings: vec![StateFindings {
-                        state: initial.clone(),
-                        depth: 0,
-                        findings: vec![incomplete_finding()],
-                    }],
-                    initial,
-                    steps: Vec::new(),
-                    provenance: None,
-                },
-                effects: Vec::new(),
-                attempted: None,
-                boundary_partitions: Vec::new(),
-            }
-        };
-        let actual = trace();
-        let mut recorded = trace();
-        recorded.trace.findings[0].depth = 1;
-        assert!(!model_traces_equal_for_request(&actual, &recorded, &owner)
-            .expect("finding depth differs without projecting a cause"));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 0);
-        recorded.trace.findings[0].depth = 0;
-        recorded.initial_context.max_states = Some(7);
-        assert!(model_traces_equal_for_request(&actual, &recorded, &owner)
-            .expect("the recorded payload matches regardless of operational context"));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 2);
-        assert!(matches!(
-            model_findings_equal_for_request(
-                &actual.trace.findings[0].findings,
-                &recorded.trace.findings[0].findings,
-                &owner,
-            ),
-            Err(ModelFindingCompareFailure::SemanticIncomplete(
-                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::ValueFunding(
-                    filament_exact::ValueFundingError::Policy(
-                        fsl_foundation::budget::OutputAdmissionFailure::Work {
-                            limit: 3,
-                            consumed: 3,
-                            requested: 1,
-                        },
-                    ),
-                ),
-            ))
-        ));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 3);
-    }
-
-    #[test]
-    #[trace("FSpec-FR-331-AC-87")]
-    fn a_poisoned_output_owner_is_a_typed_comparison_stop() {
-        let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10,
-            output_bytes: 1024,
-        }));
-        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = owner.lock().expect("request owner starts available");
-            panic!("injected prior owner operation panic");
-        }));
-        assert!(panic.is_err());
-        assert!(matches!(
-            model_findings_equal_for_request(&[], &[], &owner),
-            Err(ModelFindingCompareFailure::OutputOwnerUnavailable)
-        ));
-    }
-
-    #[test]
-    #[trace("FR-090-AC-27")]
-    fn family_incomplete_mapping_preserves_the_typed_cause_only() {
-        let cause = SemanticIncomplete {
-            code: "unavailable_observation".to_owned(),
-            cause: "observation_not_supplied".to_owned(),
-            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
-            occurrence_index: Some(3),
-            value_path: None,
-            source: None,
-        };
-        let outcome = ClauseOutcome::FamilyIncomplete(cause);
-        let mapped = outcome
-            .into_family_incomplete(|cause| cause)
-            .expect("family cause maps");
-        assert_eq!(mapped.code, "unavailable_observation");
-        assert_eq!(mapped.occurrence_index, Some(3));
-        assert!(ClauseOutcome::NotBoolean
-            .into_family_incomplete(|cause| cause)
-            .is_none());
-        assert!(
-            ClauseOutcome::FamilyRefused(CatalogCode::new("refused", "not-admitted"))
-                .into_family_incomplete(|cause| cause)
-                .is_none(),
-            "family refusal remains a distinct outcome"
-        );
-        assert!(
-            ClauseOutcome::Incomplete(Incomplete {
-                limit_kind: filament_exact::LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 0,
-                next_charge: filament_exact::Integer::from(1_u64),
-                charge_point: filament_exact::ChargePoint::FunctionCall,
-            })
-            .into_family_incomplete(|cause| cause)
-            .is_none(),
-            "meter incompleteness remains a distinct outcome"
-        );
-    }
-
-    /// FR-126-AC-26 (TC-521): a clock-range set of 2^40 initial states is
-    /// generated on demand, the last holder varying fastest, so pulling three
-    /// builds three and never holds the set.
-    #[trace("TC-521", "FR-126-AC-26")]
-    #[test]
-    fn an_exponential_initial_set_is_generated_one_state_at_a_time() {
-        use filament_exact::Value;
-        let key = |node: &str| DeclarationKey {
-            package: "fixture".to_owned(),
-            node: node.to_owned(),
-        };
-        let (population, thing, flag) = (key("things"), key("Thing"), key("flag"));
-        let objects = (0..40)
-            .map(|index| {
-                (
-                    std::sync::Arc::<str>::from(format!("o{index:02}")),
-                    std::sync::Arc::new(fsl_semantics::model::state::StateObject {
-                        type_identity: thing.clone(),
-                        fields: BTreeMap::new(),
-                    }),
-                )
-            })
-            .collect();
-        let base = vec![ModelSimState::anchored(
-            ModelState {
-                populations: BTreeMap::from([(population.clone(), std::sync::Arc::new(objects))]),
-                extents: Vec::new(),
-            },
-            SelectedAnchor {
-                kind: AnchorKind::Initialization,
-                name: String::new(),
-            },
-        )];
-        let stages = [InitialStage {
-            type_key: thing,
-            field: flag.clone(),
-            values: domain::Domain::Boolean,
-        }];
-        #[cfg(feature = "test-support")]
-        let generated_initial = std::sync::atomic::AtomicU64::new(0);
-        #[cfg(feature = "test-support")]
-        let pulled: Vec<ModelSimState> = generated(&base, &stages, &generated_initial)
-            .take(3)
-            .collect();
-        #[cfg(not(feature = "test-support"))]
-        let pulled: Vec<ModelSimState> = generated(&base, &stages).take(3).collect();
-        #[cfg(feature = "test-support")]
-        assert_eq!(
-            generated_initial.load(std::sync::atomic::Ordering::Relaxed),
-            3
-        );
-        assert_eq!(pulled.len(), 3);
-        let set = |state: &ModelSimState| -> Vec<bool> {
-            state.state().populations[&population]
-                .values()
-                .map(|object| matches!(object.fields[&flag], Value::Boolean(true)))
-                .collect()
-        };
-        let at = |bits: &[usize]| -> Vec<bool> { (0..40).map(|i| bits.contains(&i)).collect() };
-        assert_eq!(set(&pulled[0]), at(&[]));
-        assert_eq!(set(&pulled[1]), at(&[39]));
-        assert_eq!(set(&pulled[2]), at(&[38]));
-    }
-
-    /// Quantity roots become integral before `classify_extent` decides
-    /// whether the root is bounded.
-    /// Provenance: QSL-2209.
-    #[trace("TC-660")]
-    #[test]
-    fn quantity_root_types_classify_as_integer() {
-        use filament_exact::{
-            BoundedQuantityType, CarriedQuantityType, Integer, IntegerInterval, QuantityCarrier,
-            RoundingMode, UnitId,
-        };
-
-        let unit = UnitId::declared(crate::test_ids::node_key("metre"));
-        let quantity = ValueType::Quantity(unit.clone());
-        let bounded = ValueType::BoundedQuantity(
-            BoundedQuantityType::new(unit.clone(), None, None)
-                .expect("empty bounds are admitted")
-                .into(),
-        );
-        let carried = ValueType::CarriedQuantity(
-            CarriedQuantityType::new(
-                unit,
-                QuantityCarrier::Integer {
-                    domain: IntegerInterval::new(Integer::from(0_i64), Integer::from(10_i64))
-                        .expect("ordered carrier bounds"),
-                    rounding: RoundingMode::Exact,
-                },
-            )
-            .into(),
-        );
-
-        for (kind, root) in [
-            ("quantity", quantity),
-            ("bounded", bounded),
-            ("carried", carried),
-        ] {
-            assert_eq!(
-                root_classification_type(&root),
-                ValueType::Integer,
-                "the {kind} root is classified as Integer",
-            );
-        }
-    }
-
-    /// FR-120 "Post-states": the two stops a model expansion makes carry the
-    /// catalog's codes.
-    #[trace("TC-472", "FR-120-AC-6")]
-    #[test]
-    fn the_stop_causes_are_the_catalog_codes() {
-        assert_eq!(EXHAUSTED.code(), "resource_exhausted");
-        assert_eq!(EXHAUSTED.cause(), "insufficient-next-charge");
-        assert_eq!(BROKEN.code(), "runtime_invariant");
-        assert_eq!(BROKEN.cause(), "established-invariant-broken");
-    }
-
-    /// W75 section 3.3 orders Text partitions before refusal lengths.
-    #[trace("TC-2102", "FR-752-AC-7")]
-    #[test]
-    fn text_boundary_partitions_follow_length_then_content_order() {
-        let text_type = filament_exact::TextType::new(0, 2, filament_exact::TextProfile::Nfc)
-            .expect("ordered Text bounds");
-        let actual = text_boundary_specs(&text_type);
-        assert_eq!(
-            actual,
-            [
-                (ModelBoundaryKind::Empty, 0, String::new()),
-                (ModelBoundaryKind::Singleton, 1, "\0".to_owned()),
-                (ModelBoundaryKind::UpperEndpoint, 2, "\0\0".to_owned()),
-                (ModelBoundaryKind::UpperRefusal, 3, "\0\0\0".to_owned()),
-                (ModelBoundaryKind::Normalization, 1, "\u{e9}".to_owned(),),
-                (
-                    ModelBoundaryKind::Normalization,
-                    2,
-                    "\u{1e0d}\u{307}".to_owned(),
-                ),
-                (ModelBoundaryKind::Normalization, 1, "\u{ac00}".to_owned(),),
-                (ModelBoundaryKind::Normalization, 1, "\u{c5}".to_owned(),),
-                (ModelBoundaryKind::Normalization, 1, "\u{fb01}".to_owned(),),
-            ]
-        );
-    }
-
-    /// FR-190-AC-19: witness spellings are retained under each profile,
-    /// duplicate equivalence-class representatives are emitted once.
-    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-19")]
-    #[test]
-    fn text_normalization_partitions_follow_profile_retention() {
-        let actual = |profile, max| {
-            let text_type =
-                filament_exact::TextType::new(0, max, profile).expect("ordered Text bounds");
-            text_normalization_specs(&text_type)
-                .into_iter()
-                .map(|(_, _, text)| text)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            actual(filament_exact::TextProfile::UnicodeScalars, 4),
-            [
-                "\u{e9}",
-                "e\u{301}",
-                "d\u{307}\u{323}",
-                "d\u{323}\u{307}",
-                "\u{ac00}",
-                "\u{1100}\u{1161}",
-                "\u{212b}",
-                "\u{fb01}",
-            ]
-        );
-        assert_eq!(
-            actual(filament_exact::TextProfile::BinaryUtf8, 4),
-            ["\u{e9}", "e\u{301}", "\u{ac00}", "\u{212b}", "\u{fb01}"]
-        );
-        assert_eq!(
-            actual(filament_exact::TextProfile::Nfc, 4),
-            [
-                "\u{e9}",
-                "\u{1e0d}\u{307}",
-                "\u{ac00}",
-                "\u{c5}",
-                "\u{fb01}",
-            ]
-        );
-        assert_eq!(
-            actual(filament_exact::TextProfile::Nfd, 4),
-            [
-                "e\u{301}",
-                "d\u{323}\u{307}",
-                "\u{1100}\u{1161}",
-                "A\u{30a}",
-                "\u{fb01}",
-            ]
-        );
-        assert_eq!(
-            actual(filament_exact::TextProfile::Nfkc, 4),
-            ["\u{e9}", "\u{1e0d}\u{307}", "\u{ac00}", "\u{c5}", "fi"]
-        );
-        assert_eq!(
-            actual(filament_exact::TextProfile::Nfkd, 4),
-            [
-                "e\u{301}",
-                "d\u{323}\u{307}",
-                "\u{1100}\u{1161}",
-                "A\u{30a}",
-                "fi"
-            ]
-        );
-        assert_eq!(actual(filament_exact::TextProfile::Nfd, 1), ["\u{fb01}"]);
-    }
-}
+include!("model_tests.rs");
 
 #[cfg(test)]
 mod staged_tests {

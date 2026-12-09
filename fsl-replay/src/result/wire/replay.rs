@@ -180,7 +180,7 @@ impl From<ScalarLimits> for Charges {
 /// The `limit` member of a row an accounting limit stopped.
 fn limit_wire(record: &filament_exact::Incomplete) -> LimitWire {
     LimitWire {
-        owner: crate::ResultLimit::from(&crate::spine::CallIncomplete {
+        owner: crate::outcome::ResultLimit::from(&crate::spine::CallIncomplete {
             record: record.clone(),
             location: None,
         }),
@@ -193,7 +193,7 @@ fn limit_wire(record: &filament_exact::Incomplete) -> LimitWire {
 #[derive(Serialize)]
 struct LimitWire {
     #[serde(flatten)]
-    owner: crate::ResultLimit,
+    owner: crate::outcome::ResultLimit,
     consumed: String,
     next_charge: String,
     charge_point: &'static str,
@@ -477,7 +477,7 @@ impl From<&InputRefusal> for InputWire {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InputArmResult, Verdict, WitnessCheck};
+    use crate::{InputArmResult, ReplayResultVerdict, WitnessCheck};
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::supplied_stop::{
         SuppliedContext, SuppliedEvent, SuppliedLimit, SuppliedLimitKind, SuppliedPhase,
@@ -544,8 +544,8 @@ mod tests {
                 cause,
             };
             let result = ReplayResult::Input(InputArmResult::settle(
-                Verdict::from_category(Category::Success),
-                Verdict::from_category(Category::Inconclusive),
+                ReplayResultVerdict::from_category(Category::Success),
+                ReplayResultVerdict::from_category(Category::Inconclusive),
                 Category::Inconclusive,
                 None,
                 WitnessCheck::Agrees(None),

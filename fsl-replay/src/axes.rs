@@ -4,8 +4,8 @@
 //! settlement are separate facts a consumer acts on separately, so every
 //! outcome that has them carries all four in one `axes` object.
 
-use serde::{Deserialize, Serialize};
 use ix_trace_rs::implements;
+use serde::{Deserialize, Serialize};
 
 use crate::{SettlementBasis, TerminalValue};
 

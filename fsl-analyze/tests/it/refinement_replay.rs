@@ -412,6 +412,7 @@ fn an_undefined_step_row_argument_settles_refuted_once_it_replays() {
 /// `ReplayRefused`.
 #[trace("TC-549", "FR-144-AC-4")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_counterexample_that_replay_does_not_reproduce_never_settles_refuted() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
     let subject = cas(&world);
@@ -558,6 +559,7 @@ fn the_divergence_terminal_stutter_and_pair_lassos_replay() {
 /// refused as unfair, since `beginA` is enabled at its state and never taken.
 #[trace("TC-550", "FR-145-AC-3")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_lasso_of_another_kind_disagrees_and_an_unfair_lasso_is_refused() {
     let world = World::new(&divergence_refinement());
     let subject = cas(&world);

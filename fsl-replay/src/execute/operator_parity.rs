@@ -22,13 +22,13 @@ use super::parity_identity::{
 use super::scalar_site::{applies, check_node_operands, in_body};
 use super::{function_target, lookup, recompile, request_limits, ReplayRefusal};
 use crate::bounds::ReplayLimits;
-use crate::identity::QualifiedName;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::scalar::{
     compare, OperatorClaim, OperatorIdentity, OperatorParityReport, OperatorParityResult,
     ScalarOperator,
 };
 use crate::target::ReplayEntry;
+use fsl_foundation::QualifiedName;
 use fsl_package::ObligationIdentity;
 
 /// FR-357's `stale_dependency`/`content-mismatch`: a claim identity that is
@@ -45,7 +45,10 @@ pub enum ScalarIdentityMismatch {
     },
     /// The claim's scalar node is no node of the body of the function the
     /// request selects as the enclosing function.
-    #[error("scalar node {node} is not in the body of function {function} of package {package}")]
+    #[error(
+        "scalar node {node} is not in the body of function {function} of package {package}",
+        function = .function.render_dotted()
+    )]
     Function {
         /// The claim's scalar node.
         node: NodeKey,
@@ -176,6 +179,7 @@ pub fn replay_operator_parity(
     packages: &ModelPackageInput,
     claim: OperatorClaim,
     replay_limits: ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> OperatorParityReport {
     let obligation = wire.obligation_identity.clone();
     let identity = claim.identity(obligation);
@@ -188,7 +192,7 @@ pub fn replay_operator_parity(
             );
         }
     };
-    let result = match settle(&request, packages, &identity, replay_limits) {
+    let result = match settle(&request, packages, &identity, replay_limits, output_owner) {
         Ok(result) => result,
         Err(refusal) => OperatorParityResult::Refused(Box::new(refusal)),
     };
@@ -237,12 +241,19 @@ fn settle(
     packages: &ModelPackageInput,
     claim: &OperatorIdentity,
     replay_limits: ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OperatorParityResult, ReplayRefusal> {
     let function_name = function_target(request, ReplayEntry::ReplayOperatorParity)?;
     let limits = request_limits(
         request.stage_limits(),
         request.accounting_limits(),
         replay_limits,
+    )?;
+    crate::execute::admit_function_source_observation(
+        request,
+        limits.observation,
+        &filament_exact::Cancel::new(),
+        output_owner,
     )?;
     let compiled = recompile(request, packages, &limits)?;
     let package = compiled.package.clone();

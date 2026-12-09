@@ -680,61 +680,6 @@ fn validate_run_identity(
         .ok_or_else(|| invalid("claim", "the occurrence role is `claim`"))
 }
 
-/// FR-096's kernel rows always carry a located record and these catalog
-/// fields. Family causes without a row have no fields; their optional
-/// location cannot be inferred from their code alone.
-#[ix_trace_rs::string_edge]
-fn kernel_fields(code: &str) -> Option<&'static [&'static str]> {
-    match code {
-        "cardinality_out_of_bound" => Some(&["collection", "bound", "count"]),
-        "foreign_reference" => Some(&["required", "supplied"]),
-        "inexact_decimal"
-        | "inexact_conversion"
-        | "decimal_out_of_domain"
-        | "division_out_of_domain"
-        | "modulo_out_of_domain"
-        | "text_length_out_of_domain"
-        | "integer_out_of_domain"
-        | "rational_out_of_domain"
-        | "ieee_rational_out_of_domain" => Some(&["expected"]),
-        "ieee_not_exact" => Some(&["expected", "flags"]),
-        "ieee_nan_payload_not_representable" => Some(&["expected", "actual"]),
-        _ => None,
-    }
-}
-
-#[ix_trace_rs::string_edge]
-fn kernel_causes(code: &str) -> Option<&'static [&'static str]> {
-    match code {
-        "cardinality_out_of_bound" => Some(&["above-maximum", "below-minimum"]),
-        "foreign_reference" => Some(&["foreign-universe"]),
-        "inexact_decimal" => Some(&["nonzero-discarded-digit"]),
-        "inexact_conversion" => Some(&["inexact-conversion"]),
-        "division_out_of_domain" => Some(&["quotient-outside-domain", "remainder-outside-domain"]),
-        "ieee_not_exact" => Some(&["rounding-required"]),
-        "ieee_nan_payload_not_representable" => Some(&["payload-exceeds-target"]),
-        "decimal_out_of_domain"
-        | "modulo_out_of_domain"
-        | "text_length_out_of_domain"
-        | "integer_out_of_domain"
-        | "rational_out_of_domain"
-        | "ieee_rational_out_of_domain" => Some(&["outside-domain"]),
-        _ => None,
-    }
-}
-
-/// Reuse the native kernel diagnostic owner's closed cause rows.
-#[implements("FSpec-FR-331-AC-80")]
-pub(crate) fn kernel_diagnostic_pair(code: &str, cause: &str) -> bool {
-    kernel_causes(code).is_some_and(|causes| causes.contains(&cause))
-}
-
-/// Required catalog-owned kernel payload names, shared by both native readers.
-#[implements("FSpec-FR-331-AC-80")]
-pub(crate) fn kernel_diagnostic_fields(code: &str) -> Option<&'static [&'static str]> {
-    kernel_fields(code)
-}
-
 #[implements("FSpec-FR-331-AC-80")]
 fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError> {
     let Outcome::Refused {
@@ -748,10 +693,10 @@ fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError>
     else {
         return Ok(());
     };
-    let Some(required) = kernel_fields(code) else {
+    let Some(required) = crate::shared_wire::kernel_diagnostic_fields(code) else {
         return Ok(());
     };
-    if !kernel_causes(code).is_some_and(|causes| causes.contains(&cause.as_str())) {
+    if !crate::shared_wire::kernel_diagnostic_pair(code, cause) {
         return Err(NativeRunReadError::Invalid {
             member: "disposition.outcome.cause",
             reason: "kernel refusal cause disagrees with catalog code",
@@ -3463,7 +3408,8 @@ pub(crate) fn item_record(report: &ClauseRunReport) -> Result<ItemRecord, Native
             ..base
         },
         TemporalVerdict::SharedWindowUndefined(evaluation) => {
-            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) =
+                &evaluation.as_inner().verdict
             else {
                 return Err(NativeRunResultError::Counterexample);
             };
@@ -3738,14 +3684,14 @@ pub fn item_run_disposition_value(
 /// # Errors
 /// Returns a disposition-validation error for a temporal-only reason, or a
 /// serialization error.
-#[implements("FR-941-AC-8")]
+#[implements("FR-941-AC-8", "FR-100-AC-8")]
 pub fn undefined_item_disposition_value(
-    cause: &fsl_eval::temporal::UndefinedCause,
+    reason: &str,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     let mut disposition =
         Disposition::new(super::ClauseRunStage::Evaluate, Category::Violation, None);
     disposition.truth = Some(false);
-    disposition.outcome = Some(Outcome::undefined(crate::undefined_reason(cause)));
+    disposition.outcome = Some(Outcome::undefined(reason));
     validate_disposition(&disposition)?;
     let mut value = serde_json::to_value(disposition)?;
     value["basis"] = serde_json::to_value(SettlementBasis::DecisiveCounterexample)?;
@@ -4009,8 +3955,8 @@ fn write_document(
                         let owner = output_owner
                             .as_deref_mut()
                             .ok_or(crate::CauseCodecError::OutputAdmissionUnavailable)?;
-                        let bytes = window
-                            .evaluation
+                        let evaluation = window.evaluation.as_inner();
+                        let bytes = evaluation
                             .support
                             .len()
                             .checked_mul(std::mem::size_of::<SupportWire>())
@@ -4018,8 +3964,8 @@ fn write_document(
                         owner
                             .admit_output_materialization(bytes)
                             .map_err(crate::CauseCodecError::OutputAdmission)?;
-                        let mut support = Vec::with_capacity(window.evaluation.support.len());
-                        for pair in &window.evaluation.support {
+                        let mut support = Vec::with_capacity(evaluation.support.len());
+                        for pair in &evaluation.support {
                             owner
                                 .admit_work(1)
                                 .map_err(crate::CauseCodecError::OutputAdmission)?;

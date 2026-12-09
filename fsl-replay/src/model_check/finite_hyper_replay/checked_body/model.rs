@@ -187,7 +187,7 @@ impl<'a> Model<'a, '_> {
                     node.value_type(),
                     witnessed,
                 )
-                .map_err(invariant)
+                .map_err(|fault| invariant(fault.invariant()))
             }
             NodeKind::History { field, .. } => {
                 let Value::Reference(reference) = self.pop()? else {
@@ -343,11 +343,9 @@ impl<'a> Model<'a, '_> {
                     population.as_ref(),
                 )?))
             }
-            NodeKind::ProtocolReference { .. } | NodeKind::StepRead { .. } => {
-                Err(Halt::Family(FamilyResult::Refused(Box::new(
-                    ProtocolReferenceUnsupported,
-                ))))
-            }
+            NodeKind::ProtocolReference { .. } | NodeKind::StepRead { .. } => Err(Halt::Family(
+                FamilyResult::Refused(Box::new(ProtocolReferenceUnsupported)),
+            )),
             _ => Err(invariant("evaluation-apply-node-invalid")),
         }
     }

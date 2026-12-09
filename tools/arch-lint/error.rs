@@ -21,6 +21,16 @@ pub enum Code {
     SourceParse,
     /// A recursion candidate is unclassified or its allowance is invalid.
     RecursionScan,
+    /// The workspace size inventory is over limit or its baseline is invalid.
+    SizeRatchet,
+    /// Production panic and unchecked-operation counts exceed their baseline.
+    PanicRatchet,
+    /// The checked-input boundary has one or more source violations.
+    CheckedInput,
+    /// Canonical type ownership has one or more source violations.
+    CanonicalTypes,
+    /// The string-error scan could not be completed.
+    StringErrors,
 }
 
 impl Code {
@@ -34,6 +44,11 @@ impl Code {
             Self::InvalidMetadata => "invalid-metadata",
             Self::SourceParse => "source-parse-failed",
             Self::RecursionScan => "recursion-scan",
+            Self::SizeRatchet => "size-ratchet",
+            Self::PanicRatchet => "panic-ratchet",
+            Self::CheckedInput => "checked-input",
+            Self::CanonicalTypes => "canonical-types",
+            Self::StringErrors => "string-errors",
         }
     }
 }
@@ -77,8 +92,12 @@ impl Error {
     /// covers only the errors that stop the tool before it can report.
     pub fn exit_code(&self) -> u8 {
         match self.code {
-            Code::RecursionScan => 1,
-            Code::Usage | Code::LayeringPolicy => 2,
+            Code::RecursionScan
+            | Code::SizeRatchet
+            | Code::PanicRatchet
+            | Code::CheckedInput
+            | Code::CanonicalTypes => 1,
+            Code::Usage | Code::LayeringPolicy | Code::StringErrors => 2,
             Code::Io | Code::CargoMetadata | Code::InvalidMetadata | Code::SourceParse => 3,
         }
     }

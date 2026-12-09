@@ -38,6 +38,8 @@ tests/it/retired_mapped_extraction.rs
 tests/it/spine_deletion_boundaries.rs
 tests/it/standard_pin.rs
 tools/arch-lint/api_surface.rs
+tools/arch-lint/canonical_types.rs
+tools/arch-lint/checked_input.rs
 tools/arch-lint/fault_helpers.rs
 tools/arch-lint/graph.rs
 tools/arch-lint/main.rs
@@ -51,15 +53,11 @@ tools/arch-lint/trusted_base/data/lists.rs
 tools/arch-lint/trusted_base/data/rules.rs
 tools/arch-lint/trusted_base/tests.rs
 tools/arch-lint/trusted_base/tests/route_rules.rs
+tools/arch-lint/typestate_scan.rs
 tools/fsl-hybrid-test-provider/Cargo.toml
 tools/fsl-probability-check/Cargo.toml
 xtask/Cargo.toml
-xtask/limit-literals.allow
-xtask/src/canonical_types.rs
-xtask/src/checked_input.rs
 xtask/src/ci_feature_lane_tests.rs
 xtask/src/merge_gate_recipe.rs
 xtask/src/proofs_tests.rs
 xtask/src/seam_probe.rs
-xtask/src/string_edge.rs
-xtask/src/typestate_scan.rs

@@ -24,13 +24,15 @@ impl RetainedUncertifiedProof {
     #[implements("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
     #[implements("FSpec-FR-331-AC-8")]
     pub(crate) fn new(original: Arc<TerminalValue>) -> Result<Self, Arc<TerminalValue>> {
-        if original.category() == filament_semantic_value::catalog::Category::Success
-            && original.certification().is_some_and(|certification| {
-                CertificationPolicy::RequireCertified.withholds(certification)
+        let withheld = original.certification().filter(|certification| {
+            original.category() == filament_semantic_value::catalog::Category::Success
+                && CertificationPolicy::RequireCertified.withholds(*certification)
+        });
+        if let Some(certification) = withheld {
+            Ok(Self {
+                original,
+                certification,
             })
-        {
-            let certification = original.certification().expect("checked proof certification");
-            Ok(Self { original, certification })
         } else {
             Err(original)
         }
@@ -66,7 +68,10 @@ impl RetainedUncertifiedProof {
         let source = match original {
             TerminalValue::ProofView(view) => {
                 let (original, certification) = view.into_parts();
-                return Ok(Self { original, certification });
+                return Ok(Self {
+                    original,
+                    certification,
+                });
             }
             TerminalValue::Shared(source) => source,
             original => {

@@ -87,7 +87,7 @@ fn settle_reproduction(
     member: &Value,
     assembled: &Assembled,
     reproduction: std::result::Result<
-        std::result::Result<(), &'static str>,
+        std::result::Result<(), replay::ReplayMismatch>,
         fsl_eval::simulation::ExpansionStop,
     >,
     decoded: &tlc::Trace,
@@ -103,7 +103,7 @@ fn settle_reproduction(
                     location: None,
                 });
             }
-            "native state expansion was refused"
+            replay::ReplayMismatch::ExpansionRefused
         }
     };
     Ok(result::inconclusive(
@@ -1301,10 +1301,7 @@ mod tests {
                 location: None,
             }
         ));
-        let failure = crate::command::RunError {
-            cause: error,
-            sources: crate::Sources::default(),
-        };
+        let failure = crate::command::RunError::new(error, crate::Sources::default());
         let document: Value = serde_json::from_slice(
             &failure
                 .outcome_document(fsl_replay::Operation::Export)

@@ -11,7 +11,7 @@ use semantics::model::normalize::{normalize, NormalizeOutcome};
 /// The native header of the obligation tests' units: model alias `M`,
 /// profile alias `v` and temporal profile alias `t`, which a `compensate`
 /// template and an `await` need (FSpec FR-464).
-pub const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
+pub(super) const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     profile t = \"filament.temporal.infinite-trace/v1\";\n\
     profile e = \"filament.temporal.timed/v1\";\n\
@@ -85,13 +85,13 @@ fn native(native: NativeValueType) -> ValueTypeRef {
 /// normalized to a [`SelectedModel`] aliased `M`.
 // Unused by the includers that build their own populated model.
 #[allow(dead_code)]
-pub fn obligation_model() -> SelectedModel {
+pub(super) fn obligation_model() -> SelectedModel {
     obligation_model_with(Vec::new())
 }
 
 /// Fixture R's records followed by `extra`, normalized to a
 /// [`SelectedModel`] aliased `M`.
-pub fn obligation_model_with(extra: Vec<DomainPackageRecord>) -> SelectedModel {
+pub(super) fn obligation_model_with(extra: Vec<DomainPackageRecord>) -> SelectedModel {
     let mut records = vec![
         scalar("Total", 0, 1000),
         scalar("Tally", 0, 3),

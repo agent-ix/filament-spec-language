@@ -17,6 +17,7 @@
 //! checked request, independently of the engine's search.
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
+use crate::certificate::settlement::ModelCheckSettlementError;
 use crate::execute::ReplayRefusal;
 use crate::model_check::hyper_counterexample::{
     HyperCounterexample, MatchWitness, MatchWitnessCheck,
@@ -29,9 +30,7 @@ use crate::model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult};
 use crate::model_check::hyper_smt_query::{HyperProductIdentity, HyperQueryRequest};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
 use crate::model_check::replay::ModelTraceSettlement;
-use crate::model_check::settle::{
-    Execution, ModelCheckSettlementError, ResultLabel, Row, Truth, EXPLICIT_STATE, K_INDUCTION,
-};
+use crate::model_check::settle::{Execution, ResultLabel, Row, Truth, EXPLICIT_STATE, K_INDUCTION};
 use crate::witness::FamilyPayload;
 use filament_exact::Cancel;
 use fsl_eval::simulation::TransitionSystem;

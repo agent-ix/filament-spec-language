@@ -324,7 +324,7 @@ pub(super) struct Request {
     #[serde(default, deserialize_with = "from_object_opt")]
     pub package: Option<RunPackageSelection>,
     #[serde(default, deserialize_with = "from_object")]
-    pub limits: Limits,
+    pub limits: CommandWireLimits,
     /// FR-100: a `1-draft` program's named call. Absent for a `0-draft`
     /// program.
     #[serde(default, deserialize_with = "from_object_opt")]
@@ -518,7 +518,7 @@ pub(super) struct Accounting {
 impl Accounting {
     /// Preserve the caller's complete effective budget without re-defaulting
     /// any counter while preparing a request selection.
-    pub fn from_limits(limits: filament_exact::ScalarLimits) -> Self {
+    pub(super) fn from_limits(limits: filament_exact::ScalarLimits) -> Self {
         Self {
             integer_bits: Some(limits.integer_bits),
             decimal_digits: Some(limits.decimal_digits),
@@ -535,7 +535,7 @@ impl Accounting {
     }
 
     /// The counters the object names, as their settings with their bounds.
-    pub fn entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> {
+    pub(super) fn entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> {
         [
             (AccountingSetting::IntegerBits, self.integer_bits),
             (AccountingSetting::DecimalDigits, self.decimal_digits),
@@ -571,7 +571,7 @@ impl Evaluation {
     /// The live-occurrence limit the call evaluates under: the member's
     /// value, or the FR-255 default 1048576 when it is omitted. Zero is a
     /// real limit.
-    pub fn live_occurrences(&self) -> u64 {
+    pub(super) fn live_occurrences(&self) -> u64 {
         self.live_occurrences
             .unwrap_or(fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES)
     }
@@ -674,7 +674,7 @@ pub(super) struct Identity {
 }
 
 impl Identity {
-    pub fn bind(
+    pub(super) fn bind(
         &self,
         request_member: &str,
     ) -> Result<crate::formal_source::SourceIdentities, ir::Diagnostic> {
@@ -697,7 +697,7 @@ impl Identity {
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Limits {
+pub(super) struct CommandWireLimits {
     /// FSpec FR-323 `limits.supplied`: the supplied-value helper ceilings.
     /// Absent resolves to each published default; a present object is closed
     /// and complete with each ceiling an exact `u64`, or the request is
@@ -721,9 +721,10 @@ impl RequestKind for AnalyzeRequest {
     const FORMAT: fsl_foundation::wire_format::WireFormat =
         fsl_foundation::wire_format::WireFormat::AnalyzeRequest;
 
-    #[implements("FSpec-FR-520-AC-14", "FR-620-AC-17")]
+    #[implements("FSpec-FR-520-AC-14", "FR-620-AC-17", "FR-620-AC-22")]
     fn validate(&self) -> super::Result<()> {
         self.invocation_document_ref()?;
+        self.source_observation_ref()?;
         Ok(())
     }
 }
@@ -750,6 +751,7 @@ pub(super) const SHARED_ANALYZE_REQUEST_MEMBERS: &[&str] = &[
     "items",
     "limits",
     "deadline_ms",
+    "source_observation",
 ];
 
 /// FR-620's closed `native-analyze/1` request (FSpec FR-520 "Document
@@ -764,6 +766,10 @@ pub(super) struct AnalyzeRequest {
     /// absent when the selected items cannot emit such a replay.
     #[serde(default, deserialize_with = "present_json_value")]
     pub invocation: Option<serde_json::Value>,
+    /// FR-620-AC-22: caller-selected source observation identity for
+    /// function-target replay, independent of the product invocation.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub source_observation: Option<serde_json::Value>,
     /// FSpec FR-822's run-wide protocol observe boundary.
     #[serde(default)]
     pub boundary: Option<String>,
@@ -848,6 +854,9 @@ pub(super) struct GenerateRequestWire {
     pub deadline_ms: Option<u64>,
     #[serde(default)]
     pub invocation: Option<serde_json::Value>,
+    /// FR-620-AC-22: source observation shared with `native-analyze/1`.
+    #[serde(default)]
+    pub source_observation: Option<serde_json::Value>,
     #[serde(default)]
     pub require_certified: Option<serde_json::Value>,
     #[serde(default)]
@@ -883,7 +892,7 @@ pub(super) struct InvocationSelection {
 }
 
 impl InvocationSelection {
-    pub fn document_ref(&self) -> filament_semantic_value::value_path::InvocationDocumentRef {
+    pub(super) fn document_ref(&self) -> filament_semantic_value::value_path::InvocationDocumentRef {
         filament_semantic_value::value_path::InvocationDocumentRef {
             authority: self.authority.clone(),
             identity: self.identity.clone(),
@@ -895,7 +904,7 @@ impl InvocationSelection {
 
 impl AnalyzeRequest {
     #[implements("FSpec-FR-520-AC-14", "FR-620-AC-17")]
-    pub fn invocation_document_ref(
+    pub(super) fn invocation_document_ref(
         &self,
     ) -> super::Result<Option<filament_semantic_value::value_path::InvocationDocumentRef>> {
         let Some(value) = self.invocation.as_ref() else {
@@ -915,6 +924,32 @@ impl AnalyzeRequest {
             });
         }
         Ok(Some(reference))
+    }
+
+    #[implements("FR-620-AC-22")]
+    pub(super) fn source_observation_ref(
+        &self,
+    ) -> super::Result<Option<fsl_semantics::model::observation::DocumentRef>> {
+        let Some(value) = self.source_observation.as_ref() else {
+            return Ok(None);
+        };
+        let selected = serde_json::from_value::<fsl_analyze::analyze::document::DocumentSelection>(
+            value.clone(),
+        )
+        .map_err(|error| super::RunCause::AnalyzeRequest {
+            member: "source_observation".to_owned(),
+            reason: error.to_string(),
+        })?;
+        if selected.authority.is_empty() || selected.identity.is_empty() {
+            return Err(super::RunCause::AnalyzeRequest {
+                member: "source_observation".to_owned(),
+                reason: "source observation labels must be nonempty".to_owned(),
+            });
+        }
+        Ok(Some(fsl_semantics::model::observation::DocumentRef {
+            authority: selected.authority,
+            identity: selected.identity,
+        }))
     }
 }
 
@@ -989,7 +1024,7 @@ pub(super) struct ObservationLimits {
 
 impl ObservationLimits {
     /// The published observation limits with each stated member applied.
-    pub fn resolve(&self) -> fsl_semantics::model::observation::ObservationLimits {
+    pub(super) fn resolve(&self) -> fsl_semantics::model::observation::ObservationLimits {
         let mut limits = fsl_semantics::model::observation::ObservationLimits::default();
         if let Some(bound) = self.input_bytes {
             limits.document_bytes = bound;
@@ -1028,7 +1063,7 @@ pub(super) struct NormalizationLimits {
 
 impl NormalizationLimits {
     /// The published normalization limits with each stated member applied.
-    pub fn resolve(&self) -> fsl_semantics::model::accounting::ModelNormalizationLimits {
+    pub(super) fn resolve(&self) -> fsl_semantics::model::accounting::ModelNormalizationLimits {
         let mut limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
         for (field, bound) in [
             (&mut limits.declaration_records, self.declaration_records),
@@ -1451,6 +1486,62 @@ mod analyze_invocation_tests {
                 panic!("malformed selection refuses its typed invocation member");
             };
             assert_eq!(member, "invocation");
+            assert!(request.validate().is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod analyze_source_observation_tests {
+    use ix_trace_rs::trace;
+
+    use super::{AnalyzeRequest, RequestKind};
+
+    /// FR-620-AC-22: the exact independently selected two-label identity is
+    /// optional at shape-read time and retained when supplied.
+    #[trace("FR-620-AC-22")]
+    #[test]
+    fn analyze_source_observation_selection_is_closed_and_typed() {
+        let absent = serde_json::from_str::<AnalyzeRequest>("{}")
+            .expect("unrelated routes may omit source observation");
+        assert_eq!(absent.source_observation_ref().unwrap(), None);
+
+        let selected = serde_json::from_str::<AnalyzeRequest>(
+            r#"{"source_observation":{"authority":"example","identity":"pre-call"}}"#,
+        )
+        .unwrap()
+        .source_observation_ref()
+        .unwrap()
+        .unwrap();
+        assert_eq!(selected.authority, "example");
+        assert_eq!(selected.identity, "pre-call");
+    }
+
+    /// FR-620-AC-22: supplied null, wrong kinds, empty labels and open label
+    /// sets refuse at the source-observation member.
+    #[trace("FR-620-AC-22")]
+    #[test]
+    fn analyze_source_observation_rejects_malformed_labels() {
+        let invalid = [
+            serde_json::json!({"source_observation": null}),
+            serde_json::json!({"source_observation": []}),
+            serde_json::json!({"source_observation": {}}),
+            serde_json::json!({"source_observation": {
+                "authority":"example", "identity":"pre-call", "extra":"closed"
+            }}),
+            serde_json::json!({"source_observation": {
+                "authority":"", "identity":"pre-call"
+            }}),
+        ];
+        for wire in invalid {
+            let request = serde_json::from_value::<AnalyzeRequest>(wire)
+                .expect("present_json_value retains malformed supplied values");
+            let Err(super::super::RunCause::AnalyzeRequest { member, .. }) =
+                request.source_observation_ref()
+            else {
+                panic!("malformed source observation refuses at its request member");
+            };
+            assert_eq!(member, "source_observation");
             assert!(request.validate().is_err());
         }
     }

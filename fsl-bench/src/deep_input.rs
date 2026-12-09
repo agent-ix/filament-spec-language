@@ -249,11 +249,13 @@ impl DeepInput {
         .into_value();
         let checked = check(
             &parsed,
-            String::from("fsl-bench"),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                String::from("fsl-bench"),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )?
         .into_value();
         Ok(package(&checked, PackageLimits::default(), &cancel)?.into_value())

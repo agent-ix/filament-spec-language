@@ -35,9 +35,9 @@ use crate::execute::{
     callable_parameter_keys, declaration_occurrence, value_parity_obligation,
     value_parity_preimage, ValueParityPreimage,
 };
-use crate::identity::QualifiedName;
 use crate::spine::{self, CompileRefusal, DependencyInput, DependencyInputRefusal, OperationName};
 use crate::{FrameOperation, SourceRegion};
+use fsl_foundation::QualifiedName;
 use fsl_package::{ModelIdentity, ObligationIdentity};
 
 /// The package identity and source bytes used to locate a call site.
@@ -217,7 +217,7 @@ mod sealed {
 
     /// The unit one compile produced: its checked package, its name, and the
     /// v2 bytes the same compile emitted for each library it resolved.
-    pub struct Compiled<'a> {
+    pub struct CompiledCallSiteUnit<'a> {
         /// The unit's checked package.
         pub package: &'a CheckedPackage,
         /// The unit's package name.
@@ -232,7 +232,10 @@ mod sealed {
         type Site;
 
         /// Locate `self` in `package`, whose name is `package_name`.
-        fn locate(&self, unit: &Compiled<'_>) -> Result<Self::Site, Box<CallSiteRefusal>>;
+        fn locate(
+            &self,
+            unit: &CompiledCallSiteUnit<'_>,
+        ) -> Result<Self::Site, Box<CallSiteRefusal>>;
     }
 }
 
@@ -463,7 +466,8 @@ pub enum CallSiteRefusal {
     /// bare `QualifiedName` (FR-088-AC-6, TC-258): paired with the package
     /// it was looked up in, mirroring `ReplayRefusal::UnknownFunction`.
     #[error(
-        "missing_declaration/missing-name: package {package} declares no function {selection}"
+        "missing_declaration/missing-name: package {package} declares no function {selection}",
+        selection = .selection.render_dotted()
     )]
     UnknownFunction {
         /// The name `call_site` was given.
@@ -769,19 +773,22 @@ pub fn call_site<S: CallSiteSelection>(
     // caller selects; with none, the unit and its libraries need no
     // selection, and a clause that does need one refuses as emission does.
     let check_selections = clocks.check_selections(&parsed);
-    let checked = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        package_name.clone(),
-        &Default::default(),
-        spine::SourceInputs {
+    let checked = spine::check(
+        crate::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&Default::default()),
+        },
+        crate::spine::UnitCheckOptions {
             temporal_selections: &check_selections,
             clocks: (!clocks.is_empty()).then_some(clocks),
-            ..Default::default()
+            ..crate::spine::UnitCheckOptions::new(
+                package_name.clone(),
+                &models,
+                dependencies,
+                limits,
+                &cancel,
+            )
         },
-        &models,
-        dependencies,
-        limits,
-        &cancel,
     )
     .map_err(refusal)?
     .into_value();
@@ -827,7 +834,7 @@ pub fn locate_in_checked<S: CallSiteSelection>(
             "package-name-is-a-library-name",
         )))
     })?;
-    selection.locate(&sealed::Compiled {
+    selection.locate(&sealed::CompiledCallSiteUnit {
         package: checked.package(),
         package_name: &library_name,
         libraries: checked.shared_library_packages(),
@@ -883,6 +890,7 @@ impl From<CompileRefusal> for CallSiteRefusal {
             | CompileRefusal::CheckerRefusalCustody { .. }
             | CompileRefusal::Link(_)
             | CompileRefusal::Emit(..)
+            | CompileRefusal::CanonicalIdentity(_)
             | CompileRefusal::Limit(_)
             | CompileRefusal::Omitted(_)) => Self::Compile {
                 code,
@@ -909,7 +917,10 @@ impl sealed::Locate for QualifiedName {
     /// `self`'s parameters in `package`, each paired with its own node id,
     /// by the one-segment name lookup and node-key derivation `replay`'s own
     /// selection uses.
-    fn locate(&self, unit: &sealed::Compiled<'_>) -> Result<FunctionSite, Box<CallSiteRefusal>> {
+    fn locate(
+        &self,
+        unit: &sealed::CompiledCallSiteUnit<'_>,
+    ) -> Result<FunctionSite, Box<CallSiteRefusal>> {
         let unknown = || {
             Box::new(CallSiteRefusal::UnknownFunction {
                 selection: self.clone(),
@@ -936,7 +947,7 @@ impl sealed::Locate for ImportedFunctionName {
     /// and no same-named function of the unit.
     fn locate(
         &self,
-        unit: &sealed::Compiled<'_>,
+        unit: &sealed::CompiledCallSiteUnit<'_>,
     ) -> Result<ImportedFunctionSite, Box<CallSiteRefusal>> {
         let no_import = || {
             Box::new(CallSiteRefusal::UnknownImport {
@@ -1036,7 +1047,10 @@ impl sealed::Locate for OperationName {
 
     /// `self`'s frame in `package`, resolved as FR-115's `Frame` selection
     /// resolves it, with its identities.
-    fn locate(&self, unit: &sealed::Compiled<'_>) -> Result<OperationSite, Box<CallSiteRefusal>> {
+    fn locate(
+        &self,
+        unit: &sealed::CompiledCallSiteUnit<'_>,
+    ) -> Result<OperationSite, Box<CallSiteRefusal>> {
         let (package, package_name) = (unit.package, unit.package_name);
         let graph = package.graph();
         let refuse = |build: fn(OperationName, LibraryName) -> CallSiteRefusal| {
@@ -1067,7 +1081,10 @@ impl sealed::Locate for ClauseName {
     type Site = ClauseSite;
 
     /// The state clause of `package` declared `self`, with its identities.
-    fn locate(&self, unit: &sealed::Compiled<'_>) -> Result<ClauseSite, Box<CallSiteRefusal>> {
+    fn locate(
+        &self,
+        unit: &sealed::CompiledCallSiteUnit<'_>,
+    ) -> Result<ClauseSite, Box<CallSiteRefusal>> {
         let (package, package_name) = (unit.package, unit.package_name);
         let clause = package
             .graph()
@@ -1086,7 +1103,10 @@ impl sealed::Locate for FieldName {
     type Site = FieldSite;
 
     /// `self`'s domain key in `package` (ADR-012 §15.4).
-    fn locate(&self, unit: &sealed::Compiled<'_>) -> Result<FieldSite, Box<CallSiteRefusal>> {
+    fn locate(
+        &self,
+        unit: &sealed::CompiledCallSiteUnit<'_>,
+    ) -> Result<FieldSite, Box<CallSiteRefusal>> {
         let (package, package_name) = (unit.package, unit.package_name);
         package
             .graph()
@@ -1106,7 +1126,10 @@ impl sealed::Locate for PopulationName {
     type Site = PopulationSite;
 
     /// `self`'s domain key in `package` (ADR-012 §15.7).
-    fn locate(&self, unit: &sealed::Compiled<'_>) -> Result<PopulationSite, Box<CallSiteRefusal>> {
+    fn locate(
+        &self,
+        unit: &sealed::CompiledCallSiteUnit<'_>,
+    ) -> Result<PopulationSite, Box<CallSiteRefusal>> {
         let (package, package_name) = (unit.package, unit.package_name);
         package
             .graph()
@@ -1200,10 +1223,10 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{call_site, CallSite, CallSiteContext, CallSiteRefusal, FunctionSite};
-    use crate::identity::QualifiedName;
     use crate::request::{ReplayRequestWire, StateEnvironment};
     use crate::spine::DependencyInput;
     use crate::witness::{CanonicalAssignment, ReplaySource};
+    use fsl_foundation::QualifiedName;
 
     /// The TC-452 fixture unit `F`: one function `f` of one parameter `x`.
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -1298,7 +1321,13 @@ mod tests {
         declaration: filament_semantic_value::provenance::OccurrenceKey,
         assignments: Vec<CanonicalAssignment>,
     ) -> ReplayRequestWire {
-        let package = crate::compile_package(
+        let invocation = crate::test_invocation_ref();
+        let observation = filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "call-site-observation".to_owned(),
+        };
+        let documents = crate::test_support::function_source_documents(&invocation, &observation);
+        let package = crate::compile_package(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("a", "u"),
                 package_name: "fixture".to_owned(),
@@ -1309,7 +1338,7 @@ mod tests {
             &DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
-        )
+        ))
         .expect("actual source package");
         ReplayRequestWire {
             certificate: None,
@@ -1322,12 +1351,9 @@ mod tests {
             dependencies: Vec::new(),
             replay_target: crate::RequestTargetWire::function(function, declaration),
             source: ReplaySource::Input(assignments),
-            invocation: Some(crate::test_invocation_ref()),
-            observation: Some(filament_semantic_value::value_path::ObservationIdentity {
-                authority: "test".to_owned(),
-                identity: "call-site-observation".to_owned(),
-            }),
-            source_invocation: Some(crate::test_invocation_ref()),
+            invocation: Some(invocation.clone()),
+            observation: Some(observation),
+            source_invocation: Some(invocation),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(0), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
@@ -1337,7 +1363,7 @@ mod tests {
             object_environment: None,
             declared_domains: Vec::new(),
             byte_provision: vec![("a".to_owned(), "u".to_owned(), bytes.to_vec())],
-            documents: vec![],
+            documents,
         }
     }
 
@@ -1378,7 +1404,7 @@ mod tests {
     /// at `call_site`): an undeclared name, a name equal to `f` but for
     /// case, and a qualified name whose last segment is `f`. None of them
     /// falls back to a display-name match against `f`, which resolves.
-    #[trace("TC-516", "TC-166", "FR-121-AC-2")]
+    #[trace("TC-516", "TC-166", "FR-121-AC-2", "FR-071-AC-3")]
     #[test]
     fn call_site_refuses_an_unknown_function_name() {
         function_site(UNIT.as_bytes(), "f").expect("f names a real function of the compiled unit");
@@ -1398,12 +1424,22 @@ mod tests {
                 &selection,
             )
             .expect_err("the selection names no function of the compiled package");
+            assert_eq!(
+                refusal.to_string(),
+                format!(
+                    "missing_declaration/missing-name: package fixture declares no function {}",
+                    selection.render_dotted()
+                )
+            );
             let CallSiteRefusal::UnknownFunction {
                 selection: named,
                 package,
             } = *refusal
             else {
-                panic!("expected UnknownFunction for {selection}, got {refusal:?}");
+                panic!(
+                    "expected UnknownFunction for {}, got {refusal:?}",
+                    selection.render_dotted()
+                );
             };
             assert_eq!(named, selection);
             assert_eq!(package.as_str(), "fixture");

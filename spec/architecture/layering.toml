@@ -85,10 +85,10 @@ normal = [
     "fsl-analyze",
     "fsl-command",
     "fsl-model-intake",
-    "fsl-conformance",
     "fsl-cst",
     "fsl-eval",
     "fsl-foundation",
+    "fsl-qualification",
     "fsl-jit",
     "fsl-package",
     "fsl-replay",
@@ -209,32 +209,49 @@ dev = ["filament-observation"]
 build = []
 
 [[packages]]
-name = "fsl-conformance"
-layer = "acceptance-support"
+name = "fsl-qualification"
+layer = "product-support"
 core = false
 normal = [
     "filament-checked",
-    "fsl-model-intake",
+    "filament-contract-model",
     "filament-eval",
     "filament-exact",
     "filament-semantic-value",
     "filament-specification-qualification",
+    "filament-observation",
+    "filament-walk",
     "fsl-analyze",
+    "fsl-command",
+    "fsl-cst",
     "fsl-eval",
     "fsl-foundation",
+    "fsl-inspect",
+    "fsl-model-intake",
     "fsl-package",
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
     "filament-canonical",
 ]
+dev = ["fsl-analyze", "fsl-package", "fsl-replay", "fsl-semantics"]
+build = []
+
+[[packages]]
+name = "fsl-conformance"
+layer = "acceptance-support"
+core = false
+normal = []
 dev = [
+    "fsl-qualification",
     "filament-contract-model",
     "filament-verification-contracts",
     "fsl-command",
-    "fsl-conformance",
     "fsl-cst",
     "fsl-forms",
+    "fsl-analyze",
+    "fsl-package",
+    "fsl-semantics",
 ]
 build = []
 
@@ -364,6 +381,7 @@ normal = [
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
+    "filament-walk",
     "fsl-foundation",
     "fsl-semantics",
     "filament-canonical",
@@ -375,6 +393,7 @@ exact_normal = [
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
+    "filament-walk",
     "fsl-foundation",
     "fsl-semantics",
     "ix-trace-rs",
@@ -383,6 +402,18 @@ exact_normal = [
     "serde_json",
     "thiserror",
 ]
+
+[[module_rules]]
+name = "fsl-semantics"
+plan = "spec/architecture/semantics-module-direction.toml"
+upward = 21
+sideways = 0
+
+[[module_rules]]
+name = "fsl-replay"
+plan = "spec/architecture/replay-split.toml"
+upward = 126
+sideways = 11
 
 [[packages]]
 name = "fsl-route"
@@ -412,6 +443,7 @@ normal = [
     "filament-exact",
     "filament-observation",
     "filament-semantic-value",
+    "filament-walk",
     "fsl-foundation",
     "fsl-package",
     "fsl-semantics",
@@ -425,6 +457,7 @@ exact_normal = [
     "filament-exact",
     "filament-observation",
     "filament-semantic-value",
+    "filament-walk",
     "fsl-foundation",
     "fsl-package",
     "fsl-semantics",
@@ -508,7 +541,7 @@ normal = [
     "fsl-semantics",
     "filament-canonical",
 ]
-dev = ["fsl-conformance", "fsl-cst", "fsl-forms", "fsl-jit"]
+dev = ["fsl-qualification", "fsl-cst", "fsl-forms", "fsl-jit"]
 build = []
 
 [[packages]]

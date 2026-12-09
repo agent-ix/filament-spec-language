@@ -10,7 +10,7 @@ use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind, ThreadPath, WaitCause,
 };
-use fsl_eval::simulation::{Limits, SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{ExplorationLimits, SubjectSystem, TransitionSystem};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -344,7 +344,7 @@ fn unknown_delivery_loop_stops_at_the_fr126_state_limit() {
     let unit = contracts("self.v = 0") + &protocol("Pipeline", &members, run, "d");
     let case = Case::new(&unit, &[0]);
     let limits = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 64,
             max_transitions: 4096,
         },
@@ -1597,7 +1597,8 @@ fn nested_repeat_emission_is_admitted() {
 #[trace("TC-770", "FR-286-AC-14")]
 #[test]
 fn a_send_step_is_written_with_its_send_record() {
-    use fsl_replay::{CounterexampleKind, ModelStep, ProtocolWire, TemporalCounterexample};
+    use fsl_replay::outcome::ProtocolWire;
+    use fsl_replay::{CounterexampleKind, ModelStep, TemporalCounterexample};
     let unit = case(
         &channel(
             "ch",

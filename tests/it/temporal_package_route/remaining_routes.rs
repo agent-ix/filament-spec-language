@@ -82,10 +82,10 @@ fn model_subject_window_aggregates_refuse_at_the_aggregate() {
         json!({"format":"native-compile/1", "request": {
         "models":[model.clone()], "program":{"source":source(&corpus(file))}}})
     };
-    let control = command::compile_outcome(&write(
+    let control = command::compile(&fsl_command::command::CompileRequest::new(&write(
         directory.path(),
         &request("remaining/model-control.native"),
-    ))
+    )))
     .expect("the model, import, subject and clock are accepted without an aggregate");
     assert!(!control.package_bytes().is_empty());
     for (name, term) in [
@@ -99,7 +99,10 @@ fn model_subject_window_aggregates_refuse_at_the_aggregate() {
         let file = format!("remaining/model-window-{name}.native");
         let text = std::fs::read_to_string(corpus(&file)).unwrap();
         let start = text.find(&format!("({term}")).expect("the aggregate term") + 1;
-        let error = match command::compile_outcome(&write(directory.path(), &request(&file))) {
+        let error = match command::compile(&fsl_command::command::CompileRequest::new(&write(
+            directory.path(),
+            &request(&file),
+        ))) {
             Ok(_) => {
                 panic!("{name}: model-subject aggregates are outside the supported projection")
             }

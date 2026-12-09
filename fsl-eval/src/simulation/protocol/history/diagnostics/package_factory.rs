@@ -9,147 +9,19 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticProjectionError};
 
 use super::super::admission::ProjectionStop;
-use super::super::entry;
 use super::super::native::{self, Expressions, Native};
 use super::super::package::Expressions as PackageExpressions;
 use super::super::producer::Producers;
 use super::super::values::BaselineRoots;
 use super::package_preparation::prepare_package;
 use super::source_factory::{
-    before, complete, context_unavailable, run_stored_over, FactoryInputs, Production,
+    before, context_unavailable, run_stored_over, FactoryInputs, Production,
 };
 use super::{
     field_setup_slot, point_fault, prepare_package_points, prepare_wire_points, visit_program_rows,
     LoadBufferingDiagnostics, PreparedDataRoots, PreparedFieldProducts,
 };
-use crate::simulation::protocol::{MemoryModel, ProtocolSystem};
-
 impl<'owner> LoadBufferingDiagnostics<'owner> {
-    /// Consume only the ORIGINAL successfully constructed strict-package
-    /// system. Its authentic first state/O, package/world, prepared reader
-    /// products, native P custody and role universes enter the real H driver.
-    /// The callback prepares Where only; it never executes H or an evaluator.
-    #[allow(
-        clippy::result_large_err,
-        reason = "Move the original stop/completion and validated prefix without allocation after denial"
-    )]
-    #[implements("FR-226-AC-13")]
-    pub(super) fn run_package_system<Where, M: MemoryModel>(
-        &self,
-        system: ProtocolSystem<'_, M>,
-        identity: IdentityLimits,
-        session: SessionLimits,
-        project: &mut impl FnMut(
-            &NodeKey,
-            &Origin,
-            &DiagnosticBudget,
-        ) -> Result<Where, DiagnosticProjectionError>,
-    ) -> Production<Where> {
-        self.run_package_system_using(
-            system,
-            identity,
-            session,
-            project,
-            (
-                &mut |_| Ok::<(), fsl_foundation::budget::BudgetStop>(()),
-                &mut None,
-            ),
-        )
-    }
-
-    /// Prepare the original consuming output token only after genuine cached
-    /// native errors and setup have been checked, and before H frontier work.
-    /// The callback is the owning result format's storage entry, never H or VM
-    /// execution. Empty endpoint/OVER controls never invoke it.
-    #[allow(
-        clippy::result_large_err,
-        reason = "Move original completion and output token after a stop without allocating"
-    )]
-    #[implements("FR-226-AC-13", "FR-226-AC-15")]
-    pub(super) fn run_package_system_with_output<Where, M: MemoryModel, Output>(
-        &self,
-        system: ProtocolSystem<'_, M>,
-        identity: IdentityLimits,
-        session: SessionLimits,
-        project: &mut impl FnMut(
-            &NodeKey,
-            &Origin,
-            &DiagnosticBudget,
-        ) -> Result<Where, DiagnosticProjectionError>,
-        prepare: &mut impl FnMut(
-            &DiagnosticBudget,
-        ) -> Result<Output, fsl_foundation::budget::BudgetStop>,
-    ) -> (Production<Where>, Option<Output>) {
-        let mut output = None;
-        let result = self.run_package_system_using(
-            system,
-            identity,
-            session,
-            project,
-            (prepare, &mut output),
-        );
-        (result, output)
-    }
-
-    #[allow(
-        clippy::result_large_err,
-        reason = "The original production preserves native stopped records by move"
-    )]
-    #[implements("FR-226-AC-13")]
-    fn run_package_system_using<Where, M: MemoryModel, Output>(
-        &self,
-        mut system: ProtocolSystem<'_, M>,
-        identity: IdentityLimits,
-        session: SessionLimits,
-        project: &mut impl FnMut(
-            &NodeKey,
-            &Origin,
-            &DiagnosticBudget,
-        ) -> Result<Where, DiagnosticProjectionError>,
-        output: (
-            &mut impl FnMut(&DiagnosticBudget) -> Result<Output, fsl_foundation::budget::BudgetStop>,
-            &mut Option<Output>,
-        ),
-    ) -> Production<Where> {
-        if system.protocol.is_some() || system.package_program.is_none() {
-            return Err(before(point_fault(
-                "the-package-factory-receives-its-original-package-system",
-            )));
-        }
-        if !entry::has_endpoints(&system.program) || system.over_values.len() == 0 {
-            return Ok((complete(), None));
-        }
-        if matches!(system.model.prepared_precheck_state(), Some(None)) {
-            return Ok((context_unavailable(), None));
-        }
-        let mut producers = self.producers.borrow_mut();
-        if matches!(system.model.prepared_precheck_context(), Some(Err(_))) {
-            return match native::prepare_precheck_observation(
-                &mut system.model,
-                &mut producers,
-                session,
-            ) {
-                Err(original) => Err(before(original)),
-                Ok(()) => Err(before(point_fault(
-                    "the-original-failed-o-cache-is-moved-by-its-native-owner",
-                ))),
-            };
-        }
-        let (model, field_products) = self
-            .prepare_native_factory_model(system.model, &mut producers, session)
-            .map_err(before)?;
-        system.model = model;
-        self.run_package_inputs_using(
-            FactoryInputs::system(&system),
-            &field_products,
-            &mut producers,
-            identity,
-            session,
-            project,
-            output,
-            |data, universes, producers| data.universes(universes, producers),
-        )
-    }
     /// Execute the same actual factory core while its constructor owner stays
     /// alive in the caller. The view only borrows already-produced inputs.
     #[allow(

@@ -55,9 +55,36 @@ pub(super) struct Choice<'a> {
 pub(super) struct Slots<'a> {
     pub bodies: Vec<NodeBody<'a>>,
     pub choices: Vec<Choice<'a>>,
-    pub repeats: Vec<&'a check::CheckedRepeat>,
+    pub repeats: Vec<Repeat<'a>>,
     pub binders: Vec<check::CheckedSlotBinder>,
     pub package_binders: Vec<fsl_package::CheckedNodeId>,
+}
+
+/// Original source metadata or a projection of the original package loop table.
+pub(super) enum Repeat<'a> {
+    Source(&'a check::CheckedRepeat),
+    Package {
+        node: ProtocolNodeId,
+        maximum: Option<u64>,
+    },
+}
+
+impl Repeat<'_> {
+    #[implements("FR-895-AC-1", "FR-990-AC-12")]
+    pub(super) fn node(&self) -> ProtocolNodeId {
+        match self {
+            Self::Source(repeat) => repeat.node,
+            Self::Package { node, .. } => *node,
+        }
+    }
+
+    #[implements("FR-895-AC-1", "FR-990-AC-12")]
+    pub(super) fn maximum(&self) -> Option<u64> {
+        match self {
+            Self::Source(repeat) => repeat.max,
+            Self::Package { maximum, .. } => *maximum,
+        }
+    }
 }
 
 pub(super) enum Ordering<'a> {
@@ -65,6 +92,10 @@ pub(super) enum Ordering<'a> {
     Fifo {
         binder: check::CheckedBinder,
         key: Body<'a>,
+    },
+    PackageFifo {
+        binder: fsl_package::CheckedNodeId,
+        key: ProtocolSlot,
     },
 }
 
@@ -82,7 +113,99 @@ pub(super) struct Role {
 }
 
 pub(super) struct Obligations<'a> {
-    pub compensations: Vec<&'a check::CheckedCompensation>,
+    pub compensations: Vec<Compensation<'a>>,
+    pub package: Option<Box<PackageProtocolProgram<'a>>>,
+}
+
+pub(super) enum Compensation<'a> {
+    Source(&'a check::CheckedCompensation),
+    Package {
+        index: usize,
+        effect: ProtocolNodeId,
+        commit: check::CheckedCommit,
+        clock: &'a str,
+        within: check::CheckedDeadline,
+    },
+}
+
+impl Compensation<'_> {
+    pub(super) fn name<'view>(
+        &'view self,
+        obligations: &'view Obligations<'_>,
+    ) -> Result<&'view str, RecordingRefusal> {
+        match self {
+            Self::Source(value) => Ok(&value.name),
+            Self::Package { index, .. } => obligations
+                .package
+                .as_ref()
+                .and_then(|program| program.recording_template_name(*index))
+                .ok_or_else(missing_key),
+        }
+    }
+
+    pub(super) fn effect(&self) -> ProtocolNodeId {
+        match self {
+            Self::Source(value) => value.effect,
+            Self::Package { effect, .. } => *effect,
+        }
+    }
+    pub(super) fn clock(&self) -> &str {
+        match self {
+            Self::Source(value) => &value.clock,
+            Self::Package { clock, .. } => clock,
+        }
+    }
+    pub(super) fn within(&self) -> check::CheckedDeadline {
+        match self {
+            Self::Source(value) => value.within,
+            Self::Package { within, .. } => *within,
+        }
+    }
+    pub(super) fn commit(&self) -> check::CheckedCommit {
+        match self {
+            Self::Source(value) => value.commit.clone(),
+            Self::Package { commit, .. } => commit.clone(),
+        }
+    }
+    pub(super) fn maximum_attempts(&self, obligations: &Obligations<'_>) -> Option<u64> {
+        match self {
+            Self::Source(value) => Some(value.maximum_attempts),
+            Self::Package { index, .. } => obligations
+                .package
+                .as_ref()?
+                .recording_template_attempts(*index),
+        }
+    }
+}
+
+pub(super) enum Await<'a> {
+    Source(&'a check::CheckedAwait),
+    Package {
+        node: ProtocolNodeId,
+        clock: &'a str,
+        within: check::CheckedDeadline,
+    },
+}
+
+impl Await<'_> {
+    pub(super) fn node(&self) -> ProtocolNodeId {
+        match self {
+            Self::Source(value) => value.node,
+            Self::Package { node, .. } => *node,
+        }
+    }
+    pub(super) fn clock(&self) -> &str {
+        match self {
+            Self::Source(value) => &value.clock,
+            Self::Package { clock, .. } => clock,
+        }
+    }
+    pub(super) fn within(&self) -> check::CheckedDeadline {
+        match self {
+            Self::Source(value) => value.within,
+            Self::Package { within, .. } => *within,
+        }
+    }
 }
 
 /// Checked identities retained before local facade handles are assigned.
@@ -108,26 +231,35 @@ struct DeclaringCase {
 }
 
 impl ProtocolOrderKeys {
-    pub fn subject(&self, node: ProtocolNodeId) -> Result<NodeSubject, RecordingRefusal> {
+    #[implements("FSpec-FR-737-AC-13", "FR-895-AC-62")]
+    pub(super) fn compensation_subjects(&self) -> &BTreeMap<usize, NodeKey> {
+        &self.compensations
+    }
+
+    pub(super) fn control_subjects(&self) -> &BTreeMap<ProtocolNodeId, NodeSubject> {
+        &self.controls
+    }
+
+    pub(super) fn subject(&self, node: ProtocolNodeId) -> Result<NodeSubject, RecordingRefusal> {
         self.controls.get(&node).cloned().ok_or_else(missing_key)
     }
 
-    pub fn channel(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub(super) fn channel(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.channels.get(&index).cloned().ok_or_else(missing_key)
     }
 
-    pub fn role(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub(super) fn role(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.roles.get(&index).cloned().ok_or_else(missing_key)
     }
 
-    pub fn compensation(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub(super) fn compensation(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.compensations
             .get(&index)
             .cloned()
             .ok_or_else(missing_key)
     }
 
-    pub fn requirement(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub(super) fn requirement(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.requirements
             .get(&index)
             .cloned()
@@ -280,6 +412,7 @@ pub(super) struct Protocol<'a> {
     pub on_each: bool,
     pub obligations: Obligations<'a>,
     pub controls: CheckedControlTree,
+    pub package_control_nodes: Option<std::collections::BTreeMap<ProtocolNodeId, ProtocolNodeId>>,
     pub roles: Vec<Role>,
     pub owners: Vec<check::CheckedOwner>,
     pub vias: Vec<check::CheckedVia>,
@@ -288,12 +421,12 @@ pub(super) struct Protocol<'a> {
     pub slots: Slots<'a>,
     pub channels: Vec<Channel<'a>>,
     pub requirements: Vec<&'a check::CheckedRequirement>,
-    pub awaits: Vec<&'a check::CheckedAwait>,
+    pub awaits: Vec<Await<'a>>,
     pub parallels: Vec<&'a check::CheckedParallel>,
 }
 
 impl<'a> Protocol<'a> {
-    pub fn source(
+    pub(super) fn source(
         source: &'a check::CheckedProtocol,
         owner: &fsl_package::CheckedPackage,
     ) -> Result<Self, RecordingRefusal> {
@@ -306,9 +439,16 @@ impl<'a> Protocol<'a> {
                 check::CheckedActivation::OnEach { .. }
             ),
             obligations: Obligations {
-                compensations: source.obligations.compensations.iter().collect(),
+                compensations: source
+                    .obligations
+                    .compensations
+                    .iter()
+                    .map(Compensation::Source)
+                    .collect(),
+                package: None,
             },
             controls: source.controls.clone(),
+            package_control_nodes: None,
             roles: source
                 .roles
                 .iter()
@@ -347,7 +487,7 @@ impl<'a> Protocol<'a> {
                             .collect(),
                     })
                     .collect(),
-                repeats: source.slots.repeats.iter().collect(),
+                repeats: source.slots.repeats.iter().map(Repeat::Source).collect(),
                 binders: source.slots.binders.clone(),
                 package_binders: Vec::new(),
             },
@@ -369,32 +509,36 @@ impl<'a> Protocol<'a> {
                 })
                 .collect(),
             requirements: source.requirements.iter().collect(),
-            awaits: source.awaits.iter().collect(),
+            awaits: source.awaits.iter().map(Await::Source).collect(),
             parallels: source.parallels.iter().collect(),
         })
     }
 
-    /// The initial package recording slice: origin-activated static roles,
-    /// unordered bounded channels, sequence, choice, message and check.
-    /// Other forms remain explicitly pending before an assessment starts.
+    /// The finite recording slice over original admitted package controls,
+    /// expression slots, compensation templates and causal edges.
     #[implements("FR-990-AC-12", "FR-990-AC-14")]
-    pub fn package(
+    pub(super) fn package(
         input: &ModelCheckInput<'a>,
         name: &str,
     ) -> Result<Option<Self>, RecordingRefusal> {
         let Some((program, admitted)) = (|| {
         let form = input.evaluator.package_protocol(name)?;
-        if !form.protocol.compensations().is_empty()
-            || !form.protocol.requirements().is_empty()
+        if !form.protocol.requirements().is_empty()
             || form.roles.iter().any(|role| role.replicated)
             || form.controls.iter().any(|control| {
                 !matches!(
                     control.operation,
                     ControlOperation::Sequence
                         | ControlOperation::Choice
+                        | ControlOperation::Repeat
                         | ControlOperation::Send
                         | ControlOperation::Receive
                         | ControlOperation::Check
+                        | ControlOperation::Event
+                        | ControlOperation::Attempt
+                        | ControlOperation::Effect
+                        | ControlOperation::Commit
+                        | ControlOperation::Await
                 )
             })
         {
@@ -406,13 +550,12 @@ impl<'a> Protocol<'a> {
             .nodes
             .iter()
             .find(|node| &node.node_id == form.protocol.clause())?;
-        if protocol_view::clause_activation(clause).ok()? != protocol_view::ClauseActivation::Origin
-        {
-            return None;
-        }
         if !matches!(member(&clause.body, "captures"), Some(fsl_package::CheckedTerm::Aggregate { members, .. }) if members.is_empty())
         {
             return None;
+        }
+        if let Err(refusal) = admit_package_metadata(input, &form) {
+            return Some(Err(refusal));
         }
         let memory = ResolvedMemory::resolve_package(&form, &[]).ok()?;
         let program = match PackageProtocolProgram::with_memory(input, form, memory) {
@@ -518,6 +661,9 @@ impl<'a> Protocol<'a> {
                     ControlOperation::Choice => {
                         filament_semantic_value::protocol::ProtocolNodeKind::Choice
                     }
+                    ControlOperation::Repeat => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Repeat
+                    }
                     ControlOperation::Send => {
                         filament_semantic_value::protocol::ProtocolNodeKind::Send
                     }
@@ -526,6 +672,21 @@ impl<'a> Protocol<'a> {
                     }
                     ControlOperation::Check => {
                         filament_semantic_value::protocol::ProtocolNodeKind::Check
+                    }
+                    ControlOperation::Event => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Event
+                    }
+                    ControlOperation::Attempt => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Attempt
+                    }
+                    ControlOperation::Effect => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Effect
+                    }
+                    ControlOperation::Commit => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Commit
+                    }
+                    ControlOperation::Await => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Await
                     }
                     _ => return None,
                 };
@@ -537,11 +698,16 @@ impl<'a> Protocol<'a> {
                     children: Vec::new(),
                     observe_only: false,
                 });
-                if let Some(slot) = &control.constraint {
-                    bodies.push(NodeBody {
-                        node,
-                        body: Body::Package(slot.clone()),
-                    });
+                // Repeat's original slot is its decision guard, retained by
+                // PackageProtocolProgram; source also keeps that guard outside
+                // the observation-required node-body constraints.
+                if control.operation != ControlOperation::Repeat {
+                    if let Some(slot) = &control.constraint {
+                        bodies.push(NodeBody {
+                            node,
+                            body: Body::Package(slot.clone()),
+                        });
+                    }
                 }
                 if let (Some(binder), Some(value_type)) = (&control.binder, &control.binder_type) {
                     package_binders.push(binder.clone());
@@ -673,10 +839,40 @@ impl<'a> Protocol<'a> {
                 ranged: true,
             });
             let mut vias = Vec::new();
-            let mut edges = structural_edges(&controls);
-            let mut messages = Vec::new();
+            let held = program
+                .form
+                .controls
+                .iter()
+                .map(|control| Some((&control.node.node_id, *ids.get(&control.id)?)))
+                .collect::<Option<BTreeMap<_, _>>>()?;
+            let relation =
+                protocol_view::causal_relation(admitted, program.form.protocol.clause()).ok()?;
+            let edges = relation
+                .edges()
+                .iter()
+                .map(|edge| {
+                    Some(check::CausalEdge {
+                        kind: edge.kind,
+                        from: check::PortRef {
+                            node: *held.get(&edge.from.node)?,
+                            port: edge.from.port,
+                        },
+                        to: check::PortRef {
+                            node: *held.get(&edge.to.node)?,
+                            port: edge.to.port,
+                        },
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
             for control in &program.form.controls {
                 let node = *ids.get(&control.id)?;
+                if control.operation == ControlOperation::Repeat {
+                    let owner = protocol_view::repeat_owner(control.node).ok()?;
+                    owners.push(check::CheckedOwner {
+                        node,
+                        role: program.roles.iter().position(|role| &role.node == owner)?,
+                    });
+                }
                 match &control.body {
                     ControlBody::Send { channel, .. } | ControlBody::Receive { channel, .. } => {
                         let channel_node = program
@@ -698,37 +894,83 @@ impl<'a> Protocol<'a> {
                             node,
                             role: program.roles.iter().position(|role| &role.node == owner)?,
                         });
-                        if let ControlBody::Receive { of, .. } = &control.body {
-                            let source = program
-                                .form
-                                .controls
-                                .iter()
-                                .find(|candidate| &candidate.node.node_id == *of)?;
-                            messages.push(check::CausalEdge {
-                                kind: check::EdgeKind::Message,
-                                from: check::PortRef {
-                                    node: *ids.get(&source.id)?,
-                                    port: check::Port::Exit,
-                                },
-                                to: check::PortRef {
-                                    node,
-                                    port: check::Port::Enter,
-                                },
+                    }
+                    _ => {
+                        if let Some(role) = program.controls.get(&control.id)?.role.as_ref() {
+                            owners.push(check::CheckedOwner {
+                                node,
+                                role: program
+                                    .roles
+                                    .iter()
+                                    .position(|candidate| &candidate.node == role)?,
                             });
                         }
                     }
-                    _ => {}
                 }
             }
-            messages.sort_by_key(|edge| edge.to.node);
-            edges.extend(messages);
+            let declarations =
+                protocol_view::compensation_declarations(admitted, &program.form).ok()?;
+            if declarations.len() != program.recording_template_count() {
+                return Some(Err(missing_key()));
+            }
+            let mut compensations = Vec::with_capacity(declarations.len());
+            for (index, declaration) in declarations.iter().enumerate() {
+                let Some(identity) = program.recording_template_identity(index) else {
+                    return Some(Err(missing_key()));
+                };
+                if input
+                    .evaluator
+                    .package_node_key(&declaration.node_id)
+                    .as_ref()
+                    != Some(identity)
+                {
+                    return Some(Err(missing_key()));
+                }
+                order_keys.compensations.insert(index, identity.clone());
+                let effect = *ids.get(&program.recording_template_effect(index)?)?;
+                let commit = match program.recording_template_commit(index)? {
+                    Some(node) => check::CheckedCommit::Node(*ids.get(&node)?),
+                    None => check::CheckedCommit::Never,
+                };
+                let (lower, upper) = protocol_view::within(declaration).ok()?;
+                let clock = protocol_view::clock_name(declaration).ok()?;
+                compensations.push(Compensation::Package {
+                    index,
+                    effect,
+                    commit,
+                    clock,
+                    within: check::CheckedDeadline { lower, upper },
+                });
+            }
+            let mut awaits = Vec::new();
+            for control in program
+                .form
+                .controls
+                .iter()
+                .filter(|control| control.operation == ControlOperation::Await)
+            {
+                // The original causal relation above retains both continuations
+                // and the admitted event/compensation anchor.
+                protocol_view::await_anchor(control.node).ok()?;
+                let (lower, upper) = protocol_view::within(control.node).ok()?;
+                awaits.push(Await::Package {
+                    node: *ids.get(&control.id)?,
+                    clock: protocol_view::clock_name(control.node).ok()?,
+                    within: check::CheckedDeadline { lower, upper },
+                });
+            }
             let mut channels = Vec::new();
             for channel in &program.form.channels {
-                if protocol_view::channel_ordering(channel).ok()?
-                    != protocol_view::ChannelOrdering::Unordered
-                {
-                    return None;
-                }
+                let ordering = match protocol_view::channel_ordering(channel).ok()? {
+                    protocol_view::ChannelOrdering::Unordered => Ordering::Unordered,
+                    protocol_view::ChannelOrdering::Fifo => {
+                        let (binder, key) = program.recording_channel_key(&channel.node_id)?;
+                        Ordering::PackageFifo {
+                            binder: binder.clone(),
+                            key: key.clone(),
+                        }
+                    }
+                };
                 let queue = program.form.queues.iter().find(|queue| {
                     protocol_view::queue_channel(queue).ok() == Some(&channel.node_id)
                 })?;
@@ -765,20 +1007,31 @@ impl<'a> Protocol<'a> {
                 };
                 channels.push(Channel {
                     name: channel_name(channel)?,
-                    ordering: Ordering::Unordered,
+                    ordering,
                     delivery,
                     capacity: filament_semantic_value::protocol::ChannelCapacity::Literal(capacity),
                     overflow,
                 });
             }
+            // Bounds come from the same executable loop table whose original
+            // body/exhausted IDs and guard slot formed controls and bodies above.
+            let repeats = program
+                .controls
+                .values()
+                .filter(|control| control.operation == ControlOperation::Repeat)
+                .map(|control| {
+                    Some(Repeat::Package {
+                        node: *ids.get(&control.id)?,
+                        maximum: program.recording_repeat_maximum(control.id)?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
             Some(Ok(Self {
                 order_keys,
                 name: name.to_owned(),
-                on_each: false,
-                obligations: Obligations {
-                    compensations: Vec::new(),
-                },
+                on_each: program.recording_on_each(),
                 controls: CheckedControlTree { controls },
+                package_control_nodes: Some(ids),
                 roles: program
                     .roles
                     .iter()
@@ -801,18 +1054,108 @@ impl<'a> Protocol<'a> {
                 slots: Slots {
                     bodies,
                     choices,
-                    repeats: Vec::new(),
+                    repeats,
                     binders,
                     package_binders,
                 },
                 channels,
                 requirements: Vec::new(),
-                awaits: Vec::new(),
+                awaits,
                 parallels: Vec::new(),
+                obligations: Obligations {
+                    compensations,
+                    package: Some(Box::new(program)),
+                },
             }))
         })();
         protocol.transpose()
     }
+}
+
+/// Prepay the recording facade's owned rows and text on the original invocation.
+#[implements("FR-990-AC-12")]
+fn admit_package_metadata(
+    input: &ModelCheckInput<'_>,
+    form: &protocol_view::ProtocolExecutionView<'_>,
+) -> Result<(), RecordingRefusal> {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    let Some((original, _)) = input.reference_budget() else {
+        return Err(RecordingRefusal::fault(
+            "recording-package-original-budget",
+            "package recording has no original native-join allowance",
+        ));
+    };
+    let mut budget = original.lock().map_err(|_| {
+        RecordingRefusal::fault(
+            "recording-package-original-budget",
+            "original native-join allowance is unavailable",
+        )
+    })?;
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::PreparationOutput(0),
+        form: "recording-package-metadata",
+    };
+    // Logical rows: held/local identity maps, controls, bodies, binders,
+    // owners, causal edges and the retained declaration/window facades.
+    let controls = form.controls.len() as u128;
+    let templates = form.protocol.compensations().len() as u128;
+    let roles = form.roles.len() as u128;
+    let channels = form.channels.len() as u128;
+    // The exact-size admitted control slice bounds the metadata census work.
+    // Pay it before traversing to determine the additional retained facades.
+    raw_budget_charge(&mut budget, NativeJoinChargeKind::Work, controls + 1, locus)?;
+    let repeats = form
+        .controls
+        .iter()
+        .filter(|control| control.operation == ControlOperation::Repeat)
+        .count() as u128;
+    let rows = controls * 15
+        + templates * 3
+        + roles * 3
+        + channels * 4
+        + 4
+        + repeats * (core::mem::size_of::<Repeat<'_>>() as u128 + 1);
+    let text = form
+        .controls
+        .iter()
+        .map(|control| {
+            control
+                .path
+                .iter()
+                .map(|part| part.len() as u128)
+                .sum::<u128>()
+                * 3
+        })
+        .sum::<u128>()
+        + form.name.len() as u128;
+    for (kind, amount) in [
+        (NativeJoinChargeKind::Work, rows),
+        (NativeJoinChargeKind::Storage, rows + text),
+    ] {
+        raw_budget_charge(&mut budget, kind, amount, locus)?;
+    }
+    Ok(())
+}
+
+/// Charge the same original raw facade allowance and preserve its first denial.
+#[implements("FR-991-AC-4")]
+pub(super) fn raw_budget_charge(
+    budget: &mut fsl_package::NativeJoinBudget,
+    kind: filament_contract_model::NativeJoinChargeKind,
+    amount: u128,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(), RecordingRefusal> {
+    budget.accounted_charge(kind, amount, locus).map_err(|_| {
+        match fsl_package::NativeRowError::from_budget(&budget) {
+            Some(error) => RecordingRefusal::native_denial(
+                fsl_package::NativeJoinFailure::Rows(error).with_budget(&budget),
+            ),
+            None => RecordingRefusal::fault(
+                "recording-package-original-budget",
+                "denied original allowance has no recorded charge",
+            ),
+        }
+    })
 }
 
 fn channel_name(channel: &filament_contract_model::CheckedSemanticNodeV2) -> Option<String> {
@@ -838,95 +1181,29 @@ fn member<'a>(
     })
 }
 
-pub(super) enum Input<'a> {
+pub(super) enum Input<'a, 'input> {
     Source(&'a fsl_package::CheckedPackage),
     Package(Box<ModelCheckInput<'a>>),
+    PackageBorrowed(&'input ModelCheckInput<'a>),
 }
 
-impl Input<'_> {
-    pub fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
+impl<'a> Input<'a, '_> {
+    pub(super) fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
         match self {
             Self::Source(package) => package.graph().scope().types(),
             Self::Package(input) => input.types,
+            Self::PackageBorrowed(input) => input.types,
         }
     }
 }
 
-/// The structural causal edges of the control tree, in node order as the
-/// source route's compiled relation lists them (FSpec FR-464 "Derived causal
-/// relation"): a sequence enters its first child, steps child to child and
-/// exits with its last; a choice enters and exits through each case's body.
-///
-/// This is the third derivation of the FR-464 table, kept on purpose and not
-/// shared: `fsl-package` `protocol_view::relation_over` derives it over
-/// `CheckedNodeId`s of a checked package graph, and `fsl-semantics`
-/// `protocol_clause/graph.rs` over the source clause graph. Both need the
-/// checked graph this builder does not have (it holds only the local
-/// `CheckedControl` slice with `ProtocolNodeId`s), so reusing one would mean
-/// building that graph and mapping every id back. `Protocol::package` returns
-/// `Ok(None)` for any other control operation, so Sequence and Choice are all that
-/// can occur; a grown slice must extend this function or switch to
-/// `relation_over`.
-fn structural_edges(controls: &[CheckedControl]) -> Vec<check::CausalEdge> {
-    let port = |node: ProtocolNodeId, port| check::PortRef { node, port };
-    let edge = |kind, from, to| check::CausalEdge { kind, from, to };
-    let mut edges = Vec::new();
-    for control in controls {
-        match control.kind {
-            filament_semantic_value::protocol::ProtocolNodeKind::Sequence => {
-                let node = control.node;
-                if let (Some(&first), Some(&last)) =
-                    (control.children.first(), control.children.last())
-                {
-                    let sequence = check::EdgeKind::Sequence;
-                    edges.push(edge(
-                        sequence,
-                        port(node, check::Port::Enter),
-                        port(first, check::Port::Enter),
-                    ));
-                    for pair in control.children.windows(2) {
-                        edges.push(edge(
-                            sequence,
-                            port(pair[0], check::Port::Exit),
-                            port(pair[1], check::Port::Enter),
-                        ));
-                    }
-                    edges.push(edge(
-                        sequence,
-                        port(last, check::Port::Exit),
-                        port(node, check::Port::Exit),
-                    ));
-                } else {
-                    edges.push(edge(
-                        check::EdgeKind::Sequence,
-                        port(node, check::Port::Enter),
-                        port(node, check::Port::Exit),
-                    ));
-                }
-            }
-            filament_semantic_value::protocol::ProtocolNodeKind::Choice => {
-                for case in &control.children {
-                    let body = controls
-                        .iter()
-                        .find(|candidate| candidate.node == *case)
-                        .and_then(|case| case.children.first().copied());
-                    if let Some(body) = body {
-                        let branch = check::EdgeKind::Branch;
-                        edges.push(edge(
-                            branch,
-                            port(control.node, check::Port::Enter),
-                            port(body, check::Port::Enter),
-                        ));
-                        edges.push(edge(
-                            branch,
-                            port(body, check::Port::Exit),
-                            port(control.node, check::Port::Exit),
-                        ));
-                    }
-                }
-            }
-            _ => {}
+impl<'a> Input<'a, '_> {
+    /// The same original evaluator and admitted package tables, without cloning vectors.
+    pub(super) fn package_input(&self) -> Option<&ModelCheckInput<'a>> {
+        match self {
+            Self::Source(_) => None,
+            Self::Package(input) => Some(input),
+            Self::PackageBorrowed(input) => Some(input),
         }
     }
-    edges
 }

@@ -1977,7 +1977,7 @@ impl PlanRules for SourcePlan<'_> {
         total: &StepTotal,
         cost: &StepTotal,
     ) -> Result<Option<StepTotal>, RuleStop> {
-        use fsl_eval::value::collections::{self, Halt};
+        use fsl_eval::value::collections::{self, ValueCollectionHalt as Halt};
         let Some(index) = plan.steps.len().checked_sub(1) else {
             return Ok(None);
         };

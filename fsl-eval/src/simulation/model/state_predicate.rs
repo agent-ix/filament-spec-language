@@ -18,7 +18,7 @@ use fsl_semantics::model::object_environment::PlacePresences;
 use fsl_semantics::source::{CheckedStateGraphClaim, PredicateRole, StatePredicate};
 use ix_trace_rs::implements;
 
-use super::contracts::{verdict, Verdict};
+use super::contracts::{verdict, ClauseEvaluationVerdict};
 use super::walk::{exhausted, stop, walk_of};
 use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
@@ -383,9 +383,9 @@ impl ModelSystem<'_> {
 fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, ExpansionStop> {
     Ok(
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
-            Verdict::True => PredicateReading::True,
-            Verdict::False => PredicateReading::False,
-            Verdict::Undecided(outcome) => {
+            ClauseEvaluationVerdict::True => PredicateReading::True,
+            ClauseEvaluationVerdict::False => PredicateReading::False,
+            ClauseEvaluationVerdict::Undecided(outcome) => {
                 if let Some(stop) = outcome.allocation_stop() {
                     return Err(stop);
                 }

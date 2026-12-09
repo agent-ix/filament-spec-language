@@ -3,8 +3,8 @@
 
 use super::protocol_memory::AccessClass;
 use filament_checked::node::EndSide;
+use filament_exact::IllTypedCause;
 use filament_exact::{EffectiveId, NodeKey};
-use filament_exact::{IllTyped, IllTypedCause};
 use filament_exact::{Integer, TextProfile, ValueType};
 use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -14,10 +14,12 @@ use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_forms::BinaryOperator;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_foundation::NonEmptyVec;
 use fsl_foundation::Setting;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
+pub(crate) mod internal;
 mod native_operations;
 mod retained;
 pub use retained::RetainedCheckRefusal;
@@ -563,7 +565,7 @@ pub enum ProtocolAnchorCause {
         cases: Vec<String>,
         /// What the valuations show, in the order `missing-arm`,
         /// `duplicate-arm`; never empty.
-        failed: Vec<ArmFault>,
+        failed: NonEmptyVec<ArmFault>,
         /// The `choice`'s name span.
         span: Span,
     },
@@ -4078,7 +4080,7 @@ impl<T: Hollow> Drop for Edge<T> {
         self.hollow_payload(&mut pending);
         // Each cause comes off the stack with its own edges still full: hollow
         // them, then let the cause drop, its edges finding nothing to walk.
-        fsl_foundation::walk::drop_owned(pending, |mut cause, pending| {
+        filament_walk::drop_owned(pending, |mut cause, pending| {
             cause.hollow_edges(pending);
         });
     }
@@ -4222,7 +4224,7 @@ impl Drop for TemporalCause {
     fn drop(&mut self) {
         let mut pending = Vec::new();
         self.hollow(&mut pending);
-        fsl_foundation::walk::drop_owned(pending, |mut cause, pending| {
+        filament_walk::drop_owned(pending, |mut cause, pending| {
             cause.hollow_edges(pending);
         });
     }
@@ -4764,53 +4766,6 @@ pub struct ProtocolCheckRefusal {
     pub refusals: Vec<SemanticCheckRefusal>,
 }
 
-impl SemanticCheckRefusal {
-    pub(crate) fn from_type_check(
-        location: &Location,
-        failure: filament_semantic_value::declaration::TypeCheckError,
-    ) -> Self {
-        use filament_semantic_value::declaration::TypeCheckError;
-        let cause = match failure {
-            TypeCheckError::Refused(refusal) => return Self::from_ill_typed(location, refusal),
-            TypeCheckError::Allocation(request) => CheckCause::TypeCheckAllocation(request),
-            TypeCheckError::Capacity(request) => CheckCause::TypeCheckCapacity(request),
-        };
-        Self {
-            location: location.clone(),
-            cause: Box::new(cause),
-        }
-    }
-
-    pub(crate) fn ill_typed(location: &Location, cause: IllTypedCause) -> Self {
-        Self {
-            location: location.clone(),
-            cause: Box::new(CheckCause::IllTyped(cause)),
-        }
-    }
-
-    /// A kernel type refusal as its FR-272 cause: an unordered enum ordering
-    /// is `operator-ineligible`, every other incompatibility `type-mismatch`.
-    pub(crate) fn from_ill_typed(location: &Location, refusal: IllTyped) -> Self {
-        let cause = match refusal.cause {
-            IllTypedCause::TypeMismatch
-            | IllTypedCause::OperatorIneligible
-            | IllTypedCause::AmbiguousLiteral => refusal.cause,
-            IllTypedCause::UnorderedEnumOrdering => IllTypedCause::OperatorIneligible,
-            IllTypedCause::DistinctTextProfiles
-            | IllTypedCause::DistinctEnumDeclarations
-            | IllTypedCause::IncompatibleDimensions
-            | IllTypedCause::AffineUnitArithmetic
-            | IllTypedCause::DistinctUnits
-            | IllTypedCause::MalformedDecimalType
-            | IllTypedCause::MalformedBoundedQuantityType
-            | IllTypedCause::DistinctIeeeWidths
-            | IllTypedCause::IeeeWithExactOperand
-            | IllTypedCause::IeeeToNonRationalExact => IllTypedCause::TypeMismatch,
-        };
-        Self::ill_typed(location, cause)
-    }
-}
-
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::{
@@ -5011,7 +4966,9 @@ mod stack_safe_tests {
         }));
         assert_eq!(cause.code(), Code::MissingDeclaration);
         assert_eq!(cause.cause(), Some("missing-name"));
-        assert_eq!(cause.catalog_code().unwrap().code(), "missing-name");
+        let catalog = cause.catalog_code().unwrap();
+        assert_eq!(catalog.code(), Code::MissingDeclaration.as_str());
+        assert_eq!(catalog.cause(), "missing-name");
         assert!(matches!(cause.unwrapped(), CheckCause::StateModel(_)));
 
         let temporal = TemporalCause::Multiple {
@@ -5020,8 +4977,8 @@ mod stack_safe_tests {
                 span: SPAN,
             }],
         };
-        assert_eq!(temporal.code(), Code::IllTyped);
-        assert_eq!(temporal.tag(), "type-mismatch");
+        assert_eq!(temporal.code(), Code::MissingDeclaration);
+        assert_eq!(temporal.tag(), "missing-name");
     }
 
     #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]

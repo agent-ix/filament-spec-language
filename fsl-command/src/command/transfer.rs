@@ -295,12 +295,7 @@ impl Transfer<'_> {
                 .iter()
                 .map(|index| clone_claim(&claim_premises[*index].resolved))
                 .collect::<Result<Vec<_>>>()?;
-            self.analyze(
-                package,
-                abstract_binding,
-                items,
-                limits,
-            )?
+            self.analyze(package, abstract_binding, items, limits)?
         };
         let mut analyzed = analyzed.iter();
 
@@ -743,6 +738,7 @@ impl Transfer<'_> {
         }
         let analyzed = analyze_document(
             AnalyzeRun {
+                source_observation: None,
                 selections: &[],
                 package,
                 binding,

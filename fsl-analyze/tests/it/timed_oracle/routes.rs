@@ -4,7 +4,7 @@
 use filament_exact::{Cancel, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
+    analyze_items, exact_probabilistic_item, AnalysisSettlement, DispositionKind, Engines,
 };
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
@@ -136,7 +136,7 @@ fn exact_item<'a>(
     .expect("the explicit analysis request admits its output")
     .remove(0);
     let verdict = match &record.settlement {
-        Settlement::Disposed(disposed) => match disposed.kind {
+        fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) => match disposed.kind {
             DispositionKind::RequiresBound => Verdict::Declined("requires-bound".to_owned()),
             DispositionKind::Unsupported => disposed.diagnostic.as_ref().map_or_else(
                 || Verdict::Broken(format!("{disposed:?}")),
@@ -144,7 +144,7 @@ fn exact_item<'a>(
             ),
             DispositionKind::InvalidRequest => Verdict::Broken(format!("{disposed:?}")),
         },
-        Settlement::Terminal(terminal) => match terminal.value() {
+        fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) => match terminal.value() {
             TerminalValue::Proved {
                 basis: ProofBasis::ExactValue { value, .. },
                 ..
@@ -270,12 +270,18 @@ pub(super) fn command_over(
     snapshots: &[Vec<u8>],
 ) -> [Answer; 2] {
     let workspace = Workspace::new(&format!("timed-oracle-{name}"));
-    let unit = String::from_utf8(world.unit.clone()).expect("a UTF-8 unit");
+    let unit = String::from_utf8(world.extra.unit.clone()).expect("a UTF-8 unit");
     let items = json!({"items": [
         {"claim": claim},
         {"claim": claim, "options": {"method": "digital-clocks"}},
     ]});
-    let request = request_over(&workspace, &unit, &world.document, snapshots, items);
+    let request = request_over(
+        &workspace,
+        &unit,
+        &world.documents.document,
+        snapshots,
+        items,
+    );
     let run = analyze(&request);
     [("en-6", 0), ("en-1", 1)].map(|(route, at)| Answer {
         route,
@@ -285,6 +291,6 @@ pub(super) fn command_over(
 
 /// [`command_over`] the world's own snapshot.
 pub(super) fn command(name: &str, world: &World, claim: &str) -> [Answer; 2] {
-    let snapshots: Vec<Vec<u8>> = world.snapshots.values().cloned().collect();
+    let snapshots: Vec<Vec<u8>> = world.documents.snapshots.values().cloned().collect();
     command_over(name, world, claim, &snapshots)
 }

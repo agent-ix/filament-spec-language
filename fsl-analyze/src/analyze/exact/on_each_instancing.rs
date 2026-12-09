@@ -16,7 +16,7 @@ use crate::model_check::{parameter_instances, ParameterRequest};
 
 /// What an `on each` claim's instances are (FR-125 "Instancing").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OnEachInstances {
+pub(crate) enum OnEachInstances {
     /// The subject has an initial state and the claim has an instance.
     Some,
     /// The subject has no initial state.
@@ -100,7 +100,7 @@ pub(super) fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> Probab
 /// A claim whose activation is not `on each`, a population that has no
 /// universe or does not expand, or the cancellation cause.
 #[implements("FR-875-AC-1")]
-pub fn on_each_has_instance(
+pub(crate) fn on_each_has_instance(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     cancel: &Cancel,

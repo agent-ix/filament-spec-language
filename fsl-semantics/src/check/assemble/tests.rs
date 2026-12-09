@@ -89,7 +89,7 @@ fn assemble(declarations: &str) -> (String, Result<PackageDeclarations, Assembly
 fn errors(declarations: &str) -> (String, Vec<AssemblyError>) {
     let (text, assembled) = assemble(declarations);
     match assembled {
-        Err(refusal) => (text, refusal.errors),
+        Err(refusal) => (text, refusal.into_errors().into_vec()),
         Ok(_) => panic!("{declarations}: the assembler refuses"),
     }
 }
@@ -880,7 +880,7 @@ fn assembler_allocation_cause_preserves_native_request_unit() {
             |_, _, _, _| -> Result<(), _> { Err(EnvironmentFailure::Allocation(request)) },
         )
         .expect_err("injected registry allocation failure must refuse admission");
-        let [error] = refusal.errors.as_slice() else {
+        let [error] = refusal.errors() else {
             panic!("registry allocation failure must produce one assembly error")
         };
         let cause = &error.cause;
@@ -919,7 +919,7 @@ fn assembler_capacity_cause_preserves_native_request_unit() {
             |_, _, _, _| -> Result<(), _> { Err(EnvironmentFailure::Capacity(request)) },
         )
         .expect_err("injected reservation overflow must refuse admission");
-        let [error] = refusal.errors.as_slice() else {
+        let [error] = refusal.errors() else {
             panic!("reservation overflow must produce one assembly error")
         };
         let cause = &error.cause;
@@ -1065,7 +1065,7 @@ fn using_aliases_resolve_to_the_units_profile_selections() {
             let [AssemblyError {
                 cause: AssemblyCause::DuplicateAlias { alias, spans },
                 ..
-            }] = refusal.errors.as_slice()
+            }] = refusal.errors()
             else {
                 panic!("one duplicate-alias error, not {refusal:?}");
             };
@@ -1076,7 +1076,7 @@ fn using_aliases_resolve_to_the_units_profile_selections() {
                 .collect();
             assert_eq!(spelled, [PROFILE_V.trim_end(), second.trim_end()]);
             assert_eq!(
-                refusal.errors[0].cause.catalog_code().to_string(),
+                refusal.errors()[0].cause.catalog_code().to_string(),
                 "ambiguous_declaration/ambiguous-name"
             );
         }
@@ -2886,8 +2886,8 @@ fn the_decimal_scale_bound_refuses_with_a_work_budget_limit() {
     };
     let (text, assembled) = assemble_with(5);
     let refusal = assembled.expect_err("scale 5 is above the bound 4");
-    let [error] = refusal.errors.as_slice() else {
-        panic!("one error, not {:?}", refusal.errors)
+    let [error] = refusal.errors() else {
+        panic!("one error, not {:?}", refusal.errors())
     };
     let AssemblyCause::DecimalScaleLimit(limit) = &error.cause else {
         panic!("a decimal-scale limit, not {:?}", error.cause)
@@ -3583,8 +3583,8 @@ fn u11q_the_first_document_takes_the_first_turn_whatever_its_offsets() {
             &Cancel::new(),
         )
         .expect_err("a defect in either document");
-        let [error] = refusal.errors.as_slice() else {
-            panic!("one first defect, not {:?}", refusal.errors)
+        let [error] = refusal.errors() else {
+            panic!("one first defect, not {:?}", refusal.errors())
         };
         (
             error.cause.catalog_code().to_string(),
@@ -4095,13 +4095,19 @@ fn a_quantity_literal_refuses_with_the_first_violated_condition_in_order() {
     );
 }
 
-/// FR-091-AC-44: the unit namespace is its own: a unit and a record both
-/// named `ms` check, duplicate units without a type use refuse at their
-/// declarations, and `Quantity<ms>` reports duplicate units at the use.
+/// FR-091-AC-44 and FR-505-AC-12: a source unit and a record both named `ms`
+/// check, duplicate source units refuse at their declarations, and a bare
+/// name supplied only by selected model packages remains unresolved.
 /// The strict checked-package reader refuses the emitted package of a unit
 /// and a record that share a name (`AmbiguousDeclaration`); that is
 /// Remaining work: QSL-950, so this test asserts `check` only.
-#[trace("FR-091-AC-44", "TC-483", "FSpec-TC-187", "FSpec-FR-142-AC-13")]
+#[trace(
+    "FR-091-AC-44",
+    "FR-505-AC-12",
+    "TC-483",
+    "FSpec-TC-187",
+    "FSpec-FR-142-AC-13"
+)]
 #[test]
 fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
     let both = format!(
@@ -4229,12 +4235,16 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
         local_unit
     );
     let error = crate::check::type_form::quantity_unit(&linked_names, &target)
-        .expect_err("linked packages with the same unit member are ambiguous");
+        .expect_err("a source unit name does not resolve to selected model units");
     assert_eq!(error.span, type_use_span);
     assert!(matches!(
         error.fault,
-        TypeFormFault::AmbiguousUnitName { name, candidates }
-            if name == "ms" && candidates.is_empty()
+        TypeFormFault::UnresolvedUnitName { name, packages }
+            if name == "ms"
+                && packages == [
+                    "bundle.qsl3834-first".to_owned(),
+                    "bundle.qsl3834-second".to_owned(),
+                ]
     ));
 }
 
@@ -4346,8 +4356,8 @@ fn admit_composites(
 fn a_composite_supertype_cycle_refuses_as_ill_typed_type_mismatch() {
     let refusal = admit_composites(vec![empty_record("A", &["B"]), empty_record("B", &["A"])])
         .expect_err("a composite cycle refuses");
-    assert!(!refusal.errors.is_empty());
-    for error in &refusal.errors {
+    assert!(!refusal.errors().is_empty());
+    for error in refusal.errors() {
         let AssemblyCause::InvalidTypeDeclaration(invalid) = &error.cause else {
             panic!("expected the typed declaration refusal: {error:?}");
         };
@@ -4376,8 +4386,8 @@ fn a_composite_supertype_cycle_refuses_as_ill_typed_type_mismatch() {
 fn a_dangling_composite_supertype_is_refused_not_dropped() {
     let refusal = admit_composites(vec![empty_record("Child", &["Missing"])])
         .expect_err("a dangling composite supertype refuses");
-    let [error] = refusal.errors.as_slice() else {
-        panic!("one refusal expected: {:?}", refusal.errors);
+    let [error] = refusal.errors() else {
+        panic!("one refusal expected: {:?}", refusal.errors());
     };
     let AssemblyCause::InvalidTypeDeclaration(invalid) = &error.cause else {
         panic!("expected the typed declaration refusal: {error:?}");
@@ -4410,8 +4420,8 @@ fn a_child_of_a_refused_composite_parent_is_a_consequence() {
     );
     let refusal = admit_composites(vec![parent, empty_record("Child", &["Parent"])])
         .expect_err("the parent refuses");
-    let [error] = refusal.errors.as_slice() else {
-        panic!("only the parent is reported: {:?}", refusal.errors);
+    let [error] = refusal.errors() else {
+        panic!("only the parent is reported: {:?}", refusal.errors());
     };
     let AssemblyCause::InvalidTypeDeclaration(invalid) = &error.cause else {
         panic!("expected the typed declaration refusal: {error:?}");
@@ -4691,8 +4701,8 @@ fn a_union_is_bounded_only_by_the_configured_ceilings() {
     assert_eq!(members_of(composite_named(&admitted, "Big")).len(), 5_000);
     let needed = admitted.types.spent();
     let refusal = assemble_under(needed - 1).expect_err("one unit short of the work needed");
-    let [error] = refusal.errors.as_slice() else {
-        panic!("one error, not {:?}", refusal.errors)
+    let [error] = refusal.errors() else {
+        panic!("one error, not {:?}", refusal.errors())
     };
     let AssemblyCause::TypeLimit(limit) = &error.cause else {
         panic!("a type-environment limit, not {:?}", error.cause)
@@ -4745,7 +4755,7 @@ fn assemble_layers(declarations: &str) -> (String, Result<PackageDeclarations, A
 fn layer_refusal(declarations: &str, located: &str) -> (HeaderLayer, LayerForm, String) {
     let (text, assembled) = assemble_layers(declarations);
     let refusal = assembled.expect_err("the layer refuses the form");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one error, not {refusal:?}");
     };
     let AssemblyCause::UnsupportedLayerForm { layer, form } = error.cause else {
@@ -5127,7 +5137,7 @@ fn a_second_alias_spelled_like_a_profile_alias_refuses_as_a_duplicate() {
     )
     .expect_err("a profile and a model alias share the spelling History");
     let duplicate = refusal
-        .errors
+        .errors()
         .iter()
         .find(|error| {
             matches!(
@@ -5620,7 +5630,7 @@ fn a_unit_reaches_no_package_through_another_units_alias() {
         ]);
         let codes: Vec<String> = match assembled {
             Err(refusal) => refusal
-                .errors
+                .errors()
                 .iter()
                 .map(|error| error.cause.catalog_code().to_string())
                 .collect(),
@@ -5802,7 +5812,7 @@ fn aggregate_units_refuse_duplicate_type_declarations() {
         &Cancel::new(),
     )
     .expect_err("two Point declarations are ambiguous");
-    assert!(refusal.errors.iter().any(|error| matches!(
+    assert!(refusal.errors().iter().any(|error| matches!(
         &error.cause,
         AssemblyCause::AmbiguousTypeName { name, .. } if name == "Point"
     )));

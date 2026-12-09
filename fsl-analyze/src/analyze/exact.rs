@@ -44,6 +44,7 @@ mod undefined;
 use std::collections::BTreeSet;
 
 use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
+use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -204,7 +205,7 @@ fn record_work_checkpoint(phase: ExactWorkPhase, work: &WorkScope, completed: bo
 
 /// A reproduced path set's FR-286 spelling, written where the subject's system
 /// is at hand.
-pub type ProbabilityWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
+pub(super) type ProbabilityWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
 
 /// A reproduced path set with its spelling.
 pub(crate) type SpelledWitness = (
@@ -349,10 +350,10 @@ impl ExactReport {
                     index,
                     backend,
                     InconclusiveCause::ReplayParity(fsl_replay::DisagreementCause::NoValue {
-                        proved: fsl_replay::Verdict::from_category(
+                        proved: fsl_replay::ReplayResultVerdict::from_category(
                             filament_semantic_value::catalog::Category::Violation,
                         ),
-                        replayed: fsl_replay::Verdict::from_category(
+                        replayed: fsl_replay::ReplayResultVerdict::from_category(
                             filament_semantic_value::catalog::Category::Inconclusive,
                         ),
                     }),
@@ -584,8 +585,9 @@ pub(super) fn statistical_on_each(
     instances::statistical(read, subject)
 }
 
-fn not_yet() -> EngineReport {
-    EngineReport::Refused(Refusal::Unsupported(NOT_YET))
+#[implements("FR-281-AC-11")]
+fn not_yet(reason: CatalogCode) -> EngineReport {
+    EngineReport::Refused(Refusal::Unsupported(reason))
 }
 
 /// How a failed unbounded solve settles: a reached limit names itself, any
@@ -982,24 +984,24 @@ fn try_early_bounded_always_refutation(
             Err(_) => return None,
         };
         record_work_checkpoint(ExactWorkPhase::EarlyRefutationSearch, work, true);
-        let report = replay_produced_witness(
-            &system,
-            &checker,
+        let report = replay_produced_witness(ReplayProducedWitness {
+            system: &system,
+            checker: &checker,
             claim,
             product,
-            witness,
-            *initial,
-            reference,
-            Some(witness_monitor),
+            produced: witness,
+            initial: *initial,
+            binding: reference,
+            monitor: Some(witness_monitor),
             limits,
             cancel,
             subject,
             tamper,
-            budget.meter,
-            budget.retained,
+            producer_meter: budget.meter,
+            producer_storage: budget.retained,
             work,
             accounting,
-        );
+        });
         return match report {
             EngineReport::Exact(report)
                 if matches!(
@@ -1159,7 +1161,7 @@ pub(super) fn graph_failure_at_claim(
         | ExactProbabilityGraphError::UnsupportedDraw
         | ExactProbabilityGraphError::UnsupportedInitial
         | ExactProbabilityGraphError::UnsupportedBinding
-        | ExactProbabilityGraphError::UnsupportedClaimForm => not_yet(),
+        | ExactProbabilityGraphError::UnsupportedClaimForm => not_yet(NOT_YET),
         ExactProbabilityGraphError::NoInitialState => {
             EngineReport::Exact(Box::new(ExactReport::NoInitialState))
         }
@@ -1180,8 +1182,13 @@ pub(super) fn graph_failure_at_claim(
         ExactProbabilityGraphError::NativeConstruction(stop) => {
             EngineReport::Refused(super::items::native_construction(stop))
         }
-        ExactProbabilityGraphError::ExpansionRefused
-        | ExactProbabilityGraphError::ConflictingIdentity => not_yet(),
+        ExactProbabilityGraphError::ExpansionRefused => broken(),
+        ExactProbabilityGraphError::ConflictingIdentity => EngineReport::Refused(
+            Refusal::InvalidRequest(CatalogCode::new(
+                "invalid_runtime_input",
+                "conflicting-identity",
+            )),
+        ),
         ExactProbabilityGraphError::MissingSuccessor
         | ExactProbabilityGraphError::InvalidDigitalKey
         | ExactProbabilityGraphError::ClaimNotBound
@@ -1219,7 +1226,7 @@ fn unsupported_graph_failure(
     };
     if let Some(form) = unsupported_form {
         let Some(claim) = claim else {
-            return Some(not_yet());
+            return Some(not_yet(NOT_YET));
         };
         let Some(occurrence) = claim.occurrence() else {
             return Some(broken());
@@ -1277,7 +1284,7 @@ fn bounded_monitor_failure(
             &ExactProbabilityGraphError::UnsupportedClaimForm,
             Some(claim),
         )
-        .unwrap_or_else(not_yet),
+        .unwrap_or_else(|| not_yet(NOT_YET)),
         QualifiedBoundedError::Automaton(error) => build_refusal(
             crate::exact_probabilistic::automaton_refusal(error),
             subject,
@@ -1330,7 +1337,7 @@ fn run_timed(
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
     let Some(probabilistic) = simulation.input.source_probabilistic else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     let limits = request.limits;
     let meter = simulation.meter;
@@ -1366,7 +1373,7 @@ fn run_timed(
                     ..
                 },
         } => bound,
-        _ => return not_yet(),
+        _ => return not_yet(NOT_YET),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
     let interval_limits = ProbabilityDocumentLimits::for_interval(&limits, meter);
@@ -1422,7 +1429,7 @@ fn run_timed(
     let free_timed_steps =
         timed_steps_each && !crate::exact_probabilistic::every_delay_given(&system, claim);
     if window && (region || free_under_workload || free_timed_steps) {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     // An elapsed event over a region product has no checked certificate
     // (FR-204 "Pending QSL-3683" names the measure forms; the event's
@@ -1438,7 +1445,7 @@ fn run_timed(
         }
     );
     if elapsed_event && region {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let route = if region {
         TimedProbabilityRoute::Region
@@ -1468,8 +1475,8 @@ fn run_timed(
     accounting::built(accounting, &built);
     let product = match built {
         ProbBuild::Built(product) => product,
-        ProbBuild::ActivationFrontier { .. } => return not_yet(),
-        ProbBuild::Partial { .. } => return not_yet(),
+        ProbBuild::ActivationFrontier { .. } => return not_yet(NOT_YET),
+        ProbBuild::Partial { .. } => return not_yet(NOT_YET),
         ProbBuild::Undefined(path) => {
             return undefined::run(
                 simulation,
@@ -1562,7 +1569,7 @@ fn run_timed(
                         | FhError::MaxWorkingBytes
                 ) =>
         {
-            return not_yet();
+            return not_yet(NOT_YET);
         }
         Err(error) => return bounded_solve_failure(error, &limits, subject),
     };
@@ -1619,7 +1626,7 @@ fn run_timed(
     // A holding on-each timed Steps claim would need a Proved certificate the
     // checker rebuilds per activation; only replayable refutations are supported.
     if timed_steps_each && each && holds && tamper.is_none() {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let values = values
         .into_iter()
@@ -1661,32 +1668,32 @@ fn run_timed(
             };
             targets.sort();
             targets.dedup();
-            return refute_window_subsystem(
-                &system,
-                &checker,
+            return refute_window_subsystem(RefuteWindowSubsystem {
+                system: &system,
+                checker: &checker,
                 claim,
-                &identity,
-                &product,
+                identity: &identity,
+                product: &product,
                 start,
                 bound,
                 targets,
-                binding.as_ref().map(|binding| &binding.reference),
-                &values,
-                &policy,
-                TimedProbabilityObjective {
+                binding: binding.as_ref().map(|binding| &binding.reference),
+                values: &values,
+                policy: &policy,
+                objective: TimedProbabilityObjective {
                     route,
                     unit: timed.source().unit_node.clone(),
                     scale: certificate_scale,
                     form: TimedProbabilityForm::TimeWindowMeasure,
                     chain: None,
                 },
-                &limits,
+                limits: &limits,
                 cancel,
                 subject,
-                tamper_witness,
-                &work,
+                tamper: tamper_witness,
+                work: &work,
                 accounting,
-            );
+            });
         }
         return replay_timed_refutation(
             &system,
@@ -2232,7 +2239,27 @@ fn window_witness_rows(
 /// chain, or the workload's residual choices optimised for the bound); under
 /// every scheduler the extremum against the bound, with the scheduler rows of
 /// the chain `policy` induces.
-#[allow(clippy::too_many_arguments)]
+struct RefuteWindowSubsystem<'a, 'model> {
+    system: &'a ModelSystem<'model>,
+    checker: &'a ProbabilityCheckSubject<'model>,
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    identity: &'a fsl_package::ObligationIdentity,
+    product: &'a ProbProduct,
+    start: crate::exact_probabilistic::ProbStateId,
+    bound: &'a Bound,
+    targets: Vec<fsl_replay::ProbabilityProductKey>,
+    binding: Option<&'a ObjectReference>,
+    values: &'a [ExtRational],
+    policy: &'a [Option<usize>],
+    objective: TimedProbabilityObjective,
+    limits: &'a crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'a Cancel,
+    subject: SubjectLimits<'model>,
+    tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: &'a WorkScope,
+    accounting: &'a mut accounting::Capture,
+}
+
 #[implements(
     "FR-203-AC-18",
     "FR-203-AC-19",
@@ -2243,26 +2270,27 @@ fn window_witness_rows(
     "FR-204-AC-34"
 )]
 #[implements("FR-621-AC-37")]
-fn refute_window_subsystem(
-    system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    identity: &fsl_package::ObligationIdentity,
-    product: &ProbProduct,
-    start: crate::exact_probabilistic::ProbStateId,
-    bound: &Bound,
-    targets: Vec<fsl_replay::ProbabilityProductKey>,
-    binding: Option<&ObjectReference>,
-    values: &[ExtRational],
-    policy: &[Option<usize>],
-    objective: TimedProbabilityObjective,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
-    subject: SubjectLimits<'_>,
-    tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    work: &WorkScope,
-    accounting: &mut accounting::Capture,
-) -> EngineReport {
+fn refute_window_subsystem(request: RefuteWindowSubsystem<'_, '_>) -> EngineReport {
+    let RefuteWindowSubsystem {
+        system,
+        checker,
+        claim,
+        identity,
+        product,
+        start,
+        bound,
+        targets,
+        binding,
+        values,
+        policy,
+        objective,
+        limits,
+        cancel,
+        subject,
+        tamper,
+        work,
+        accounting,
+    } = request;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let certificate = match certificate_of(
         product,
@@ -2492,35 +2520,6 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
     Some(included)
 }
 
-fn same_mean_time_choice(
-    left: &crate::exact_probabilistic::ProductAction,
-    right: &crate::exact_probabilistic::ProductAction,
-) -> bool {
-    use crate::exact_probabilistic::ProductAction;
-    match (left, right) {
-        (ProductAction::Reset, ProductAction::Reset) => true,
-        (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
-        (ProductAction::PostState(_), ProductAction::PostState(_))
-        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
-        | (ProductAction::UnitDelay, ProductAction::UnitDelay)
-        | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
-        | (ProductAction::IdleDelay, ProductAction::IdleDelay)
-        | (ProductAction::IdleObserve, ProductAction::IdleObserve) => true,
-        (
-            ProductAction::WorkloadResolve {
-                identity: left_identity,
-                delay: left_delay,
-            },
-            ProductAction::WorkloadResolve {
-                identity: right_identity,
-                delay: right_delay,
-            },
-        ) => left_identity == right_identity && left_delay == right_delay,
-        (ProductAction::FreeDelays(left), ProductAction::FreeDelays(right)) => left == right,
-        _ => false,
-    }
-}
-
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-2")]
 #[implements("FR-204-AC-24", "FR-204-AC-25")]
@@ -2540,7 +2539,7 @@ fn run_timed_mean(
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::MeanTime { bound, .. } = &claim.form else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     let fair = !claim.fairness.is_empty();
     if !matches!(
@@ -2548,7 +2547,7 @@ fn run_timed_mean(
         ProbScheduler::Every | ProbScheduler::Workload(_)
     ) || (fair && !matches!(claim.scheduler, ProbScheduler::Every))
     {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let simulation = request.subject.simulation.clone();
     let Some(source_probabilistic) = simulation.input.source_probabilistic else {
@@ -2618,7 +2617,7 @@ fn run_timed_mean(
             product,
             lower_product,
         } => (product, Some(lower_product)),
-        ProbBuild::ActivationFrontier { .. } => return not_yet(),
+        ProbBuild::ActivationFrontier { .. } => return not_yet(NOT_YET),
         ProbBuild::Undefined(path) => {
             return undefined::run(
                 simulation,
@@ -2707,7 +2706,7 @@ fn run_timed_mean(
     // infinite one that holds its bound is decided.
     let workload = matches!(claim.scheduler, ProbScheduler::Workload(_));
     if workload && !(infinite && matches!(bound, Bound::AtLeast(_))) {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let holds_for = |start: &crate::exact_probabilistic::ProbStateId| match (
         solved.values.get(start.index()),
@@ -2878,7 +2877,7 @@ fn run_timed_mean(
                 {
                     return report;
                 }
-                return not_yet();
+                return not_yet(NOT_YET);
             }
             if let Some(report) = chain_search::refute(&refutation) {
                 return report;
@@ -2886,7 +2885,7 @@ fn run_timed_mean(
         }
     }
     if !holds {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let identity = match identity {
         Ok(identity) => identity,
@@ -2945,7 +2944,7 @@ fn run_timed_mean(
     } else {
         match mean_time_ranking(&product, &target, &included, &solved.policy) {
             Some(ranking) => ranking,
-            None => return not_yet(),
+            None => return not_yet(NOT_YET),
         }
     };
     let optimization = match objective {
@@ -3249,7 +3248,7 @@ fn run(
                 }
         )
     {
-        return instancing_stop(&request, cancel).unwrap_or_else(not_yet);
+        return instancing_stop(&request, cancel).unwrap_or_else(|| not_yet(NOT_YET));
     }
     // The one reading of the route, and so of the time-lock search, per claim.
     let region = match region_not_built(&request, cancel, accounting) {
@@ -3577,7 +3576,7 @@ impl<'a> Shape<'a> {
                         ..
                     },
             } => (bound, Some(formula)),
-            _ => return stop(not_yet()),
+            _ => return stop(not_yet(NOT_YET)),
         };
         // `bounded_formula` means a finite temporal horizon. Probability
         // `eventually holds(P)` also has a formula and monitor, but its interval is
@@ -3599,7 +3598,7 @@ impl<'a> Shape<'a> {
             && fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
                 != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
         {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
         let bounded_fair = !claim.fairness.is_empty()
             && bounded_formula.is_some()
@@ -3619,7 +3618,7 @@ impl<'a> Shape<'a> {
                 && matches!(claim.scheduler, ProbScheduler::Every)
                 && unbounded_eventual_formula);
         if !claim.fairness.is_empty() && !bounded_fair && !fair_eventual {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
         let interval_limits = ProbabilityDocumentLimits::for_interval(&limits, meter);
         let document_limits = if fair_eventual {
@@ -3756,7 +3755,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
             }
         };
         if initial.len() > 1 {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
         let bindings = match claim_subject::claim_bindings(&system, claim) {
             Ok(bindings) => bindings,
@@ -3765,7 +3764,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
             }
         };
         if bindings.len() > 1 {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
         Some(system)
     } else {
@@ -3777,7 +3776,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
             &formula.formula().evaluator_view(),
             fsl_semantics::evaluator::temporal_profile(profile),
         ) {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
     }
     Ok(Admitted {
@@ -3906,7 +3905,7 @@ fn resolve_build(
     }
     let (product, lower_product, monitor) = match built {
         (ProbBuild::Built(product), monitor) => (product, None, monitor),
-        (ProbBuild::ActivationFrontier { .. }, _) => return stop(not_yet()),
+        (ProbBuild::ActivationFrontier { .. }, _) => return stop(not_yet(NOT_YET)),
         (
             ProbBuild::Partial {
                 product,
@@ -4012,7 +4011,7 @@ fn prepare(
             &formula.formula().evaluator_view(),
             fsl_semantics::evaluator::temporal_profile(profile),
         ) {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
     }
     let starts = product
@@ -4029,7 +4028,7 @@ fn prepare(
             .iter()
             .any(|state| state.pending.is_some() || state.accumulator.is_some())
     {
-        return stop(not_yet());
+        return stop(not_yet(NOT_YET));
     }
     let mut target: Vec<bool> = solve_product
         .labels
@@ -5147,7 +5146,7 @@ fn refute<'s>(
         return rational_bits_limit(&limits, subject);
     }
     if bounded_fair {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     if let Some(fair_policy) = fair_policy {
         let bounded_monitor = match optional_monitor(cx, bounded_formula, monitor, reference) {
@@ -5156,25 +5155,25 @@ fn refute<'s>(
         };
         // FR-200, FR-413: replay checks every bottom component of the
         // induced randomized chain, including cyclic subjects.
-        return replay_fair_refutation(
-            &system,
-            &checker,
+        return replay_fair_refutation(ReplayFairRefutation {
+            system: &system,
+            checker: &checker,
             claim,
-            &product,
-            fair_policy,
-            start,
-            &values,
-            &target,
+            product: &product,
+            policy: fair_policy,
+            initial: start,
+            values: &values,
+            target: &target,
             bound,
-            reference,
-            &limits,
+            binding: reference,
+            limits: &limits,
             cancel,
             subject,
-            bounded_monitor.as_ref(),
-            tamper_witness,
-            &work,
+            monitor: bounded_monitor.as_ref(),
+            tamper: tamper_witness,
+            work: &work,
             accounting,
-        );
+        });
     }
     let mut own_budget = candidate::CandidateBudget::new(
         accounting::candidate(accounting, document_limits),
@@ -5226,23 +5225,23 @@ fn refute<'s>(
         Ok(monitor) => monitor,
         Err(report) => return *report,
     };
-    replay_refutation(
-        &system,
-        &checker,
+    replay_refutation(ReplayRefutation {
+        system: &system,
+        checker: &checker,
         claim,
-        &product,
-        &policy,
-        start,
-        &target,
-        reference,
-        bounded_monitor.as_ref(),
-        &limits,
+        product: &product,
+        policy: &policy,
+        initial: start,
+        target: &target,
+        binding: reference,
+        monitor: bounded_monitor.as_ref(),
+        limits: &limits,
         cancel,
         subject,
-        tamper_witness,
-        &work,
+        tamper: tamper_witness,
+        work: &work,
         accounting,
-    )
+    })
 }
 
 /// The proved settlement of a claim the solve ended in an interval for
@@ -5383,8 +5382,9 @@ fn settle_certificate(
         }
         _ => None,
     };
-    let certificate = match (bounded_formula, qualified.as_ref()) {
-        (Some(_), Some(monitor)) => bounded_certificate_of(
+    let budget = candidate_budget.as_mut();
+    let certificate = match (bounded_formula, qualified.as_ref(), budget) {
+        (Some(_), Some(monitor), budget) => bounded_certificate_of(
             product,
             reference,
             values,
@@ -5397,17 +5397,10 @@ fn settle_certificate(
                 },
             ),
             cancel,
-            candidate_budget.as_mut(),
+            budget,
         ),
-        (None, _) if candidate_budget.is_some() => candidate::values(
-            product,
-            bindings,
-            values,
-            candidate_budget
-                .as_mut()
-                .expect("quantitative candidate budget"),
-        ),
-        (None, _) => certificate_of(
+        (None, _, Some(budget)) => candidate::values(product, bindings, values, budget),
+        (None, _, None) => certificate_of(
             product,
             reference,
             values,
@@ -5424,7 +5417,7 @@ fn settle_certificate(
             },
             cancel,
         ),
-        (Some(_), None) => return broken(),
+        (Some(_), None, _) => return broken(),
     };
     let mut certificate = match certificate {
         Ok(certificate) => certificate,
@@ -5843,7 +5836,7 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
                 "mixed-infinite-coverage",
             )),
         ),
-        ProbabilityDocumentError::Unsupported => not_yet(),
+        ProbabilityDocumentError::Unsupported => not_yet(NOT_YET),
         // The product build reports a first undefined read itself (`ProbBuild::Undefined`);
         // one the checker finds after a build that saw none is a disagreement between them.
         ProbabilityDocumentError::UndefinedPredicate(_)
@@ -6361,7 +6354,7 @@ fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineR
     match settle_product_refusal(refusal, subject) {
         Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
         Err(ProductRefusal::BuildIssue(issue)) => {
-            EngineReport::Refused(super::items::native_exact_build_issue(issue))
+            EngineReport::Refused(super::items::native_exact_build_issue(*issue))
         }
         Err(ProductRefusal::ReferenceOutput(cause)) => {
             EngineReport::Refused(Refusal::ReferenceOutput(cause))
@@ -6382,7 +6375,9 @@ fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineR
         Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
             EngineReport::Refused(Refusal::RequiresBound)
         }
-        Err(ProductRefusal::NotStochastic { .. }) => not_yet(),
+        Err(ProductRefusal::NotStochastic { .. }) => EngineReport::Refused(Refusal::Unsupported(
+            CatalogCode::new("unsupported_construct", "not-stochastic"),
+        )),
         Err(ProductRefusal::WorkloadFreeDelays(refusal)) => {
             EngineReport::Refused(Refusal::Unsupported(refusal.code()))
         }
@@ -6582,26 +6577,44 @@ fn witness_charge(
         })
 }
 
-#[allow(clippy::too_many_arguments)]
+struct ReplayRefutation<'a, 'model> {
+    system: &'a ModelSystem<'model>,
+    checker: &'a ProbabilityCheckSubject<'model>,
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    product: &'a ProbProduct,
+    policy: &'a [Option<usize>],
+    initial: crate::exact_probabilistic::ProbStateId,
+    target: &'a [bool],
+    binding: Option<&'a ObjectReference>,
+    monitor: Option<&'a fsl_eval::automaton::QualifiedBoundedMonitor>,
+    limits: &'a crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'a Cancel,
+    subject: SubjectLimits<'model>,
+    tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: &'a WorkScope,
+    accounting: &'a mut accounting::Capture,
+}
+
 #[implements("FR-203-AC-31")]
 #[implements("FR-621-AC-37")]
-fn replay_refutation(
-    system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    product: &ProbProduct,
-    policy: &[Option<usize>],
-    initial: crate::exact_probabilistic::ProbStateId,
-    target: &[bool],
-    binding: Option<&ObjectReference>,
-    monitor: Option<&fsl_eval::automaton::QualifiedBoundedMonitor>,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
-    subject: SubjectLimits<'_>,
-    tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    work: &WorkScope,
-    accounting: &mut accounting::Capture,
-) -> EngineReport {
+fn replay_refutation(request: ReplayRefutation<'_, '_>) -> EngineReport {
+    let ReplayRefutation {
+        system,
+        checker,
+        claim,
+        product,
+        policy,
+        initial,
+        target,
+        binding,
+        monitor,
+        limits,
+        cancel,
+        subject,
+        tamper,
+        work,
+        accounting,
+    } = request;
     use crate::exact_probabilistic::{
         FormulaState, MonitorState, MonitorVerdict, ProductAction, WitnessScope,
     };
@@ -6655,7 +6668,7 @@ fn replay_refutation(
                     edge.choice,
                     ProductAction::Identity(_) | ProductAction::TerminalStutter
                 ) {
-                    return not_yet();
+                    return not_yet(NOT_YET);
                 }
                 if !matches!(edge.choice, ProductAction::TerminalStutter) {
                     let Some(terminal) = terminal.get_mut(edge.from.index()) else {
@@ -6743,7 +6756,7 @@ fn replay_refutation(
             },
         ),
         (ProbForm::Reach { bound, .. }, _) => reach_accepting(product, bound, target),
-        _ => return not_yet(),
+        _ => return not_yet(NOT_YET),
     };
     let scope = match claim.scheduler {
         ProbScheduler::Every => WitnessScope::EveryScheduler,
@@ -6847,7 +6860,7 @@ fn replay_refutation(
     };
     record_work_checkpoint(ExactWorkPhase::WitnessProduction, work, true);
     record_work_checkpoint(ExactWorkPhase::WitnessReplay, work, false);
-    let replayed = replay_produced_witness(
+    let replayed = replay_produced_witness(ReplayProducedWitness {
         system,
         checker,
         claim,
@@ -6864,7 +6877,7 @@ fn replay_refutation(
         producer_storage,
         work,
         accounting,
-    );
+    });
     record_work_checkpoint(
         ExactWorkPhase::WitnessReplay,
         work,
@@ -6906,28 +6919,48 @@ fn reach_accepting(product: &ProbProduct, bound: &Bound, target: &[bool]) -> (Ve
 /// Refute an unbounded eventual claim under every scheduler with a fairness
 /// set (FR-200, FR-413): a memoryless randomized fair witness over an acyclic
 /// subject, replayed independently, including the fairness check (FS-9).
-#[allow(clippy::too_many_arguments)]
+struct ReplayFairRefutation<'a, 'model> {
+    system: &'a ModelSystem<'model>,
+    checker: &'a ProbabilityCheckSubject<'model>,
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    product: &'a ProbProduct,
+    policy: &'a [Option<crate::exact_probabilistic::SchedulerChoice>],
+    initial: crate::exact_probabilistic::ProbStateId,
+    values: &'a [ExtRational],
+    target: &'a [bool],
+    bound: &'a Bound,
+    binding: Option<&'a ObjectReference>,
+    limits: &'a crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'a Cancel,
+    subject: SubjectLimits<'model>,
+    monitor: Option<&'a fsl_eval::automaton::QualifiedBoundedMonitor>,
+    tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: &'a WorkScope,
+    accounting: &'a mut accounting::Capture,
+}
+
 #[implements("FR-203-AC-31")]
 #[implements("FR-621-AC-37")]
-fn replay_fair_refutation(
-    system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    product: &ProbProduct,
-    policy: &[Option<crate::exact_probabilistic::SchedulerChoice>],
-    initial: crate::exact_probabilistic::ProbStateId,
-    values: &[ExtRational],
-    target: &[bool],
-    bound: &Bound,
-    binding: Option<&ObjectReference>,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
-    subject: SubjectLimits<'_>,
-    monitor: Option<&fsl_eval::automaton::QualifiedBoundedMonitor>,
-    tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    work: &WorkScope,
-    accounting: &mut accounting::Capture,
-) -> EngineReport {
+fn replay_fair_refutation(request: ReplayFairRefutation<'_, '_>) -> EngineReport {
+    let ReplayFairRefutation {
+        system,
+        checker,
+        claim,
+        product,
+        policy,
+        initial,
+        values,
+        target,
+        bound,
+        binding,
+        limits,
+        cancel,
+        subject,
+        monitor,
+        tamper,
+        work,
+        accounting,
+    } = request;
     let (accepting, past) = reach_accepting(product, bound, target);
     let mut producer_meter = work.meter().with_cancel(cancel.clone());
     let mut producer_storage = 0u64;
@@ -6985,7 +7018,7 @@ fn replay_fair_refutation(
                         deterministic[state] = Some(rows[0].0 .0);
                     }
                     Some(crate::exact_probabilistic::SchedulerChoice::Randomized(_)) => {
-                        return not_yet();
+                        return not_yet(NOT_YET);
                     }
                 }
             }
@@ -7019,7 +7052,7 @@ fn replay_fair_refutation(
         }
         Err(_) => return broken(),
     };
-    replay_produced_witness(
+    replay_produced_witness(ReplayProducedWitness {
         system,
         checker,
         claim,
@@ -7036,10 +7069,28 @@ fn replay_fair_refutation(
         producer_storage,
         work,
         accounting,
-    )
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
+struct ReplayProducedWitness<'a, 'model, Produced> {
+    system: &'a ModelSystem<'model>,
+    checker: &'a ProbabilityCheckSubject<'model>,
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    product: &'a ProbProduct,
+    produced: Produced,
+    initial: crate::exact_probabilistic::ProbStateId,
+    binding: Option<&'a ObjectReference>,
+    monitor: Option<&'a fsl_eval::automaton::QualifiedBoundedMonitor>,
+    limits: &'a crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'a Cancel,
+    subject: SubjectLimits<'model>,
+    tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+    producer_meter: filament_exact::Meter,
+    producer_storage: u64,
+    work: &'a WorkScope,
+    accounting: &'a mut accounting::Capture,
+}
+
 #[implements(
     "FR-203-AC-18",
     "FR-203-AC-19",
@@ -7049,24 +7100,29 @@ fn replay_fair_refutation(
     "FR-204-AC-56"
 )]
 #[implements("FR-621-AC-37")]
-fn replay_produced_witness(
-    system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    product: &ProbProduct,
-    produced: impl Into<crate::exact_probabilistic::ProducedRandomizedWitness>,
-    initial: crate::exact_probabilistic::ProbStateId,
-    binding: Option<&ObjectReference>,
-    monitor: Option<&fsl_eval::automaton::QualifiedBoundedMonitor>,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
-    subject: SubjectLimits<'_>,
-    tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    mut producer_meter: filament_exact::Meter,
-    mut producer_storage: u64,
-    work: &WorkScope,
-    accounting: &mut accounting::Capture,
+fn replay_produced_witness<
+    Produced: Into<crate::exact_probabilistic::ProducedRandomizedWitness>,
+>(
+    request: ReplayProducedWitness<'_, '_, Produced>,
 ) -> EngineReport {
+    let ReplayProducedWitness {
+        system,
+        checker,
+        claim,
+        product,
+        produced,
+        initial,
+        binding,
+        monitor,
+        limits,
+        cancel,
+        subject,
+        tamper,
+        mut producer_meter,
+        mut producer_storage,
+        work,
+        accounting,
+    } = request;
     let produced = produced.into();
     use crate::exact_probabilistic::ProductAction;
     let measure = claim.bounded_measure();
@@ -7245,7 +7301,7 @@ fn replay_produced_witness(
                             | fsl_replay::ProductAction::IdleDelay
                             | fsl_replay::ProductAction::IdleObserve
                     ) {
-                        return not_yet();
+                        return not_yet(NOT_YET);
                     }
                     let mut extended = steps.clone();
                     extended.push(ProbabilityWitnessStep {
@@ -7386,17 +7442,7 @@ fn replay_produced_witness(
         );
     }
     if monitor.is_some() || measure {
-        // A finite-horizon policy only needs entries for represented choices.
-        // The unbounded producer retains its continuation policy contract.
-        let mut used = std::collections::BTreeSet::new();
-        for path in &paths {
-            let mut key = &initial_key;
-            for step in &path.steps {
-                used.insert(key.clone());
-                key = &step.post_key;
-            }
-        }
-        scheduler.retain(|(key, _)| used.contains(key) || residual_used.contains(key));
+        retain_represented_scheduler_choices(&initial_key, &paths, &residual_used, &mut scheduler);
     }
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
@@ -7546,7 +7592,7 @@ fn finish_replay(
             let input = system.input();
             let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
             else {
-                return not_yet();
+                return not_yet(NOT_YET);
             };
             let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
                 system
@@ -7873,7 +7919,7 @@ fn replay_timed_paths(
         let mut walk = if region {
             match initial_walk(system, claim, &initial_key, &initial_model) {
                 Ok(Some(walk)) => Some(walk),
-                Ok(None) => return not_yet(),
+                Ok(None) => return not_yet(NOT_YET),
                 Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
             }
         } else {
@@ -7914,7 +7960,7 @@ fn replay_timed_paths(
                     &step.elapsed,
                 ) {
                     Some(elapsed) => step.elapsed = elapsed,
-                    None => return not_yet(),
+                    None => return not_yet(NOT_YET),
                 }
             }
             let mut stepped = None;
@@ -8027,7 +8073,7 @@ fn replay_timed_paths(
                     .advance(system, claim, &step.elapsed, stepped, &post_key)
                     .is_none()
                 {
-                    return not_yet();
+                    return not_yet(NOT_YET);
                 }
             }
             let next_key = post_key.clone();
@@ -8397,7 +8443,7 @@ fn timed_step_failure(
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     match failure {
-        TimedStepFailure::Unbuilt => not_yet(),
+        TimedStepFailure::Unbuilt => not_yet(NOT_YET),
         TimedStepFailure::Subject(refusal) => EngineReport::Refused(subject_refusal(&refusal)),
         TimedStepFailure::Stopped(TimedStop::MaxClocks { max_clocks }) => settled(
             ExactProbBuildIssue::Limit {
@@ -8415,412 +8461,7 @@ fn timed_step_failure(
         TimedStepFailure::Fault => broken(),
     }
 }
-#[cfg(test)]
-mod threshold_tests {
-    use super::*;
-    use fsl_replay::{ProbabilityCertificateRejection, TerminalValue};
-    use ix_trace_rs::trace;
-
-    #[test]
-    fn delay_key_document_failures_preserve_original_denial_cancel_and_allocator() {
-        let meter = fsl_replay::AccountingLimits::default().0;
-        let subject = SubjectLimits {
-            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-            meter: &meter,
-        };
-        let denied = build_refusal(
-            ProductRefusal::Document(Box::new(ProbabilityDocumentError::Limit {
-                limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-                bound: 37,
-                actual: 41,
-            })),
-            subject,
-        );
-        assert!(matches!(
-            denied,
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                value: 37,
-                required: Some(ref required),
-            })) if required == &filament_exact::Integer::from(41_u64)
-        ));
-        let cancelled = build_refusal(
-            ProductRefusal::Document(Box::new(ProbabilityDocumentError::Cancelled(
-                filament_exact::CancelCause::Deadline,
-            ))),
-            subject,
-        );
-        let EngineReport::Exact(cancelled) = cancelled else {
-            panic!("a settled cancel");
-        };
-        let ExactReport::Settled(cancelled) = *cancelled else {
-            panic!("a settled cancel");
-        };
-        assert!(matches!(
-            cancelled.value().incomplete_cause(),
-            Some(IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Deadline
-            })
-        ));
-        let allocation = build_refusal(
-            ProductRefusal::Document(Box::new(ProbabilityDocumentError::KeyEncoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: 19 },
-            ))),
-            subject,
-        );
-        assert!(matches!(
-            allocation,
-            EngineReport::Refused(Refusal::Allocation {
-                requested: 19,
-                location: None,
-            })
-        ));
-    }
-
-    /// New timed metadata members retain their native malformed-member locus
-    /// through engine settlement, with no exact value or refutation token.
-    #[trace("FSpec-FR-331-AC-46", "FR-338-AC-12", "FR-920-AC-7")]
-    #[test]
-    fn reset_metadata_rejections_retain_the_closed_native_member() {
-        let request_limits =
-            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.accounting.work_units,
-                output_bytes: request_limits.emit.output_bytes,
-            },
-        );
-
-        let meter = fsl_replay::AccountingLimits::default().0;
-        let subject = SubjectLimits {
-            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-            meter: &meter,
-        };
-        for (name, member) in [
-            ("reading", fsl_replay::CertificateMember::Reading),
-            ("anchors", fsl_replay::CertificateMember::Anchors),
-            ("scope", fsl_replay::CertificateMember::Scope),
-        ] {
-            let report = checked_report(
-                Ok(ExactProbabilityCertificateCheck::Rejected(
-                    ProbabilityCertificateRejection {
-                        rule: ProbabilityCertificateRule::Malformed,
-                        at: ProbabilityCertificateLocus::Member(name),
-                    },
-                )),
-                ExactProbabilityCertificate { values: Vec::new() },
-                None,
-                None,
-                subject,
-            );
-            let EngineReport::Exact(report) = report else {
-                panic!("{name} must retain a typed certificate rejection");
-            };
-            let (terminal, evidence, counterexample) = (*report)
-                .settle(
-                    RequestIndex::new(0),
-                    BackendId::new("en-5"),
-                    &mut output_owner,
-                )
-                .expect("the declared request owner admits the original terminal");
-            let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-                terminal.value()
-            else {
-                panic!("{name}: the actual rejection remains inconclusive");
-            };
-            assert_eq!(*rule, CertificateRule::Malformed, "{name}");
-            assert!(
-                matches!(at.as_locus(), CertificateLocus::CertificateMember(actual) if *actual == member),
-                "{name}"
-            );
-            assert!(terminal.exact_certificate_document().is_none());
-            assert!(evidence.is_none() && counterexample.is_none());
-        }
-    }
-
-    #[trace("TC-1197", "FR-201-AC-6", "FR-203-AC-3")]
-    #[test]
-    fn threshold_rejection_retains_its_rule_and_complete_product_key() {
-        let request_limits =
-            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.accounting.work_units,
-                output_bytes: request_limits.emit.output_bytes,
-            },
-        );
-
-        let key = ProbabilityProductKey::for_model_state(
-            None,
-            include_bytes!(
-                "../../../tools/fsl-probability-check/tests/fixtures/link.model-key-0.json"
-            ),
-        )
-        .expect("the key encodes");
-        let (terminal, evidence, counterexample) = ExactReport::Rejected {
-            rule: CertificateRule::ThresholdMissed,
-            at: CertificateLocus::ProbabilityProductState(key.clone()),
-        }
-        .settle(
-            RequestIndex::new(0),
-            BackendId::new("en-5"),
-            &mut output_owner,
-        )
-        .expect("the declared request owner admits the original terminal");
-        let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-            terminal.value()
-        else {
-            panic!("the original product-key rejection remains inconclusive");
-        };
-        assert_eq!(*rule, CertificateRule::ThresholdMissed);
-        let CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
-            panic!("the rejection retains its complete original product state");
-        };
-        assert_eq!(actual.as_bytes(), key.as_bytes());
-        assert!(evidence.is_none());
-        assert!(counterexample.is_none());
-    }
-    #[trace("FSpec-FR-331-AC-87")]
-    #[test]
-    fn exact_certificate_retention_denial_preserves_the_original_rejection() {
-        let mut request_limits =
-            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        request_limits.emit.output_bytes = 0;
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.accounting.work_units,
-                output_bytes: request_limits.emit.output_bytes,
-            },
-        );
-        let key = ProbabilityProductKey::for_model_state(
-            None,
-            include_bytes!(
-                "../../../tools/fsl-probability-check/tests/fixtures/link.model-key-0.json"
-            ),
-        )
-        .expect("the original complete key encodes");
-        let original_bytes = key.as_bytes().as_ptr();
-        let original_length = key.as_bytes().len();
-        let result = ExactReport::Rejected {
-            rule: CertificateRule::ThresholdMissed,
-            at: CertificateLocus::ProbabilityProductState(key),
-        }
-        .settle(
-            RequestIndex::new(0),
-            BackendId::new("en-5"),
-            &mut output_owner,
-        );
-        let Err(super::super::AnalyzeRefusal::CertificateRetention { rejection, failure }) = result
-        else {
-            panic!("zero output allowance must retain the original rejected source");
-        };
-        assert_eq!(rejection.rule, CertificateRule::ThresholdMissed);
-        let CertificateLocus::ProbabilityProductState(returned) = rejection.at else {
-            panic!("the complete original product key remains the rejection locus");
-        };
-        assert_eq!(returned.as_bytes().as_ptr(), original_bytes);
-        assert_eq!(returned.as_bytes().len(), original_length);
-        assert!(matches!(
-            failure,
-            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                limit: 0,
-                consumed: 0,
-                requested,
-            } if requested > 0
-        ));
-    }
-
-    #[trace("FR-203-AC-11")]
-    #[test]
-    fn an_engine_proved_assertion_without_checker_acceptance_fails_invariant() {
-        let request_limits =
-            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.accounting.work_units,
-                output_bytes: request_limits.emit.output_bytes,
-            },
-        );
-
-        let check = ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
-            rule: ProbabilityCertificateRule::InequalityFails,
-            at: ProbabilityCertificateLocus::Member("values"),
-        });
-        let (terminal, evidence, counterexample) = ExactReport::Proved {
-            backend_basis: None,
-            check,
-            extremum: None,
-            binding: None,
-            evidence: None,
-        }
-        .settle(
-            RequestIndex::new(0),
-            BackendId::new("en-5"),
-            &mut output_owner,
-        )
-        .expect("the declared request owner admits the original terminal");
-        assert!(matches!(terminal.value(), TerminalValue::Failed));
-        assert!(
-            matches!(terminal.diagnostic(), Some(actual) if actual.code() == BROKEN.code() && actual.cause() == BROKEN.cause())
-        );
-        assert!(terminal.exact_certificate_document().is_none());
-        assert!(evidence.is_none() && counterexample.is_none());
-    }
-
-    fn is_fault(report: &EngineReport) -> bool {
-        matches!(report, EngineReport::Refused(Refusal::Failed(code)) if *code == BROKEN)
-    }
-
-    fn is_not_yet(report: &EngineReport) -> bool {
-        matches!(report, EngineReport::Refused(Refusal::Unsupported(code)) if *code == NOT_YET)
-    }
-
-    /// The witness classifier maps an absent value to the broken-invariant
-    /// report. This unit test covers the helper directly, not a claim route.
-    #[test]
-    fn require_witness_rejects_none_as_a_broken_invariant() {
-        let report = match require_witness::<()>(None) {
-            Ok(()) => panic!("a missing witness cannot be accepted"),
-            Err(report) => report,
-        };
-        assert!(is_fault(&report));
-        assert!(!is_not_yet(&report));
-    }
-
-    /// QSL-2850 FR-281 "Engine refusals": a swallowed identity, binding or
-    /// schedule error settles as its own outcome (a stopped expansion or a
-    /// cancel is a limit, a graph the claim was never bound to is a fault),
-    /// never as `not-yet-implemented`.
-    #[trace("TC-763", "FR-281-AC-11", "FR-621-AC-37", "FR-621-AC-10")]
-    #[test]
-    fn swallowed_exact_errors_settle_as_their_own_outcome() {
-        let meter = fsl_replay::AccountingLimits::default().0;
-        let subject = SubjectLimits {
-            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-            meter: &meter,
-        };
-        let limits = crate::exact_probabilistic::ExactProbLimits::default();
-        let stop = fsl_eval::simulation::ExpansionStop {
-            allocation_requested: None,
-            cause: filament_semantic_value::catalog::CatalogCode::new(
-                "resource_exhausted",
-                "insufficient-next-charge",
-            ),
-            limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
-        };
-        let stopped = document_failure(
-            schedule_failure(fsl_replay::ProductActionError::Stopped(stop)),
-            subject,
-        );
-        assert!(
-            matches!(&stopped, EngineReport::Exact(report) if matches!(**report, ExactReport::Settled(_))),
-            "a stopped expansion keeps its budget"
-        );
-        let mut accounting: accounting::Capture =
-            fsl_replay::outcome::accounting::AccountingRecord::new(
-                RequestIndex::new(17),
-                fsl_replay::outcome::accounting::AccountingSettlement::Result,
-            );
-        accounting::limit(
-            &mut accounting,
-            ModelCheckLimit::MaxCandidates,
-            subject.expansion.max_candidates,
-        );
-        accounting::stopped(&mut accounting, &stopped);
-        assert_eq!(
-            serde_json::to_value(accounting.expect("a genuine finite expansion stop"))
-                .expect("accounting serializes"),
-            serde_json::json!({
-                "request_index": 17,
-                "settled_by": "result",
-                "limits": {"max_candidates": 1},
-                "reached": ["max_candidates"]
-            }),
-        );
-        for unwritable in [
-            fsl_replay::ProductActionError::Schedule,
-            fsl_replay::ProductActionError::Canonical,
-        ] {
-            assert!(is_fault(&document_failure(
-                schedule_failure(unwritable),
-                subject
-            )));
-        }
-        assert!(is_fault(&graph_failure_at_claim(
-            ExactProbabilityGraphError::ClaimNotBound,
-            &limits,
-            subject,
-            None,
-        )));
-        let cancelled = graph_failure_at_claim(
-            ExactProbabilityGraphError::Cancelled(filament_exact::CancelCause::Requested),
-            &limits,
-            subject,
-            None,
-        );
-        assert!(!is_not_yet(&cancelled) && !is_fault(&cancelled));
-        assert!(matches!(
-            graph_failure_at_claim(
-                ExactProbabilityGraphError::RequiresBound,
-                &limits,
-                subject,
-                None,
-            ),
-            EngineReport::Refused(Refusal::RequiresBound)
-        ));
-        assert!(is_fault(&document_failure(
-            ProbabilityDocumentError::UndefinedPredicate(
-                fsl_eval::temporal::UndefinedCause::Kernel(
-                    filament_exact::Undefined::DivisionByZero
-                )
-            ),
-            subject
-        )));
-    }
-
-    #[trace("FR-203-AC-11")]
-    #[test]
-    fn an_inequality_rejection_settles_inconclusive_at_the_same_complete_key() {
-        let request_limits =
-            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.accounting.work_units,
-                output_bytes: request_limits.emit.output_bytes,
-            },
-        );
-
-        let key = ProbabilityProductKey::for_model_state(
-            None,
-            include_bytes!(
-                "../../../tools/fsl-probability-check/tests/fixtures/link.model-key-0.json"
-            ),
-        )
-        .unwrap();
-        let (terminal, evidence, counterexample) = ExactReport::Rejected {
-            rule: CertificateRule::InequalityFails,
-            at: CertificateLocus::ProbabilityProductState(key.clone()),
-        }
-        .settle(
-            RequestIndex::new(0),
-            BackendId::new("en-5"),
-            &mut output_owner,
-        )
-        .expect("the declared request owner admits the original terminal");
-        let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-            terminal.value()
-        else {
-            panic!("the original product-key rejection remains inconclusive");
-        };
-        assert_eq!(*rule, CertificateRule::InequalityFails);
-        let CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
-            panic!("the rejection retains its complete original product state");
-        };
-        assert_eq!(actual.as_bytes(), key.as_bytes());
-        assert!(terminal.exact_certificate_document().is_none());
-        assert!(evidence.is_none() && counterexample.is_none());
-    }
-}
+include!("exact_threshold_tests.rs");
 
 #[cfg(test)]
 mod model_state_match_tests {
@@ -8865,4 +8506,33 @@ mod model_state_match_tests {
         ));
         assert!(!replay_model_state_matches(&state, b"{\"a\":1}"));
     }
+}
+
+#[implements(
+    "FR-203-AC-18",
+    "FR-203-AC-19",
+    "FR-203-AC-21",
+    "FR-203-AC-22",
+    "FR-203-AC-32"
+)]
+/// A finite-horizon policy only needs entries for represented choices. The
+/// unbounded producer retains its continuation policy contract.
+fn retain_represented_scheduler_choices(
+    initial_key: &ProbabilityProductKey,
+    paths: &[ProbabilityWitnessPath],
+    residual_used: &BTreeSet<ProbabilityProductKey>,
+    scheduler: &mut Vec<(
+        ProbabilityProductKey,
+        fsl_replay::ProbabilisticSchedulerChoice,
+    )>,
+) {
+    let mut used = BTreeSet::new();
+    for path in paths {
+        let mut key = initial_key;
+        for step in &path.steps {
+            used.insert(key.clone());
+            key = &step.post_key;
+        }
+    }
+    scheduler.retain(|(key, _)| used.contains(key) || residual_used.contains(key));
 }

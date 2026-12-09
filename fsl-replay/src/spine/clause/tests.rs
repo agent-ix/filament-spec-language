@@ -27,7 +27,8 @@ use filament_exact::{
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::object_closure::ObjectClosure;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
@@ -1731,7 +1732,7 @@ fn config_version_domain_document_with_operations(
 /// `state`/`operation_anchor` and `state`/`frame` emission a postcondition
 /// of `attemptUpdate` needs to reach S5: before it, any clause naming the
 /// operation refused `EmitRefusal::UnlocatedOccurrence` at S5
-/// (`fsl_package::emit::emit_checked`), because S4 emitted no `state` node
+/// (`fsl_package::emit`), because S4 emitted no `state` node
 /// at all ("Today FSL emits no `state` node",
 /// `spec/functional/FR-105-emit-state-nodes.md`). `VersionUnchanged` below
 /// is that postcondition, now reachable through `run_clause` end to end.
@@ -3542,12 +3543,12 @@ mod extracted {
         fsl_source::extract(
             original,
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: "no_cycle".to_owned(),
                 package: FILAMENT_PACKAGE.to_owned(),
                 body: body_identity(),
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         )
         .expect("the no_cycle fence extracts")
     }
@@ -3575,12 +3576,12 @@ mod extracted {
         fsl_source::extract(
             original,
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: "no_cycle".to_owned(),
                 package: FILAMENT_PACKAGE.to_owned(),
                 body: body_identity(),
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         )
         .expect("the no_cycle fence extracts")
     }
@@ -4051,7 +4052,7 @@ fn s4_emits_exactly_the_fr_105_state_nodes() {
 /// nodes with no `state`/`frame` node; this test drives it over the real
 /// `frame` node of a compiled state-clause package. It reaches
 /// `fsl-package`'s `test-support`-gated seam
-/// (`emit_checked_with_fault`/`checked_node_id_of`) across the crate
+/// (`EmitRequest::fault`/`checked_node_id_of`) across the crate
 /// boundary, enabled only by this crate's own `[dev-dependencies]` edge
 /// (`fsl-replay/Cargo.toml`; `no_shipped_dependency_enables_test_support`
 /// checks no shipped dependency ever enables it).
@@ -4072,9 +4073,9 @@ fn a_fault_on_the_frame_node_refuses_the_whole_config_version_package() {
     let frame_id = fsl_package::checked_node_id_of(&frame_key);
     let fault_reason = "fault injection (test): forced encoding failure at the frame node";
 
-    let refusal = fsl_package::emit_checked_with_fault_for_fixture(
+    let refusal = fsl_package::emit(
         &compiled.package,
-        |id| {
+        &fsl_package::EmitRequest::original(EmitLimits::fixture()).fault(&|id| {
             if *id == frame_id {
                 Some(fsl_package::EmitRefusal::Encoding {
                     reason: fault_reason.to_owned(),
@@ -4082,8 +4083,7 @@ fn a_fault_on_the_frame_node_refuses_the_whole_config_version_package() {
             } else {
                 None
             }
-        },
-        EmitLimits::fixture(),
+        }),
     )
     .expect_err("a fault at the frame node refuses the whole package");
 
@@ -5172,7 +5172,8 @@ fn s4_state_package_reads_back_through_i2() {
     let (_, packages) = config_version_unit_and_packages();
     let first = config_version_compiled();
 
-    let emission = fsl_package::emit_checked_for_fixture(&first.package, EmitLimits::fixture())
+    let request = fsl_package::EmitRequest::original(EmitLimits::fixture());
+    let emission = fsl_package::emit(&first.package, &request)
         .unwrap_or_else(|refusal| panic!("emission refused: {refusal:?}"));
     let library = LibraryName::new("fixture".to_owned()).unwrap();
     let mut admitted = fsl_package::AdmittedPackages::default();
@@ -5326,80 +5327,4 @@ fn tc_792_a_reference_completion_is_not_a_clause_truth() {
     assert!(disposition.get("outcome").is_none());
 }
 
-/// FSpec FR-154 "Unit bounds": a function claim's composite argument that
-/// violates a bound refuses before the call; the bound itself evaluates.
-#[test]
-#[trace("TC-1702", "FR-650-AC-24")]
-fn a_function_claim_argument_beyond_its_unit_bound_refuses() {
-    let evaluate = |magnitude: &str| {
-        let model = crate::spine::bounded_record_fixture(
-            "function span using v(r: M::Span): Boolean pure { true }",
-        );
-        let label = DocumentRef {
-            authority: "test".to_owned(),
-            identity: "snap".to_owned(),
-        };
-        let bytes = json!({
-            "format": "filament.state.snapshot/v1",
-            "identity": document_identity_json(&label),
-            "observation": "current",
-            "anchor": {"kind": "initialization", "name": "init"},
-            "model": {"identity": "acme/orders"},
-            "populations": [],
-        })
-        .to_string()
-        .into_bytes();
-        let mut request = request(ClauseRunSelection::Function {
-            name: "span".to_owned(),
-            arguments: vec![ClauseArgument {
-                parameter: "r".to_owned(),
-                value: ClauseArgumentValue::Form(json!({"record": {
-                    "type": "ix://acme/orders/Span",
-                    "fields": {"d": {"kind": "quantity", "unit": "ms",
-                        "magnitude": {"kind": "rational",
-                            "numerator": magnitude, "denominator": "1"}}},
-                }})),
-            }],
-            snapshot: label,
-            snapshot_path: None,
-        });
-        request.source = ClauseRunSource::Program {
-            identity: source(),
-            path: "bounded.native".to_owned(),
-            bytes: model.source.into_bytes(),
-        };
-        request.packages = model.packages;
-        request.snapshots.insert(
-            fsl_semantics::model::observation::document_reference(&bytes)
-                .expect("a document names itself"),
-            bytes,
-        );
-        run_clause(request)
-            .expect("the fixture compiles")
-            .disposition
-    };
-    let within = evaluate("3");
-    assert!(
-        matches!(
-            within,
-            ClauseDisposition::Evaluate(super::CallOutcome::Completed(super::CallValue::Boolean(
-                true
-            )))
-        ),
-        "{within:?}"
-    );
-    let beyond = evaluate("4");
-    let ClauseDisposition::ArgumentRefusal(ref refusal) = beyond else {
-        panic!("4 ms refuses before the call: {beyond:?}");
-    };
-    assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);
-    let crate::spine::RunRefusal::Argument {
-        position: 0,
-        defect,
-    } = refusal.as_ref()
-    else {
-        panic!("an argument refusal at position 0: {refusal:?}");
-    };
-    assert_eq!(defect.cause, "invalid-value");
-    assert_eq!(defect.path, "/record/fields/d");
-}
+include!("function_claim_argument_bound_test.rs");

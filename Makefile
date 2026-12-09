@@ -2,7 +2,7 @@
 # Long lanes outside `ci` and `CI_CHECKS`: `fuzz-deep-input` and `proofs` (the
 # Kani harnesses, which need `cargo kani` on PATH). Run them by hand or from a
 # scheduled job.
-.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals trace-ids function-size checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans proofs fuzz-deep-input fuzz-snapshot_json fuzz-grammar_generated fuzz-typed_expression fuzz-eval_checked test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
+.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals trace-ids function-size checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans proofs fuzz-deep-input fuzz-snapshot_json fuzz-grammar_generated fuzz-typed_expression fuzz-eval_checked test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle check-test-support-off check-root-features
 
 # Fail when a tracked file is executable/binary content or exceeds
 # the size ceiling. See the script's own header for the detection method and
@@ -65,7 +65,7 @@ seam-probe-capability:
 # string comparison or string `match` outside a `#[string_edge]`-marked
 # function. Part of `ci:` -- the lint gate FR-064 requires it to run in.
 string-edge:
-	cargo run --package xtask -- string-edge
+	cargo run --package arch-lint -- string-edge --fsl .
 
 # The local push check keeps the fast source-shape checks at the front of the
 # developer loop. Keep string-edge after formatting and Clippy so a push cannot
@@ -74,38 +74,38 @@ string-edge:
 pre-push:
 	cargo fmt --all -- --check
 	cargo clippy --locked --workspace --all-targets -- -D warnings
-	cargo run --locked --package xtask -- string-edge
+	cargo run --locked --package arch-lint -- string-edge --fsl .
 
 # FR-080-AC-3: scans the #185 registry crate (every file under
 # fsl-route/src) for a static, OnceLock or thread_local! item -- ADR-012
 # §5.3's registry evidence requires the registry stay an ordinary value,
 # never ambient state.
 route-lint:
-	cargo run --package xtask -- route-lint
+	cargo run --package arch-lint -- route-lint --fsl .
 
 # FR-255 (QSL-3573): fails when production code puts a type's maximum, an
 # `UNLIMITED` constant or `unbounded()` where a limit goes, past what
-# xtask/limit-literals.allow names.
+# tools/arch-lint/limit-literals.allow names.
 limit-literals:
-	cargo run --package xtask -- limit-literals
+	cargo run --package arch-lint -- limit-literals --fsl .
 
 # QSL-4185: fails when a `.rs` file cites a whole-literal `FR-n-AC-m` or
 # `NFR-n-AC-m` id that no `| id |` row under spec/ defines (a standard id
 # carries the `FSpec-` prefix and is not read).
 trace-ids:
-	cargo run --package xtask -- trace-ids
+	cargo run --package arch-lint -- trace-ids --fsl .
 
-# QSL-4184: fails when a non-test function in the named crates (default:
-# fsl-semantics and fsl-conformance) spans more than 1,000 lines. No allow-list.
-# In CI_CHECKS and covered by the xtask function_size test.
+# QSL-4399: workspace function (300 lines) and Rust source-file (3,000 lines)
+# limits; current overages are recorded in the shrink-only baseline.
+# In CI_CHECKS and covered by the arch-lint size_ratchet test.
 function-size:
-	cargo run --package xtask -- function-size
+	cargo run --package arch-lint -- size-ratchet --fsl .
 
 # FR-270 (ADR-032 CK-1 to CK-5): fails when an execution, routing or replay
 # stage entry takes a pre-check representation, or a stage crate calls a
 # pre-check stage function.
 checked-input:
-	cargo run --package xtask -- checked-input
+	cargo run --locked -p arch-lint -- checked-input --fsl .
 
 # NFR-017: prove the documented build works without host Cargo caches or patches.
 # Run this and the release targets below with TMPDIR outside $HOME; the gate
@@ -124,7 +124,7 @@ tag-release:
 # QSL-608 (FR-272): every `/// filament:canonical` type has one definition across
 # the workspace's dependency graph. Part of `ci:`.
 canonical-types:
-	cargo run --locked --package xtask -- canonical-types
+	cargo run --locked -p arch-lint -- canonical-types --fsl .
 
 # FR-340/FR-344 (ADR-017 RF-2): fails when a superseding revision in the real
 # corpus does not admit a case its prior revision admitted, or when the gate
@@ -286,23 +286,18 @@ use-remote:
 # `-D warnings`, and check that the modules of each crate's own `tests/it`
 # not gated on the feature compile and pass without it.
 #
-# Ten workspace crates declare a `test-support` feature:
+# Twelve workspace crates declare a `test-support` feature. Each compiles
+# without it (`check-test-support-off`, below). Clippy lanes here:
 # - fsl-semantics and fsl-cst have the lint and test lanes below.
 # - fsl-conformance, fsl-package and fsl-replay have a lint lane on the library
-#   alone (`--lib`, `--no-deps` clean). fsl-conformance lists itself as a
-#   dev-dependency with the feature on, so only its library is built without
-#   it; fsl-package and fsl-replay would also admit an `--all-targets` lane and
-#   a test lane, which need an `--all-targets` clippy that is green and NFR-014
-#   empty-suite declarations read from a full suite run: QSL-4213.
-# - fsl-command, fsl-eval and fsl-jit have no lane: their library fails clippy
-#   `-D warnings` without the feature (fsl-command 12 errors, for example
-#   too_many_arguments; fsl-eval 19, for example `collect_clock_references` in
-#   clock_domain.rs, dead without it; fsl-jit 3, in kernel.rs and translate.rs):
-#   QSL-4213.
-# - fsl-analyze has no lane: its library, built without the feature, warns about
-#   imports used only under it (fsl-analyze/src/model_check/mod.rs, in an open
-#   PR): QSL-4213.
-# - xtask only forwards `fsl-conformance/test-support`.
+#   alone. fsl-conformance lists itself as a dev-dependency with the feature
+#   on, so only its library is built without it.
+# - fsl-command, fsl-eval, fsl-jit, fsl-analyze, fsl-forms, fsl-model-intake
+#   and xtask have no lane. `cargo clippy -p <crate> --lib --no-deps -- -D
+#   warnings` without the feature reports fsl-command 464 errors, fsl-eval 820,
+#   fsl-jit 16, fsl-analyze 1576, fsl-model-intake 15 and fsl-forms none,
+#   mostly `result_large_err` and `large_enum_variant`. Those lanes, and the
+#   `--all-targets` and test lanes of fsl-package and fsl-replay, are QSL-4445.
 # `filament-exact`'s own default-feature gate runs in its repository.
 # Explicit children keep feature-lane executables separate even on warm runs.
 # Every command receives its lane's directory; tooling outside these lanes
@@ -321,7 +316,13 @@ endif
 ci-default-features:
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo fmt --all -- --check
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked --workspace --all-targets -- -D warnings
-	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-workspace --locked --workspace
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-workspace --locked --workspace --exclude fsl-analyze
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --lib
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --test it --test it_monitor_protocol --test qsl_3680_timed_windows --test it_refinement_cx1
+	RUST_MIN_STACK=16777216 CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --test it_model_check
+	RUST_MIN_STACK=16777216 CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --test it_probabilistic
+	RUST_MIN_STACK=16777216 CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --test it_refinement
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --doc
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-semantics --all-targets -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-fsl-semantics --locked -p fsl-semantics
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-cst --all-targets -- -D warnings
@@ -330,9 +331,40 @@ ci-default-features:
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-package --lib -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-replay --lib -- -D warnings
 
+# NFR-144-AC-1: each crate that declares `test-support`, alone and with the
+# feature off. `--lib --bins` leaves dev-dependencies out, so a crate that
+# lists itself as one still builds without it. This is a compile check only.
+check-test-support-off:
+	cargo check --locked -p fsl-analyze --lib --bins
+	cargo check --locked -p fsl-command --lib --bins
+	cargo check --locked -p fsl-conformance --lib --bins
+	cargo check --locked -p fsl-cst --lib --bins
+	cargo check --locked -p fsl-eval --lib --bins
+	cargo check --locked -p fsl-forms --lib --bins
+	cargo check --locked -p fsl-jit --lib --bins
+	cargo check --locked -p fsl-model-intake --lib --bins
+	cargo check --locked -p fsl-package --lib --bins
+	cargo check --locked -p fsl-qualification --lib --bins
+	cargo check --locked -p fsl-replay --lib --bins
+	cargo check --locked -p fsl-semantics --lib --bins
+	cargo check --locked -p xtask --lib --bins
+
+# Each root feature in the build `ci-all-features` cannot show alone. Its
+# `--all-targets` lets dev-dependencies turn `test-support` on for the library
+# too, so the first line builds the library as a consumer does.
+check-root-features:
+	cargo check --locked -p filament-spec-language --lib --features population-fixtures
+	cargo check --locked -p filament-spec-language --features checked-handoff --test it
+
 ci-all-features:
 	CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-	CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo run --locked --package xtask -- test-suites all-features-workspace --locked --workspace --all-features
+	CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo run --locked --package xtask -- test-suites all-features-workspace --locked --workspace --all-features --exclude fsl-analyze
+	CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo test --locked -p fsl-analyze --lib --all-features
+	CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo test --locked -p fsl-analyze --test it --test it_monitor_protocol --test qsl_3680_timed_windows --test it_refinement_cx1 --all-features
+	RUST_MIN_STACK=16777216 CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo test --locked -p fsl-analyze --test it_model_check --all-features
+	RUST_MIN_STACK=16777216 CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo test --locked -p fsl-analyze --test it_probabilistic --all-features
+	RUST_MIN_STACK=16777216 CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo test --locked -p fsl-analyze --test it_refinement --all-features
+	CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo test --locked -p fsl-analyze --doc --all-features
 
 # Full-depth formatter identity checks are isolated by their exact test name
 # from root IT and remain part of the aggregate gate in this named target.
@@ -508,7 +540,7 @@ fuzz-protocol_source:
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
 # retain their existing behavior; this ordering belongs to the aggregate gate.
-CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features test-deep-format test-deep-measurements ci-clean-build seam-probe string-edge route-lint limit-literals function-size checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
+CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features check-test-support-off check-root-features test-deep-format test-deep-measurements ci-clean-build seam-probe arch-lint-guards checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
 CI_TARGETS := $(CI_CHECKS)
 # The public aggregate validates the native documents before the xtask wrapper
 # runs the focused conformance lanes.
@@ -629,7 +661,7 @@ IR_CLONE ?=
 RT_CLONE ?=
 CG_CLONE ?=
 
-.PHONY: arch-lint-layering arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base arch-lint-replay-split
+.PHONY: arch-lint-layering arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base arch-lint-crate-split
 
 arch-lint-layering:
 	cargo run --jobs 4 --locked -p arch-lint -- layering --fsl .
@@ -662,14 +694,24 @@ arch-lint-qualified-core:
 arch-lint-trusted-base:
 	cargo run --locked -p arch-lint -- trusted-base --fsl .
 
-# QSL-4182: the planned split of `fsl-replay` into crates. The module graph
-# must not rise above the ratchet in spec/architecture/replay-split.toml, the
-# root surface must equal spec/architecture/replay-root-surface.txt, and the
-# path consumers listed in spec/architecture/replay-path-consumers.txt must
-# still name the crate. Needs only this repository. Run by hand; it is not in
-# CI_CHECKS or `arch-lint` until the split lands (QSL-4182 PR B).
-arch-lint-replay-split:
-	cargo run --locked -p arch-lint -- replay-split --fsl .
+# QSL-4435: choose a static split plan with CRATE_SPLIT_PLAN. Each plan owns
+# its source root, ratchets and optional facade snapshot/inventories.
+CRATE_SPLIT_PLAN ?= spec/architecture/replay-split.toml
+.PHONY: arch-lint-crate-split
+arch-lint-crate-split:
+	cargo run --locked -p arch-lint -- crate-split $(CRATE_SPLIT_PLAN) --fsl .
+
+# The required static architecture guard command. Backend repository roots are
+# optional on local FSL CI; the FSL-only checks and the changed-file base scan
+# always run.
+ARCH_LINT_BASE ?= origin/main
+.PHONY: arch-lint-guards arch-lint-guards-slow
+arch-lint-guards:
+	cargo run --locked -p arch-lint -- guards --fsl . --base $(ARCH_LINT_BASE)
+
+arch-lint-guards-slow:
+	cargo run --locked -p arch-lint -- guards-slow --fsl . --base $(ARCH_LINT_BASE)
+
 
 # Inventory unclassified recursion and stale exceptions against FR-356.
 .PHONY: recursion-scan

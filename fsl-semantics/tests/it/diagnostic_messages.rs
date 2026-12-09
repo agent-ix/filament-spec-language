@@ -77,11 +77,11 @@ fn assembler_duplicate_case_refusal_names_its_enum() {
     .expect_err("an enum cannot declare the same case twice");
     let AssemblyCause::DuplicateEnumMember {
         enumeration, case, ..
-    } = &refusal.errors[0].cause
+    } = &refusal.errors()[0].cause
     else {
         panic!(
             "expected duplicate case refusal, got {:?}",
-            refusal.errors[0]
+            refusal.errors()[0]
         );
     };
     assert_eq!(enumeration, "Shade");

@@ -162,7 +162,7 @@ fn assert_clause_holds(result: Result<ModelTraceReplayResult, ReplayRefusal>) {
         ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { replayed, .. }) => {
             assert_eq!(
                 replayed,
-                fsl_replay::Verdict::from_category(Category::Success)
+                fsl_replay::ReplayResultVerdict::from_category(Category::Success)
             );
         }
         other => panic!("expected a true evaluation, got {other:?}"),
@@ -736,7 +736,7 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
     );
     let explored = fsl_analyze::model_check::retain(
         &reading_system,
-        fsl_eval::simulation::Limits::default(),
+        fsl_eval::simulation::ExplorationLimits::default(),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
@@ -830,7 +830,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
     let message_read_system = system.with_cycle_read_sets(message_reads, no_delivery_reads);
     let explored = fsl_analyze::model_check::retain(
         &message_read_system,
-        fsl_eval::simulation::Limits::default(),
+        fsl_eval::simulation::ExplorationLimits::default(),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
@@ -957,7 +957,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
     let loop_read_system = loop_system.with_cycle_read_sets(loop_message_reads, no_delivery_reads);
     let bounded = fsl_analyze::model_check::retain(
         &loop_read_system,
-        fsl_eval::simulation::Limits::default(),
+        fsl_eval::simulation::ExplorationLimits::default(),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,

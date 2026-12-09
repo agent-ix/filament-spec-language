@@ -14,7 +14,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use super::{Error, SELECTION_FORMAT};
-use crate::emit_checked_v2::{ClockSelection, Compiled, Inputs, Request};
+use crate::emit_checked_v2::{ClockSelection, EmittedCheckedV2, Inputs, Request};
 
 #[cfg(test)]
 mod await_tests;
@@ -196,7 +196,7 @@ struct HyperRow {
 /// The selection sidecar: what a consumer expects of the package beside it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Selection {
+pub struct CheckedHandoffSelection {
     format: String,
     package: PackageRows,
     clauses: Vec<ClauseRow>,
@@ -345,7 +345,7 @@ fn labelled_path(file: &str, kind: &str) -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
 }
 
-impl Selection {
+impl CheckedHandoffSelection {
     /// Parse a sidecar.
     pub fn read(bytes: &[u8]) -> Result<Self, SelectionReadError> {
         let selection: Self = serde_json::from_slice(bytes)?;
@@ -382,7 +382,7 @@ impl Selection {
     #[ix_trace_rs::string_edge]
     #[implements("FR-940-AC-74")]
     pub(super) fn derive(
-        compiled: &Compiled,
+        compiled: &EmittedCheckedV2,
         request: &Request,
         bytes: &[u8],
         command_source_file: Option<&str>,
@@ -391,8 +391,8 @@ impl Selection {
         // The native command keeps its already produced emission. Validate the
         // named reconstruction selectors without emitting that package again.
         crate::emit_checked_v2::clock_selections(&compiled.checked, &request.temporal_selections)?;
-        let wire = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes)
-            .map_err(|what| Error::Unnameable { what })?;
+        let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)
+            .map_err(Error::unreadable_graph)?;
         let id = |key: &filament_exact::NodeKey, what: &str| {
             wire.wire_id(key).map_err(|_| Error::Unnameable {
                 what: what.to_owned(),

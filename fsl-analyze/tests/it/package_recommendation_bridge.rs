@@ -16,6 +16,18 @@ fn request(ws: &Workspace, source: &str) -> Value {
     ws.write("workflow.native", source.as_bytes());
     ws.write("start.json", SNAPSHOT);
     ws.write("counter.json", MODEL);
+    ws.write(
+        "source-invocation.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-invocation.json"),
+    );
+    ws.write(
+        "source-pre.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-pre.json"),
+    );
+    ws.write(
+        "source-post.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-post.json"),
+    );
     let mut request: Value =
         serde_json::from_str(REQUEST).expect("the real recommendation request");
     request["request"]["models"][0]["source"]["file"] = json!("counter.json");

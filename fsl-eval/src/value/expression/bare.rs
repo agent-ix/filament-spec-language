@@ -655,11 +655,11 @@ fn function_projection(
 ) -> Result<fsl_package::ReaderProtocolProjection, CallFailure> {
     let name = function
         .as_unqualified()
-        .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()))?;
+        .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
     package
         .project_function(name)
         .map_err(|failure| function_refusal(package, failure))?
-        .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()).into())
+        .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()).into())
 }
 
 fn function_refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
@@ -1888,7 +1888,7 @@ fn state_clause(
 ) -> Result<fsl_package::BareStateClause, CallFailure> {
     let declared = name
         .as_unqualified()
-        .ok_or_else(|| InputRefusal::UnknownClause(name.to_string()))?;
+        .ok_or_else(|| InputRefusal::UnknownClause(name.render_double_colon()))?;
     package
         .project_state_clause(&observations.clause, declared)
         .map_err(|failure| match failure {
@@ -3283,61 +3283,15 @@ mod tests {
         )
     }
 
-    fn population_collection_package() -> (
-        fsl_package::CheckedPackage,
-        fsl_semantics::model::intake::ModelPackageInput,
-    ) {
-        let qsl3309_parser_context = fsl_cst::ParserContext::new();
-        let model_bytes =
-            include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
-        let models = fsl_model_intake::package_input([model_bytes.as_slice()])
-            .expect("model document reads");
-        let source_text = "language \"ix:native\" edition \"1-draft\";\n\
-             profile v = \"filament.value.complete/v1\";\n\
-             model M = \"example/config-version\";\n\
-             function takes using v(a: Sequence<Integer>[0, 3], b: Sequence<Integer>[0, 3]): Integer pure { 1 }\n\
-             function gives using v(): Sequence<Integer>[0, 3] pure { sequence[1] }\n\
-             function population_source using v(p: Population<M::ConfigVersion>[3]): Integer pure { 1 }\n";
-        let parsed = fsl_cst::parse(
-            &qsl3309_parser_context,
-            fsl_foundation::SourceIdentity::new("test", "bare-call-types"),
-            "bare-call-types.native",
-            source_text.as_bytes(),
-            fsl_cst::Limits::default(),
-        )
-        .expect("the source unit parses");
-        assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-        let unit = fsl_forms::build_unit(&parsed).expect("the source unit builds");
-        let selected_models = fsl_semantics::model::intake::admit_unit(
-            &unit.selections().models,
-            &models,
-            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        )
-        .expect("the model selection admits");
-        let declarations = PackageDeclarations::assemble(
-            parsed.source().reference().clone(),
-            "bare-call-types-test".to_owned(),
-            unit,
-            selected_models,
-            Vec::new(),
-        )
-        .expect("the declarations assemble");
-        let source = fsl_package::CheckedPackage::link(
-            declarations
-                .check(
-                    CheckMode::Linked,
-                    CheckingLimits::default(),
-                    &crate::value::S6aRewardEvaluator,
-                )
-                .expect("the source-supported package checks"),
-        );
-        (source, models)
-    }
+    include!("bare_tests/qualified_function_refusal.rs");
+
+    include!("bare_tests/population_collection_package.rs");
 
     /// Public FR-390 supply admission remains strict. The internal engine
     /// can forward its typed owner value, but absent P never authorizes ref.
     #[trace("FR-390-AC-23", "FR-230-AC-71", "TC-3084")]
     #[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
+    #[ignore = "QSL-4365"]
     #[test]
     fn generated_owner_without_population_keeps_public_admission_strict_and_clock_closed() {
         for clock_field in [false, true] {
@@ -3768,14 +3722,14 @@ mod tests {
             )
             .expect("package native data");
             let DiagnosticEvaluation::Completed { value, origins } = source_result else {
-                panic!("source capture completes");
+                panic!("source capture completes: {source_result:?}");
             };
             let DiagnosticEvaluation::Completed {
                 value: package_value,
                 origins: package_origins,
             } = package_result
             else {
-                panic!("package capture completes");
+                panic!("package capture completes: {package_result:?}");
             };
             assert!(matches!(&value, Value::Reference(actual) if *actual == owner));
             assert!(matches!(

@@ -4,7 +4,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::temporal::evidence::{
     EvidenceCounter, EvidenceIncomplete, EvidencePackage, EvidenceRequest, NonValueKind,
-    Settlement, Truth,
+    TemporalEvidenceSettlement, Truth,
 };
 use fsl_eval::temporal::{AggregateSample, UndefinedCause};
 use fsl_foundation::SourceIdentity;
@@ -86,7 +86,10 @@ fn with_routes<R>(
     let emission = package
         .original_source_operation()
         .and_then(|mut operation| {
-            operation.emit_with_temporal_selections(&selection, fsl_package::EmitLimits::fixture())
+            operation.emit(&fsl_package::EmitRequest {
+                temporal_selections: Some(&selection),
+                ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            })
         })
         .expect("the checked package emits");
     let no_domains =
@@ -351,7 +354,10 @@ fn false_aggregate_result_matches_all_package_routes() {
             let result = result.result();
             let charges = meter.admitted_charges().to_vec();
             assert_eq!(result.truth, Some(Truth::False));
-            assert_eq!(result.settlement, Some(Settlement::DecisiveCounterexample));
+            assert_eq!(
+                result.settlement,
+                Some(TemporalEvidenceSettlement::DecisiveCounterexample)
+            );
             for package in [&routes.from_read, &routes.from_package] {
                 let mut route_meter = unlimited();
                 let route_result = package

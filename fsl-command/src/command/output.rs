@@ -3,7 +3,7 @@
 
 mod types;
 
-use super::{LimitKind, RunCause, RunError, RunResult};
+use super::{IntakeLimitKind, RunCause, RunError, RunResult};
 use crate::formal_source::FormalSource;
 use fsl_foundation::source::SourceReadCause;
 use fsl_foundation::Diagnostic;
@@ -14,35 +14,120 @@ use serde_json::Value;
 /// Construction stays inside the output adapter; callers can inspect or serialize it.
 #[derive(Debug, serde::Serialize)]
 #[serde(transparent)]
-pub struct NativeResult(Value);
+pub struct NativeResult(NativeResultDocument, #[serde(skip)] Option<std::rc::Rc<()>>);
+
+/// Storage allocated under the original read owner before computation begins.
+/// Its unique preparation handle cannot be cloned or publicly constructed.
+#[derive(Debug)]
+pub(in crate::command) struct PreparedAnalyzeDocument(std::rc::Rc<OriginalAnalyzeDocument>);
+
+/// The original produced JSON is immutable and shared only after its one move.
+/// Native evidence remains on the separate protected typed completion.
+#[derive(Debug)]
+pub(in crate::command) struct OriginalAnalyzeDocument(Value);
+impl OriginalAnalyzeDocument {
+    pub(in crate::command) fn value(&self) -> &Value {
+        &self.0
+    }
+}
+impl PreparedAnalyzeDocument {
+    pub(in crate::command) fn prepare(
+        selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
+        selection.admit_recording_read(
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            (std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>())
+                as u128,
+            locus,
+        )?;
+        // No result, terminal or proof is present during preparation.
+        Ok(Self(std::rc::Rc::new(OriginalAnalyzeDocument(Value::Null))))
+    }
+
+    pub(in crate::command) fn finish(
+        mut self,
+        document: Value,
+    ) -> std::rc::Rc<OriginalAnalyzeDocument> {
+        // This preparation type exposes no handle or Clone implementation.
+        std::rc::Rc::get_mut(&mut self.0)
+            .expect("unshared private result preparation")
+            .0 = document;
+        self.0
+    }
+}
+impl Drop for OriginalAnalyzeDocument {
+    fn drop(&mut self) {
+        fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.0));
+    }
+}
+
+#[derive(Debug)]
+enum NativeResultDocument {
+    Ordinary(Value),
+    Original(std::rc::Rc<OriginalAnalyzeDocument>),
+}
+impl NativeResultDocument {
+    fn value(&self) -> &Value {
+        match self {
+            Self::Ordinary(value) => value,
+            Self::Original(value) => value.value(),
+        }
+    }
+    // These two private mutations serve ordinary export/generated-flow adapters.
+    // A protected recording result has no mutable document route.
+    fn ordinary_mut(&mut self) -> &mut Value {
+        match self {
+            Self::Ordinary(value) => value,
+            Self::Original(_) => {
+                unreachable!("ordinary output adapter received protected recording output")
+            }
+        }
+    }
+}
+impl serde::Serialize for NativeResultDocument {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(self.value(), serializer)
+    }
+}
+impl Drop for NativeResultDocument {
+    fn drop(&mut self) {
+        if let Self::Ordinary(value) = self {
+            fsl_foundation::node_wire::discard_node_json(std::mem::take(value));
+        }
+    }
+}
 
 impl NativeResult {
+    fn ordinary(document: Value) -> Self {
+        Self(NativeResultDocument::Ordinary(document), None)
+    }
     /// The native result document's canonical RFC 8785 bytes.
     #[implements("FR-286-AC-26", "FR-286-AC-32")]
     pub fn to_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
-        fsl_foundation::canonical_json::encode_value(&self.0)
+        fsl_foundation::canonical_json::encode_value(self.as_value())
     }
 
     /// The FR-661 build inventory emitted by `version`.
     pub(super) fn version_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The in-process `check` command's native check outcome document.
     pub(super) fn check_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The `export` run result: FSpec FR-817's outcome as the `export` member.
     pub(super) fn export_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The FR-1038 plan run result: FSpec FR-824's outcome as the
     /// `verification_plan` member.
     #[implements("FR-1038-AC-1")]
     pub(super) fn plan_document(document: Value) -> Self {
-        Self(Value::Object(
+        Self::ordinary(Value::Object(
             [("verification_plan".to_owned(), document)]
                 .into_iter()
                 .collect(),
@@ -51,7 +136,7 @@ impl NativeResult {
 
     /// The FR-621 `analyze` document, written by `fsl-analyze`.
     pub(super) fn analyze_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// Mark generated flow items whose bounded tuple expansion stopped
@@ -61,7 +146,9 @@ impl NativeResult {
         &mut self,
         claim_names: &std::collections::BTreeSet<String>,
     ) {
-        let Some(items) = self.0.get_mut("items").and_then(Value::as_array_mut) else {
+        self.1 = None;
+        let document = self.0.ordinary_mut();
+        let Some(items) = document.get_mut("items").and_then(Value::as_array_mut) else {
             return;
         };
         let mut stopped = std::collections::BTreeSet::new();
@@ -99,8 +186,7 @@ impl NativeResult {
         if stopped.is_empty() {
             return;
         }
-        if let Some(gaps) = self
-            .0
+        if let Some(gaps) = document
             .pointer_mut("/aggregate/gaps")
             .and_then(Value::as_array_mut)
         {
@@ -114,31 +200,31 @@ impl NativeResult {
                 }
             }
         }
-        self.0["category"] = Value::String("incomplete".to_owned());
+        document["category"] = Value::String("incomplete".to_owned());
     }
 
     /// The FR-644 `filament.monitor-run/1` document.
     pub(super) fn monitor_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The FR-931 `native-tl-lowering-result/1` document.
     pub(super) fn lowering_document(
         document: &super::wire::TlLoweringDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(Self)
+        serde_json::to_value(document).map(|value| Self::ordinary(value))
     }
 
     /// The FR-1030 `native-refinement-transfer-result/1` document.
     pub(super) fn transfer_document(
         document: &super::wire::RefinementTransferDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(Self)
+        serde_json::to_value(document).map(|value| Self::ordinary(value))
     }
 
     /// FR-1037's bounded synthesis outcome.
     pub(super) fn synthesis_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The FR-752 `native-model-based-test-result/1` document of a direct
@@ -146,41 +232,51 @@ impl NativeResult {
     pub(super) fn model_based_test_document(
         document: &super::wire::ModelBasedTestDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(Self)
+        serde_json::to_value(document).map(|value| Self::ordinary(value))
     }
 
     /// The FR-862 replay result: FR-323's `results` disposition.
     pub(super) fn replay_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The FR-651 result document for several independently settled items.
     pub(super) fn items_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
+    }
+
+    /// Bind the immutable output only inside its original private computation.
+    #[implements("FR-621-AC-42")]
+    pub(in crate::command) fn analyze_document_bound(
+        document: std::rc::Rc<OriginalAnalyzeDocument>,
+        session: std::rc::Rc<()>,
+    ) -> Self {
+        Self(NativeResultDocument::Original(document), Some(session))
+    }
+
+    #[implements("FR-621-AC-42")]
+    pub(in crate::command) fn is_original_analyze_result(&self, session: &std::rc::Rc<()>) -> bool {
+        self.1
+            .as_ref()
+            .is_some_and(|owner| std::rc::Rc::ptr_eq(owner, session))
     }
 
     /// Inspect the encoded observations without changing the admitted shape.
     pub fn as_value(&self) -> &Value {
-        &self.0
+        self.0.value()
     }
 
     /// Mutable access for a sibling outcome adapter that adds typed fields
     /// after the shared result document has been constructed.
     pub(super) fn as_value_mut(&mut self) -> &mut Value {
-        &mut self.0
-    }
-}
-
-impl Drop for NativeResult {
-    #[implements("FR-356-AC-14")]
-    fn drop(&mut self) {
-        fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.0));
+        self.1 = None;
+        self.0.ordinary_mut()
     }
 }
 
 impl std::fmt::Display for NativeResult {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(formatter)
+        self.as_value().fmt(formatter)
     }
 }
 
@@ -294,6 +390,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
         ),
         RunCause::Output(_) => (types::Stage::Output, types::Details::Empty {}),
+        RunCause::RecordingResultRead(error) => (
+            types::Stage::Output,
+            types::Details::Object(super::recording_read_details(error)),
+        ),
         RunCause::MissingMembers { .. } | RunCause::FormatNotRead { .. } => (
             types::Stage::Request,
             error
@@ -304,28 +404,28 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         RunCause::Limit(kind) => (
             types::Stage::Intake,
             match kind {
-                LimitKind::FileBytes => types::Details::FileBytes {
+                IntakeLimitKind::FileBytes => types::Details::FileBytes {
                     limit: kind.as_str(),
                 },
-                LimitKind::RequestBytes { maximum } => types::Details::ConfiguredBytes {
+                IntakeLimitKind::RequestBytes { maximum } => types::Details::ConfiguredBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                     option: "--request-bytes",
                 },
-                LimitKind::FixedRequestBytes { maximum } => types::Details::FixedBytes {
+                IntakeLimitKind::FixedRequestBytes { maximum } => types::Details::FixedBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                 },
-                LimitKind::DependentBytes { maximum } => types::Details::ConfiguredBytes {
+                IntakeLimitKind::DependentBytes { maximum } => types::Details::ConfiguredBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                     option: "--dependent-bytes",
                 },
-                LimitKind::FixedDependentBytes { maximum } => types::Details::FixedBytes {
+                IntakeLimitKind::FixedDependentBytes { maximum } => types::Details::FixedBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                 },
-                LimitKind::SelectedFiles {
+                IntakeLimitKind::SelectedFiles {
                     category,
                     requested,
                     remaining,
@@ -727,6 +827,15 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
         ),
     };
+    let details = match (&error.recording_retained, details) {
+        (Some(retained), types::Details::Object(fields)) if !retained.items().is_empty() => {
+            types::Details::Recording {
+                fields,
+                recording: retained.items().as_slice(),
+            }
+        }
+        (_, details) => details,
+    };
     let mut failure = types::Failure {
         format: types::Format::RunResult,
         stage,
@@ -739,6 +848,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
                     limit,
@@ -1011,7 +1121,7 @@ fn clause_result(
     Ok(RunResult {
         // FR-285: a finite-window `pending` exits 0 and `indeterminate` 11.
         exit_code: report.disposition.exit_code(),
-        value: NativeResult(value),
+        value: NativeResult::ordinary(value),
         outcome: Some(outcome),
         requirements: None,
         sources: crate::Sources::default(),
@@ -1222,12 +1332,12 @@ mod extraction_tests {
         fsl_source::extract(
             original,
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: "valid_clause".to_owned(),
                 package: "agent-ix/spec".to_owned(),
                 body: SourceIdentity::new("agent-ix", "body"),
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         )
         .unwrap()
         .map()
@@ -1545,7 +1655,7 @@ fn spine_run_document(
     };
     Ok(RunResult {
         exit_code,
-        value: NativeResult(serde_json::to_value(document).map_err(RunCause::Output)?),
+        value: NativeResult::ordinary(serde_json::to_value(document).map_err(RunCause::Output)?),
         outcome: Some(lifecycle),
         requirements: results,
         sources: crate::Sources::default(),
@@ -1667,6 +1777,7 @@ mod tests {
                 ),
             );
             let error = RunError {
+                recording_retained: None,
                 cause,
                 sources: crate::Sources::default(),
             };
@@ -1745,6 +1856,7 @@ mod tests {
     #[trace("FR-286-AC-21")]
     fn malformed_codec_output_stays_an_output_failure_without_a_budget_or_native_request() {
         let failure = RunError {
+            recording_retained: None,
             cause: RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(
                 fsl_replay::CauseCodecError::Shape("record"),
             )),
@@ -1817,10 +1929,7 @@ mod tests {
                 serde_json::Value::Null,
             ),
         ] {
-            let failed = RunError {
-                cause: RunCause::AnalyzeEmission(stop),
-                sources: crate::Sources::default(),
-            };
+            let failed = RunError::new(RunCause::AnalyzeEmission(stop), crate::Sources::default());
             let document = error(&failed, false).expect("the failure serializes");
             assert_eq!(document["code"], code, "{document}");
             assert_eq!(document["cause"], cause, "{document}");
@@ -2044,8 +2153,8 @@ mod tests {
         let expected = filament_checked::model::domain_package::DomainPackageRef {
             identity: "test/orders".to_owned(),
         };
-        let model = RunError {
-            cause: RunCause::SpineRun(Box::new(RunRefusal::Admission {
+        let model = RunError::new(
+            RunCause::SpineRun(Box::new(RunRefusal::Admission {
                 position: 2,
                 refusal: ModelRefusal {
                     code: fsl_foundation::diagnostic::Code::ForeignReference,
@@ -2056,8 +2165,8 @@ mod tests {
                     detail: "foreign model".to_owned(),
                 },
             })),
-            sources: crate::Sources::default(),
-        };
+            crate::Sources::default(),
+        );
         let model_value = error(&model, false).unwrap();
         assert_eq!(
             model_value["details"],
@@ -2074,8 +2183,8 @@ mod tests {
             package: "test/orders".to_owned(),
             node: "foreign/W".to_owned(),
         };
-        let type_refusal = RunError {
-            cause: RunCause::SpineRun(Box::new(RunRefusal::Admission {
+        let type_refusal = RunError::new(
+            RunCause::SpineRun(Box::new(RunRefusal::Admission {
                 position: 3,
                 refusal: ModelRefusal {
                     code: fsl_foundation::diagnostic::Code::ForeignReference,
@@ -2086,8 +2195,8 @@ mod tests {
                     detail: "foreign type".to_owned(),
                 },
             })),
-            sources: crate::Sources::default(),
-        };
+            crate::Sources::default(),
+        );
         let type_value = error(&type_refusal, false).unwrap();
         assert_eq!(
             type_value["details"],
@@ -2388,10 +2497,7 @@ mod tests {
         ];
         for (cause, details) in causes {
             let label = cause.to_string();
-            let failure = RunError {
-                cause,
-                sources: crate::Sources::default(),
-            };
+            let failure = RunError::new(cause, crate::Sources::default());
             let document = error(&failure, false).expect("the command error writes");
             assert_eq!(document["details"], details, "{label}: {document}");
             let bytes = fsl_foundation::canonical_json::encode(&document).expect("canonical");
@@ -2440,28 +2546,28 @@ mod tests {
                 }),
             )));
         let replay_unknown_edition = || {
-            let source = SourceIdentity::new("agent-ix", "ix://agent-ix/replay-source");
-            let bytes = b"language \"ix:native\" edition \"future\";\n";
-            let packages = fsl_semantics::model::intake::ModelPackageInput::default();
-            let dependencies = fsl_replay::spine::DependencyInput::default();
-            let call = fsl_replay::spine::Call::new(
+            use fsl_replay::spine;
+            let dependencies = spine::DependencyInput::default();
+            let call = spine::Call::new(
                 "never-called".to_owned(),
                 Vec::new(),
-                fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
+                spine::default_accounting(spine::DEFAULT_WORK_UNITS),
                 filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             );
-            let fsl_replay::spine::RunRefusal::Compile(refusal) = *fsl_replay::spine::run(
-                source,
-                "agent-ix/replay-source".to_owned(),
-                "program.native",
-                bytes,
-                &packages,
+            let spine::RunRefusal::Compile(refusal) = *spine::run(fsl_replay::RunRequest::new(
+                fsl_replay::CompileUnit {
+                    source: SourceIdentity::new("agent-ix", "ix://agent-ix/replay-source"),
+                    package_name: "agent-ix/replay-source".to_owned(),
+                    path: "program.native",
+                    bytes: b"language \"ix:native\" edition \"future\";\n",
+                },
+                &fsl_semantics::model::intake::ModelPackageInput::default(),
                 &dependencies,
-                fsl_replay::spine::SpineLimits::default(),
+                spine::SpineLimits::default(),
                 &call,
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &filament_exact::Cancel::new(),
-            )
+            ))
             .expect_err("the unknown edition refuses during recompile") else {
                 panic!("unknown edition returns a compile refusal");
             };
@@ -2523,10 +2629,7 @@ mod tests {
         ];
         let mut refused = Vec::new();
         for (label, cause) in causes {
-            let failure = crate::command::RunError {
-                cause,
-                sources: crate::Sources::default(),
-            };
+            let failure = crate::command::RunError::new(cause, crate::Sources::default());
             let document = error(&failure, false).expect("the command error writes");
             let bytes = serde_json::to_vec(&document).expect("JSON encoding");
             if let Err(read) = fsl_replay::spine::read_native_run_result(&bytes) {
@@ -2592,5 +2695,379 @@ mod tests {
             .join()
             .expect("the small-stack thread finishes");
         assert_eq!(clock.as_deref(), Some("innermost"));
+    }
+    fn recording_error_views(failure: &RunError) -> (Value, Value) {
+        let legacy = error(failure, false).expect("original legacy output writer");
+        let native = serde_json::from_slice(
+            &failure
+                .outcome_document(fsl_replay::Operation::Analyze)
+                .to_bytes()
+                .expect("original native outcome writer"),
+        )
+        .expect("native JSON");
+        (legacy, native)
+    }
+
+    #[test]
+    #[trace("FR-621-AC-35", "FR-621-AC-36", "FR-895-AC-57")]
+    fn recording_reader_prefix_denial_keeps_original_chunk_consumption_and_source_in_both_writers()
+    {
+        use filament_contract_model::{
+            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+        };
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        use std::{
+            error::Error,
+            sync::{Arc, Mutex},
+        };
+        for (kind, setting) in [
+            (NativeJoinChargeKind::Work, "i2.work_units"),
+            (NativeJoinChargeKind::Storage, "i2.native_join_storage"),
+        ] {
+            let original = (
+                Arc::new(Mutex::new(NativeJoinBudget::new(10, 10))),
+                IdentityLimits { input_bytes: 1_000 },
+            );
+            let cancel = filament_exact::Cancel::new();
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::PreparationOutput(7),
+                form: "recording-original-owned-view",
+            };
+            fsl_replay::protocol_analysis::admit_recording_read_charge(
+                &original, &cancel, kind, 7, locus,
+            )
+            .unwrap();
+            let denied = fsl_replay::protocol_analysis::admit_recording_read_charge(
+                &original, &cancel, kind, 4, locus,
+            )
+            .unwrap_err();
+            cancel.cancel(filament_exact::CancelCause::Deadline);
+            let later = fsl_replay::protocol_analysis::admit_recording_read_charge(
+                &original,
+                &cancel,
+                kind,
+                99,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(99),
+                    form: "later",
+                },
+            )
+            .unwrap_err();
+            assert_eq!(
+                later, denied,
+                "the original first unpaid owner outranks later cancellation"
+            );
+            let failure = RunError::new(
+                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativePrefix(
+                    denied,
+                )),
+                crate::Sources::default(),
+            );
+            let (legacy, native) = recording_error_views(&failure);
+            assert_eq!(legacy["code"], "stage_limit_exceeded");
+            assert_eq!(legacy["details"]["actual"], "4");
+            assert_eq!(legacy["details"]["consumed"], "7");
+            assert_eq!(legacy["details"]["bound"], "10");
+            assert_eq!(legacy["details"]["setting"], setting);
+            assert_eq!(legacy["details"]["native_form"], locus.form);
+            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+            let read = failure
+                .cause
+                .source()
+                .unwrap()
+                .downcast_ref::<crate::command::AnalyzeReadError>()
+                .unwrap();
+            let prefix = read
+                .source()
+                .unwrap()
+                .downcast_ref::<fsl_replay::NativeProtocolPrefixRefusal>()
+                .unwrap();
+            let fsl_replay::NativeProtocolPrefixRefusal::Budget {
+                denied,
+                consumed,
+                locus: actual_locus,
+                ..
+            } = prefix
+            else {
+                panic!("original budget failure")
+            };
+            assert_eq!(denied.amount, 4);
+            assert_eq!(*actual_locus, Some(locus));
+            assert_eq!(
+                match kind {
+                    NativeJoinChargeKind::Work => consumed.work,
+                    NativeJoinChargeKind::Storage => consumed.storage,
+                },
+                7
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-621-AC-35", "FR-621-AC-36", "FR-895-AC-57")]
+    fn recording_reader_prefix_nested_codec_limit_keeps_existing_limit_fields_without_native_counters(
+    ) {
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
+        use fsl_eval::simulation::EncodingRefusal;
+        for expansion in [false, true] {
+            let canonical = filament_canonical::to_vec(
+                &"original-owned-output",
+                filament_canonical::Limits::new(1),
+            )
+            .unwrap_err();
+            let native = EncodingRefusal::of(&canonical, IdentityLimits { input_bytes: 1 });
+            let EncodingRefusal::Limit(expected) = &native else {
+                panic!("real canonical byte limit")
+            };
+            let expected_details = crate::command::package_read_limit_details(expected, None);
+            let key = ModelKeyError::Encoding(native);
+            let prefix = if expansion {
+                fsl_replay::NativeProtocolPrefixRefusal::Expansion(ModelKeyExpansionError::Key(key))
+            } else {
+                fsl_replay::NativeProtocolPrefixRefusal::Key(key)
+            };
+            let failure = RunError::new(
+                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativePrefix(
+                    prefix,
+                )),
+                crate::Sources::default(),
+            );
+            let (legacy, native) = recording_error_views(&failure);
+            assert_eq!(
+                legacy["details"],
+                serde_json::Value::Object(expected_details)
+            );
+            assert_eq!(legacy["details"]["setting"], "identity.input_bytes");
+            assert!(legacy["details"].get("consumed").is_none());
+            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+        }
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34", "FR-621-AC-36")]
+    fn recording_reader_error_preserves_escaped_pointer_outer_locus_and_sources_in_both_writers() {
+        use std::error::Error;
+        let entry = serde_json::json!({
+            "recording":{"authority":"test","identity":"recording"},
+            "closure":{"state":"closed","producer":"recording","premises":[]},
+            "global":{"label":"refuted","basis":"recording","complete":false},
+            "instance_recovery":[{"instance":{"authority":"runtime","kind":"workflow-instance","identity":[0,255,128]},"outcome":"pending"}],
+            "obligations":[{"obligation":{"kind":"compensation","node":"P::Effect"},
+                "verdict":"violated","cause":"missing","basis":"observed","witness":[],"attempt_outcomes":[],"bad~/member":true}]
+        });
+        let bytes=serde_json::to_vec(&serde_json::json!({"format":"filament-outcome/1","operation":"analyze","items":[entry]})).unwrap();
+        let refusal = fsl_replay::read_outcome_document(&bytes)
+            .expect_err("actual strict recording byte reader must refuse the unknown member");
+        let fsl_replay::OutcomeReadError::Recording {
+            cause,
+            pointer,
+            locus,
+        } = &refusal
+        else {
+            panic!("must be the actual recording reader refusal");
+        };
+        assert_eq!(*cause, fsl_replay::RecordingResultCause::UnknownMember);
+        assert_eq!(pointer, "/obligations/0/bad~0~1member");
+        assert_eq!(locus, "/items/0");
+        let source = formal_source().source().clone();
+        let failure = RunError::new(
+            RunCause::RecordingResultRead(refusal.into()),
+            crate::Sources::from_sources([source.clone()]),
+        );
+        let (legacy, native) = recording_error_views(&failure);
+        assert_eq!(legacy["stage"], "output");
+        assert_eq!(legacy["code"], "invalid_result");
+        assert_eq!(legacy["cause"], "unknown-member");
+        assert_eq!(legacy["details"]["pointer"], "/obligations/0/bad~0~1member");
+        assert_eq!(legacy["details"]["locus"], "/items/0");
+        assert_eq!(native["diagnostics"][0]["code"], "invalid_result");
+        assert_eq!(native["diagnostics"][0]["cause"], "unknown-member");
+        assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+        assert_eq!(
+            failure.sources().as_slice()[0].identity(),
+            source.identity()
+        );
+        let run = failure
+            .source()
+            .unwrap()
+            .downcast_ref::<RunCause>()
+            .unwrap();
+        let read = run
+            .source()
+            .unwrap()
+            .downcast_ref::<crate::command::AnalyzeReadError>()
+            .unwrap();
+        assert!(read
+            .source()
+            .unwrap()
+            .downcast_ref::<fsl_replay::OutcomeReadError>()
+            .is_some());
+    }
+
+    #[test]
+    #[trace("FR-531-AC-30", "FR-621-AC-35")]
+    fn recording_reader_native_denial_keeps_original_stage_fields_and_source_in_both_writers() {
+        use filament_contract_model::{
+            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+        };
+        use std::error::Error;
+        for (kind, paid, attempt, bound, actual, setting) in [
+            (NativeJoinChargeKind::Work, 2, 2, "3", "4", "i2.work_units"),
+            (
+                NativeJoinChargeKind::Storage,
+                3,
+                5,
+                "7",
+                "8",
+                "i2.native_join_storage",
+            ),
+        ] {
+            let mut budget = NativeJoinBudget::new(3, 7);
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::AdapterRow(4),
+                form: "original-recording-read",
+            };
+            budget.accounted_charge(kind, paid, locus).unwrap();
+            let denied = budget.accounted_charge(kind, attempt, locus).unwrap_err();
+            budget
+                .accounted_charge(
+                    kind,
+                    20,
+                    NativeJoinLocus {
+                        source: NativeJoinLocusSource::AdapterRow(9),
+                        form: "later",
+                    },
+                )
+                .unwrap_err();
+            let row = fsl_package::NativeRowError::from_budget(&budget)
+                .expect("real first unpaid request");
+            let failure = RunError::new(
+                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativeJoin(
+                    fsl_package::NativeJoinFailure::Rows(row).with_budget(&budget),
+                )),
+                crate::Sources::default(),
+            );
+            let (legacy, native) = recording_error_views(&failure);
+            assert_eq!(failure.category(), Category::Incomplete);
+            assert_eq!(legacy["stage"], "output");
+            assert_eq!(legacy["code"], "stage_limit_exceeded");
+            assert_eq!(legacy["details"]["bound"], bound);
+            assert_eq!(legacy["details"]["actual"], actual);
+            assert_eq!(legacy["details"]["setting"], setting);
+            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+            let read = failure
+                .source()
+                .unwrap()
+                .source()
+                .unwrap()
+                .downcast_ref::<crate::command::AnalyzeReadError>()
+                .unwrap();
+            let original = read
+                .source()
+                .unwrap()
+                .downcast_ref::<fsl_package::NativeJoinFailure>()
+                .unwrap();
+            let fsl_package::NativeJoinFailure::Rows(original) = original.native() else {
+                panic!("original row source");
+            };
+            assert_eq!(original.denied(), Some(denied));
+            assert_eq!(original.locus(), Some(locus));
+        }
+    }
+
+    #[test]
+    #[trace("FR-620-AC-21", "FR-286-AC-42")]
+    fn recording_reader_cancel_unsupported_and_internal_causes_keep_their_categories_in_both_writers(
+    ) {
+        for cause in [
+            filament_exact::CancelCause::Requested,
+            filament_exact::CancelCause::Deadline,
+        ] {
+            let cancel = filament_exact::Cancel::new();
+            cancel.cancel(cause);
+            let failure = RunError::new(
+                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::Cancelled(
+                    cancel.cause().unwrap(),
+                )),
+                crate::Sources::default(),
+            );
+            let (legacy, native) = recording_error_views(&failure);
+            assert_eq!(failure.category(), Category::Incomplete);
+            assert_eq!(legacy["code"], "cancelled");
+            assert_eq!(
+                legacy["details"]["source"],
+                match cause {
+                    filament_exact::CancelCause::Requested => "requested",
+                    filament_exact::CancelCause::Deadline => "deadline",
+                }
+            );
+            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+        }
+        for (error, category, code) in [
+            (
+                crate::command::AnalyzeReadError::Unsupported("/original-recording-context"),
+                Category::Unsupported,
+                "unsupported_construct",
+            ),
+            (
+                crate::command::AnalyzeReadError::Evaluation(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "recording-reader",
+                        "original-owner-poison",
+                    ),
+                ),
+                Category::InternalFailure,
+                "runtime_invariant",
+            ),
+        ] {
+            let failure = RunError::new(
+                RunCause::RecordingResultRead(error),
+                crate::Sources::default(),
+            );
+            let (legacy, native) = recording_error_views(&failure);
+            assert_eq!(failure.category(), category);
+            assert_eq!(legacy["stage"], "output");
+            assert_eq!(legacy["code"], code);
+            assert_eq!(native["diagnostics"][0]["code"], code);
+            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod recording_origin_tests {
+    use super::NativeResult;
+    use ix_trace_rs::trace;
+    use std::rc::Rc;
+
+    #[test]
+    #[trace("FR-621-AC-42")]
+    fn native_result_origin_is_private_and_never_serializes_or_accepts_a_foreign_session() {
+        let original = Rc::new(());
+        let foreign = Rc::new(());
+        let value = serde_json::json!({"format":"filament-outcome/1","items":[]});
+        let result = NativeResult::analyze_document_bound(
+            Rc::new(super::OriginalAnalyzeDocument(value.clone())),
+            original.clone(),
+        );
+        assert!(result.is_original_analyze_result(&original));
+        assert!(!result.is_original_analyze_result(&foreign));
+        assert_eq!(serde_json::to_value(&result).unwrap(), value);
+        let ordinary = NativeResult::analyze_document(value);
+        assert!(!ordinary.is_original_analyze_result(&original));
+    }
+
+    #[test]
+    #[trace("FR-621-AC-42")]
+    fn protected_result_and_original_session_share_one_immutable_document() {
+        let original = Rc::new(());
+        let document = Rc::new(super::OriginalAnalyzeDocument(
+            serde_json::json!({"items":[]}),
+        ));
+        let result = NativeResult::analyze_document_bound(document.clone(), original.clone());
+        assert!(std::ptr::eq(result.as_value(), document.value()));
+        drop(result);
+        assert_eq!(document.value()["items"], serde_json::json!([]));
     }
 }

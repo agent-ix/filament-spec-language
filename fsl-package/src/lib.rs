@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 #![cfg_attr(not(feature = "std"), no_std)]
 //! ADR-011 §6.1 layer 4, `package` (ADR-011 §7.3 X-7): the S4
 //! in-process [`CheckedPackage`]/[`EmittedPackage`] typestate (ADR-013 T-1,
@@ -222,8 +223,8 @@ pub use checked_v2::{
     PackageTerminalDeclaration, ReadHybridClaim, ReadHybridModel, ReadTerminal,
     ReadTerminalDeclaration, ResolvedClockPathStep, SchedulabilityRoot, SourceMapDefect,
     SourceRead, SourceWitnessSupplier, StateGraphKind, StateGraphRoot, TerminalResolveRefusal,
-    TimedLiteralTypes, TimedNodeMetadata, UnsupportedWire, V2ReadLimits, V2ReadRefusal,
-    WitnessSupplyFailure,
+    TimedLiteralTypes, TimedModelError, TimedNodeMetadata, UnsupportedWire, V2ReadLimits,
+    V2ReadRefusal, WitnessSupplyFailure,
 };
 #[cfg(feature = "std")]
 pub use checked_views::BareHyperTerm;
@@ -232,17 +233,12 @@ pub use emit::write_operand_slots;
 #[cfg(feature = "std")]
 pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
-    declaration_less_function_id, emit_checked, emit_checked_for_analysis,
-    emit_checked_for_analysis_with_cancel, emit_checked_with_cancel,
-    emit_checked_with_protocol_results,
-    emit_checked_with_protocol_results_and_temporal_selections_and_cancel,
-    emit_checked_with_temporal_selections, emit_checked_with_temporal_selections_and_cancel,
-    emit_dependency_with_temporal_selections_and_cancel, emit_linked_dependency,
-    emit_monitor_plan_over, emit_package, emit_package_with_temporal_selections, emit_timed_models,
-    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind,
-    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Emission, EmitRefusal,
-    MonitorPlanWire, OmissionCause, OmittedNode, ProtocolEmission, ProtocolEmissionAggregate,
-    ProtocolEmissionResult, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
+    declaration_less_function_id, emit, emit_monitor_plan_over, emit_timed_models,
+    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind, Analysis,
+    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Dependency, Emission,
+    EmitPurpose, EmitRefusal, EmitRequest, Linked, MonitorPlanWire, OmissionCause, OmittedNode,
+    Package, ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults,
+    RegionResolver, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
     SelectedSourceRecordRow, SourceEmissionOperation, SourceObjectMemberFacts,
     SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef, TemporalClockSelection,
     TemporalRows, TimedOrderFault, UseEmissionBudget,
@@ -265,7 +261,10 @@ pub use filament_contract_model::{
 };
 #[cfg(feature = "std")]
 pub use native_row::{NativeRowError, NativeRowErrorCode};
-pub use obligation_identity::{ModelIdentity, ObligationIdentity, ObligationIdentityError};
+pub use obligation_identity::{
+    ModelIdentity, ObligationIdentity, ObligationIdentityCodecError,
+    ObligationIdentityCodecErrorCode, ObligationIdentityError,
+};
 #[cfg(feature = "std")]
 pub use protocol_occurrence::{
     protocol_occurrence_schemas_from_read, CompensationEntry, ControlEntry, ControlOperator,
@@ -311,18 +310,108 @@ pub use filament_contract_model::{
 // `Cargo.toml`), so a dependent crate's own tests can reach it while it
 // compiles into no shipped build.
 #[cfg(all(feature = "std", feature = "test-support"))]
-pub use emit::{checked_node_id_of, emit_checked_with_fault, emit_checked_with_fault_for_fixture};
-#[cfg(all(feature = "std", any(test, feature = "test-support")))]
-pub use emit::{
-    emit_checked_with_probe,
-    emit_checked_with_protocol_results_and_temporal_selections_and_cancel_with_probe,
-};
+pub use emit::{checked_node_id_of, NodeFault};
 
 /// Test-only instrumentation for focused emitter regression tests.
 #[cfg(all(feature = "std", any(test, feature = "test-support")))]
 #[doc(hidden)]
 pub mod test_support {
-    pub use crate::emit::EmitProbe;
+    use filament_contract_model::{CheckedSemanticNodeV2, CheckedSourceMapEntry};
+
+    /// One explicit observer supplied for one emission. Production entrypoints
+    /// use a no-op observer; test-support callers own accumulated state.
+    #[allow(missing_docs)]
+    pub trait EmitProbe {
+        fn repeated_operand_rewrite(&self) -> bool {
+            false
+        }
+        fn repeated_read_index_rewrite(&self) -> bool {
+            false
+        }
+        fn repeated_compile_index_rewrites(&self) -> bool {
+            false
+        }
+        fn use_location_spend(&mut self, _work: u64, _storage: u64) {}
+        fn event(&mut self, event: EmitProbeEvent<'_>);
+    }
+
+    /// The S4 emission phase reported to an observer.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    #[allow(missing_docs)]
+    pub enum S4Phase {
+        PreLockGraphTemporal,
+        Lock,
+        Inspection,
+        Index,
+        ProducerTemporalClaimTerm,
+        SourceRequirementOperand,
+        FinalEncode,
+        RetainedPostEncode,
+        RetainedSummary,
+        RetainedDisposition,
+        RetainedEmissionAssembly,
+        RetainedIdentitySelection,
+    }
+
+    /// Test-only write-index rewrite work report.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct WriteIndexDiagnostics {
+        /// Linear mapping build, one-pass slot visits/lookups and sidecars.
+        pub linear_work_units: usize,
+        /// Slot visits and path allowances for repeated replacement scans.
+        pub repeated_scan_work_units: usize,
+        /// ID slots visited by one pass over document nodes.
+        pub one_pass_id_slots: usize,
+        /// Number of structural ID rewrites collected.
+        pub changed_ids: usize,
+        /// Structural-key lookups in the linear mapping and sidecar passes.
+        pub structural_key_lookups: usize,
+    }
+
+    /// Test-only work report for document-node operand restoration.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct DocumentNodeDiagnostics {
+        /// Linear slot visits, path inspections, and operand-row lookups.
+        pub linear_work_units: usize,
+        /// Slot visits and path allowances for repeated replacement scans.
+        pub repeated_scan_work_units: usize,
+        /// ID slots visited by one pass over document nodes.
+        pub one_pass_id_slots: usize,
+        /// Number of structural ID replacements collected.
+        pub changed_ids: usize,
+        /// Operand-row lookups performed while restoring index segments.
+        pub operand_row_lookups: usize,
+    }
+
+    /// Retained-path counts for interpreting S4 subphase timings.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct S4RetainedCounts {
+        /// Number of nodes in the typed semantic graph before disposition.
+        pub graph_node_count: usize,
+        /// Selected exact declaration rows.
+        pub exact_declaration_count: usize,
+        /// Selected exact field rows.
+        pub exact_field_count: usize,
+        /// Whether the caller requested typed nodes to be retained.
+        pub keep_nodes: bool,
+        /// Number of document nodes produced after disposition.
+        pub document_node_count: usize,
+    }
+
+    /// One event emitted while constructing a checked package.
+    #[derive(Clone, Copy)]
+    #[allow(missing_docs)]
+    pub enum EmitProbeEvent<'a> {
+        NodeIdSlotVisited,
+        ReadIndexWork(usize),
+        WriteIndexDiagnostics(WriteIndexDiagnostics),
+        DocumentNodeDiagnostics(DocumentNodeDiagnostics),
+        PhaseStarted(S4Phase),
+        PhaseFinished(S4Phase),
+        RetainedCounts(S4RetainedCounts),
+        TypedGraph(&'a [CheckedSemanticNodeV2], &'a [CheckedSourceMapEntry]),
+        OperandNodeBuffer(usize),
+    }
 
     /// How many strict `filament.checked-package/v2` reads the calling thread
     /// has started; a test takes the difference across one operation.
@@ -358,10 +447,6 @@ pub mod test_support {
         pub retained_identity_selection_us: u128,
     }
 
-    pub use crate::emit::{
-        DocumentNodeDiagnostics, EmitProbeEvent, S4Phase, S4RetainedCounts, WriteIndexDiagnostics,
-    };
-
     /// Configuration and event forwarding for one emission. The observer
     /// closure belongs to the caller, which owns all counters and timing.
     pub struct EmissionProbe<'a> {
@@ -391,7 +476,7 @@ pub mod test_support {
         }
     }
 
-    impl crate::emit::EmitProbe for EmissionProbe<'_> {
+    impl EmitProbe for EmissionProbe<'_> {
         fn repeated_operand_rewrite(&self) -> bool {
             self.repeated_operand_rewrite
         }
@@ -401,7 +486,7 @@ pub mod test_support {
         fn repeated_compile_index_rewrites(&self) -> bool {
             self.repeated_compile_index_rewrites
         }
-        fn event(&mut self, event: crate::emit::EmitProbeEvent<'_>) {
+        fn event(&mut self, event: EmitProbeEvent<'_>) {
             (self.observer)(event);
         }
     }
@@ -439,15 +524,11 @@ pub mod test_support {
 /// ```
 ///
 /// ```compile_fail,E0432
-/// use fsl_package::emit_checked;
+/// use fsl_package::emit;
 /// ```
 ///
 /// ```compile_fail,E0432
-/// use fsl_package::emit_checked_with_cancel;
-/// ```
-///
-/// ```compile_fail,E0432
-/// use fsl_package::emit_package;
+/// use fsl_package::EmitRequest;
 /// ```
 ///
 /// ```compile_fail,E0432
@@ -568,10 +649,6 @@ mod package_admission;
 mod source_supply;
 #[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
-#[cfg(all(feature = "std", feature = "test-support"))]
-pub use emit::emit_checked_with_protocol_results_for_fixture;
-#[cfg(all(feature = "std", feature = "test-support"))]
-pub use emit::{emit_checked_for_fixture, emit_checked_with_temporal_selections_for_fixture};
 #[cfg(feature = "std")]
 pub use package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence,

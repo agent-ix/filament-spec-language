@@ -17,8 +17,8 @@ use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_eval::simulation::protocol::ProtocolSystem;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    EncodingRefusal, ExpansionStop, Limit, Limits, Outcome, Permutation, Stats, SymmetryGroup,
-    TransitionSystem,
+    EncodingRefusal, ExpansionStop, ExplorationLimits, Limit, Outcome, Permutation, Stats,
+    SymmetryGroup, TransitionSystem,
 };
 use ix_trace_rs::implements;
 
@@ -69,6 +69,57 @@ impl ProductStateId {
     pub const fn index(self) -> usize {
         self.0
     }
+}
+
+/// The result of checking whether an identified candidate fits the retained
+/// state budget. A new candidate enters the route's retained representation
+/// only after `New`.
+pub(super) enum CandidateAdmission<T = ()> {
+    /// The candidate coalesces with an already retained state.
+    Existing(usize),
+    /// The candidate is distinct and has a state slot reserved for it.
+    New(T),
+    /// An existing key whose route must also retain a rejecting candidate.
+    ExistingAndNew(usize, T),
+    /// The candidate is distinct, but no state slot remains.
+    OverLimit,
+}
+
+/// Drive one FIFO breadth-first frontier. A route step expands the next
+/// frontier item (or ordered batch), admits its candidates, and returns
+/// `false` when its frontier is empty or the run has stopped.
+#[implements("FR-126-AC-26")]
+pub(super) fn drive_fifo<E>(mut step: impl FnMut() -> Result<bool, E>) -> Result<(), E> {
+    while step()? {}
+    Ok(())
+}
+
+/// Check a lightweight candidate identity before constructing its retained
+/// route representation. Duplicate identity extraction is required to
+/// preserve state coalescing; a new candidate past `max_states` is refused
+/// before its route node or payload is built or stored.
+#[implements("FR-126-AC-26")]
+pub(super) fn admit_candidate<T>(
+    known: &mut SeenSet,
+    identity: &[u8],
+    state_count: usize,
+    max_states: usize,
+    retain_existing: bool,
+    materialize: impl FnOnce() -> T,
+) -> Result<CandidateAdmission<T>, SpillStorageError> {
+    if let Some(index) = known.get(identity)? {
+        if !retain_existing {
+            return Ok(CandidateAdmission::Existing(index));
+        }
+        if state_count >= max_states {
+            return Ok(CandidateAdmission::OverLimit);
+        }
+        return Ok(CandidateAdmission::ExistingAndNew(index, materialize()));
+    }
+    if state_count >= max_states {
+        return Ok(CandidateAdmission::OverLimit);
+    }
+    Ok(CandidateAdmission::New(materialize()))
 }
 
 /// A transition system that can retain compact data and restore a state
@@ -186,7 +237,7 @@ where
         reconstruction: &Self::Reconstruction,
     ) -> Result<Self::State, StateRebuildError> {
         self.restore_reconstruction(reconstruction)
-            .map_err(StateRebuildError::Restore)
+            .map_err(|error| StateRebuildError::Restore(error.to_string()))
     }
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn reconstruction_with_identity(
@@ -605,7 +656,7 @@ impl RetainError {
 }
 
 pub(super) struct RetainConfig {
-    pub(super) limits: Limits,
+    pub(super) limits: ExplorationLimits,
     pub(super) identity: IdentityLimits,
     pub(super) max_depth: Option<usize>,
     pub(super) fingerprint: Option<FingerprintOptions>,
@@ -662,7 +713,7 @@ fn encode(
 /// state or transition identity cannot be encoded within `identity` limits.
 pub fn retain<S: RetainedTransitionSystem>(
     system: &S,
-    limits: Limits,
+    limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
     poll: impl FnMut() -> bool,
@@ -685,7 +736,7 @@ where
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub(super) fn retain_with_fingerprint<S: RetainedTransitionSystem>(
     system: &S,
-    limits: Limits,
+    limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
     fingerprint: Option<FingerprintOptions>,
@@ -750,7 +801,7 @@ pub fn retain_reduced<S: RetainedTransitionSystem>(
     system: &S,
     group: &SymmetryGroup,
     ample: Option<&dyn Ample<S>>,
-    limits: Limits,
+    limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
     poll: impl FnMut() -> bool,
@@ -1304,7 +1355,7 @@ mod worker_capacity_tests {
                 &SymmetryGroup::default(),
                 None,
                 RetainConfig {
-                    limits: Limits::default(),
+                    limits: ExplorationLimits::default(),
                     identity: IdentityLimits { input_bytes },
                     max_depth: None,
                     fingerprint: None,
@@ -1368,7 +1419,7 @@ mod worker_capacity_tests {
             &SymmetryGroup::default(),
             None,
             RetainConfig {
-                limits: Limits::default(),
+                limits: ExplorationLimits::default(),
                 identity: IdentityLimits::default(),
                 max_depth: None,
                 fingerprint: None,
@@ -1404,7 +1455,7 @@ mod worker_capacity_tests {
             &SymmetryGroup::default(),
             None,
             RetainConfig {
-                limits: Limits::default(),
+                limits: ExplorationLimits::default(),
                 identity: IdentityLimits::default(),
                 max_depth: None,
                 fingerprint: Some(FingerprintOptions {
@@ -1535,7 +1586,7 @@ mod frontier_payload_tests {
         let system = Chain(Arc::clone(&drops));
         let graph = retain(
             &system,
-            Limits::default(),
+            ExplorationLimits::default(),
             IdentityLimits::default(),
             None,
             || false,
@@ -1545,5 +1596,29 @@ mod frontier_payload_tests {
         assert_eq!(graph.graph.states().len(), 2);
         assert_eq!(graph.graph.edges().len(), 1);
         assert_eq!(drops.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[cfg(test)]
+mod discovery_admission_tests {
+    use super::{admit_candidate, CandidateAdmission};
+    use crate::model_check::spill::SeenSet;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-521", "FR-126-AC-26")]
+    fn an_over_limit_candidate_is_not_materialized_or_stored() {
+        let mut known = SeenSet::new();
+        let mut materialized = false;
+
+        let admission = admit_candidate(&mut known, b"crossing-key", 1, 1, false, || {
+            materialized = true;
+            vec![1, 2, 3]
+        })
+        .unwrap();
+
+        assert!(matches!(admission, CandidateAdmission::OverLimit));
+        assert!(!materialized);
+        assert_eq!(known.get(b"crossing-key").unwrap(), None);
     }
 }

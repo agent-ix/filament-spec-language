@@ -13,7 +13,8 @@ use filament_exact::{
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -56,7 +57,7 @@ struct Run {
     outcome: Outcome<Value>,
     charges: Vec<ChargePoint>,
     flags: Vec<IeeeFlag>,
-    consumed: [u64; 11],
+    consumed: [u64; LimitKind::ALL.len()],
 }
 
 /// A function body that reads the node's operands and does nothing else: the
@@ -88,7 +89,7 @@ fn run(
         row.result_units,
         row.projection_bytes,
     ];
-    let mut sum = [0_u64; 11];
+    let mut sum = [0_u64; LimitKind::ALL.len()];
     for (slot, (row, before)) in sum.iter_mut().zip(row_kinds.iter().zip(before.consumed)) {
         *slot = row + before;
     }
@@ -105,7 +106,7 @@ fn run(
     at_node
 }
 
-fn limits_of(kinds: [u64; 11]) -> ScalarLimits {
+fn limits_of(kinds: [u64; LimitKind::ALL.len()]) -> ScalarLimits {
     ScalarLimits {
         integer_bits: kinds[0],
         decimal_digits: kinds[1],

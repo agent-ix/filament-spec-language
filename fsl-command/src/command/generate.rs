@@ -128,6 +128,7 @@ pub struct GenerateSourceInputs {
     pub(crate) limits: fsl_analyze::analyze::AnalyzeLimits,
     pub(crate) deadline_ms: Option<u64>,
     pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
     pub(crate) certification: Option<fsl_replay::CertificationPolicy>,
     pub(crate) boundary: Option<GenerateBoundary>,
     pub(crate) diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
@@ -192,6 +193,7 @@ pub struct GeneratePackageInputs {
     pub(crate) limits: fsl_analyze::analyze::AnalyzeLimits,
     pub(crate) deadline_ms: Option<u64>,
     pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
     pub(crate) certification: Option<fsl_replay::CertificationPolicy>,
     pub(crate) boundary: Option<GenerateBoundary>,
     pub(crate) diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
@@ -271,6 +273,11 @@ impl GenerateSourceInputs {
         &self,
     ) -> Option<&filament_semantic_value::value_path::InvocationDocumentRef> {
         self.invocation.as_ref()
+    }
+    /// The caller-selected source observation for function-target replay.
+    #[implements("FR-620-AC-22")]
+    pub fn source_observation(&self) -> Option<&fsl_semantics::model::observation::DocumentRef> {
+        self.source_observation.as_ref()
     }
     /// The request's explicit certification policy, if present.
     pub fn certification(&self) -> Option<&fsl_replay::CertificationPolicy> {
@@ -540,6 +547,11 @@ impl GeneratePackageInputs {
     ) -> Option<&filament_semantic_value::value_path::InvocationDocumentRef> {
         self.invocation.as_ref()
     }
+    /// The caller-selected source observation for function-target replay.
+    #[implements("FR-620-AC-22")]
+    pub fn source_observation(&self) -> Option<&fsl_semantics::model::observation::DocumentRef> {
+        self.source_observation.as_ref()
+    }
     /// The request's explicit certification policy, if present.
     pub fn certification(&self) -> Option<&fsl_replay::CertificationPolicy> {
         self.certification.as_ref()
@@ -732,15 +744,15 @@ impl GeneratePackageItemError {
             _ => None,
         };
         if let Some(limit) = limit {
-            let original = super::RunError {
-                cause: super::RunCause::PackageReadLimit {
+            let original = super::RunError::new(
+                super::RunCause::PackageReadLimit {
                     limit: Box::new(limit),
                     pointer: None,
                     message: self.to_string(),
                     plan_request: false,
                 },
-                sources: crate::Sources::default(),
-            }
+                crate::Sources::default(),
+            )
             .outcome_document(fsl_replay::Operation::Generate);
             return match GenerateSettlement::from_diagnostics(
                 GenerateTerminal::Incomplete,
@@ -2231,11 +2243,10 @@ impl GenerateRequest {
                 message: cause.to_string(),
             },
         )?;
-        let document =
-            crate::unique_json::read(bytes).map_err(|message| GenerateAdmissionError {
-                pointer: String::new(),
-                message,
-            })?;
+        let document = crate::unique_json::read(bytes).map_err(|error| GenerateAdmissionError {
+            pointer: String::new(),
+            message: error.to_string(),
+        })?;
         Self::admit(document.into_inner())
     }
 
@@ -2599,11 +2610,11 @@ impl GenerateSelection {
     /// substituting a backend in FSL.
     #[implements("FR-280-AC-12")]
     pub fn from_disposition(
-        disposition: fsl_route::routing::Disposition,
+        disposition: fsl_route::routing::RouteDisposition,
         diagnostic: Option<GenerateDispositionDiagnostic>,
     ) -> Result<Self, GenerateDispositionError> {
         match disposition {
-            fsl_route::routing::Disposition::Supported(candidate) => {
+            fsl_route::routing::RouteDisposition::Supported(candidate) => {
                 if diagnostic.is_some() {
                     return Err(GenerateDispositionError::UnexpectedDiagnostic);
                 }
@@ -2611,19 +2622,19 @@ impl GenerateSelection {
                     backend: candidate.id().as_str().to_owned(),
                 })
             }
-            fsl_route::routing::Disposition::RequiresBound => Ok(Self::Settled(
+            fsl_route::routing::RouteDisposition::RequiresBound => Ok(Self::Settled(
                 GenerateSettlement::from_disposition_diagnostic(
                     GenerateTerminal::Unsupported,
                     diagnostic.ok_or(GenerateDispositionError::MissingDiagnostic)?,
                 ),
             )),
-            fsl_route::routing::Disposition::Unsupported => Ok(Self::Settled(
+            fsl_route::routing::RouteDisposition::Unsupported => Ok(Self::Settled(
                 GenerateSettlement::from_disposition_diagnostic(
                     GenerateTerminal::Unsupported,
                     diagnostic.ok_or(GenerateDispositionError::MissingDiagnostic)?,
                 ),
             )),
-            fsl_route::routing::Disposition::InvalidRequest => Ok(Self::Settled(
+            fsl_route::routing::RouteDisposition::InvalidRequest => Ok(Self::Settled(
                 GenerateSettlement::from_disposition_diagnostic(
                     GenerateTerminal::InvalidRequest,
                     diagnostic.ok_or(GenerateDispositionError::MissingDiagnostic)?,
@@ -2686,7 +2697,7 @@ enum GenerateRecord {
     Backend {
         backend: String,
     },
-    Disposition {
+    RouteDisposition {
         diagnostic: Box<fsl_replay::outcome::OutcomeDiagnostic>,
     },
     Diagnostics {
@@ -2703,7 +2714,7 @@ impl GenerateSettlement {
         let diagnostic = diagnostic.diagnostic;
         Self {
             result,
-            record: GenerateRecord::Disposition {
+            record: GenerateRecord::RouteDisposition {
                 diagnostic: Box::new(diagnostic.clone()),
             },
             diagnostics: vec![diagnostic],
@@ -2720,7 +2731,7 @@ impl GenerateSettlement {
     ) -> Self {
         Self {
             result: item_result(terminal),
-            record: GenerateRecord::Disposition {
+            record: GenerateRecord::RouteDisposition {
                 diagnostic: Box::new(diagnostic.clone()),
             },
             diagnostics: vec![diagnostic],
@@ -3347,11 +3358,8 @@ pub fn generate_bytes<E: GenerateExecutor>(
     ) {
         Ok(inputs) => inputs,
         Err(cause) => {
-            let original = super::RunError {
-                cause,
-                sources: crate::Sources::from_sources([]),
-            }
-            .outcome_document(fsl_replay::Operation::Generate);
+            let original = super::RunError::new(cause, crate::Sources::from_sources([]))
+                .outcome_document(fsl_replay::Operation::Generate);
             let terminal = terminal_for_category(original.category())?;
             let settlement =
                 GenerateSettlement::from_diagnostics(terminal, original.diagnostics().to_vec())?;
@@ -3523,7 +3531,7 @@ fn outcome_item(
         GenerateRecord::Backend { backend } => GenerateItemRecord::Backend {
             backend: backend.clone(),
         },
-        GenerateRecord::Disposition { diagnostic } => GenerateItemRecord::Disposition {
+        GenerateRecord::RouteDisposition { diagnostic } => GenerateItemRecord::Disposition {
             diagnostic: diagnostic.as_ref().clone(),
         },
         GenerateRecord::Diagnostics { first } => GenerateItemRecord::Disposition {
@@ -3596,7 +3604,7 @@ fn output_failure_settlement() -> GenerateSettlement {
     );
     GenerateSettlement {
         result: GenerateItemResult::InternalFailure,
-        record: GenerateRecord::Disposition {
+        record: GenerateRecord::RouteDisposition {
             diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],
@@ -3613,7 +3621,7 @@ fn internal_invariant_settlement(message: &str) -> GenerateSettlement {
     );
     GenerateSettlement {
         result: GenerateItemResult::InternalFailure,
-        record: GenerateRecord::Disposition {
+        record: GenerateRecord::RouteDisposition {
             diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],
@@ -3681,7 +3689,7 @@ fn limit_settlement(setting: &str, limit: u64, value: u64) -> GenerateSettlement
     .with_details(Some(details));
     GenerateSettlement {
         result: GenerateItemResult::Incomplete,
-        record: GenerateRecord::Disposition {
+        record: GenerateRecord::RouteDisposition {
             diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],
@@ -3713,7 +3721,7 @@ fn stopped_settlement(
     )])));
     GenerateSettlement {
         result: typed_result,
-        record: GenerateRecord::Disposition {
+        record: GenerateRecord::RouteDisposition {
             diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],
@@ -3767,7 +3775,8 @@ mod tests {
         }});
         let compile_path = directory.join("compile.json");
         std::fs::write(&compile_path, compile_request.to_string()).expect("compile request");
-        super::super::compile(&compile_path).expect("the strict package fixture emits");
+        super::super::compile(&crate::command::CompileRequest::new(&compile_path))
+            .expect("the strict package fixture emits");
         let request_path = directory.join("generate.json");
         std::fs::write(&request_path, PACKAGE_REQUEST).expect("generate request");
         request_path
@@ -3809,9 +3818,8 @@ mod tests {
                 fixture::Variant::CAS
             };
             let world = fixture::World::with(variant, &text);
-            let emitted =
-                fsl_package::emit_checked(world.package(), fsl_package::EmitLimits::fixture())
-                    .unwrap();
+            let request = fsl_package::EmitRequest::fixture();
+            let emitted = fsl_package::emit(world.package(), &request).unwrap();
             let read = fsl_package::read_evaluation_emission(
                 world.package(),
                 &emitted,

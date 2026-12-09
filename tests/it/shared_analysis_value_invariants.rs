@@ -112,12 +112,14 @@ fn compile(directory: &Path) -> Value {
         .unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&request_path).unwrap_or_else(|error| {
-        panic!(
-            "genuine invariant package must compile: {}",
-            error.value().unwrap()
-        )
-    });
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&request_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .unwrap_or_else(|error| {
+            panic!(
+                "genuine invariant package must compile: {}",
+                error.value().unwrap()
+            )
+        });
     serde_json::from_slice(&std::fs::read(directory.join("package.json")).unwrap()).unwrap()
 }
 
@@ -293,15 +295,14 @@ fn run_package_items(
         limits: limits.as_ref(),
         ..Default::default()
     };
-    let result = fsl_command::command::run_with_providers_and_limits_and_overrides(
-        &request_path,
-        fsl_command::command::RunLimits::default(),
-        &overrides,
-        &crate::negotiation::Fr290,
-        Vec::new(),
-        &fsl_analyze::provider::ProviderOptions::default(),
-        cancel,
-    )
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        limits: fsl_command::command::RunLimits::default(),
+        overrides,
+        providers: Vec::new(),
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(cancel),
+        ..fsl_command::command::RunRequest::new(&request_path, &crate::negotiation::Fr290)
+    })
     .map_err(|error| error.value().expect("a refusal envelope").clone())?;
     Ok((
         i32::from(result.exit_code),
@@ -562,15 +563,14 @@ fn run_program_items_under(
         limits: Some(limits),
         ..Default::default()
     };
-    let result = fsl_command::command::run_with_providers_and_limits_and_overrides(
-        &request_path,
-        fsl_command::command::RunLimits::default(),
-        &overrides,
-        &crate::negotiation::Fr290,
-        Vec::new(),
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        limits: fsl_command::command::RunLimits::default(),
+        overrides,
+        providers: Vec::new(),
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(&request_path, &crate::negotiation::Fr290)
+    })
     .map_err(|error| error.value().expect("a refusal envelope").clone())?;
     Ok((
         i32::from(result.exit_code),

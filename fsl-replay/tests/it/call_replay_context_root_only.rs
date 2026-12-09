@@ -61,24 +61,32 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let result = run_with_replay_context(
-        SourceIdentity::new("a", "u"),
-        "fixture".to_owned(),
-        "unit.native",
-        SOURCE.as_bytes(),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        CallerLimits::default(),
-        invocation_ref("source"),
-        invocation_ref("product"),
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "selected-observation".to_owned(),
+    let source_invocation = invocation_ref("source");
+    let invocation = invocation_ref("product");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "selected-observation".to_owned(),
+    };
+    let source_documents =
+        fsl_replay::test_support::function_source_documents(&source_invocation, &observation);
+    let result = run_with_replay_context(fsl_replay::ReplayContextRun {
+        unit: fsl_replay::CompileUnit {
+            source: SourceIdentity::new("a", "u"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: SOURCE.as_bytes(),
         },
-        &call,
-        &ObjectEnvironment::default(),
-        &Cancel::new(),
-    )
+        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+        dependencies: &DependencyInput::default(),
+        limits: CallerLimits::default(),
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
+        call: &call,
+        objects: &ObjectEnvironment::default(),
+        cancel: &Cancel::new(),
+    })
     .expect("the call runs");
     let package_name = result.package_name().clone();
     let package_id = result.package_id();

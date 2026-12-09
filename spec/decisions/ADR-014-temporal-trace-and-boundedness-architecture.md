@@ -92,7 +92,7 @@ relationships:
   `diagnostic::LimitExceeded`/`LimitKind` (T-4), kernel
   `Meter`/`Incomplete`/`filament_exact::LimitKind`. Capability: `Capability`,
   `fsl_route::Mode`, `BackendDescriptor`, `Registry::candidates`,
-  `routing::Disposition`. Outcomes: `filament_semantic_value::catalog::Category` (FR-401),
+  `routing::RouteDisposition`. Outcomes: `filament_semantic_value::catalog::Category` (FR-401),
   `fsl_replay::proof_result::{IncompleteCause, UnavailabilityCause, InconclusiveCause}`. Replay:
   `WitnessEnvelope<P: FamilyPayload>` with an opaque `TracePosition`, a
   `proof_bounds: ScalarLimits` member and `DeclaredDomain{parameter, domain:
@@ -353,7 +353,7 @@ No new capability kind, flag or mode is added. FSL records; CG settles.
 
 | Case | Where it is settled | Type | Catalog and O-16 category |
 | --- | --- | --- | --- |
-| Unsupported backend: empty candidate set, an arm that does not discharge the form, or an unbounded extent with no finite bound available | CG negotiation | `fsl_route::routing::Disposition::Unsupported` (from FSpec FR-331 `dispositions`) | `unsupported_projection` with `unsupported-requested-capability` or `unbounded-extent`; unsupported |
+| Unsupported backend: empty candidate set, an arm that does not discharge the form, or an unbounded extent with no finite bound available | CG negotiation | `fsl_route::routing::RouteDisposition::Unsupported` (from FSpec FR-331 `dispositions`) | `unsupported_projection` with `unsupported-requested-capability` or `unbounded-extent`; unsupported |
 | `requires-bound` | CG negotiation | `Disposition::RequiresBound` | FSpec FR-331 disposition; unsupported |
 | Solver or tool absence at the probe | the routed backend's probe (ADR-012 §7.4) | FSpec FR-331 result `unsupported`, `UnavailabilityCause::SolverAbsent` | `unsupported_projection`/`tool-unavailable`; unsupported |
 | Tool changed after a passing probe | the run | FSpec FR-331 result `failed` | `unsupported_projection`/`tool-unavailable`; internal failure |

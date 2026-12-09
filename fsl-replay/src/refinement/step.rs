@@ -1334,7 +1334,7 @@ fn make_protocol_trace(
 
 /// FR-255 "Retained bytes": the fixed overhead of one stored protocol
 /// closure path node, including its owned key and transition representation.
-pub const PROTOCOL_CLOSURE_PATH_OVERHEAD_BYTES: u64 = 256;
+pub(super) const PROTOCOL_CLOSURE_PATH_OVERHEAD_BYTES: u64 = 256;
 
 /// The charged bytes for one newly retained shared protocol path node.
 pub(crate) fn closure_path_node_bytes(candidate_key: &[u8]) -> u64 {

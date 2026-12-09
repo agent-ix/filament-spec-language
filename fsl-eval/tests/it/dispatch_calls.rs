@@ -34,13 +34,14 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{
     BinaryOperator, ClauseKind, DeclarationSpans, DeclaredClauseKind, Expression, ExpressionSpans,
     FunctionDeclaration, TypeForm,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::selection::AuthoredProfileSelection;
+use fsl_foundation::QualifiedName;
 use fsl_foundation::Span;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{

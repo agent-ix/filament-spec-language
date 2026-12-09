@@ -6,7 +6,7 @@ use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
+    analyze_items, exact_probabilistic_item, AnalysisSettlement, DispositionKind, Engines,
 };
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_bounded_event, probe_deep_window_keys, witness_scheduler, ActionChoice,
@@ -1229,9 +1229,12 @@ fn discrete_delays_are_emitted_as_delay_distribution_nodes() {
         "delay M::Call::send ~ discrete { 1 ms: 90, 3 ms: 10 };\n",
         &deadline_claim("Late", "under Both", ">= 0.5", "eventually"),
     );
-    let emission =
-        fsl_package::emit_checked_for_fixture(&world.package, fsl_package::EmitLimits::fixture())
-            .unwrap_or_else(|refusal| panic!("S4 emits the timed unit: {refusal:?}"));
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
+    )
+    .unwrap_or_else(|refusal| panic!("S4 emits the timed unit: {refusal:?}"));
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("JSON bytes");
     let delays: Vec<&serde_json::Value> = wire["semantic_graph"]["nodes"]
@@ -1266,9 +1269,12 @@ fn delay_only_world(delays: &str) -> World {
 
 /// The `delay_distribution` nodes of the package `world` emits, as wire JSON.
 fn emitted_delays(world: &World) -> Vec<serde_json::Value> {
-    let emission =
-        fsl_package::emit_checked_for_fixture(&world.package, fsl_package::EmitLimits::fixture())
-            .unwrap_or_else(|refusal| panic!("S4 emits the timed unit: {refusal:?}"));
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
+    )
+    .unwrap_or_else(|refusal| panic!("S4 emits the timed unit: {refusal:?}"));
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("JSON bytes");
     wire["semantic_graph"]["nodes"]
@@ -1874,7 +1880,8 @@ fn assert_en5_not_yet(world: &World, rows: &[(&str, &str)]) {
             .expect("the declared analysis output allowance admits this request")
         }
         .remove(0);
-        let Settlement::Disposed(disposed) = &record.settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement
+        else {
             panic!("{name} ({ownership}): expected an EN-5 disposition, got {record:?}");
         };
         assert!(

@@ -88,7 +88,7 @@ impl Drop for MeasureProbabilityDocument {
     /// (FR-356-AC-8).
     #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, |document, out| {
+        filament_walk::drop_children(self, |document, out| {
             if let Some(conditional) = document.conditional.take() {
                 if let Conditional::Ratio(numerator, denominator) = *conditional {
                     out.push(*numerator);
@@ -521,7 +521,7 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                 budget: &scope,
                 max_bytes: identity.input_bytes,
             };
-            independent::key::validate(&key).map_err(ModelKeyError::Unsupported)?;
+            independent::key::validate(&key)?;
             writer::encode_admitted(
                 &independent::key::Encoding { source: &key },
                 identity.input_bytes,

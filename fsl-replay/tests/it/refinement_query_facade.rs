@@ -673,3 +673,39 @@ fn removing_steps_from_a_model_with_operations_is_not_a_zero_row_selection() {
     assert!(refusals.iter().any(|refusal| matches!(refusal.cause.as_ref(),
         CheckCause::Refinement(refusal) if matches!(refusal.cause, RefinementCause::MissingRow { .. }))));
 }
+
+#[trace("FR-090-AC-28")]
+#[test]
+fn public_handoff_fault_keeps_its_source_and_identity() {
+    use filament_exact::Cancel;
+    use filament_semantic_value::catalog::InternalFault;
+    use fsl_foundation::diagnostic::FaultEnvelope;
+    use fsl_replay::{CertificateCheckLimits, RefinementHandoffRefusal};
+    use std::error::Error as _;
+
+    with_request(&cas_refines_counter(), |request, _| {
+        let honest = handoff(&public_parts(request));
+        let refusal = request
+            .assemble_smt_certificate(
+                &honest[..4],
+                &CertificateCheckLimits::default(),
+                &Cancel::new(),
+            )
+            .expect_err("a truncated record count is malformed");
+        assert!(matches!(refusal, RefinementHandoffRefusal::Malformed(_)));
+        let envelope = refusal
+            .source()
+            .and_then(|source| source.downcast_ref::<FaultEnvelope>())
+            .expect("the refusal retains its fault envelope");
+        let identity = InternalFault::new("refinement-smt-handoff", "malformed-input");
+        assert_eq!(envelope.stage(), identity.stage());
+        assert_eq!(envelope.invariant(), identity.invariant());
+        assert_eq!(envelope.catalog_code(), identity.catalog_code());
+        assert_eq!(envelope.category(), identity.category());
+        let reader = envelope
+            .source()
+            .and_then(|source| source.downcast_ref::<std::io::Error>())
+            .expect("the envelope retains the reader's error");
+        assert_eq!(reader.kind(), std::io::ErrorKind::UnexpectedEof);
+    });
+}

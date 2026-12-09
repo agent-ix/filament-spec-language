@@ -238,7 +238,7 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
         },
         SeamLocation {
             file: "fsl-replay/src/execute.rs".to_owned(),
-            item: "replay_function".to_owned(),
+            item: "replay_with_cancel_temporal_selections_and_counter".to_owned(),
         },
         // FR-100: `fsl_replay::spine::run`'s own seam over
         // `FamilyOutcome`, mirroring `execute::replay`'s above.
@@ -1975,9 +1975,9 @@ mod tests {
         // `NodeKind` (FR-400) and `WrongSnapshotCause` (FR-401 S1) are
         // defined in shared leaves: read each source from the dependency
         // `cargo metadata` resolves, as `canonical_types` reads the leaves.
-        let metadata =
-            crate::canonical_types::cargo_metadata(workspace_root).expect("cargo metadata runs");
-        let packages = crate::canonical_types::packages(&metadata).expect("metadata reads");
+        let metadata = arch_lint::canonical_types::cargo_metadata(workspace_root)
+            .expect("cargo metadata runs");
+        let packages = arch_lint::canonical_types::packages(&metadata).expect("metadata reads");
         for (package, file, name) in [
             ("filament-checked", "node.rs", "NodeKind"),
             ("filament-semantic-value", "call.rs", "WrongSnapshotCause"),

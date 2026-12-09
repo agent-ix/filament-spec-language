@@ -12,7 +12,8 @@ use filament_exact::{Meter, Outcome, Rational, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::monitor_entries::{render, spec_from_plan, EntrySpec, Expr};
 use fsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_replay::TimedMonitorPlan;
 use fsl_semantics::check::PackageDeclarations;
@@ -675,13 +676,16 @@ fn try_root_bytes_with(
     edit_spec: impl Fn(&mut EntrySpec),
     tweak: impl Fn(String) -> String,
 ) -> Result<(Vec<u8>, filament_contract_model::CheckedPackageEvidence), fsl_package::EmitRefusal> {
-    use fsl_package::{emit_checked, emit_monitor_plan_over, MonitorPlanWire};
+    use fsl_package::{emit, emit_monitor_plan_over, MonitorPlanWire};
     let plan = premise_plan(formula, target);
     let mut spec = spec_from_plan(&plan).unwrap();
     edit_spec(&mut spec);
     let (package, _) = crate::monitor_plan::checked_clause_in(formula, &tweak(render(&spec)), true);
-    let emission =
-        emit_checked(&package, fsl_package::EmitLimits::fixture()).expect("the unit emits");
+    let emission = emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the unit emits");
     let name = fsl_semantics::library::LibraryName::new(emission.package().name()).unwrap();
     let domain = crate::units::Domain::config_version();
     let mut evidence = emission.evidence().clone();

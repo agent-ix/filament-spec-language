@@ -27,7 +27,7 @@ pub struct NativeFenceRequest<'a> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CheckLimits {
     /// Quire extraction limits over the original document.
-    pub extraction: fsl_source::Limits,
+    pub extraction: fsl_source::SourceReadLimits,
     /// S1 through S4 limits applied to each body.
     pub spine: SpineLimits,
 }
@@ -221,22 +221,28 @@ pub fn check_native_fences(
                 let models = models.into_value();
                 let name = body.identity().identity.clone();
                 match request.integer_division {
-                    Some(law) => super::check_with_integer_division(
+                    Some(law) => super::check(
                         &parsed,
-                        name,
-                        &models,
-                        request.dependencies,
-                        law,
-                        limits.spine,
-                        cancel,
+                        crate::spine::UnitCheckOptions {
+                            integer_division: Some(*law),
+                            ..crate::spine::UnitCheckOptions::new(
+                                name,
+                                &models,
+                                request.dependencies,
+                                limits.spine,
+                                cancel,
+                            )
+                        },
                     ),
                     None => super::check(
                         &parsed,
-                        name,
-                        &models,
-                        request.dependencies,
-                        limits.spine,
-                        cancel,
+                        crate::spine::UnitCheckOptions::new(
+                            name,
+                            &models,
+                            request.dependencies,
+                            limits.spine,
+                            cancel,
+                        ),
                     ),
                 }
             })();

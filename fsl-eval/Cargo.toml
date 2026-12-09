@@ -36,6 +36,8 @@ filament-observation = { workspace = true }
 filament-checked = { workspace = true }
 # ADR-011 §6.1 layer SV: the shared no_std semantic-value leaf.
 filament-semantic-value = { workspace = true }
+# ADR-011 §6.1 layer W: iterative drop of deep owned values.
+filament-walk = { workspace = true }
 # ADR-011 §6.1 layer E: the evaluation interface and result vocabulary (FR-401).
 filament-eval = { workspace = true }
 unicode-normalization = "0.1.25"
@@ -60,6 +62,7 @@ engine-probe = []
 [dev-dependencies]
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "4cd56e1cca7f5ecdf72bbb17e48737b458c3313f" }
+allocation-counter = "0.8.1"
 tempfile = "3.27.0"
 # Parsed forms are constructed only by tests; shipped evaluation reads the
 # declaration discriminants through layer 3 (FR-062-AC-6, ADR-011 section 6.1).

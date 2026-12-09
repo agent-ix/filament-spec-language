@@ -22,6 +22,9 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+#[path = "../../tests/support/replay_source_documents.rs"]
+mod replay_source_documents;
+
 fn fixture_output_owner() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 1_000_000,
@@ -68,11 +71,148 @@ fn published_checked_package_schema_accepts_typed_induction_body() {
 fn replay_with_packages(
     request: fsl_replay::ReplayRequestWire,
     limits: fsl_replay::ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
     let packages =
         fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
             .expect("qualification replay package inputs admit");
-    fsl_replay::replay(request, &packages, limits)
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
+        request,
+        &packages,
+        limits,
+        output_owner,
+    ))
+}
+
+fn replay_source_strict_refusal_parity(
+    case: &str,
+    wire: fsl_replay::ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    supply: fsl_replay::HandoffSupply<'_>,
+    cancel: &filament_exact::Cancel,
+) -> fsl_replay::ReplayRefusal {
+    replay_source_strict_refusal_parity_with_code(case, wire, packages, supply, cancel, None)
+}
+
+fn replay_source_strict_refusal_parity_with_code(
+    case: &str,
+    wire: fsl_replay::ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    supply: fsl_replay::HandoffSupply<'_>,
+    cancel: &filament_exact::Cancel,
+    expected_code: Option<fsl_foundation::Code>,
+) -> fsl_replay::ReplayRefusal {
+    let mut source_owner = fixture_output_owner();
+    let source = fsl_replay::replay(fsl_replay::ReplayJob {
+        cancel: Some(cancel),
+        ..fsl_replay::ReplayJob::new(
+            wire.clone(),
+            packages,
+            fsl_replay::ReplayLimits::default(),
+            &mut source_owner,
+        )
+    });
+    let mut strict_owner = fixture_output_owner();
+    let strict = fsl_replay::replay(fsl_replay::ReplayJob {
+        route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+        cancel: Some(cancel),
+        ..fsl_replay::ReplayJob::new(
+            wire,
+            packages,
+            fsl_replay::ReplayLimits::default(),
+            &mut strict_owner,
+        )
+    });
+    let (source, strict) = match (source, strict) {
+        (Err(source), Err(strict)) => (source, strict),
+        (source, strict) => panic!(
+            "{case}: expected both routes to refuse; source_ok={}, strict_ok={}",
+            source.is_ok(),
+            strict.is_ok()
+        ),
+    };
+    assert_eq!(source.code(), strict.code());
+    assert_eq!(source.cause(), strict.cause());
+    assert_eq!(source.pointer(), strict.pointer());
+    if let Some(expected_code) = expected_code {
+        assert_eq!(source.code(), expected_code, "{case}: source route");
+        assert_eq!(strict.code(), expected_code, "{case}: strict route");
+    }
+    source
+}
+
+fn replay_source_strict_success_parity(
+    wire: fsl_replay::ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    supply: fsl_replay::HandoffSupply<'_>,
+) {
+    let mut source_owner = fixture_output_owner();
+    let source = fsl_replay::replay(fsl_replay::ReplayJob::new(
+        wire.clone(),
+        packages,
+        fsl_replay::ReplayLimits::default(),
+        &mut source_owner,
+    ))
+    .expect("source replay succeeds with an identical repeat");
+    let mut strict_owner = fixture_output_owner();
+    let strict = fsl_replay::replay(fsl_replay::ReplayJob {
+        route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_replay::ReplayJob::new(
+            wire,
+            packages,
+            fsl_replay::ReplayLimits::default(),
+            &mut strict_owner,
+        )
+    })
+    .expect("strict replay succeeds with an identical repeat");
+    let source: Value =
+        serde_json::from_str(&source.to_function_json(Some(&mut source_owner)).unwrap()).unwrap();
+    let strict: Value =
+        serde_json::from_str(&strict.to_function_json(Some(&mut strict_owner)).unwrap()).unwrap();
+    assert_eq!(source, strict);
+}
+
+fn replace_invocation_artifact(wire: &mut fsl_replay::ReplayRequestWire, bytes: Vec<u8>) {
+    let selected = wire.source_invocation.as_ref().unwrap();
+    let entry = wire
+        .byte_provision
+        .iter_mut()
+        .find(|(authority, identity, _)| {
+            authority == &selected.authority && identity == &selected.identity
+        })
+        .unwrap();
+    entry.2 = bytes.clone();
+    wire.documents[0] = bytes;
+}
+
+fn replace_snapshot_artifact(wire: &mut fsl_replay::ReplayRequestWire, bytes: Vec<u8>) {
+    let selected = wire.observation.as_ref().unwrap();
+    let entry = wire
+        .byte_provision
+        .iter_mut()
+        .find(|(authority, identity, _)| {
+            authority == &selected.authority && identity == &selected.identity
+        })
+        .unwrap();
+    entry.2 = bytes.clone();
+    wire.documents[1] = bytes;
+}
+
+fn remove_invocation_artifact(wire: &mut fsl_replay::ReplayRequestWire) {
+    let selected = wire.source_invocation.as_ref().unwrap();
+    wire.byte_provision.retain(|(authority, identity, _)| {
+        authority != &selected.authority || identity != &selected.identity
+    });
+    wire.documents.remove(0);
+}
+
+fn remove_snapshot_artifact(wire: &mut fsl_replay::ReplayRequestWire) {
+    let selected = wire.observation.as_ref().unwrap();
+    wire.byte_provision.retain(|(authority, identity, _)| {
+        authority != &selected.authority || identity != &selected.identity
+    });
+    wire.documents.remove(1);
 }
 
 /// Encoding failure retains its original error and the observed categories.
@@ -87,7 +227,7 @@ fn native_outcome_assessment_retains_canonical_failure_and_categories() {
         "items": [{"category": "unsupported"}, {"category": "incomplete"}],
         "unsafe": 9_007_199_254_740_992_u64,
     });
-    let (document, root, items) = xtask::qualify::assess_native_outcome(&value);
+    let (document, root, items) = fsl_qualification::qualify::assess_native_outcome(&value);
     assert!(matches!(
         document,
         Err(CanonicalJsonError::UnsafeInteger { pointer, value })
@@ -110,7 +250,7 @@ fn native_outcome_assessment_retains_reader_failure_and_unknown_category() {
         "category": "unsupported",
         "items": [{"category": "unsupported"}, {"category": "unknown-category"}],
     });
-    let (document, root, items) = xtask::qualify::assess_native_outcome(&value);
+    let (document, root, items) = fsl_qualification::qualify::assess_native_outcome(&value);
     assert!(matches!(
         document,
         Ok(Err(fsl_replay::OutcomeReadError::Schema { .. }))
@@ -155,7 +295,8 @@ fn native_outcome_assessment_preserves_fifty_thousand_deep_oracle_on_a_bounded_s
                 .into_inner();
             let original = Deep::text_of(&oracle).expect("the complete oracle writes iteratively");
 
-            let (assessed, root, items) = xtask::qualify::assess_native_outcome(&oracle);
+            let (assessed, root, items) =
+                fsl_qualification::qualify::assess_native_outcome(&oracle);
             let read = assessed.expect("canonical encoding of an existing deep tree is bounded");
             assert!(
                 read.is_err(),
@@ -278,7 +419,7 @@ impl Fixture {
             .push(json!({"kind":kind,"path":path}));
     }
 
-    fn execute(&self, extra: &[&str]) -> xtask::qualification::Execution {
+    fn execute(&self, extra: &[&str]) -> fsl_qualification::qualification::Execution {
         self.write();
         let mut args = vec![
             OsString::from("--corpus"),
@@ -291,16 +432,16 @@ impl Fixture {
     fn execute_with_host(
         &self,
         extra: &[&str],
-        host: &dyn xtask::qualify::NativeAnalysis,
-    ) -> xtask::qualification::Execution {
+        host: &dyn fsl_qualification::qualify::NativeAnalysis,
+    ) -> fsl_qualification::qualification::Execution {
         self.write();
         let mut operands = vec![
             OsString::from("--corpus"),
             self.corpus.clone().into_os_string(),
         ];
         operands.extend(extra.iter().map(OsString::from));
-        xtask::qualify::execute_with_analysis(
-            &xtask::qualify::QualifyInputs {
+        fsl_qualification::qualify::execute_with_analysis(
+            &fsl_qualification::qualify::QualifyInputs {
                 fspec: self.fspec.clone(),
                 operands,
                 matrix: None,
@@ -332,11 +473,11 @@ impl fsl_analyze::analyze::document::Negotiate for RejectItems<'_> {
         _item: &fsl_analyze::analyze::ClaimItem,
         _candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         self.0.set(self.0.get() + 1);
-        (fsl_route::routing::Disposition::InvalidRequest, None)
+        (fsl_route::routing::RouteDisposition::InvalidRequest, None)
     }
 }
 
@@ -345,11 +486,11 @@ struct MonitorHost {
     negotiations: Cell<usize>,
 }
 
-impl xtask::qualify::NativeAnalysis for MonitorHost {
+impl fsl_qualification::qualify::NativeAnalysis for MonitorHost {
     fn classify_expected(
         &self,
-        _subject: &xtask::qualification::Subject,
-        _expected: &xtask::qualification::Expected,
+        _subject: &fsl_qualification::qualification::Subject,
+        _expected: &fsl_qualification::qualification::Expected,
     ) -> Option<bool> {
         Some(false)
     }
@@ -372,15 +513,14 @@ impl xtask::qualify::NativeAnalysis for MonitorHost {
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
         self.calls.set(self.calls.get() + 1);
-        fsl_command::command::run_with_providers_and_limits_and_overrides(
-            path,
+        fsl_command::command::run(&fsl_command::command::RunRequest {
             limits,
-            overrides,
-            &RejectItems(&self.negotiations),
-            Vec::new(),
-            &fsl_analyze::provider::ProviderOptions::default(),
-            cancel,
-        )
+            overrides: *overrides,
+            providers: Vec::new(),
+            options: fsl_analyze::provider::ProviderOptions::default(),
+            cancel: Some(cancel),
+            ..fsl_command::command::RunRequest::new(path, &RejectItems(&self.negotiations))
+        })
     }
 }
 
@@ -389,8 +529,8 @@ impl xtask::qualify::NativeAnalysis for MonitorHost {
 fn qualify(
     fspec: &Path,
     operands: Vec<OsString>,
-) -> xtask::error::Result<xtask::qualification::Execution> {
-    xtask::qualify::execute(&xtask::qualify::QualifyInputs {
+) -> fsl_qualification::error::Result<fsl_qualification::qualification::Execution> {
+    fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
         fspec: fspec.to_path_buf(),
         operands,
         matrix: None,
@@ -399,7 +539,7 @@ fn qualify(
     })
 }
 
-fn report(execution: &xtask::qualification::Execution) -> Value {
+fn report(execution: &fsl_qualification::qualification::Execution) -> Value {
     serde_json::from_str(&execution.outcome.stdout).unwrap()
 }
 
@@ -540,7 +680,7 @@ fn run002_fixture(clause: &str) -> Fixture {
     fixture
 }
 
-fn run002_actual(execution: &xtask::qualification::Execution) -> Value {
+fn run002_actual(execution: &fsl_qualification::qualification::Execution) -> Value {
     execution
         .outputs
         .get("V1-TOOL-004-operation")
@@ -1232,7 +1372,7 @@ fn runtime_limits_remain_incomplete_and_are_fresh_for_siblings() {
 fn compiler_vectors_admit_the_actual_model_documents() {
     let source = include_str!("../../tests/fixtures/spine-model.native");
     let model = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
-    let expected = fsl_replay::compile_package(
+    let expected = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: fsl_foundation::SourceIdentity::new("agent-ix", "inputs/unit.native"),
             package_name: "qualification".into(),
@@ -1243,7 +1383,7 @@ fn compiler_vectors_admit_the_actual_model_documents() {
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
-    )
+    ))
     .expect("real model-backed compiler fixture");
     let mut fixture = Fixture::new(
         "language",
@@ -1465,18 +1605,21 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
     )
     .expect("the function has no model imports")
     .into_value();
-    let checked = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        "qualification".to_owned(),
-        &spine::StateClauseExecutionPoints::default(),
-        spine::SourceInputs {
-            check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
-            ..Default::default()
+    let checked = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&spine::StateClauseExecutionPoints::default()),
         },
-        &models,
-        &fsl_replay::DependencyInput::default(),
-        limits.spine,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions {
+            check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "qualification".to_owned(),
+                &models,
+                &fsl_replay::DependencyInput::default(),
+                limits.spine,
+                &cancel,
+            )
+        },
     )
     .expect("the function body checks under Kernel")
     .into_value();
@@ -1495,27 +1638,28 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         function.identity,
         fsl_replay::Origin::new(fsl_replay::Role::new("declaration"), 0),
     );
+    let source_invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "commits".to_owned(),
+        revision: "a1".to_owned(),
+    };
+    let invocation = source_invocation.clone();
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "ix://test/observation".to_owned(),
+    };
+    let source_documents =
+        replay_source_documents::function_source_documents(&source_invocation, &observation);
     let native_request = fsl_replay::PluginReplayContext::new(
         &checked,
         &emitted,
         &models,
         limits,
-        filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "commits".to_owned(),
-            revision: "a1".to_owned(),
-        },
-        filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "commits".to_owned(),
-            revision: "a1".to_owned(),
-        },
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "ix://test/observation".to_owned(),
-        },
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
     )
     .request(
         &declaration,
@@ -1531,13 +1675,18 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
 }
 
 fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayRequestWire) -> Fixture {
+    let mut native_request = native_request;
+    native_request.observation = Some(filament_semantic_value::value_path::ObservationIdentity {
+        authority: "agent-ix".to_owned(),
+        identity: "inputs/observation.native".to_owned(),
+    });
     let mut fixture = Fixture::new(
         "runtime",
         "replay",
         source,
         json!({"disposition":"value","value":null}),
     );
-    let graph = fsl_replay::WireGraph::of_package_bytes(native_request.package.bytes()).unwrap();
+    let graph = fsl_replay::WireGraph::read_package_bytes(native_request.package.bytes()).unwrap();
     let node = |key| graph.wire_value(key).unwrap();
     let declaration = native_request
         .replay_target
@@ -1570,24 +1719,62 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
     let invocation = native_request
         .invocation
         .as_ref()
-        .expect("the function request selects an invocation");
+        .expect("the function request selects an invocation")
+        .clone();
     let source_invocation = native_request
         .source_invocation
         .as_ref()
-        .expect("the input source independently selects the same invocation");
+        .expect("the input source independently selects the same invocation")
+        .clone();
     let observation = native_request
         .observation
         .as_ref()
-        .expect("the function request selects its observation identity");
+        .expect("the function request selects its observation identity")
+        .clone();
+    let invocation_bytes = serde_json::to_vec(&json!({
+        "format":"filament.state.invocation/v1",
+        "identity":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},
+        "context":"fixture","operation":"negative","self":null,
+        "pre":{"identity":{"authority":observation.authority,"identity":observation.identity}}
+    })).unwrap();
+    let snapshot_bytes = serde_json::to_vec(&json!({
+        "format":"filament.state.snapshot/v1",
+        "identity":{"authority":observation.authority,"identity":observation.identity},
+        "observation":"pre","populations":[]
+    }))
+    .unwrap();
     let request = json!({
         "package":serde_json::from_slice::<Value>(native_request.package.bytes()).unwrap(),"profile_selections":[],"dependencies":[],
         "replay_target":{"members":{"function":"negative"},"arguments":false,"occurrence_key":{"node_id":node(declaration.node()),"role":declaration.origin().role().as_str(),"ordinal":declaration.origin().ordinal().to_string()},"over":null},
         "invocation":{"authority":invocation.authority,"identity":invocation.identity,"revision_namespace":invocation.revision_namespace,"revision":invocation.revision},
         "observation":{"authority":observation.authority,"identity":observation.identity},
-        "source":{"kind":"input","invocation":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},"assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"accounting_limits":limits,"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"}]
+        "source":{"kind":"input","invocation":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},"assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"accounting_limits":limits,"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"},{"authority":source_invocation.authority,"identity":source_invocation.identity,"bytes_path":"inputs/invocation.native"},{"authority":observation.authority,"identity":observation.identity,"bytes_path":"inputs/observation.native"}]
     });
-    let native = replay_with_packages(native_request.clone(), fsl_replay::ReplayLimits::default())
-        .expect("the actual public function replay completes");
+    native_request.byte_provision.push((
+        source_invocation.authority.clone(),
+        source_invocation.identity.clone(),
+        invocation_bytes.clone(),
+    ));
+    native_request.byte_provision.push((
+        observation.authority.clone(),
+        observation.identity.clone(),
+        snapshot_bytes.clone(),
+    ));
+    native_request.documents = vec![invocation_bytes.clone(), snapshot_bytes.clone()];
+    assert_eq!(
+        native_request.observation.as_ref().map(|observation| (
+            observation.authority.as_str(),
+            observation.identity.as_str(),
+        )),
+        Some(("agent-ix", "inputs/observation.native"))
+    );
+    let mut owner = fixture_output_owner();
+    let native = replay_with_packages(
+        native_request.clone(),
+        fsl_replay::ReplayLimits::default(),
+        &mut owner,
+    )
+    .expect("the actual public function replay completes");
     let fsl_replay::ReplayResult::Input(input) = &native else {
         panic!("an input replay");
     };
@@ -1597,7 +1784,6 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
             Some(fsl_replay::EvaluatedValue::Boolean(false))
         );
     }
-    let mut owner = fixture_output_owner();
     let row: Value =
         serde_json::from_str(&native.to_function_json(Some(&mut owner)).unwrap()).unwrap();
     fixture.value["vectors"][0]["expected"] =
@@ -1615,7 +1801,509 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         &serde_json::to_vec(&request).unwrap(),
     );
     fixture.file("bytes", "inputs/bytes.native", source.as_bytes());
+    fixture.file("bytes", "inputs/invocation.native", &invocation_bytes);
+    fixture.file("bytes", "inputs/observation.native", &snapshot_bytes);
     fixture
+}
+
+#[trace(
+    "FSpec-FR-197-AC-24",
+    "FSpec-FR-197-AC-25",
+    "FSpec-FR-197-AC-26",
+    "FSpec-FR-197-AC-27",
+    "FSpec-FR-197-AC-28",
+    "FSpec-FR-197-AC-29",
+    "FSpec-FR-323-AC-51",
+    "FSpec-FR-336-AC-21"
+)]
+#[test]
+fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusal_routes() {
+    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/7","declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
+    let fixture = replay_fixture();
+    let wire = fixture.native_replay.as_ref().unwrap().clone();
+    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let supply = fsl_replay::HandoffSupply {
+        dependencies: &[],
+        identities: EMPTY_IDENTITIES,
+        equality: None,
+        definition_catalog: &definition_catalog,
+    };
+    let compare_routes = |wire: fsl_replay::ReplayRequestWire| {
+        let packages = fsl_model_intake::package_input_from_documents(
+            wire.documents.iter().map(Vec::as_slice),
+        )
+        .expect("fixture domain-package documents admit");
+        let mut source_owner = fixture_output_owner();
+        let source = replay_with_packages(
+            wire.clone(),
+            fsl_replay::ReplayLimits::default(),
+            &mut source_owner,
+        )
+        .expect("source replay completes");
+        let mut strict_owner = fixture_output_owner();
+        let strict = fsl_replay::replay(fsl_replay::ReplayJob {
+            route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+            cancel: Some(&filament_exact::Cancel::new()),
+            ..fsl_replay::ReplayJob::new(
+                wire,
+                &packages,
+                fsl_replay::ReplayLimits::default(),
+                &mut strict_owner,
+            )
+        })
+        .expect("strict checked-package replay completes");
+        let source: Value =
+            serde_json::from_str(&source.to_function_json(Some(&mut source_owner)).unwrap())
+                .unwrap();
+        let strict: Value =
+            serde_json::from_str(&strict.to_function_json(Some(&mut strict_owner)).unwrap())
+                .unwrap();
+        assert_eq!(source, strict);
+    };
+    compare_routes(wire.clone());
+
+    let nullary_source = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction negative using v(): Boolean pure { false }\n";
+    let selected = fsl_replay::call_site(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("agent-ix", "inputs/unit.native"),
+        fsl_replay::CallSiteUnit::new(
+            "qualification",
+            "inputs/unit.native",
+            nullary_source.as_bytes(),
+        ),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        &fsl_replay::DependencyInput::default(),
+        &fsl_replay::RequestClocks::default(),
+        &fsl_replay::QualifiedName::new(vec![fsl_replay::Identifier::new("negative").unwrap()])
+            .unwrap(),
+    )
+    .unwrap();
+    let mut nullary = wire.clone();
+    nullary.package = fsl_replay::ReplayPackage::read(
+        &selected.package,
+        fsl_replay::ReplayLimits::default().input_bytes,
+    )
+    .unwrap();
+    nullary.replay_target = fsl_replay::RequestTargetWire::function(
+        fsl_replay::QualifiedName::new(vec![fsl_replay::Identifier::new("negative").unwrap()])
+            .unwrap(),
+        selected.site.declaration.clone(),
+    );
+    nullary.obligation_identity = selected.site.obligation_identity().clone();
+    nullary.source = fsl_replay::ReplaySource::Input(Vec::new());
+    if let Some((_, _, bytes)) =
+        nullary
+            .byte_provision
+            .iter_mut()
+            .find(|(authority, identity, _)| {
+                authority == "agent-ix" && identity == "inputs/unit.native"
+            })
+    {
+        *bytes = nullary_source.as_bytes().to_vec();
+    }
+    compare_routes(nullary);
+
+    let mut wrong_claim = wire;
+    let original = wrong_claim.replay_target.occurrence_key.as_ref().unwrap();
+    wrong_claim.replay_target.occurrence_key = Some(fsl_replay::OccurrenceKey::new(
+        original.node().clone(),
+        fsl_replay::Origin::new(fsl_replay::Role::new("wrong-claim"), 1),
+    ));
+    let packages = fsl_model_intake::package_input_from_documents(
+        wrong_claim.documents.iter().map(Vec::as_slice),
+    )
+    .unwrap();
+    let mut source_owner = fixture_output_owner();
+    let source = fsl_replay::replay(fsl_replay::ReplayJob::new(
+        wrong_claim.clone(),
+        &packages,
+        fsl_replay::ReplayLimits::default(),
+        &mut source_owner,
+    ))
+    .unwrap_err();
+    let mut strict_owner = fixture_output_owner();
+    let strict = fsl_replay::replay(fsl_replay::ReplayJob {
+        route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_replay::ReplayJob::new(
+            wrong_claim,
+            &packages,
+            fsl_replay::ReplayLimits::default(),
+            &mut strict_owner,
+        )
+    })
+    .unwrap_err();
+    assert_eq!(source.code(), strict.code());
+    assert_eq!(source.cause(), strict.cause());
+    assert_eq!(source.pointer(), strict.pointer());
+}
+
+#[test]
+#[trace(
+    "FSpec-FR-197-AC-24",
+    "FSpec-FR-197-AC-25",
+    "FSpec-FR-197-AC-26",
+    "FSpec-FR-197-AC-27",
+    "FSpec-FR-197-AC-28",
+    "FSpec-FR-197-AC-29",
+    "FSpec-FR-323-AC-51"
+)]
+fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
+    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/7","declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
+    let fixture = replay_fixture();
+    let mut malformed = fixture.native_replay.as_ref().unwrap().clone();
+    replace_invocation_artifact(&mut malformed, b"not an invocation".to_vec());
+    let packages = fsl_model_intake::package_input_from_documents(
+        fixture
+            .native_replay
+            .as_ref()
+            .unwrap()
+            .documents
+            .iter()
+            .map(Vec::as_slice),
+    )
+    .unwrap();
+    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let supply = fsl_replay::HandoffSupply {
+        dependencies: &[],
+        identities: EMPTY_IDENTITIES,
+        equality: None,
+        definition_catalog: &definition_catalog,
+    };
+
+    let mut bounded = fixture.native_replay.as_ref().unwrap().clone();
+    bounded
+        .stage_limits
+        .insert("observation.input_bytes".to_owned(), 1);
+    for strict in [false, true] {
+        let mut owner = fixture_output_owner();
+        let refusal = if strict {
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+                cancel: Some(&filament_exact::Cancel::new()),
+                ..fsl_replay::ReplayJob::new(
+                    bounded.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
+        } else {
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                cancel: Some(&filament_exact::Cancel::new()),
+                ..fsl_replay::ReplayJob::new(
+                    bounded.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
+        }
+        .unwrap_err();
+        assert!(matches!(refusal, fsl_replay::ReplayRefusal::Admission(_)));
+        assert!(owner.work_units() > 0);
+    }
+
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    for strict in [false, true] {
+        let mut owner = fixture_output_owner();
+        let refusal = if strict {
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+                cancel: Some(&cancel),
+                ..fsl_replay::ReplayJob::new(
+                    malformed.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
+        } else {
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                cancel: Some(&cancel),
+                ..fsl_replay::ReplayJob::new(
+                    malformed.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
+        }
+        .unwrap_err();
+        assert!(matches!(
+            refusal,
+            fsl_replay::ReplayRefusal::Cancelled(filament_exact::CancelCause::Requested)
+        ));
+        assert_eq!(owner.work_units(), 0);
+    }
+
+    for strict in [false, true] {
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: u64::MAX,
+            },
+        );
+        let refusal = if strict {
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+                cancel: Some(&filament_exact::Cancel::new()),
+                ..fsl_replay::ReplayJob::new(
+                    malformed.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
+        } else {
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                cancel: Some(&filament_exact::Cancel::new()),
+                ..fsl_replay::ReplayJob::new(
+                    malformed.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
+        }
+        .unwrap_err();
+        assert!(matches!(
+            refusal,
+            fsl_replay::ReplayRefusal::OutputAdmission(
+                fsl_foundation::budget::OutputAdmissionFailure::Work { limit: 0, .. }
+            )
+        ));
+        assert_eq!(owner.work_units(), 0);
+    }
+}
+
+#[test]
+#[trace(
+    "FSpec-FR-197-AC-24",
+    "FSpec-FR-197-AC-25",
+    "FSpec-FR-197-AC-26",
+    "FSpec-FR-197-AC-27",
+    "FSpec-FR-197-AC-28",
+    "FSpec-FR-197-AC-29",
+    "FSpec-FR-323-AC-51"
+)]
+fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
+    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/7","declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
+    let fixture = replay_fixture();
+    let original = fixture.native_replay.as_ref().unwrap().clone();
+    let packages = fsl_model_intake::package_input_from_documents(
+        original.documents.iter().map(Vec::as_slice),
+    )
+    .unwrap();
+    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let supply = fsl_replay::HandoffSupply {
+        dependencies: &[],
+        identities: EMPTY_IDENTITIES,
+        equality: None,
+        definition_catalog: &definition_catalog,
+    };
+
+    let mut malformed = original.clone();
+    replace_invocation_artifact(&mut malformed, b"not an invocation".to_vec());
+
+    let mut wrong_kind = original.clone();
+    replace_invocation_artifact(&mut wrong_kind, original.documents[1].clone());
+
+    let mut wrong_role = original.clone();
+    let mut snapshot: Value = serde_json::from_slice(&wrong_role.documents[1]).unwrap();
+    snapshot["observation"] = json!("current");
+    replace_snapshot_artifact(&mut wrong_role, serde_json::to_vec(&snapshot).unwrap());
+
+    let mut wrong_header = original.clone();
+    let mut invocation: Value = serde_json::from_slice(&wrong_header.documents[0]).unwrap();
+    invocation["identity"]["revision"] = json!("another-revision");
+    replace_invocation_artifact(&mut wrong_header, serde_json::to_vec(&invocation).unwrap());
+
+    let mut wrong_request_observation = original.clone();
+    wrong_request_observation
+        .observation
+        .as_mut()
+        .unwrap()
+        .identity = "inputs/other.snapshot".to_owned();
+
+    let mut changed_pre = original.clone();
+    let mut invocation: Value = serde_json::from_slice(&changed_pre.documents[0]).unwrap();
+    invocation["pre"]["identity"]["identity"] = json!("inputs/changed.snapshot");
+    replace_invocation_artifact(&mut changed_pre, serde_json::to_vec(&invocation).unwrap());
+
+    let mut missing_invocation = original.clone();
+    remove_invocation_artifact(&mut missing_invocation);
+
+    let mut missing_snapshot = original.clone();
+    remove_snapshot_artifact(&mut missing_snapshot);
+
+    for (case, wire) in [
+        ("malformed invocation", malformed),
+        ("wrong invocation kind", wrong_kind),
+        ("wrong snapshot role", wrong_role),
+        ("invocation header mismatch", wrong_header),
+        ("request observation mismatch", wrong_request_observation),
+        ("changed invocation pre reference", changed_pre),
+    ] {
+        let refusal = replay_source_strict_refusal_parity(
+            case,
+            wire,
+            &packages,
+            supply,
+            &filament_exact::Cancel::new(),
+        );
+        assert!(matches!(
+            &refusal,
+            fsl_replay::ReplayRefusal::Request(_) | fsl_replay::ReplayRefusal::Admission(_)
+        ));
+        assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
+        assert_eq!(refusal.cause(), Some("invalid-value"));
+    }
+    for (case, wire) in [
+        ("missing invocation document", missing_invocation),
+        ("missing referenced pre snapshot", missing_snapshot),
+    ] {
+        let refusal = replay_source_strict_refusal_parity_with_code(
+            case,
+            wire,
+            &packages,
+            supply,
+            &filament_exact::Cancel::new(),
+            Some(fsl_foundation::Code::InvalidRuntimeInput),
+        );
+        assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
+        assert_eq!(refusal.cause(), Some("invalid-value"));
+    }
+
+    let selected = original.source_invocation.as_ref().unwrap().clone();
+    let selected_observation = original.observation.as_ref().unwrap().clone();
+    let invocation_bytes = original
+        .byte_provision
+        .iter()
+        .find(|(authority, identity, _)| {
+            authority == &selected.authority && identity == &selected.identity
+        })
+        .unwrap()
+        .2
+        .clone();
+    let mut identical_repeat = original.clone();
+    identical_repeat.byte_provision.push((
+        selected.authority.clone(),
+        selected.identity.clone(),
+        invocation_bytes.clone(),
+    ));
+    replay_source_strict_success_parity(identical_repeat, &packages, supply);
+
+    let mut wrong_kind_collision = original.clone();
+    replace_invocation_artifact(&mut wrong_kind_collision, original.documents[1].clone());
+    wrong_kind_collision
+        .documents
+        .push(invocation_bytes.clone());
+    replay_source_strict_success_parity(wrong_kind_collision, &packages, supply);
+
+    let snapshot_bytes = original.documents[1].clone();
+    let mut identical_snapshot_repeat = original.clone();
+    identical_snapshot_repeat
+        .documents
+        .push(snapshot_bytes.clone());
+    identical_snapshot_repeat.byte_provision.push((
+        selected_observation.authority.clone(),
+        selected_observation.identity.clone(),
+        snapshot_bytes.clone(),
+    ));
+    replay_source_strict_success_parity(identical_snapshot_repeat, &packages, supply);
+
+    let mut conflicting_snapshot: Value = serde_json::from_slice(&snapshot_bytes).unwrap();
+    conflicting_snapshot["repeat_marker"] = json!("conflict");
+    let conflicting_snapshot_bytes = serde_json::to_vec(&conflicting_snapshot).unwrap();
+
+    let mut conflicting_snapshot_documents = original.clone();
+    conflicting_snapshot_documents
+        .documents
+        .push(conflicting_snapshot_bytes.clone());
+
+    let mut conflicting_snapshot_provisions = original.clone();
+    conflicting_snapshot_provisions.byte_provision.push((
+        selected_observation.authority.clone(),
+        selected_observation.identity.clone(),
+        conflicting_snapshot_bytes.clone(),
+    ));
+
+    let mut conflicting_cross_provision = original.clone();
+    conflicting_cross_provision
+        .documents
+        .push(conflicting_snapshot_bytes.clone());
+
+    let mut conflicting_cross_document = original.clone();
+    replace_snapshot_artifact(
+        &mut conflicting_cross_document,
+        conflicting_snapshot_bytes.clone(),
+    );
+    conflicting_cross_document.documents[1] = snapshot_bytes.clone();
+
+    let mut conflicting_repeat = original;
+    let mut conflict: Value = serde_json::from_slice(&invocation_bytes).unwrap();
+    conflict["context"] = json!("different-context");
+    conflicting_repeat.byte_provision.push((
+        selected.authority.clone(),
+        selected.identity.clone(),
+        serde_json::to_vec(&conflict).unwrap(),
+    ));
+    let invocation_refusal = replay_source_strict_refusal_parity(
+        "conflicting repeated invocation",
+        conflicting_repeat,
+        &packages,
+        supply,
+        &filament_exact::Cancel::new(),
+    );
+    let snapshot_refusals = [
+        (
+            "conflicting repeated snapshot documents",
+            conflicting_snapshot_documents,
+        ),
+        (
+            "conflicting repeated snapshot provisions",
+            conflicting_snapshot_provisions,
+        ),
+        (
+            "conflicting snapshot document after provision",
+            conflicting_cross_provision,
+        ),
+        (
+            "conflicting snapshot provision before document",
+            conflicting_cross_document,
+        ),
+    ];
+    for (case, wire) in snapshot_refusals {
+        let refusal = replay_source_strict_refusal_parity(
+            case,
+            wire,
+            &packages,
+            supply,
+            &filament_exact::Cancel::new(),
+        );
+        assert_eq!(
+            refusal.code(),
+            fsl_foundation::Code::IdentityContentConflict,
+            "{case}"
+        );
+        assert_eq!(refusal.cause(), Some("invalid-value"), "{case}");
+        assert_eq!(
+            refusal.pointer().as_deref(),
+            Some("/replay/observation"),
+            "{case}"
+        );
+    }
+    assert_eq!(
+        invocation_refusal.code(),
+        fsl_foundation::Code::IdentityContentConflict
+    );
+    assert_eq!(invocation_refusal.cause(), Some("invalid-value"));
+    assert_eq!(
+        invocation_refusal.pointer().as_deref(),
+        Some("/replay/observation")
+    );
 }
 
 #[test]
@@ -1633,7 +2321,7 @@ fn replay_vectors_decode_and_execute_without_a_source_file_kind() {
 }
 
 #[test]
-#[trace("TC-1325", "FR-350-AC-13")]
+#[trace("TC-1325", "FR-350-AC-13", "FSpec-FR-336-AC-21")]
 fn replay_request_maps_a_closed_object_environment_and_rejects_extra_identity_members() {
     let fixture = replay_fixture();
     let request_path = fixture.corpus.join("inputs/request.json");
@@ -1651,8 +2339,12 @@ fn replay_request_maps_a_closed_object_environment_and_rejects_extra_identity_me
         &fs::read(&request_path).unwrap(),
         fsl_replay::ReplayLimits::default().input_bytes,
         |path, pointer| {
-            assert_eq!(pointer, "/byte_provision/0/bytes_path");
-            assert_eq!(path, "inputs/bytes.native");
+            match pointer {
+                "/byte_provision/0/bytes_path" => assert_eq!(path, "inputs/bytes.native"),
+                "/byte_provision/1/bytes_path" => assert_eq!(path, "inputs/invocation.native"),
+                "/byte_provision/2/bytes_path" => assert_eq!(path, "inputs/observation.native"),
+                _ => panic!("unexpected byte provision pointer {pointer}"),
+            }
             Ok::<_, fsl_command::replay_request::RequestDefect>(
                 fs::read(fixture.corpus.join(path)).unwrap(),
             )
@@ -1660,6 +2352,28 @@ fn replay_request_maps_a_closed_object_environment_and_rejects_extra_identity_me
         Vec::new(),
     )
     .expect("the valid closed identity maps to a replay request");
+    assert_eq!(
+        decoded.observation.as_ref(),
+        fixture.native_replay.as_ref().unwrap().observation.as_ref()
+    );
+    let native = fixture.native_replay.as_ref().unwrap();
+    assert_eq!(decoded.byte_provision.len(), 3);
+    assert_eq!(
+        decoded.byte_provision[1].0,
+        native.source_invocation.as_ref().unwrap().authority
+    );
+    assert_eq!(
+        decoded.byte_provision[1].1,
+        native.source_invocation.as_ref().unwrap().identity
+    );
+    assert_eq!(
+        decoded.byte_provision[2].0,
+        native.observation.as_ref().unwrap().authority
+    );
+    assert_eq!(
+        decoded.byte_provision[2].1,
+        native.observation.as_ref().unwrap().identity
+    );
     assert_eq!(
         decoded
             .object_environment
@@ -1728,7 +2442,7 @@ fn replay_corruption_is_an_attributed_tool_failure() {
 #[test]
 #[trace("TC-875", "FR-350-AC-3", "FR-350-AC-19")]
 fn compiler_limits_preserve_the_stage_setting_and_refusal_partition() {
-    let compiled = fsl_replay::compile_package(
+    let compiled = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: fsl_foundation::SourceIdentity::new("agent-ix", "inputs/unit.native"),
             package_name: "qualification".to_owned(),
@@ -1739,7 +2453,7 @@ fn compiler_limits_preserve_the_stage_setting_and_refusal_partition() {
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
-    )
+    ))
     .unwrap();
     let fixture = Fixture::new(
         "language",
@@ -1956,7 +2670,9 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_zero_evaluation_charge
     fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     let mut direct = fixture.native_replay.as_ref().unwrap().clone();
     direct.supplied_limits = Some(supplied);
-    let native = replay_with_packages(direct, fsl_replay::ReplayLimits::default()).unwrap();
+    let mut owner = fixture_output_owner();
+    let native =
+        replay_with_packages(direct, fsl_replay::ReplayLimits::default(), &mut owner).unwrap();
     let stop = native
         .pre_call_limit()
         .expect("the native caller budget stops before evaluation");
@@ -1964,7 +2680,6 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_zero_evaluation_charge
         stop.context.phase,
         filament_semantic_value::supplied_stop::SuppliedPhase::Admission
     );
-    let mut owner = fixture_output_owner();
     let expected: Value =
         serde_json::from_str(&native.to_function_json(Some(&mut owner)).unwrap()).unwrap();
     let mismatch = report(&fixture.execute(&[]));
@@ -2165,14 +2880,18 @@ fn use_witness(fixture: &mut Fixture) -> fsl_replay::ReplayResult {
     );
     request.source =
         fsl_replay::ReplaySource::Witness(fsl_replay::Witness::parse(&transcript).unwrap());
-    let result =
-        replay_with_packages(request.clone(), fsl_replay::ReplayLimits::default()).unwrap();
+    let mut owner = fixture_output_owner();
+    let result = replay_with_packages(
+        request.clone(),
+        fsl_replay::ReplayLimits::default(),
+        &mut owner,
+    )
+    .unwrap();
     let path = fixture.corpus.join("inputs/request.json");
     let mut wire: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let invocation = wire["source"]["invocation"].clone();
     wire["source"] = json!({"kind":"witness", "invocation":invocation, "transcript":transcript});
     fs::write(path, serde_json::to_vec(&wire).unwrap()).unwrap();
-    let mut owner = fixture_output_owner();
     let row: Value =
         serde_json::from_str(&result.to_function_json(Some(&mut owner)).unwrap()).unwrap();
     fixture.value["vectors"][0]["expected"] =
@@ -2483,7 +3202,7 @@ fn native_analysis_without_host_refuses_before_vector_input_is_read() {
         }
         for result in [
             qualify(&fixture.fspec, operands.clone()),
-            xtask::qualification::execute_with_fspec(&fixture.fspec, &operands),
+            fsl_qualification::qualification::execute_with_fspec(&fixture.fspec, &operands),
         ] {
             let error = match result {
                 Err(error) => error,
@@ -2494,12 +3213,12 @@ fn native_analysis_without_host_refuses_before_vector_input_is_read() {
             };
             assert!(matches!(
                 error,
-                xtask::error::Error::QualificationHostRefusal {
-                    cause: xtask::error::QualificationCause::MissingAnalysisHost,
-                    locus: xtask::error::QualificationLocus::AnalysisHost,
+                fsl_qualification::error::Error::QualificationHostRefusal {
+                    cause: fsl_qualification::error::QualificationCause::MissingAnalysisHost,
+                    locus: fsl_qualification::error::QualificationLocus::AnalysisHost,
                 }
             ));
-            assert_eq!(error.code(), xtask::error::Code::Qualification);
+            assert_eq!(error.code(), fsl_qualification::error::Code::Qualification);
             assert_eq!(error.exit_code(), 2);
         }
     }
@@ -2816,7 +3535,7 @@ fn native_matching_refusal_envelope_uses_only_the_existing_parity_exception() {
         "inputs/run.json",
         &serde_json::to_vec(&request).unwrap(),
     );
-    let parity_passed = |execution: &xtask::qualification::Execution| {
+    let parity_passed = |execution: &fsl_qualification::qualification::Execution| {
         report(execution)["parts"]
             .as_array()
             .unwrap()

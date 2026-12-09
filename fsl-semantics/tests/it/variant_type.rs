@@ -19,7 +19,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::{Code, IntakeLimits};
 use fsl_semantics::check::AssemblyCause;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
-use fsl_semantics::model::admitted::{AdmittedPackage, DeclarationKind};
+use fsl_semantics::model::admitted::{AdmittedModelPackage, DeclarationKind};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, EnumRecord, ValueTypeRef, VariantRecord,
 };
@@ -287,7 +287,7 @@ fn a_variant_type_is_admitted_as_one_enum_and_one_variant_per_case() {
     }
 
     // The admitted package finds each case under its owner and name.
-    let admitted_package = AdmittedPackage::admit(
+    let admitted_package = AdmittedModelPackage::admit(
         package.clone(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
     )
@@ -665,9 +665,9 @@ fn a_reference_to_a_variant_type_names_no_object_type() {
         "function pick using v(r: Reference<Config::Tier>): Boolean pure { true }",
     )
     .expect_err("a reference to the variant type refuses");
-    assert_eq!(refusal.errors.len(), 1, "{refusal:?}");
+    assert_eq!(refusal.errors().len(), 1, "{refusal:?}");
     assert_eq!(
-        refusal.errors[0].cause,
+        refusal.errors()[0].cause,
         AssemblyCause::UnresolvedTypeName {
             name: "Config::Tier".to_owned()
         }
@@ -1153,9 +1153,9 @@ fn an_operation_body_targeting_a_variant_type_names_no_object_type() {
     let refusal =
         admit_and_assemble_with_body(&bytes, "body b using v on Config::Tier::size() { 1 }")
             .expect_err("a body targeting the variant type refuses");
-    assert_eq!(refusal.errors.len(), 1, "{refusal:?}");
+    assert_eq!(refusal.errors().len(), 1, "{refusal:?}");
     assert_eq!(
-        refusal.errors[0].cause,
+        refusal.errors()[0].cause,
         AssemblyCause::UnresolvedTypeName {
             name: "Config::Tier".to_owned()
         }

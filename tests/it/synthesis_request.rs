@@ -317,7 +317,10 @@ fn run_with(unit: &str, members: Value) -> (u8, Value) {
     }
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run(&path, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    )) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
@@ -347,7 +350,9 @@ fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) 
         let path = directory.path().join("compile.json");
         std::fs::write(&path, serde_json::to_vec(&compile).expect("compile JSON"))
             .expect("compile request file");
-        fsl_command::command::compile(&path).expect("the original equality handoff compiles");
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .expect("the original equality handoff compiles");
         std::fs::remove_file(directory.path().join("unit.native")).expect("remove source");
         request["request"]["package"] =
             json!({"file": "package.json", "equality": "handoff/equality.json"});
@@ -360,8 +365,11 @@ fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) 
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).expect("request JSON"))
         .expect("request file");
-    let error = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-        .expect_err("the request is refused");
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("the request is refused");
     let document = error.outcome_document(fsl_replay::Operation::Execute);
     (
         error.category().exit_code(),
@@ -398,19 +406,22 @@ fn native_synthesis_selection_refusal_retains_completed_package_stage() {
 fn v1_run_019_refusal_packet_matches_the_native_outcome() {
     let directory = tempfile::tempdir().expect("request directory");
     for name in ["run-019.native", "run-019-refusal-run.json"] {
-        let bytes = fsl_conformance::specialized_test_assets::file(name)
+        let bytes = fsl_qualification::specialized_test_assets::file(name)
             .unwrap_or_else(|| panic!("the shared V1-RUN-019 packet contains {name}"));
         std::fs::write(directory.path().join(name), bytes)
             .unwrap_or_else(|error| panic!("write packet file {name}: {error}"));
     }
     let expected_packet: Value = serde_json::from_slice(
-        fsl_conformance::specialized_test_assets::file("run-019-expected.json")
+        fsl_qualification::specialized_test_assets::file("run-019-expected.json")
             .expect("the shared V1-RUN-019 packet contains its expected document"),
     )
     .expect("the packet expected document is JSON");
     let request = directory.path().join("run-019-refusal-run.json");
-    let error = fsl_command::command::run(&request, &crate::negotiation::Fr290)
-        .expect_err("V1-RUN-019 selects an undeclared synthesis declaration");
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &request,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("V1-RUN-019 selects an undeclared synthesis declaration");
     let actual = error.outcome_document(fsl_replay::Operation::Execute);
     let actual: Value =
         serde_json::from_slice(&actual.to_bytes().expect("native outcome serializes"))
@@ -962,7 +973,10 @@ fn run_overridden(
     }
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run_with_overrides(&path, overrides, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides: *overrides,
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),

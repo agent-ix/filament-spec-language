@@ -430,12 +430,17 @@ impl StepRecordsSettlement {
 ///
 /// Returns the original physical native construction failure before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
+#[implements("FR-146-AC-8")]
 pub fn settle_step_records(
     verdicts: Vec<StepRecordVerdict>,
     certification: StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepRecordsSettlement, super::settle::ModelCheckSettlementError> {
+) -> Result<StepRecordsSettlement, crate::certificate::settlement::ModelCheckSettlementError> {
+    let counterexamples: Vec<bool> = verdicts
+        .iter()
+        .map(|verdict| matches!(verdict, StepRecordVerdict::Counterexample))
+        .collect();
     let records: Vec<_> = verdicts
         .into_iter()
         .enumerate()
@@ -454,7 +459,13 @@ pub fn settle_step_records(
             }),
         })
         .collect();
-    let safety = safety_of(&records, &certification, hypotheses, replay_initial)?;
+    let safety = safety_of(
+        &records,
+        &counterexamples,
+        &certification,
+        hypotheses,
+        replay_initial,
+    )?;
     Ok(StepRecordsSettlement {
         records,
         safety,
@@ -511,13 +522,21 @@ fn settled(row: Row) -> StepSimulationSettlement {
 /// check that stopped or faulted, included), then the proof. Within a rule
 /// the first query triggering it wins: the initial query, the hypothesis
 /// items, then the step rows in declaration order.
+#[implements("FR-146-AC-8")]
 fn safety_of(
     records: &[StepSimulationSettlement],
+    counterexamples: &[bool],
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepSafety, super::settle::ModelCheckSettlementError> {
-    if let Some(row) = decisive_row(records, certification, hypotheses, replay_initial)? {
+) -> Result<StepSafety, crate::certificate::settlement::ModelCheckSettlementError> {
+    if let Some(row) = decisive_row(
+        records,
+        counterexamples,
+        certification,
+        hypotheses,
+        replay_initial,
+    )? {
         return Ok(StepSafety::Settlement(settled(row)));
     }
     // Every rule before it has passed, so a record that is not `proved` is
@@ -537,14 +556,12 @@ fn safety_of(
 /// The first of FR-468's rules before "Other backend results" that applies.
 fn decisive_row(
     records: &[StepSimulationSettlement],
+    counterexamples: &[bool],
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<Option<Row>, super::settle::ModelCheckSettlementError> {
-    if records
-        .first()
-        .is_some_and(|record| matches!(record.value.native_value(), TerminalValue::Refuted))
-    {
+) -> Result<Option<Row>, crate::certificate::settlement::ModelCheckSettlementError> {
+    if counterexamples.first().copied().unwrap_or(false) {
         return Ok(Some(match replay_initial() {
             Ok(RefinementTraceSettlement::Reproduced { .. }) => {
                 Row::refuted(SettlementBasis::DecisiveCounterexample)
@@ -570,10 +587,10 @@ fn decisive_row(
             },
         )));
     }
-    if records
+    if counterexamples
         .iter()
         .skip(1)
-        .any(|record| matches!(record.value.native_value(), TerminalValue::Refuted))
+        .any(|is_counterexample| *is_counterexample)
     {
         return Ok(Some(Row::inconclusive(
             InconclusiveCause::InductionNotClosed {

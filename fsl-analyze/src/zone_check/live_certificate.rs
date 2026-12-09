@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Integer, Rational};
-use fsl_eval::fairness::{Analysis, Outcome, Step};
+use fsl_eval::fairness::{Analysis, FairnessRefinementStep, Outcome};
 use fsl_eval::simulation::model::states_non_zeno;
 use fsl_replay::{
     AcceptanceSet, CertEdge, CertNode, ComponentReason, Components, DivergenceWitness,
@@ -27,7 +27,7 @@ use fsl_replay::{
 use num_bigint::BigInt;
 
 use super::certificate::{core_zone, Proof};
-use super::divergence::sccs;
+use super::divergence::component_numbers;
 use super::liveness::{InstanceProof, Product, Via};
 use super::search::{Halt, Run};
 use super::ZoneCheckRefusal;
@@ -297,12 +297,7 @@ impl Run<'_, '_, '_> {
             .iter()
             .map(|out| out.iter().map(|&index| product.edges[index].to).collect())
             .collect();
-        let mut component_of = vec![usize::MAX; product.vertices.len()];
-        for (index, component) in sccs(&adjacency).into_iter().enumerate() {
-            for member in component {
-                component_of[member] = index;
-            }
-        }
+        let component_of = component_numbers(&adjacency, &mut || self.poll())?;
         for &at in &order {
             for &index in &product.out[at] {
                 let edge = product.edges[index];
@@ -360,14 +355,14 @@ fn has_accepting_cycle_without_divergence(proof: &InstanceProof) -> bool {
 /// refinement of any depth is read on a small fixed native stack.
 fn lacks_only(analyses: &[Analysis], set: usize, positioned: impl Fn(usize) -> bool) -> bool {
     Analysis::steps(analyses).any(|step| match step {
-        Step::Enter(analysis) => {
+        FairnessRefinementStep::Enter(analysis) => {
             matches!(analysis.outcome(), Outcome::MissingAcceptance { set: lacked } if *lacked == set)
                 && analysis
                     .vertices()
                     .iter()
                     .any(|vertex| positioned(vertex.index()))
         }
-        Step::Leave(_) => false,
+        FairnessRefinementStep::Leave(_) => false,
     })
 }
 

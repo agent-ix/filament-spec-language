@@ -8,6 +8,9 @@ use std::time::Duration;
 
 use ix_trace_rs::trace;
 
+#[path = "support/world.rs"]
+mod shared_world;
+
 #[path = "it/analyze_cli_support.rs"]
 mod analyze_cli_support;
 #[path = "it/analyze_family_support.rs"]

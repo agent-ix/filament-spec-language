@@ -916,17 +916,23 @@ fn fixture_of(
 }
 
 fn context(fixture: &Fixture, limits: CallerLimits) -> PluginReplayContext {
+    let source_invocation = invocation_ref("selected");
+    let invocation = invocation_ref("selected");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "fixture".to_owned(),
+        identity: "selected-observation".to_owned(),
+    };
+    let source_documents =
+        crate::test_support::function_source_documents(&source_invocation, &observation);
     PluginReplayContext::new(
         &fixture.checked,
         &fixture.emitted,
         &fixture.models,
         limits,
-        invocation_ref("selected"),
-        invocation_ref("selected"),
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "fixture".to_owned(),
-            identity: "selected-observation".to_owned(),
-        },
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
     )
 }
 
@@ -975,8 +981,7 @@ fn settle(
 ) -> TerminalRecord {
     match context.request(key, bounds, &plugin(), assignments) {
         Ok(wire) => {
-            let packages = crate::package_input_for_wire(&wire);
-            let replayed = crate::replay(wire, &packages, ReplayLimits::default());
+            let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
             TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed)
         }
         Err(refusal) => refusal.record(RequestIndex::new(0), plugin()),
@@ -1002,7 +1007,7 @@ fn tc_774_function_contract_and_application_items_replay() {
             .members
             .function
             .as_ref()
-            .map(ToString::to_string),
+            .map(fsl_foundation::QualifiedName::render_double_colon),
         Some("p".to_owned())
     );
     assert_eq!(wire.backend, "acme");
@@ -1018,8 +1023,7 @@ fn tc_774_function_contract_and_application_items_replay() {
     assert!(wire.object_environment.is_none());
     assert_eq!(wire.byte_provision.len(), 1);
     assert_eq!(wire.byte_provision[0].2, SOURCE.as_bytes());
-    let packages = crate::package_input_for_wire(&wire);
-    let replayed = crate::replay(wire.clone(), &packages, ReplayLimits::default());
+    let replayed = crate::replay_with_fixture_packages(wire.clone(), ReplayLimits::default());
     let Ok(ReplayResult::Input(arm)) = &replayed else {
         panic!("expected an input replay, got {replayed:?}");
     };
@@ -1137,7 +1141,7 @@ fn tc_774_function_contract_and_application_items_replay() {
             .members
             .function
             .as_ref()
-            .map(ToString::to_string),
+            .map(fsl_foundation::QualifiedName::render_double_colon),
         Some("q".to_owned())
     );
     assert_eq!(
@@ -1349,12 +1353,11 @@ fn tc_774_the_request_carries_the_emit_limit_and_replay_emits_under_it() {
         .request(&p, &[bound_at(p_x.clone())], &plugin(), input(p_x, 0))
         .expect("a function-contract item");
     assert_eq!(wire.stage_limits.get("emit.output_bytes"), Some(&raised));
-    let packages = crate::package_input_for_wire(&wire);
-    crate::replay(wire.clone(), &packages, ReplayLimits::default())
+    crate::replay_with_fixture_packages(wire.clone(), ReplayLimits::default())
         .expect("the raised limit replays");
 
     wire.stage_limits.insert("emit.output_bytes".to_owned(), 1);
-    let replayed = crate::replay(wire, &packages, ReplayLimits::default());
+    let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
     let Err(crate::ReplayRefusal::Recompile { refusal, .. }) = &replayed else {
         panic!("the recompile emits under the request's bound: {replayed:?}");
     };
@@ -1525,9 +1528,8 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
                     && bytes == &library.bytes
             }));
     }
-    let packages = crate::package_input_for_wire(&wire);
     let ReplayResult::Input(result) =
-        crate::replay(wire, &packages, ReplayLimits::default()).unwrap()
+        crate::replay_with_fixture_packages(wire, ReplayLimits::default()).unwrap()
     else {
         panic!("the genuine multi-source function replays");
     };

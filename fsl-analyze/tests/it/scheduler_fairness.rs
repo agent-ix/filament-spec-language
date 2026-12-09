@@ -9,6 +9,8 @@
 //! of `k.flag = 1` and the TP-1 claim `k.v <= 1` in place of `k.flag <= 1`.
 //! Its branches, channel premises and nodes are FR-212's.
 
+use crate::fill::CellStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_semantic_value::checking::CheckMode;
 use fsl_package::EmitLimits;
 use std::collections::BTreeSet;
@@ -33,9 +35,9 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_replay::{
-    replay_protocol_trace, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal,
-    ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ProofCertificate,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal, ModelTraceReplayResult,
+    ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject, ReplayLimits,
+    ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
 use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::check::{
@@ -51,7 +53,7 @@ use serde_json::Value;
 use crate::fill::{
     attempt, concrete_sc_system, contracts, document, fill_unit, instance, package_over,
     package_with, package_with_name, protocol, reachable, sc_system, single_object_document,
-    subject, tcb_01_event_position_selection, unit_text, universe, v, Documents,
+    subject, tcb_01_event_position_selection, unit_text, universe, v,
 };
 use crate::model_settle_support::{envelope_at, request};
 
@@ -136,7 +138,7 @@ const AT_MOST_ONE: AtV = AtV(|value| value <= 1);
 /// A `Chatter` unit from `c.v = 0`, with its checked package.
 struct Chatter {
     body: String,
-    documents: Documents,
+    documents: ModelDocuments,
     initial: Vec<DocumentRef>,
     checked: CheckedPackage,
     letters: &'static AtV,
@@ -161,7 +163,7 @@ impl Chatter {
         clause_index: usize,
         letters: &'static AtV,
     ) -> Self {
-        let mut documents = Documents::new();
+        let mut documents = crate::fill::documents();
         let initial = vec![documents.start("s0", &[("c", 0)])];
         let checked = package_with_name(package_name, crate::fill::PROTOCOL_PROFILE, &body);
         Self {
@@ -310,10 +312,12 @@ fn package_clause_fairness(
     use fsl_package::{AnalysisView, BarePackage, BareSupply, V2ReadLimits};
 
     let selections = tcb_01_event_position_selection(&chatter.checked);
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = fsl_package::emit(
         &chatter.checked,
-        &selections,
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .expect("the authored fairness emits");
     let wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
@@ -772,10 +776,12 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         ProtocolTarget::Branch { parallel: path, branch } if path == "Both" && branch == "s"
     )));
     let branch_selections = tcb_01_event_position_selection(&branch.checked);
-    let branch_emission = fsl_package::emit_checked_with_temporal_selections(
+    let branch_emission = fsl_package::emit(
         &branch.checked,
-        &branch_selections,
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&branch_selections),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .expect("typed branch fairness emits with its selected TCB-01 clock");
     let branch_wire = branch_emission.package().bytes();
@@ -817,10 +823,12 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         ProtocolTarget::AttemptNode { node } if node == "Both/s/Sender/Done"
     )));
     let attempt_selections = tcb_01_event_position_selection(&attempt.checked);
-    let attempt_emission = fsl_package::emit_checked_with_temporal_selections(
+    let attempt_emission = fsl_package::emit(
         &attempt.checked,
-        &attempt_selections,
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&attempt_selections),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .expect("typed attempt fairness emits with its selected TCB-01 clock");
     let attempt_wire = attempt_emission.package().bytes();
@@ -919,10 +927,12 @@ fn interleaved_operation_and_protocol_fairness_preserves_source_order() {
         &IS_ONE,
     );
     let selections = tcb_01_event_position_selection(&chatter.checked);
-    let emitted = fsl_package::emit_checked_with_temporal_selections(
+    let emitted = fsl_package::emit(
         &chatter.checked,
-        &selections,
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .expect("mixed fairness emits with its selected TCB-01 clock");
     // The resolved form: a node's ids name graph positions, not operand slots.
@@ -972,7 +982,7 @@ fn a_compensation_uses_its_finite_temporal_profile() {
     let body = contracts("self.v = 0")
         + crate::protocol_compensation::REFUND
         + &protocol("Pay", &template, &run, "d");
-    let mut documents = Documents::new();
+    let mut documents = crate::fill::documents();
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let profiles = compensation_fairness_profiles();
     let checked = package_with(&profiles, &body);
@@ -998,10 +1008,12 @@ fn a_compensation_uses_its_finite_temporal_profile() {
                 )
             })
     }));
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = fsl_package::emit(
         &checked,
-        &selections,
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .expect("compensation emits with its selected TCB-01 clock");
     let wire = emission.package().bytes();
@@ -1078,10 +1090,12 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             &(compensation_fairness_profiles() + "profile t0 = \"filament.temporal.timed/v1\";\n"),
             &body,
         );
-        let emission = fsl_package::emit_checked_with_temporal_selections(
+        let emission = fsl_package::emit(
             &checked,
-            &[],
-            EmitLimits::fixture(),
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(&[]),
+                ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+            },
         )
         .expect("the unit emits");
         let wire: Value =
@@ -1145,7 +1159,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             .collect();
         assert_eq!(actual, expected, "{name}: typed source/package targets");
         let runtime_checked = package_with(&compensation_fairness_profiles(), &protocol_body);
-        let documents = Documents::new();
+        let documents = crate::fill::documents();
         let evaluator = source_clause.evaluator_view();
         crate::package_protocol_forms::with_routes(
             &runtime_checked,
@@ -1406,10 +1420,12 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
         "strict package read retains the root target identity"
     );
     let selections = tcb_01_event_position_selection(&chatter.checked);
-    let emitted = fsl_package::emit_checked_with_temporal_selections(
+    let emitted = fsl_package::emit(
         &chatter.checked,
-        &selections,
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .expect("the root fairness target emits through the package route");
     let wire: Value =
@@ -1484,10 +1500,12 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
     assert_eq!(chatter.clause().protocol_fairness().count(), 1);
     let selections = tcb_01_event_position_selection(&chatter.checked);
-    let emitted = fsl_package::emit_checked_with_temporal_selections(
+    let emitted = fsl_package::emit(
         &chatter.checked,
-        &selections,
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .expect("the authored protocol fairness target emits");
     let admitted = fsl_package::admit_checked_package(

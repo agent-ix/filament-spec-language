@@ -1231,15 +1231,40 @@ pub struct ProtocolSubjectRead {
     pub max_live_instances: Option<u64>,
 }
 
-/// One step of a protocol document as written: its transition identity, send
-/// record and post-state key, found against the native subject's successors.
+/// One protocol step's raw wire shape, read by [`read_protocol_step`].
+///
+/// Its transition, optional send record and claimed post-state key have not
+/// been matched against a native subject's successors. Reading this value
+/// establishes no enabledness, lifecycle state or post-state authority.
 #[derive(Clone, Debug)]
-pub(crate) struct ProtocolWireStep {
+pub struct ProtocolWireStep {
     /// The step's pointer in the document.
     pub(crate) pointer: String,
     pub(crate) transition: Json,
     pub(crate) send_record: Option<Json>,
     pub(crate) post_state: fsl_eval::simulation::StateKey,
+}
+
+impl ProtocolWireStep {
+    /// The caller-supplied JSON pointer identifying this wrapper.
+    pub fn pointer(&self) -> &str {
+        &self.pointer
+    }
+
+    /// The transition object as written, without decoding its native identity.
+    pub fn transition(&self) -> &Json {
+        &self.transition
+    }
+
+    /// The optional send record as written; a present null remains present.
+    pub fn send_record(&self) -> Option<&Json> {
+        self.send_record.as_ref()
+    }
+
+    /// The decoded claimed post-state key, for comparison by the native owner.
+    pub fn post_state(&self) -> &fsl_eval::simulation::StateKey {
+        &self.post_state
+    }
 }
 
 /// What a protocol document refutes, among the kinds read here.
@@ -1387,39 +1412,143 @@ pub fn read_protocol_counterexample(
     })
 }
 
-fn read_protocol_step(
+/// Read one closed native protocol-step wrapper's shape.
+///
+/// The wrapper requires `transition` and `post_state` and permits only the
+/// optional `send_record`. The transition must be an object of alphabet
+/// `protocol-transition`; its remaining raw members are retained for the
+/// native successor matcher. The post-state key uses the existing state-locus
+/// reader. This function neither decodes a `ProtocolTransition` nor verifies
+/// the claimed transition, send record or post-state against execution.
+///
+/// `pointer` is the caller's JSON pointer to the wrapper, such as `/prefix/0`
+/// or `/lifecycle/prefix/0`, and prefixes every refusal and the returned step.
+/// The enclosing document owner remains responsible for canonical JSON and
+/// duplicate-member admission before supplying this parsed value.
+///
+/// # Errors
+///
+/// [`TemporalCounterexampleReadRefusal`] preserves the existing member cause
+/// and pointer, or the foreign transition alphabet's `/transition/type` pointer.
+#[implements("FR-217-AC-11")]
+pub fn read_protocol_step(
     value: &Json,
     pointer: &str,
 ) -> Result<ProtocolWireStep, TemporalCounterexampleReadRefusal> {
-    exact_members(
+    protocol_step_members(value, pointer)?;
+    let post_state = post_state_key(value, pointer)?;
+    Ok(ProtocolWireStep {
+        pointer: pointer.to_owned(),
+        transition: required(value, "transition", pointer)?.clone(),
+        send_record: value.get("send_record").cloned(),
+        post_state,
+    })
+}
+
+/// Admit the existing wrapper shape and move its original JSON payloads.
+/// Canonical/duplicate admission and allocation funding belong to the enclosing
+/// original input owner, as for [`read_protocol_step`]. No native authority is
+/// established by this structural read.
+///
+/// # Errors
+/// Preserves the same structural cause and pointer as [`read_protocol_step`].
+pub fn read_protocol_step_owned(
+    mut value: Json,
+    pointer: String,
+) -> Result<ProtocolWireStep, TemporalCounterexampleReadRefusal> {
+    protocol_step_members(&value, &pointer)?;
+    let post_state = post_state_key(&value, &pointer)?;
+    let map = value
+        .as_object_mut()
+        .ok_or_else(|| malformed("wrong-value-kind", pointer.clone()))?;
+    let transition = map
+        .remove("transition")
+        .ok_or_else(|| malformed("missing-member", format!("{pointer}/transition")))?;
+    let send_record = map.remove("send_record");
+    Ok(ProtocolWireStep {
+        pointer,
+        transition,
+        send_record,
+        post_state,
+    })
+}
+
+pub(crate) fn protocol_step_members<'a>(
+    value: &'a Json,
+    pointer: &str,
+) -> Result<&'a Json, TemporalCounterexampleReadRefusal> {
+    protocol_step_members_with(value, pointer, &mut |_| Ok(()), &mut |parts, token| {
+        Ok(crate::shared_wire::join_pointer(parts, token))
+    })
+}
+
+/// The same protocol wrapper validator with the original caller's admitted
+/// work and diagnostic-pointer construction. No payload is cloned or decoded.
+#[implements("FR-217-AC-11", "FR-895-AC-57")]
+pub(crate) fn protocol_step_members_with<'a, E: From<TemporalCounterexampleReadRefusal>>(
+    value: &'a Json,
+    pointer: &str,
+    work: &mut impl FnMut(usize) -> Result<(), E>,
+    join: &mut impl FnMut(&[&str], Option<&str>) -> Result<String, E>,
+) -> Result<&'a Json, E> {
+    let map = crate::shared_wire::closed_object_with(
         value,
         &["transition", "post_state"],
         &["send_record"],
-        pointer,
+        work,
+        &mut |name, kind| {
+            let pointer = match name {
+                Some(name) => join(&[pointer, "/"], Some(name))?,
+                None => join(&[pointer], None)?,
+            };
+            Ok(E::from(malformed(
+                match kind {
+                    WireDefectKind::Missing => "missing-member",
+                    WireDefectKind::UnknownMember => "unknown-member",
+                    _ => "wrong-value-kind",
+                },
+                pointer,
+            )))
+        },
     )?;
-    let transition_pointer = format!("{pointer}/transition");
-    let transition = required(value, "transition", pointer)?;
-    object(transition, &transition_pointer)?;
-    match required(transition, "type", &transition_pointer)?.as_str() {
+    let transition_pointer = join(&[pointer, "/transition"], None)?;
+    work(12usize.saturating_mul((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))?;
+    let transition = &map["transition"];
+    work(1)?;
+    let Some(transition_map) = transition.as_object() else {
+        return Err(E::from(malformed("wrong-value-kind", transition_pointer)));
+    };
+    work(
+        5usize
+            .saturating_mul((usize::BITS - transition_map.len().leading_zeros()) as usize * 2 + 1),
+    )?;
+    let Some(kind) = transition_map.get("type") else {
+        return Err(E::from(malformed(
+            "missing-member",
+            join(&[&transition_pointer, "/type"], None)?,
+        )));
+    };
+    work(kind.as_str().map_or(1, |text| {
+        text.len()
+            .min("protocol-transition".len())
+            .saturating_add(1)
+    }))?;
+    match kind.as_str() {
         Some("protocol-transition") => {}
         Some(_) => {
-            return Err(TemporalCounterexampleReadRefusal::TraceAlphabet {
-                pointer: format!("{transition_pointer}/type"),
-            });
+            return Err(E::from(TemporalCounterexampleReadRefusal::TraceAlphabet {
+                pointer: join(&[&transition_pointer, "/type"], None)?,
+            }))
         }
         None => {
-            return Err(malformed(
+            return Err(E::from(malformed(
                 "wrong-value-kind",
-                format!("{transition_pointer}/type"),
-            ));
+                join(&[&transition_pointer, "/type"], None)?,
+            )))
         }
     }
-    Ok(ProtocolWireStep {
-        pointer: pointer.to_owned(),
-        transition: transition.clone(),
-        send_record: value.get("send_record").cloned(),
-        post_state: post_state_key(value, pointer)?,
-    })
+    work(11usize.saturating_mul((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))?;
+    Ok(&map["post_state"])
 }
 
 fn read_protocol_subject(
@@ -1769,10 +1898,11 @@ fn scheduled_wire(
 fn sampled_step_wire(
     step: &fsl_eval::simulation::SampledStep,
     declarations: &dyn WitnessDeclarations,
-) -> Result<Json, String> {
+) -> Result<Json, super::UnspelledMember> {
     use fsl_eval::simulation::model::TransitionId;
     use fsl_eval::simulation::DrawValue;
-    let post_state = state(&step.post_state).map_err(|_| "/post_state".to_owned())?;
+    let post_state =
+        state(&step.post_state).map_err(|_| super::UnspelledMember::new("/post_state"))?;
     let TransitionId::Operation(transition) = &step.transition else {
         return Ok(json!({
             "transition": {"type": "stutter"},
@@ -1785,15 +1915,15 @@ fn sampled_step_wire(
     };
     let identity = declarations
         .transition(transition)
-        .ok_or_else(|| "/transition".to_owned())?;
-    let scheduled =
-        scheduled_wire(transition, declarations).ok_or_else(|| "/scheduled".to_owned())?;
+        .ok_or_else(|| super::UnspelledMember::new("/transition".to_owned()))?;
+    let scheduled = scheduled_wire(transition, declarations)
+        .ok_or_else(|| super::UnspelledMember::new("/scheduled".to_owned()))?;
     let mut random = Vec::with_capacity(step.random.len());
     for (index, value) in step.random.iter().enumerate() {
         random.push(
             declarations
                 .typed_value(value)
-                .ok_or_else(|| format!("/random/{index}"))?,
+                .ok_or_else(|| super::UnspelledMember::new(format!("/random/{index}")))?,
         );
     }
     let mut draws = Vec::with_capacity(step.draws.len());
@@ -1803,12 +1933,12 @@ fn sampled_step_wire(
                 "choice": draw.choice,
                 "delay": {
                     "identity": scheduled_wire(identity, declarations)
-                        .ok_or_else(|| format!("/draws/{index}/delay/identity"))?,
+                        .ok_or_else(|| super::UnspelledMember::new(format!("/draws/{index}/delay/identity")))?,
                     "delay": rational(delay),
                 },
             }),
             DrawValue::Item { selected } => json!({
-                "choice": draw.choice.ok_or_else(|| format!("/draws/{index}/choice"))?,
+                "choice": draw.choice.ok_or_else(|| super::UnspelledMember::new(format!("/draws/{index}/choice")))?,
                 "item": selected,
             }),
         });
@@ -1819,7 +1949,7 @@ fn sampled_step_wire(
             "name": name.as_str(),
             "value": declarations
                 .typed_value(value)
-                .ok_or_else(|| format!("/rewards/{index}/value"))?,
+                .ok_or_else(|| super::UnspelledMember::new(format!("/rewards/{index}/value")))?,
         }));
     }
     let mut written = json!({
@@ -1843,18 +1973,18 @@ fn sampled_step_wire(
 fn sampled_end_wire(
     end: &fsl_eval::simulation::SampleEnd,
     declarations: &dyn WitnessDeclarations,
-) -> Result<Json, String> {
+) -> Result<Json, super::UnspelledMember> {
     use fsl_eval::simulation::SampleEnd;
     Ok(match end {
         SampleEnd::Crossing(step) => json!({
             "type": "crossing",
-            "step": sampled_step_wire(step, declarations).map_err(|at| format!("/step{at}"))?,
+            "step": sampled_step_wire(step, declarations).map_err(|member| member.under("/step"))?,
         }),
         SampleEnd::DenseIdleTail => json!({"type": "idle-tail"}),
         SampleEnd::Complete => json!({"type": "complete"}),
         SampleEnd::TimeLock { state: key, stamp } => json!({
             "type": "time-lock",
-            "state": state(key).map_err(|_| "/state".to_owned())?,
+            "state": state(key).map_err(|_| super::UnspelledMember::new("/state"))?,
             "stamp": rational(stamp),
         }),
     })
@@ -1911,7 +2041,7 @@ pub fn sampled_witness_wire(
     for (index, step) in witness.steps.iter().enumerate() {
         steps.push(
             sampled_step_wire(step, declarations)
-                .map_err(|at| unspelled(format!("/steps/{index}{at}")))?,
+                .map_err(|member| unspelled(format!("/steps/{index}{}", member.at)))?,
         );
     }
     let mut written = json!({
@@ -1922,8 +2052,8 @@ pub fn sampled_witness_wire(
         "value": value,
     });
     if let Some(end) = &witness.end {
-        written["end"] =
-            sampled_end_wire(end, declarations).map_err(|at| unspelled(format!("/end{at}")))?;
+        written["end"] = sampled_end_wire(end, declarations)
+            .map_err(|member| unspelled(format!("/end{}", member.at)))?;
     }
     Ok(written)
 }
@@ -3509,6 +3639,152 @@ mod tests {
 
     fn key(index: usize) -> StateKey {
         StateKey::from_canonical_bytes(format!("[{index},[]]").into_bytes())
+    }
+
+    #[trace("FR-217-AC-11")]
+    #[test]
+    fn raw_protocol_step_retains_claimed_members_without_native_execution() {
+        let transition =
+            json!({"type":"protocol-transition", "step":"event", "record":{"ok":true}});
+        let mut wrapper = json!({"transition":transition, "post_state":{"key":"WzAsW11d"}});
+        for send_record in [None, Some(Json::Null), Some(json!({"ok":false}))] {
+            if let Some(record) = &send_record {
+                wrapper["send_record"] = record.clone();
+            } else {
+                wrapper
+                    .as_object_mut()
+                    .expect("wrapper")
+                    .remove("send_record");
+            }
+            let step = read_protocol_step(&wrapper, "/lifecycle/prefix/3").expect("raw step shape");
+            assert_eq!(step.pointer(), "/lifecycle/prefix/3");
+            assert_eq!(step.transition(), &transition);
+            assert_eq!(step.send_record(), send_record.as_ref());
+            assert_eq!(step.post_state().as_bytes(), b"[0,[]]");
+        }
+    }
+
+    #[trace("FR-217-AC-11")]
+    #[test]
+    fn raw_protocol_step_refuses_wrapper_and_state_shape_at_the_original_pointer() {
+        let valid =
+            json!({"transition":{"type":"protocol-transition"}, "post_state":{"key":"WzAsW11d"}});
+        let changed = |member: &str, replacement: Json| {
+            let mut value = valid.clone();
+            value[member] = replacement;
+            value
+        };
+        let missing = |member: &str| {
+            let mut value = valid.clone();
+            value.as_object_mut().expect("wrapper").remove(member);
+            value
+        };
+        for (value, cause, suffix) in [
+            (Json::Null, "wrong-value-kind", ""),
+            (missing("transition"), "missing-member", "/transition"),
+            (missing("post_state"), "missing-member", "/post_state"),
+            (changed("extra", json!(true)), "unknown-member", "/extra"),
+            (
+                changed("transition", json!([])),
+                "wrong-value-kind",
+                "/transition",
+            ),
+            (
+                changed("transition", json!({})),
+                "missing-member",
+                "/transition/type",
+            ),
+            (
+                changed("transition", json!({"type":7})),
+                "wrong-value-kind",
+                "/transition/type",
+            ),
+            (
+                changed("post_state", json!({})),
+                "missing-member",
+                "/post_state/key",
+            ),
+            (
+                changed("post_state", json!({"key":7})),
+                "wrong-value-kind",
+                "/post_state/key",
+            ),
+            (
+                changed("post_state", json!({"key":"!"})),
+                "invalid-value",
+                "/post_state/key",
+            ),
+            (
+                changed("post_state", json!({"key":"WzAsW11d","extra":0})),
+                "unknown-member",
+                "/post_state/extra",
+            ),
+        ] {
+            assert_eq!(
+                read_protocol_step(&value, "/lifecycle/prefix/3").expect_err("malformed wrapper"),
+                TemporalCounterexampleReadRefusal::MalformedWire {
+                    cause,
+                    pointer: format!("/lifecycle/prefix/3{suffix}"),
+                }
+            );
+        }
+        for alphabet in [
+            "delay",
+            "closure-stutter",
+            "terminal-stutter",
+            "model-transition",
+        ] {
+            let wrapper = changed("transition", json!({"type":alphabet}));
+            assert_eq!(
+                read_protocol_step(&wrapper, "/lifecycle/prefix/3").expect_err("foreign alphabet"),
+                TemporalCounterexampleReadRefusal::TraceAlphabet {
+                    pointer: "/lifecycle/prefix/3/transition/type".to_owned(),
+                }
+            );
+        }
+    }
+
+    #[trace("FR-217-AC-11")]
+    #[test]
+    fn protocol_counterexample_uses_the_same_raw_step_reader_and_numeric_selector() {
+        let wrapper = json!({"transition":{"type":"protocol-transition","step":"event"},
+            "post_state":{"key":"WzAsW11d"}, "send_record":{"value":true}});
+        let mut document = json!({
+            "trace":"model", "kind":"deadlock", "initial_state":7,
+            "prefix":[wrapper], "loop":[], "over_binding":null,
+            "fairness":[], "interval":null, "trace_position":0,
+            "subject":{"type":"protocol-subject", "protocol":"P",
+                "over":{"type":"reference","universe":"u","object_type":"Cell","identity":"x"},
+                "roles":{}}
+        });
+        let read = read_protocol_counterexample(&document).expect("counterexample shape");
+        assert_eq!(read.document(), &document);
+        assert_eq!(read.initial_state, 7);
+        assert_eq!(read.steps.len(), 1);
+        let step = read_protocol_step(&document["prefix"][0], "/prefix/0").expect("same wrapper");
+        assert_eq!(read.steps[0].pointer(), step.pointer());
+        assert_eq!(read.steps[0].transition(), step.transition());
+        assert_eq!(read.steps[0].send_record(), step.send_record());
+        assert_eq!(read.steps[0].post_state(), step.post_state());
+        document["prefix"][0]["extra"] = json!(true);
+        assert_eq!(
+            read_protocol_counterexample(&document).expect_err("bad legacy wrapper"),
+            read_protocol_step(&document["prefix"][0], "/prefix/0").expect_err("same refusal")
+        );
+        document["prefix"][0]
+            .as_object_mut()
+            .expect("wrapper")
+            .remove("extra");
+        for selector in [json!(-1), json!("7"), json!({"key":"WzAsW11d"})] {
+            document["initial_state"] = selector;
+            assert_eq!(
+                read_protocol_counterexample(&document).expect_err("not a numeric selector"),
+                TemporalCounterexampleReadRefusal::MalformedWire {
+                    cause: "wrong-value-kind",
+                    pointer: "/initial_state".to_owned()
+                }
+            );
+        }
     }
 
     #[test]

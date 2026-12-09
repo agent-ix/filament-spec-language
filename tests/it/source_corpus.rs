@@ -284,7 +284,7 @@ fn execute_compiled_request(
             staged_compile.display()
         )
     })?;
-    fsl_command::command::compile_outcome(&staged_compile)
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&staged_compile))
         .map_err(|error| format!("{}: compile failed: {error}", compile_request.display()))?;
 
     let mut run: Value = serde_json::from_slice(
@@ -348,7 +348,10 @@ fn execute_request(
             let ran = if format == "native-analyze/1" {
                 fsl_command::command::analyze(request, &OneCandidate, &Cancel::new())
             } else {
-                fsl_command::command::run(request, &crate::negotiation::Fr290)
+                fsl_command::command::run(&fsl_command::command::RunRequest::new(
+                    request,
+                    &crate::negotiation::Fr290,
+                ))
             };
             match ran {
                 Ok(result) => {
@@ -424,7 +427,8 @@ fn execute_request(
                     expected.verb
                 ));
             }
-            match fsl_command::command::compile_outcome(request) {
+            match fsl_command::command::compile(&fsl_command::command::CompileRequest::new(request))
+            {
                 Ok(compiled) => {
                     let (category, last_stage) = lifecycle(compiled.document())?;
                     Ok(Actual {
@@ -578,7 +582,7 @@ fn execute_compile(program: &Path, expected: &Expectation) -> Result<Actual, Str
             program.display()
         )
     })?;
-    match fsl_command::command::compile_outcome(&request_path) {
+    match fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&request_path)) {
         Ok(compiled) => {
             let (category, last_stage) = lifecycle(compiled.document())?;
             Ok(Actual {
@@ -1962,7 +1966,7 @@ fn corpus_runner_uses_public_entry_point() {
                     == [
                         "fsl_command".to_owned(),
                         "command".to_owned(),
-                        "compile_outcome".to_owned(),
+                        "compile".to_owned(),
                     ]
                 {
                     self.compile = true;
@@ -1992,7 +1996,7 @@ fn corpus_runner_uses_public_entry_point() {
     );
     assert!(
         calls.compile,
-        "runner must call fsl_command::command::compile_outcome"
+        "runner must call fsl_command::command::compile"
     );
     assert!(calls.run, "runner must call fsl_command::command::run");
 }
@@ -2127,18 +2131,19 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
-        use fsl_analyze::analyze::{Diagnostic, Payload};
-        use fsl_route::routing::Disposition;
+        use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
+        use fsl_route::routing::RouteDisposition;
         match candidates {
-            fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => {
-                (Disposition::Supported(set.candidates()[0].clone()), None)
-            }
+            fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
+                RouteDisposition::Supported(set.candidates()[0].clone()),
+                None,
+            ),
             _ => (
-                Disposition::Unsupported,
-                Some(Diagnostic {
+                RouteDisposition::Unsupported,
+                Some(DispositionDiagnostic {
                     code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     payload: Payload::Kind(item.kind),
                 }),

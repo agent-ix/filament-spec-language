@@ -120,6 +120,7 @@ fn settle_under_statuses(
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&request_limits);
     let make_run = || AnalyzeRun {
+        source_observation: None,
         selections: &[],
         package: &package,
         binding: binding.clone(),

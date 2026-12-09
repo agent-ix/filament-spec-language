@@ -16,6 +16,22 @@ use std::time::Instant;
 const WIDE: u64 = 1 << 42;
 const AUTHORITY: &str = "agent-ix";
 const SOURCE_ID: &str = "test:qsl-3570-replay-matrix";
+const INVOCATION_IDENTITY: &str = "ix://test/replay-size-matrix-invocation";
+const OBSERVATION_IDENTITY: &str = "ix://test/replay-size-matrix-observation";
+
+fn source_documents() -> Vec<Vec<u8>> {
+    let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: INVOCATION_IDENTITY.to_owned(),
+        revision_namespace: "commits".to_owned(),
+        revision: "fixture".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: OBSERVATION_IDENTITY.to_owned(),
+    };
+    fsl_replay::test_support::function_source_documents(&invocation, &observation)
+}
 
 #[derive(Clone, Copy, Debug)]
 struct CompilePhaseTimes {
@@ -138,11 +154,13 @@ fn package_bytes(
     let check_started = Instant::now();
     let checked = spine::check(
         &parsed,
-        "qsl-3570".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "qsl-3570".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &Cancel::new(),
+        ),
     )
     .expect("the replay source checks")
     .into_value();
@@ -190,24 +208,26 @@ fn request_wire(
 ) -> ReplayRequestWire {
     let name = QualifiedName::new(vec![Identifier::new("ready").expect("function name")])
         .expect("qualified function name");
+    let documents = source_documents();
+    let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: INVOCATION_IDENTITY.to_owned(),
+        revision_namespace: "commits".to_owned(),
+        revision: "fixture".to_owned(),
+    };
     ReplayRequestWire {
         certificate: None,
         profile_selections: vec![],
         package: ReplayPackage::read(package, u64::MAX).expect("the checked package reads"),
         dependencies: vec![],
         replay_target: RequestTargetWire::function(name, site.declaration.clone()),
-        source: ReplaySource::ClaimFree,
-        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "commits".to_owned(),
-            revision: "fixture".to_owned(),
-        }),
+        source: ReplaySource::Input(Vec::new()),
+        invocation: Some(invocation.clone()),
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
-            identity: "ix://test/replay-size-matrix-observation".to_owned(),
+            identity: OBSERVATION_IDENTITY.to_owned(),
         }),
-        source_invocation: None,
+        source_invocation: Some(invocation.clone()),
         obligation_identity: site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
@@ -250,12 +270,24 @@ fn request_wire(
         supplied_limits: None,
         object_environment: None,
         declared_domains: vec![],
-        byte_provision: vec![(
-            AUTHORITY.to_owned(),
-            SOURCE_ID.to_owned(),
-            source_text.as_bytes().to_vec(),
-        )],
-        documents: vec![],
+        byte_provision: vec![
+            (
+                AUTHORITY.to_owned(),
+                SOURCE_ID.to_owned(),
+                source_text.as_bytes().to_vec(),
+            ),
+            (
+                invocation.authority.clone(),
+                invocation.identity.clone(),
+                documents[0].clone(),
+            ),
+            (
+                "test".to_owned(),
+                OBSERVATION_IDENTITY.to_owned(),
+                documents[1].clone(),
+            ),
+        ],
+        documents,
     }
 }
 
@@ -274,16 +306,48 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
     let node_json = |node: &filament_exact::NodeKey| {
         fsl_foundation::node_wire::node_key_to_json(node).expect("node key serializes")
     };
-    let invocation = wire.invocation.as_ref().map(|invocation| {
-        json!({
-            "authority": invocation.authority,
-            "identity": invocation.identity,
-            "revision_namespace": invocation.revision_namespace,
-            "revision": invocation.revision,
+    let invocation_value =
+        |invocation: &filament_semantic_value::value_path::InvocationDocumentRef| {
+            json!({
+                "authority": invocation.authority,
+                "identity": invocation.identity,
+                "revision_namespace": invocation.revision_namespace,
+                "revision": invocation.revision,
+            })
+        };
+    let invocation = wire
+        .invocation
+        .as_ref()
+        .map(invocation_value)
+        .expect("function replay has its product invocation");
+    let source_invocation = wire
+        .source_invocation
+        .as_ref()
+        .map(invocation_value)
+        .expect("input replay has its selected invocation");
+    let observation = wire
+        .observation
+        .as_ref()
+        .map(|observation| {
+            json!({
+                "authority": observation.authority,
+                "identity": observation.identity,
+            })
         })
-    });
+        .expect("function replay has its selected observation");
     let obligation = &wire.obligation_identity;
-    let provision = &wire.byte_provision[0];
+    let provisions = wire
+        .byte_provision
+        .iter()
+        .enumerate()
+        .map(|(index, provision)| {
+            json!({
+                "authority": provision.0.as_str(),
+                "identity": provision.1.as_str(),
+                "bytes_path": format!("provision-{index}.bin")
+            })
+        })
+        .collect::<Vec<_>>();
     json!({
         "format": "native-replay/1",
         "request": {
@@ -301,7 +365,12 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
                 "over": null
             },
             "invocation": invocation,
-            "source": {"kind":"claim_free"},
+            "observation": observation,
+            "source": {
+                "kind": "input",
+                "assignments": [],
+                "invocation": source_invocation
+            },
             "obligation_identity": {
                 "node_id": node_json(obligation.node()),
                 "model": obligation.model().map(|model| model.as_str()),
@@ -314,11 +383,7 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
             "supplied_limits": null,
             "object_environment": null,
             "declared_domains": [],
-            "byte_provision": [{
-                "authority": provision.0.as_str(),
-                "identity": provision.1.as_str(),
-                "bytes_path": "unit.native"
-            }]
+            "byte_provision": provisions
         }
     })
 }
@@ -333,11 +398,12 @@ fn assert_command_replay(wire: ReplayRequestWire) {
             output_bytes: wire.accounting_limits.projection_bytes,
         },
     );
-    let in_process = fsl_replay::replay(
+    let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(
         wire.clone(),
         &packages,
         ReplayLimits::default().with_input_bytes(WIDE),
-    )
+        &mut output_owner,
+    ))
     .expect("in-process replay completes");
     let expected: Value = serde_json::from_str(
         &in_process
@@ -345,7 +411,10 @@ fn assert_command_replay(wire: ReplayRequestWire) {
             .expect("in-process result serializes"),
     )
     .expect("in-process result is JSON");
-    assert_eq!(expected["settlement"], "reproduced-without-witness");
+    assert_eq!(
+        expected["settlement"], "reproduced-without-witness",
+        "in-process replay result: {expected}"
+    );
 
     let actual = command_replay_with_exact_input_bound(&wire);
     assert_eq!(actual, expected);
@@ -357,11 +426,13 @@ fn command_replay_with_exact_input_bound(wire: &ReplayRequestWire) -> Value {
     let directory = tempfile::tempdir().expect("replay workspace");
     let request_path = directory.path().join("request.json");
     std::fs::write(&request_path, &bytes).expect("request file writes");
-    std::fs::write(
-        directory.path().join("unit.native"),
-        &wire.byte_provision[0].2,
-    )
-    .expect("source provision writes");
+    for (index, provision) in wire.byte_provision.iter().enumerate() {
+        std::fs::write(
+            directory.path().join(format!("provision-{index}.bin")),
+            &provision.2,
+        )
+        .expect("byte provision writes");
+    }
 
     // FR-071 charges the package, target, backend and provided source bytes;
     // the fixed-size JSON envelope punctuation is not part of that counter.
@@ -406,11 +477,13 @@ fn timed_command_replay_with_exact_input_bound(
     let directory = tempfile::tempdir().expect("replay workspace");
     let request_path = directory.path().join("request.json");
     std::fs::write(&request_path, &bytes).expect("request file writes");
-    std::fs::write(
-        directory.path().join("unit.native"),
-        &wire.byte_provision[0].2,
-    )
-    .expect("source provision writes");
+    for (index, provision) in wire.byte_provision.iter().enumerate() {
+        std::fs::write(
+            directory.path().join(format!("provision-{index}.bin")),
+            &provision.2,
+        )
+        .expect("byte provision writes");
+    }
     let setup_ms = setup_started.elapsed().as_millis();
 
     let decode_started = Instant::now();
@@ -496,7 +569,7 @@ fn profile_native_size_replay(count: usize) {
         None,
         &format!(
             "let values: Sequence<Integer>[0, {count}] = sequence[{values}] in \
-             size<Integer>(values) = {count}"
+             size<Integer>(values) != {count}"
         ),
         "Boolean",
     );
@@ -513,8 +586,8 @@ fn profile_native_size_replay(count: usize) {
 
     assert_eq!(result["arm"], "input");
     assert_eq!(result["settlement"], "reproduced-without-witness");
-    assert_eq!(result["category"], "success");
-    assert_eq!(result["value"], true);
+    assert_eq!(result["category"], "violation");
+    assert_eq!(result["value"], false);
     eprintln!(
         "QSL3570_NATIVE_REPLAY_PHASE_PROFILE values={count} source_tokens={source_tokens} source_bytes={} package_bytes={} request_json_bytes={request_json_bytes} s1_input_bytes={s1_input_limit} replay_input_bytes={input_bytes} compile_total_ms={compile_ms} parse_forms_ms={} model_select_ms={} check_ms={} package_emit_ms={} s4_pre_lock_graph_temporal_us={} s4_lock_us={} s4_inspection_us={} s4_index_us={} s4_producer_temporal_claim_term_us={} s4_source_requirement_operand_us={} s4_final_encode_us={} s4_retained_summary_us={} s4_retained_disposition_us={} s4_retained_emission_assembly_us={} s4_retained_identity_selection_us={} s4_retained_post_encode_us={} graph_nodes={} exact_declarations={} exact_fields={} keep_nodes={} document_nodes={} setup_ms={setup_ms} decode_ms={decode_ms} command_exact_ms={exact_ms}",
         source.len(),
@@ -576,7 +649,7 @@ fn command_replays_the_ten_thousand_term_sum_with_exact_input_bytes() {
     let sum = std::iter::repeat_n("1", 10_000)
         .collect::<Vec<_>>()
         .join(" + ");
-    let source = model_function(None, &format!("({sum}) = 10000"), "Boolean");
+    let source = model_function(None, &format!("({sum}) != 10000"), "Boolean");
     let (package, site, _, _) = package_bytes(
         &source,
         &empty_packages(),
@@ -598,7 +671,7 @@ fn enum_declarations() -> String {
 #[trace("TC-3242", "FR-862-AC-6")]
 #[test]
 fn command_replays_one_thousand_enum_declarations() {
-    let source = model_function_with_declarations(None, &enum_declarations(), "true", "Boolean");
+    let source = model_function_with_declarations(None, &enum_declarations(), "false", "Boolean");
     let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default()
         .with_declaration_records(3_000);
     let (package, site, _, _) = package_bytes(&source, &empty_packages(), limits);
@@ -638,7 +711,7 @@ fn link_declarations(redefines: bool) -> String {
 fn command_replays_both_thousand_link_variants() {
     for redefines in [false, true] {
         let declarations = link_declarations(redefines);
-        let source = model_function_with_declarations(None, &declarations, "true", "Boolean");
+        let source = model_function_with_declarations(None, &declarations, "false", "Boolean");
         let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default()
             .with_ancestor_steps(1_000)
             .with_derivation_facts(1_504_502);
@@ -661,7 +734,7 @@ fn command_replays_one_hundred_thousand_ordered_values() {
         None,
         &format!(
             "let values: Sequence<Integer>[0, {COUNT}] = sequence[{values}] in \
-             size<Integer>(values) = {COUNT}"
+             size<Integer>(values) != {COUNT}"
         ),
         "Boolean",
     );
@@ -671,8 +744,8 @@ fn command_replays_one_hundred_thousand_ordered_values() {
     let result = command_replay_with_exact_input_bound(&request_wire(&package, &source, &site));
     assert_eq!(result["arm"], "input");
     assert_eq!(result["settlement"], "reproduced-without-witness");
-    assert_eq!(result["category"], "success");
-    assert_eq!(result["value"], true);
+    assert_eq!(result["category"], "violation");
+    assert_eq!(result["value"], false);
 }
 
 #[trace("TC-3242", "FR-862-AC-8")]

@@ -87,11 +87,13 @@ fn wire_and_item(
         .into_value();
     let checked = spine::check(
         &parsed,
-        "test/coin".to_owned(),
-        &selected,
-        &DependencyInput::default(),
-        limits,
-        cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "test/coin".to_owned(),
+            &selected,
+            &DependencyInput::default(),
+            limits,
+            cancel,
+        ),
     )
     .expect("the probabilistic claim checks")
     .into_value();
@@ -135,6 +137,10 @@ fn wire_and_item(
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
+        }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/observation/probability-certificate-coin".to_owned(),
         }),
         source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
@@ -244,11 +250,13 @@ fn conflicting_identity_wire(
         .into_value();
     let checked = spine::check(
         &parsed,
-        "test/conflict-source".to_owned(),
-        &selected,
-        &DependencyInput::default(),
-        spine_limits,
-        cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "test/conflict-source".to_owned(),
+            &selected,
+            &DependencyInput::default(),
+            spine_limits,
+            cancel,
+        ),
     )
     .expect("the claim checks")
     .into_value();
@@ -308,6 +316,10 @@ fn conflicting_identity_wire(
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
+        }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/observation/probability-certificate-conflict".to_owned(),
         }),
         source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),

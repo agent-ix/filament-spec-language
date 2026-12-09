@@ -1,0 +1,870 @@
+{
+  "format": "filament.checked-handoff.identities/7",
+  "declarations": [
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "object_type",
+          "ix://test/fill/Cell"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "form": "object_type",
+      "original_identity": "ix://test/fill/Cell",
+      "exact_identity": {
+        "kind": "object",
+        "value": {
+          "chain": [
+            {
+              "node": "ix://test/fill/Cell",
+              "package": "test/fill"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "object_type",
+          "ix://test/fill/Idle"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "form": "object_type",
+      "original_identity": "ix://test/fill/Idle",
+      "exact_identity": {
+        "kind": "object",
+        "value": {
+          "chain": [
+            {
+              "node": "ix://test/fill/Idle",
+              "package": "test/fill"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/Attempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "form": "record_value_type",
+      "original_identity": "ix://test/fill/Attempt",
+      "exact_identity": {
+        "kind": "record",
+        "value": {
+          "ordinal": 0,
+          "package": "test/fill",
+          "path": [
+            "model",
+            "record_value_type",
+            "ix://test/fill/Attempt"
+          ]
+        }
+      }
+    },
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/ModeAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "form": "record_value_type",
+      "original_identity": "ix://test/fill/ModeAttempt",
+      "exact_identity": {
+        "kind": "record",
+        "value": {
+          "ordinal": 0,
+          "package": "test/fill",
+          "path": [
+            "model",
+            "record_value_type",
+            "ix://test/fill/ModeAttempt"
+          ]
+        }
+      }
+    },
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/OptAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "form": "record_value_type",
+      "original_identity": "ix://test/fill/OptAttempt",
+      "exact_identity": {
+        "kind": "record",
+        "value": {
+          "ordinal": 0,
+          "package": "test/fill",
+          "path": [
+            "model",
+            "record_value_type",
+            "ix://test/fill/OptAttempt"
+          ]
+        }
+      }
+    },
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/PeerAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "form": "record_value_type",
+      "original_identity": "ix://test/fill/PeerAttempt",
+      "exact_identity": {
+        "kind": "record",
+        "value": {
+          "ordinal": 0,
+          "package": "test/fill",
+          "path": [
+            "model",
+            "record_value_type",
+            "ix://test/fill/PeerAttempt"
+          ]
+        }
+      }
+    },
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/Recovery"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "form": "record_value_type",
+      "original_identity": "ix://test/fill/Recovery",
+      "exact_identity": {
+        "kind": "record",
+        "value": {
+          "ordinal": 0,
+          "package": "test/fill",
+          "path": [
+            "model",
+            "record_value_type",
+            "ix://test/fill/Recovery"
+          ]
+        }
+      }
+    },
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/RefundAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "form": "record_value_type",
+      "original_identity": "ix://test/fill/RefundAttempt",
+      "exact_identity": {
+        "kind": "record",
+        "value": {
+          "ordinal": 0,
+          "package": "test/fill",
+          "path": [
+            "model",
+            "record_value_type",
+            "ix://test/fill/RefundAttempt"
+          ]
+        }
+      }
+    },
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/TextAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "form": "record_value_type",
+      "original_identity": "ix://test/fill/TextAttempt",
+      "exact_identity": {
+        "kind": "record",
+        "value": {
+          "ordinal": 0,
+          "package": "test/fill",
+          "path": [
+            "model",
+            "record_value_type",
+            "ix://test/fill/TextAttempt"
+          ]
+        }
+      }
+    },
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/WideAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "form": "record_value_type",
+      "original_identity": "ix://test/fill/WideAttempt",
+      "exact_identity": {
+        "kind": "record",
+        "value": {
+          "ordinal": 0,
+          "package": "test/fill",
+          "path": [
+            "model",
+            "record_value_type",
+            "ix://test/fill/WideAttempt"
+          ]
+        }
+      }
+    }
+  ],
+  "fields": [
+    {
+      "record_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/Attempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "record_original_identity": "ix://test/fill/Attempt",
+      "field_original_identity": "ix://test/fill/Attempt/n",
+      "member_id": {
+        "owner": {
+          "kind": "node",
+          "node": {
+            "package": "test/fill",
+            "path": [
+              "model",
+              "record_value_type",
+              "ix://test/fill/Attempt"
+            ],
+            "ordinal": 0
+          }
+        },
+        "member": "n"
+      }
+    },
+    {
+      "record_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/ModeAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "record_original_identity": "ix://test/fill/ModeAttempt",
+      "field_original_identity": "ix://test/fill/ModeAttempt/m",
+      "member_id": {
+        "owner": {
+          "kind": "node",
+          "node": {
+            "package": "test/fill",
+            "path": [
+              "model",
+              "record_value_type",
+              "ix://test/fill/ModeAttempt"
+            ],
+            "ordinal": 0
+          }
+        },
+        "member": "m"
+      }
+    },
+    {
+      "record_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/OptAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "record_original_identity": "ix://test/fill/OptAttempt",
+      "field_original_identity": "ix://test/fill/OptAttempt/ok",
+      "member_id": {
+        "owner": {
+          "kind": "node",
+          "node": {
+            "package": "test/fill",
+            "path": [
+              "model",
+              "record_value_type",
+              "ix://test/fill/OptAttempt"
+            ],
+            "ordinal": 0
+          }
+        },
+        "member": "ok"
+      }
+    },
+    {
+      "record_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/PeerAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "record_original_identity": "ix://test/fill/PeerAttempt",
+      "field_original_identity": "ix://test/fill/PeerAttempt/p",
+      "member_id": {
+        "owner": {
+          "kind": "node",
+          "node": {
+            "package": "test/fill",
+            "path": [
+              "model",
+              "record_value_type",
+              "ix://test/fill/PeerAttempt"
+            ],
+            "ordinal": 0
+          }
+        },
+        "member": "p"
+      }
+    },
+    {
+      "record_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/Recovery"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "record_original_identity": "ix://test/fill/Recovery",
+      "field_original_identity": "ix://test/fill/Recovery/bal",
+      "member_id": {
+        "owner": {
+          "kind": "node",
+          "node": {
+            "package": "test/fill",
+            "path": [
+              "model",
+              "record_value_type",
+              "ix://test/fill/Recovery"
+            ],
+            "ordinal": 0
+          }
+        },
+        "member": "bal"
+      }
+    },
+    {
+      "record_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/RefundAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "record_original_identity": "ix://test/fill/RefundAttempt",
+      "field_original_identity": "ix://test/fill/RefundAttempt/ok",
+      "member_id": {
+        "owner": {
+          "kind": "node",
+          "node": {
+            "package": "test/fill",
+            "path": [
+              "model",
+              "record_value_type",
+              "ix://test/fill/RefundAttempt"
+            ],
+            "ordinal": 0
+          }
+        },
+        "member": "ok"
+      }
+    },
+    {
+      "record_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/TextAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "record_original_identity": "ix://test/fill/TextAttempt",
+      "field_original_identity": "ix://test/fill/TextAttempt/s",
+      "member_id": {
+        "owner": {
+          "kind": "node",
+          "node": {
+            "package": "test/fill",
+            "path": [
+              "model",
+              "record_value_type",
+              "ix://test/fill/TextAttempt"
+            ],
+            "ordinal": 0
+          }
+        },
+        "member": "s"
+      }
+    },
+    {
+      "record_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "record_value_type",
+          "ix://test/fill/WideAttempt"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "record_original_identity": "ix://test/fill/WideAttempt",
+      "field_original_identity": "ix://test/fill/WideAttempt/n",
+      "member_id": {
+        "owner": {
+          "kind": "node",
+          "node": {
+            "package": "test/fill",
+            "path": [
+              "model",
+              "record_value_type",
+              "ix://test/fill/WideAttempt"
+            ],
+            "ordinal": 0
+          }
+        },
+        "member": "n"
+      }
+    }
+  ],
+  "source_records": [
+    {
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "Attempt"
+        ],
+        "ordinal": 0
+      },
+      "source_authority": "test",
+      "source_identity": "analyze-unit",
+      "qualified_declaration": [
+        "Attempt"
+      ],
+      "record_key": {
+        "ordinal": 0,
+        "package": "analyze-unit",
+        "path": [
+          "Attempt"
+        ]
+      },
+      "members": [
+        {
+          "original_member_identity": "n",
+          "admitted_name": "n",
+          "presence": "required",
+          "type_node": {
+            "package": "analyze-unit",
+            "path": [
+              "bounded_domain",
+              "integer_range",
+              "min",
+              {
+                "node": 1
+              },
+              "0",
+              "max",
+              "0"
+            ],
+            "ordinal": 0
+          },
+          "value_type": {
+            "kind": "int",
+            "lower": "0",
+            "upper": "0"
+          },
+          "member_type": null,
+          "collections": []
+        }
+      ]
+    },
+    {
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "Recovery"
+        ],
+        "ordinal": 0
+      },
+      "source_authority": "test",
+      "source_identity": "analyze-unit",
+      "qualified_declaration": [
+        "Recovery"
+      ],
+      "record_key": {
+        "ordinal": 0,
+        "package": "analyze-unit",
+        "path": [
+          "Recovery"
+        ]
+      },
+      "members": [
+        {
+          "original_member_identity": "bal",
+          "admitted_name": "bal",
+          "presence": "required",
+          "type_node": {
+            "package": "analyze-unit",
+            "path": [
+              "bounded_domain",
+              "integer_range",
+              "min",
+              {
+                "node": 1
+              },
+              "0",
+              "max",
+              "1"
+            ],
+            "ordinal": 0
+          },
+          "value_type": {
+            "kind": "int",
+            "lower": "0",
+            "upper": "1"
+          },
+          "member_type": null,
+          "collections": []
+        }
+      ]
+    }
+  ],
+  "source_tuples": [],
+  "source_unions": [],
+  "source_enums": [],
+  "source_objects": [],
+  "source_operations": [],
+  "model_enum_declarations": [
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "variant_type",
+          "ix://test/fill/Mode"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "original_identity": "ix://test/fill/Mode",
+      "node_key": {
+        "ordinal": 0,
+        "package": "test/fill",
+        "path": [
+          "model",
+          "variant_type",
+          "ix://test/fill/Mode"
+        ]
+      }
+    }
+  ],
+  "model_enum_members": [
+    {
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "value",
+          "enum_value",
+          {
+            "node": 61
+          },
+          "fast"
+        ],
+        "ordinal": 0
+      },
+      "declaration_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "variant_type",
+          "ix://test/fill/Mode"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "enum_original_identity": "ix://test/fill/Mode",
+      "member_original_identity": "ix://test/fill/variant/Mode-fast",
+      "case": "fast",
+      "member_key": {
+        "ordinal": 0,
+        "package": "analyze-unit",
+        "path": [
+          "value",
+          "enum_value",
+          {
+            "ordinal": 0,
+            "package": "test/fill",
+            "path": [
+              "model",
+              "variant_type",
+              "ix://test/fill/Mode"
+            ]
+          },
+          "fast"
+        ]
+      }
+    },
+    {
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "value",
+          "enum_value",
+          {
+            "node": 61
+          },
+          "slow"
+        ],
+        "ordinal": 0
+      },
+      "declaration_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "variant_type",
+          "ix://test/fill/Mode"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "test/fill",
+      "enum_original_identity": "ix://test/fill/Mode",
+      "member_original_identity": "ix://test/fill/variant/Mode-slow",
+      "case": "slow",
+      "member_key": {
+        "ordinal": 0,
+        "package": "analyze-unit",
+        "path": [
+          "value",
+          "enum_value",
+          {
+            "ordinal": 0,
+            "package": "test/fill",
+            "path": [
+              "model",
+              "variant_type",
+              "ix://test/fill/Mode"
+            ]
+          },
+          "slow"
+        ]
+      }
+    }
+  ],
+  "model_enum_shapes": [
+    {
+      "structural_node": {
+        "package": "test/fill",
+        "path": [
+          "model",
+          "variant_type",
+          "ix://test/fill/Mode"
+        ],
+        "ordinal": 0
+      },
+      "node_key": {
+        "ordinal": 0,
+        "package": "test/fill",
+        "path": [
+          "model",
+          "variant_type",
+          "ix://test/fill/Mode"
+        ]
+      },
+      "selected_document": "test/fill",
+      "original_identity": "ix://test/fill/Mode",
+      "shape": {
+        "kind": "enum",
+        "ordered": false,
+        "variants": [
+          {
+            "owner": {
+              "ordinal": 0,
+              "package": "test/fill",
+              "path": [
+                "model",
+                "variant_type",
+                "ix://test/fill/Mode"
+              ]
+            },
+            "case": "fast"
+          },
+          {
+            "owner": {
+              "ordinal": 0,
+              "package": "test/fill",
+              "path": [
+                "model",
+                "variant_type",
+                "ix://test/fill/Mode"
+              ]
+            },
+            "case": "slow"
+          }
+        ]
+      },
+      "cases": [
+        {
+          "case": "fast",
+          "structural_node": {
+            "package": "analyze-unit",
+            "path": [
+              "value",
+              "enum_value",
+              {
+                "node": 61
+              },
+              "fast"
+            ],
+            "ordinal": 0
+          },
+          "member_key": {
+            "ordinal": 0,
+            "package": "analyze-unit",
+            "path": [
+              "value",
+              "enum_value",
+              {
+                "ordinal": 0,
+                "package": "test/fill",
+                "path": [
+                  "model",
+                  "variant_type",
+                  "ix://test/fill/Mode"
+                ]
+              },
+              "fast"
+            ]
+          },
+          "member_original_identity": "ix://test/fill/variant/Mode-fast",
+          "variant": {
+            "owner": {
+              "ordinal": 0,
+              "package": "test/fill",
+              "path": [
+                "model",
+                "variant_type",
+                "ix://test/fill/Mode"
+              ]
+            },
+            "case": "fast"
+          }
+        },
+        {
+          "case": "slow",
+          "structural_node": {
+            "package": "analyze-unit",
+            "path": [
+              "value",
+              "enum_value",
+              {
+                "node": 61
+              },
+              "slow"
+            ],
+            "ordinal": 0
+          },
+          "member_key": {
+            "ordinal": 0,
+            "package": "analyze-unit",
+            "path": [
+              "value",
+              "enum_value",
+              {
+                "ordinal": 0,
+                "package": "test/fill",
+                "path": [
+                  "model",
+                  "variant_type",
+                  "ix://test/fill/Mode"
+                ]
+              },
+              "slow"
+            ]
+          },
+          "member_original_identity": "ix://test/fill/variant/Mode-slow",
+          "variant": {
+            "owner": {
+              "ordinal": 0,
+              "package": "test/fill",
+              "path": [
+                "model",
+                "variant_type",
+                "ix://test/fill/Mode"
+              ]
+            },
+            "case": "slow"
+          }
+        }
+      ]
+    }
+  ],
+  "model_tuples": [],
+  "model_unions": []
+}

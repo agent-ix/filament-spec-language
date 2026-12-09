@@ -110,6 +110,17 @@ pub enum BoundedState {
     Reject,
 }
 
+/// The counted-position inputs for one `on each` bounded-monitor step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OnEachStep {
+    /// Whether this position advances the bounded window.
+    pub counted: bool,
+    /// Whether the monitored atom holds at this position.
+    pub holds: bool,
+    /// Whether the guard activates a new window at this position.
+    pub activates: bool,
+}
+
 impl BoundedState {
     /// Whether the state rejects.
     pub const fn is_rejecting(self) -> bool {
@@ -278,13 +289,12 @@ impl BoundedTranslation {
     /// against the entry that survives, and only afterwards does an
     /// activation at this position add its own window, which includes it
     /// (FR-338 "Guarded `on each` activation").
-    pub fn step_each(
-        &self,
-        before: BoundedState,
-        counted: bool,
-        holds: bool,
-        activates: bool,
-    ) -> BoundedState {
+    pub fn step_each(&self, before: BoundedState, step: OnEachStep) -> BoundedState {
+        let OnEachStep {
+            counted,
+            holds,
+            activates,
+        } = step;
         let open = match before {
             BoundedState::Open { remaining } if !counted => Some(remaining),
             BoundedState::Open { remaining } => match remaining.checked_sub(1) {

@@ -15,7 +15,8 @@ fn replay_value_parity_with_input(
     limits: crate::ReplayLimits,
 ) -> crate::ValueParityReport {
     let packages = crate::package_input_for_wire(&wire);
-    crate::replay_value_parity(wire, &packages, claim, limits)
+    let mut owner = super::test_output_owner(&wire);
+    crate::replay_value_parity(wire, &packages, claim, limits, &mut owner)
 }
 
 fn argument(parameter: NodeKey, position: usize, semantic_type: NodeKey) -> ValueParityArgument {
@@ -381,9 +382,15 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
         assert!(envelope.declared_domains().is_empty());
         assert_eq!(envelope.trace_position(), None);
         // Every one of the twelve members round-trips exactly.
-        let back = WitnessEnvelope::reconstruct(envelope.to_packet(), ReplayLimits::default())
-            .expect("the round trip is admitted")
-            .to_packet();
+        let back = WitnessEnvelope::reconstruct(
+            envelope
+                .to_packet()
+                .expect("external replay target encodes"),
+            ReplayLimits::default(),
+        )
+        .expect("the round trip is admitted")
+        .to_packet()
+        .expect("external replay target encodes");
         assert_eq!(back.obligation_identity, sent.obligation_identity);
         assert_eq!(back.occurrence_key, sent.occurrence_key);
         assert_eq!(back.clause_node, sent.clause_node);

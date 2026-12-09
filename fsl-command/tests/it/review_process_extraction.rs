@@ -17,10 +17,10 @@ const ORIGINAL_IDENTITY: &str = "ix://synthetic/review-process";
 const BODY_IDENTITY: &str = "ix://synthetic/review-process#review_acceptance";
 /// SHA-256 of `native_source()`'s exact bytes.
 const ACTIVE_SOURCE_CONTENT_DIGEST: &str =
-    "sha256:1159a7931d7d6418b73554cd0323c56cb86a335aed10ec3e46f989d9dd37f023";
+    "sha256:9e0e36ed73d74d86b480fc3b71b04dca1f2d752a94bc5f49e673d63f69f3244e";
 /// SHA-256 of a stale body with `ReviewAccepted` renamed `ReviewAcceptedStale`.
 const OTHER_SOURCE_CONTENT_DIGEST: &str =
-    "sha256:240e380d01c74cfa333fba6347750680efe9ce89964ef2542e19df991fe36be7";
+    "sha256:c83d894812450e39b1173bf1f3dd3d0787b84836dfb86388ae6d68e1cb66ced1";
 
 fn native_source() -> String {
     r#"language "ix:native" edition "1-draft";
@@ -50,16 +50,15 @@ protocol Review using p over (view: M::Counter) on origin {
 record ReviewEvent {
   process_identity: Integer;
   repository_identity: Integer;
+  repository_revision_identity: Integer;
   case_identity: Integer;
   source_authority_identity: Integer;
+  source_reported_actor_identity: Integer;
+  event_kind_identity: Integer;
   active_source_content_digest: String;
   reviewed_source_content_digest: String;
   attempt_identity: Integer;
   event_identity: Integer;
-  github_event_identity: Integer;
-  linear_event_identity: Integer;
-  relay_event_identity: Integer;
-  gate_event_identity: Integer;
   author_identity: Integer;
   reviewer_identity: Integer;
   assignment_identity: Integer;
@@ -73,10 +72,11 @@ temporal ReviewAccepted using t over (review: ReviewEvent) clock "review-ms" on 
   eventually[0,5] holds(
     review.acknowledged and review.accepted and
     review.process_identity = 11 and review.repository_identity = 12 and
-    review.case_identity = 13 and review.source_authority_identity = 17 and
+    review.repository_revision_identity = 14 and review.case_identity = 13 and
+    review.source_authority_identity = 17 and
+    review.source_reported_actor_identity = review.reviewer_identity and
+    review.event_kind_identity = 1 and
     review.attempt_identity = 15 and review.event_identity = 18 and
-    review.github_event_identity = 21 and review.linear_event_identity = 22 and
-    review.relay_event_identity = 23 and review.gate_event_identity = 24 and
     review.assignment_identity = 16 and
     review.reviewer_identity != review.author_identity and
     review.reviewed_source_content_digest = review.active_source_content_digest and
@@ -88,6 +88,21 @@ temporal ReviewAccepted using t over (review: ReviewEvent) clock "review-ms" on 
 }
 
 fn event(variant: EventVariant) -> Value {
+    let event_kind = if matches!(variant, EventVariant::Receipt) {
+        2
+    } else {
+        1
+    };
+    let repository_revision = if matches!(variant, EventVariant::WrongRevision) {
+        99
+    } else {
+        14
+    };
+    let attempt = if matches!(variant, EventVariant::WrongAttempt) {
+        99
+    } else {
+        15
+    };
     let (
         author,
         reviewer,
@@ -95,7 +110,6 @@ fn event(variant: EventVariant) -> Value {
         active_digest,
         source_authority,
         event_identity,
-        github_event,
         reassigned,
         assignment_accepted,
         acknowledged,
@@ -108,7 +122,6 @@ fn event(variant: EventVariant) -> Value {
             ACTIVE_SOURCE_CONTENT_DIGEST,
             17,
             18,
-            21,
             false,
             false,
             true,
@@ -119,9 +132,8 @@ fn event(variant: EventVariant) -> Value {
             2,
             ACTIVE_SOURCE_CONTENT_DIGEST,
             ACTIVE_SOURCE_CONTENT_DIGEST,
-            17,
-            18,
-            21,
+            23,
+            24,
             false,
             false,
             false,
@@ -134,7 +146,6 @@ fn event(variant: EventVariant) -> Value {
             ACTIVE_SOURCE_CONTENT_DIGEST,
             17,
             18,
-            21,
             false,
             false,
             true,
@@ -147,7 +158,6 @@ fn event(variant: EventVariant) -> Value {
             ACTIVE_SOURCE_CONTENT_DIGEST,
             17,
             18,
-            21,
             false,
             false,
             true,
@@ -160,7 +170,6 @@ fn event(variant: EventVariant) -> Value {
             OTHER_SOURCE_CONTENT_DIGEST,
             17,
             18,
-            21,
             false,
             false,
             true,
@@ -173,7 +182,6 @@ fn event(variant: EventVariant) -> Value {
             ACTIVE_SOURCE_CONTENT_DIGEST,
             17,
             18,
-            21,
             false,
             false,
             true,
@@ -186,7 +194,6 @@ fn event(variant: EventVariant) -> Value {
             ACTIVE_SOURCE_CONTENT_DIGEST,
             17,
             18,
-            21,
             true,
             false,
             true,
@@ -199,7 +206,6 @@ fn event(variant: EventVariant) -> Value {
             ACTIVE_SOURCE_CONTENT_DIGEST,
             17,
             18,
-            21,
             true,
             true,
             true,
@@ -211,7 +217,6 @@ fn event(variant: EventVariant) -> Value {
             ACTIVE_SOURCE_CONTENT_DIGEST,
             ACTIVE_SOURCE_CONTENT_DIGEST,
             17,
-            18,
             99,
             false,
             false,
@@ -225,27 +230,44 @@ fn event(variant: EventVariant) -> Value {
             ACTIVE_SOURCE_CONTENT_DIGEST,
             99,
             18,
-            21,
+            false,
+            false,
+            true,
+            true,
+        ),
+        EventVariant::WrongRevision
+        | EventVariant::WrongAttempt
+        | EventVariant::WrongSourceActor => (
+            1,
+            2,
+            ACTIVE_SOURCE_CONTENT_DIGEST,
+            ACTIVE_SOURCE_CONTENT_DIGEST,
+            17,
+            18,
             false,
             false,
             true,
             true,
         ),
     };
+    let source_actor = if matches!(variant, EventVariant::WrongSourceActor) {
+        99
+    } else {
+        reviewer
+    };
     json!({
         "position": {"sample": {
             "process_identity": {"integer": "11"},
             "repository_identity": {"integer": "12"},
+            "repository_revision_identity": {"integer": repository_revision.to_string()},
             "case_identity": {"integer": "13"},
             "source_authority_identity": {"integer": source_authority.to_string()},
+            "source_reported_actor_identity": {"integer": source_actor.to_string()},
+            "event_kind_identity": {"integer": event_kind.to_string()},
             "active_source_content_digest": {"kind": "string", "text": active_digest},
             "reviewed_source_content_digest": {"kind": "string", "text": reviewed_digest},
-            "attempt_identity": {"integer": "15"},
+            "attempt_identity": {"integer": attempt.to_string()},
             "event_identity": {"integer": event_identity.to_string()},
-            "github_event_identity": {"integer": github_event.to_string()},
-            "linear_event_identity": {"integer": "22"},
-            "relay_event_identity": {"integer": "23"},
-            "gate_event_identity": {"integer": "24"},
             "author_identity": {"integer": author.to_string()},
             "reviewer_identity": {"integer": reviewer.to_string()},
             "assignment_identity": {"integer": "16"},
@@ -269,6 +291,9 @@ enum EventVariant {
     AcceptedReassignment,
     WrongSourceEvent,
     WrongSourceAuthority,
+    WrongSourceActor,
+    WrongRevision,
+    WrongAttempt,
 }
 
 fn request(
@@ -289,6 +314,39 @@ fn request(
     opening_receipt["stamp"] = json!(0);
     let mut observation = event(variant);
     observation["stamp"] = json!(stamp);
+    if matches!(variant, EventVariant::Receipt) {
+        observation["position"]["sample"]["event_identity"] = json!({"integer": "25"});
+    }
+    let receipt_sample = &opening_receipt["position"]["sample"];
+    let review_sample = &observation["position"]["sample"];
+    if matches!(variant, EventVariant::Receipt) {
+        assert_eq!(
+            receipt_sample["source_authority_identity"],
+            review_sample["source_authority_identity"]
+        );
+    } else {
+        assert_ne!(
+            receipt_sample["source_authority_identity"],
+            review_sample["source_authority_identity"]
+        );
+    }
+    assert_ne!(
+        receipt_sample["event_identity"],
+        review_sample["event_identity"]
+    );
+    for sample in [receipt_sample, review_sample] {
+        for field in [
+            "github_event_identity",
+            "linear_event_identity",
+            "relay_event_identity",
+            "gate_event_identity",
+        ] {
+            assert!(
+                sample.get(field).is_none(),
+                "unexpected cross-source field {field}"
+            );
+        }
+    }
     let completeness = if incomplete {
         json!("incomplete")
     } else {
@@ -343,8 +401,11 @@ fn request(
 }
 
 fn run(path: &Path) -> command::RunResult {
-    command::run(path, &crate::negotiation::Fr290)
-        .unwrap_or_else(|error| panic!("{}", error.value().expect("error document")))
+    command::run(&fsl_command::command::RunRequest::new(
+        path,
+        &crate::negotiation::Fr290,
+    ))
+    .unwrap_or_else(|error| panic!("{}", error.value().expect("error document")))
 }
 
 fn result(
@@ -365,6 +426,18 @@ fn analyze_embedded_protocol_with_classification(body: &[u8], classification: &s
     let case = Case::new();
     case.write("review.native", body);
     case.write("counter.json", MODEL);
+    case.write(
+        "source-invocation.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-invocation.json"),
+    );
+    case.write(
+        "source-pre.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-pre.json"),
+    );
+    case.write(
+        "source-post.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-post.json"),
+    );
     let mut snapshot: Value = serde_json::from_slice(PROTOCOL_SNAPSHOT).expect("snapshot fixture");
     snapshot["identity"] =
         json!({"authority": "synthetic", "identity": "synthetic:review-process-start"});
@@ -431,7 +504,7 @@ fn quire_role_binding(role: &str, classification: &str) -> Value {
 }
 
 #[test]
-#[trace("FR-1050-AC-1", "FR-1050-AC-7")]
+#[trace("FR-1050-AC-1", "FR-1050-AC-7", "FR-1050-AC-11", "FR-1050-AC-13")]
 fn an_embedded_review_trace_keeps_source_identity_and_repeats_deterministically() {
     let first_dir = tempfile::tempdir().expect("first case directory");
     let first = result(first_dir.path(), EventVariant::Qualified, 3, false, false);
@@ -469,19 +542,29 @@ fn an_embedded_review_trace_keeps_source_identity_and_repeats_deterministically(
     for field in [
         "process_identity",
         "repository_identity",
+        "repository_revision_identity",
         "case_identity",
         "source_authority_identity",
+        "source_reported_actor_identity",
+        "event_kind_identity",
         "active_source_content_digest",
         "reviewed_source_content_digest",
         "attempt_identity",
         "event_identity",
+        "assignment_identity",
+    ] {
+        assert!(body.contains(field), "{field} absent from extracted body");
+    }
+    for field in [
         "github_event_identity",
         "linear_event_identity",
         "relay_event_identity",
         "gate_event_identity",
-        "assignment_identity",
     ] {
-        assert!(body.contains(field), "{field} absent from extracted body");
+        assert!(
+            !body.contains(field),
+            "one source event must not carry {field}"
+        );
     }
     let protocol = analyze_embedded_protocol(body.as_bytes());
     let protocol_document = protocol.expect("analyze", "success", 0);
@@ -553,6 +636,18 @@ fn classifications_are_preserved_and_only_effective_binds_a_checked_protocol_rol
     let request_case = Case::new();
     request_case.write("review.native", native_source().as_bytes());
     request_case.write("counter.json", MODEL);
+    request_case.write(
+        "source-invocation.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-invocation.json"),
+    );
+    request_case.write(
+        "source-pre.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-pre.json"),
+    );
+    request_case.write(
+        "source-post.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-post.json"),
+    );
     let mut snapshot: Value = serde_json::from_slice(effective).expect("snapshot fixture");
     snapshot["identity"] = json!({"authority": "synthetic", "identity": "start"});
     request_case.json("start.json", &snapshot);
@@ -740,7 +835,13 @@ fn classifications_are_preserved_and_only_effective_binds_a_checked_protocol_rol
 }
 
 #[test]
-#[trace("FR-1050-AC-2", "FR-1050-AC-3", "FR-1050-AC-5", "FR-1050-AC-6")]
+#[trace(
+    "FR-1050-AC-2",
+    "FR-1050-AC-3",
+    "FR-1050-AC-5",
+    "FR-1050-AC-6",
+    "FR-1050-AC-11"
+)]
 fn receipt_late_self_review_stale_revision_and_unaccepted_reassignment_do_not_qualify() {
     for (variant, stamp, description) in [
         (EventVariant::Receipt, 2, "receipt is not acknowledgement"),
@@ -783,6 +884,21 @@ fn receipt_late_self_review_stale_revision_and_unaccepted_reassignment_do_not_qu
             EventVariant::WrongSourceAuthority,
             3,
             "unbound source authority identity does not qualify",
+        ),
+        (
+            EventVariant::WrongSourceActor,
+            3,
+            "source-reported actor must match the review actor",
+        ),
+        (
+            EventVariant::WrongRevision,
+            3,
+            "wrong repository revision does not qualify with identical bytes",
+        ),
+        (
+            EventVariant::WrongAttempt,
+            3,
+            "wrong attempt does not qualify with identical bytes",
         ),
     ] {
         let directory = tempfile::tempdir().expect("case directory");

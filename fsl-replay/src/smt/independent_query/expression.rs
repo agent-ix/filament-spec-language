@@ -16,9 +16,8 @@ use filament_checked::node::{
 use filament_exact::{Integer, OrderingOperator, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_foundation::walk::{
-    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids,
-};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids};
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::source::CheckedNode;
 use fsl_semantics::source::NodeId;

@@ -498,8 +498,11 @@ fn exact_definition_inputs_reach_bundle_refusal_producers() {
 fn public_compile_intake_inputs_reach_io_json_and_wire_codes() {
     use fsl_command::command;
     let directory = tempfile::tempdir().expect("owned temporary input directory");
-    let missing =
-        command::compile(&directory.path().join("absent-job.json")).expect_err("missing real file");
+    let missing = command::compile(&fsl_command::command::CompileRequest::new(
+        &directory.path().join("absent-job.json"),
+    ))
+    .map(|outcome| outcome.package_bytes().to_vec())
+    .expect_err("missing real file");
     assert_eq!(missing.cause.code(), CompleteCode::IoError);
     assert!(DOCUMENTATION.contains("| io-error |"));
     for (name, bytes, code) in [
@@ -512,7 +515,9 @@ fn public_compile_intake_inputs_reach_io_json_and_wire_codes() {
     ] {
         let path = directory.path().join(name);
         std::fs::write(&path, bytes).expect("original request bytes");
-        let refusal = command::compile(&path).expect_err("invalid public request");
+        let refusal = command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .expect_err("invalid public request");
         assert_eq!(refusal.cause.code(), code, "{refusal:?}");
         assert!(DOCUMENTATION.contains(&format!("| {} |", code.as_str())));
     }
@@ -531,7 +536,10 @@ fn compile_text(text: &str) -> Result<Vec<u8>, Box<fsl_command::command::RunErro
         serde_json::to_vec(&request).expect("request encodes"),
     )
     .expect("original request");
-    fsl_command::command::compile(&directory.path().join("job.json"))
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+        &directory.path().join("job.json"),
+    ))
+    .map(|outcome| outcome.package_bytes().to_vec())
 }
 
 #[test]
@@ -1172,8 +1180,9 @@ fn original_extraction_requests_reach_combination_refusal_producers() {
         serde_json::to_vec(&compile).expect("compile encodes"),
     )
     .expect("own input");
-    let refusal =
-        fsl_command::command::compile(&path).expect_err("extraction requires a clause run");
+    let refusal = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect_err("extraction requires a clause run");
     assert_eq!(refusal.cause.code(), CompleteCode::ExtractionRequiresRun);
     assert!(
         !directory.path().join("original.md").exists(),
@@ -1318,18 +1327,20 @@ fn an_original_call_request_reaches_unsupplied_execution_capability() {
     );
     call.backend = filament_eval::ExecutionBackendChoice::Jit;
     let text = source("function parcel_cost using p(): Integer pure { 17 }");
-    let refusal = fsl_replay::spine::run(
-        identity(),
-        "original:diagnostics".into(),
-        "producer.native",
-        text.as_bytes(),
+    let refusal = fsl_replay::spine::run(fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: identity(),
+            package_name: "original:diagnostics".into(),
+            path: "producer.native",
+            bytes: text.as_bytes(),
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
         fsl_replay::spine::SpineLimits::default(),
         &call,
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
-    )
+    ))
     .expect_err("JIT is not supplied to the public default entry");
     assert_eq!(
         refusal.code(),
@@ -1383,11 +1394,13 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        "original:diagnostics".into(),
-        &models,
-        &fsl_replay::spine::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "original:diagnostics".into(),
+            &models,
+            &fsl_replay::spine::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("original source checks")
     .into_value();
@@ -1663,8 +1676,9 @@ fn an_unknown_request_capability_keeps_the_required_feature_classification() {
         serde_json::to_vec(&request).expect("original request encodes"),
     )
     .expect("own input");
-    let refusal =
-        fsl_command::command::compile(&path).expect_err("unknown closed-inventory capability");
+    let refusal = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect_err("unknown closed-inventory capability");
     assert_eq!(
         refusal.cause.code(),
         CompleteCode::UnknownRequiredFeature,
@@ -1701,7 +1715,10 @@ fn an_unknown_request_capability_keeps_the_required_feature_classification() {
         serde_json::to_vec(&inventory).expect("inventory request encodes"),
     )
     .expect("own input");
-    if let Err(refusal) = fsl_command::command::compile(&inventory_path) {
+    if let Err(refusal) =
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&inventory_path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+    {
         assert_ne!(
             refusal.cause.code(),
             CompleteCode::UnknownRequiredFeature,
@@ -1747,11 +1764,13 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        "original:diagnostics".into(),
-        &models,
-        &fsl_replay::spine::DependencyInput::default(),
-        fsl_replay::spine::SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "original:diagnostics".into(),
+            &models,
+            &fsl_replay::spine::DependencyInput::default(),
+            fsl_replay::spine::SpineLimits::default(),
+            &cancel,
+        ),
     )
     .expect("both original invariant declarations check")
     .into_value();
@@ -1800,6 +1819,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
             .expect("state-clause target has an external FR-323 representation"),
         source: fsl_replay::ReplaySource::Input(Vec::new()),
         invocation: None,
+        observation: None,
         source_invocation: None,
         obligation_identity: obligation.clone(),
         backend: "original:canonical-input".into(),
@@ -1965,8 +1985,11 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
     let package = fsl_package::CheckedPackage::link(graph);
     // The ordinary emission entry cannot discard a real per-protocol
     // refusal. Its declared guard names the required result-preserving API.
-    let refusal = fsl_package::emit_checked(&package, fsl_package::EmitLimits::new(1_048_576))
-        .expect_err("per-protocol results are required");
+    let refusal = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1_048_576)),
+    )
+    .expect_err("per-protocol results are required");
     assert!(matches!(
         refusal,
         fsl_package::EmitRefusal::ProtocolResultsRequired
@@ -1975,9 +1998,11 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
     assert_eq!(refusal.code().category().exit_code(), 21);
     // FR-383/FR-503 and FR-105 all-or-nothing: the proper entry retains the
     // actual source defect while admitting no unit package.
-    let result = fsl_package::emit_checked_with_protocol_results(
+    let result = fsl_package::emit(
         &package,
-        fsl_package::EmitLimits::new(1_048_576),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1_048_576))
+            .through_original_operation()
+            .protocol_results(),
     )
     .expect("the result-preserving entry supports refused siblings");
     assert!(result.emission().is_none());

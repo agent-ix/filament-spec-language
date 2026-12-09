@@ -19,6 +19,12 @@ relationships:
     type: implements
   - target: ix://agent-ix/filament-specification/FR-247
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-255
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-531
+    type: references
+  - target: ix://agent-ix/filament-contract-ir/FR-358
+    type: references
 ---
 # FR-895: Assess a recorded protocol execution against its obligations in replay mode
 
@@ -128,11 +134,72 @@ key with different binding facts is an FR-737 identity contradiction and
 refuses the recording before any verdict. The registration key and the
 registry's `created` flag are not published.
 
+**Definition-qualified raw identity.** Compensation-attempt evidence, when
+present, SHALL be exactly `{definition}`, using the actual original checked
+compensation declaration identity already carried by activate/recovery. It is
+required when more than one checked definition applies to the observation's
+actual checked forward effect, even if the opaque registration labels differ.
+Omission is permitted only when the original checked owner proves exactly one
+applicable definition; an explicit invalid definition never falls back to it.
+Activate and recovery keep their required existing evidence shapes.
+
+For all three kinds, FSL SHALL admit evidence shape, exact structural definition
+resolution in the actual selected source/package protocol and applicability to
+the actual checked forward effect before any verdict, retained assessment/rows,
+safe projection or native prefix factory. Missing required evidence or definition
+refuses `invalid_runtime_input`/`missing-member` at its actual observation member;
+malformed structural identities retain the original shared key-reader typed
+error and available category-member locus: `Shape` names the definition root;
+`Package`, `Path` and `Ordinal` name its corresponding existing member; `Key`
+preserves its available `EmptyPackage`, `EmptyPath` or `OrdinalOutOfRange`
+member attribution. The reader carries no nested failing array index, so this
+rule promises none and requires no rescan, second parser/walker or dependency
+change. Allocation/admission failures retain their original typed owner.
+Foreign, unknown or same-protocol wrong-effect definitions refuse
+`invalid_runtime_input`/`invalid-value` at `/observations/<i>/evidence/definition`;
+extra evidence fields retain closed-shape `invalid-value` at the actual member.
+These ordinary raw refusals retain no assessment/rows. This deliberately moves
+foreign/effect-inapplicable activate/recovery definitions to ordinary admission,
+rather than preserving the former post-raw retained-row boundary.
+
+The raw grouping scope SHALL include the original workflow key, actual admitted
+checked definition, opaque registration label and actual registration/effect
+generation. A compensation attempt retains its supplied attempt key inside that
+same scope; `retry_of` resolves only inside that definition-qualified registration
+lifetime. The one actual business-effect observation applies to all checked
+definitions for its effect without duplication or per-definition relabeling.
+Attempts and recoveries join only their admitted definition and registration
+scope, never a same-effect definition/label cross-product. Equal complete
+qualified keys and equal admitted facts replay once with the first original
+representative; different facts retain the existing first-differing-member
+contradiction, including outcome precedence. The same labels under another actual
+definition are distinct subjects, not replay or a contradiction. A native ordinal,
+last activation, label convention, offered transition or rendered name supplies
+neither declaration qualification nor an actual generation.
+
+After raw qualification, a wrong genuine native template, registration, thread,
+generation, checkpoint, trigger, record or capture SHALL remain the exact
+post-raw lifecycle-evidence refusal with the same actual admitted assessment and
+funded safe rows, not a reassignment to another definition. Original resource,
+allocation, unavailable-owner, poison and cancellation failures retain their
+actual typed owner and phase. Direct raw calls retain ordinary original checked
+admission without acquiring native proof authority; genuine-package resolution
+uses its actual held declaration/template owners, never source reconstruction.
+
 The entry's `witness` contains the registering effect observation, followed
 by that registration's compensation-attempt and recovery observations in
 observation order, followed by its selected commit observation when one was
 observed. It carries this evidence for every verdict. Replaying the same
 complete registration identity adds neither an entry nor a witness index.
+Each compensation-attempt observation SHALL supply its original FR-236
+`outcome`: `successful`, `failed`, `timed-out` or `pending`. Missing labels
+refuse `invalid_runtime_input`/`missing-member`; another spelling refuses
+`invalid_runtime_input`/`invalid-value`, naming the observation before verdicts.
+The first admitted effect remains first and the selected commit remains last
+even when their array indices precede or follow the middle segment differently;
+only the distinct attempt and recovery representatives in that middle segment
+are merged by numeric observation index. This presentation order SHALL NOT add
+causal edges to the independent `local_order` and correlation relation.
 
 For an entry with no violation shown, absence of its registration,
 forward-effect, compensation-effect or selected-commit input is `pending`
@@ -157,15 +224,74 @@ with `limit-reached`; the refused observation adds or changes no entry.
 **Result.** The item settles with the FR-360 labels:
 
 - `proved`, basis `closed-scope`, when every obligation is `satisfied`;
-- `refuted` when any obligation is `violated`. The counterexample is the
-  recording's prefix up to the first violating observation in causal order,
-  with an FSpec FR-351 record whose `trace_position` is that observation's
-  index;
+- `refuted` when any obligation is `violated`. An observation-decided
+  counterexample is the recording's prefix up to the first violating
+  observation in causal order, with an FSpec FR-351 record whose
+  `trace_position` is that observation's actual array index within the retained
+  counterexample recording. A closed-absence
+  decision follows the rule below;
 - `inconclusive`, cause `open-history`, otherwise.
 
 The record lists every obligation's verdict, with FR-893's outcome facts
 and FR-894's duplicate kinds. Every causal-order verdict, `satisfied` or
 `violated`, names its two observations as `witness` `[receiving, sending]`.
+
+**Recording index scopes.** When the counterexample retains a compact causal
+prefix, its published position and the FR-351 `trace_position` SHALL name the
+deciding observation's index in that prefix's `observations` array, not its causal
+rank. The original recording assessment's position, obligation witnesses and
+compensation-attempt indices SHALL remain in the original assessed recording's
+array scope. The producer SHALL retain the actual ordered kept-original-index
+association privately and explicitly translate the counterexample position and
+every observation-index reference carried by the projected recording into the
+compact array scope. This includes retained local-order, correlation and lifecycle
+bindings and any existing observation-indexed selection/workflow binding supplied
+with public replay; their checked identities and native transition identities
+remain unchanged. Original-context validation SHALL verify that translation
+against the actual original assessment and admitted prefix.
+The public raw replay reader SHALL assess the supplied compact recording in its
+own array scope; neither
+supplied metadata nor a claimed original position confers the private original
+association. No new wire index, sparse array, full-recording fallback, default
+position or implicit renumbering supplies it. Closed-absence decisions keep their
+absent position under the rule below.
+
+**Closed-absence counterexamples.** When a refutation is decided by missing
+evidence under that obligation's existing closed-recording rule and has no
+deciding observation, the producer SHALL retain the actual deciding obligation,
+its `missing` cause, empty witness and actual closing evidence. Missing Finish
+requires the declared Finish and complete closure scope; a missing window-clock
+reading follows the window rule, which requires a closed recording and does
+not acquire the Finish rule's complete-scope prerequisite. An open counterpart
+remains pending. Native lifecycle coverage is independent of these verdicts:
+complete coverage of a live instance's observed event prefix need not include
+Finish and does not turn a missing Finish into an input error.
+
+The separating witness SHALL omit `trace_position` for exactly this decision
+with no observation position. Its deciding element is the canonical identity
+of the actual checked obligated node, including the declared Finish for its
+absence or the actual await/compensation subject for a missing clock reading.
+The producer SHALL retain that checked association before publication sorting,
+including for aggregate obligation rows; a rendered row, protocol definition,
+recording label or another observation supplies no substitute node or position.
+If that actual binding is unavailable, the producer SHALL retain the typed
+unavailable boundary rather than publish a substitute witness. Its value path
+copies the caller's assessed root with empty `steps`; inapplicable quantifier,
+collection index and comparison components remain absent.
+
+The counterexample SHALL retain the closed causal scope that establishes that
+absence, including its actual closure and premises. For a batch absence that
+scope is the final observation prefix, not a default whole-wrapper replacement
+for an unavailable position. Observation-decided counterexamples retain their
+actual shorter prefix when applicable. The existing recording fields may be
+re-encoded from admitted typed values with exact semantic identities and original
+observation-index associations; input whitespace, escape and numeric token
+spellings are not retention requirements. Original-byte duplicate, header and
+identity admission still precedes retention. No sparse observation array, new
+index wire, closure observation, index zero or prefix-length sentinel is added.
+Replay SHALL check the actual decisive checked subject, absence prerequisites,
+closed causal scope and optional position, rather than accept `refuted` plus
+an absent position alone.
 
 **Enabledness predecessors.** Each rule below is one requirement.
 
@@ -297,6 +423,32 @@ obligation. One verdict per obligation, rather than one per recording, tells
 the user which promise was broken. `pending` keeps an open recording from
 looking like success, which FSpec FR-059-AC-3 requires.
 
+## Behavior
+
+### Native recording-prefix ownership admission
+
+1. When the original selected recording operation retains an authentic initial `ProtocolState` or a matched successor's `ProtocolState` and `ProtocolTransition` for lifecycle assessment, FSL SHALL admit that projection's owned logical footprint against the operation's **original cumulative native-join `Storage` allowance**, before transferring those objects into the retained prefix. Ownership inspection SHALL spend that same original native-join `Work` allowance before its inspections. The operation SHALL retain the original ReferenceBudget, identity limits, cancellation handle, configured limits and already admitted spend. This subsection grants no reset, implicit resume, refund, replacement ledger, new setting or fresh engine execution.
+
+2. The logical footprint SHALL count one unit for each retained top-level state/transition row, each owned container, each initialized sequence/set element or map entry, each separately owned Box and each retained shared handle. Independently owned child containers and payload buffers add their own units. An inline scalar/record field is covered by its containing row/element; optional inline fields and scalar machine words add no container charge. Every owned text or binary buffer SHALL additionally count its byte length. An empty owned container/buffer counts its container unit; spare capacity and allocator overhead add no logical units. Static strings and borrowed fields add no storage. A tuple map entry counts once as the entry, with its separately owned key/value payloads counted by their own ownership rules; do not count its inline key/value fields again.
+
+3. An owned mathematical Integer component SHALL contribute one scalar payload unit plus `ceil(magnitude_bits / 8)` logical bytes, including inline integers, with zero's existing bit length of one. Rational components are numerator and denominator; Decimal components are the stored representation coefficient and the separately stored normalized coefficient; Quantity contributes its magnitude components and owned compound-unit term container/entries/exponents. This is the existing native logical-magnitude convention, not a claim that a copy or decimal conversion occurred. Native representation caches, host limb padding and capacity add no units. No lazy numeric image SHALL be materialized to inspect this footprint. Original scalar representation/magnitude policy still applies wherever its existing owner requires it.
+
+4. A moved Text SHALL count its original payload buffer, source-literal spelling when present, and only an actually separately owned normalized retained buffer. `retained_storage() == None` contributes no second payload. A moved Reference SHALL count its owned universe Box, its structural NodeKey handle, its owned effective-identity chain container/entries/text and its object-id text. NodeKey descendants remain shared and SHALL NOT be traversed. A direct enum member counts its NodeKey handle and owned case text. ClockReference counts its universe Box/NodeKey handle and owned place text. A direct owned ValueType, if actually present in retained material, uses the same shallow ownership rule for its owned scalar bounds, enum/effective-identity/unit payloads; its Arc-backed nested type is one handle.
+
+5. Each immutable shared handle SHALL count once at each retained occurrence and SHALL terminate ownership inspection at that handle. This applies to Exact Option/Composite/Union/Collection/Map payloads, Population handles, nested Arc ValueTypes, structural NodeKey storage, model population/object Arc graphs, `Enc::Shared` and the model key memo. The rule is independent of strong count, pointer equality, payload equality and depth. A sole surviving Arc remains a shared representation for this logical tariff. No descendant traversal, graph-wide dedup table, `Arc::make_mut`, clone or materialization SHALL be introduced to calculate the charge. Actual copy-on-write performed later remains charged by its original owner before copying.
+
+6. A state row SHALL include all its directly owned material, including its ModelSimState's population-map keys/Arc handles, extents, provenance/anchor/effect data, protocol instances, captures, environments, thread paths, pending accesses/reads, roles, loops, queues/entry byte buffers, pending sends, registrations/attempt facts/compensating threads, initial findings and memory component. A transition row SHALL include all its directly owned fields, including optional binder record, removed queue data, send record, carried memory text, actor, visibility/access/race data, children, flow and message/delivery/effect identities. Canonical identity projection alone SHALL NOT stand in for ownership inspection: nonidentity reporting fields also own storage. Owned Enc/JSON tree containers and strings are included; shared Enc payloads terminate inspection as in rule 5.
+
+7. Transfer policy SHALL be by retained ownership occurrence, not allocation occurrence. First transfer from engine initial/expansion output to a prefix checkpoint incurs the complete shallow logical row footprint even when Rust moves it without allocating. Earlier engine evaluation/copy/physical-allocation charges do not discharge this projection-retention charge. Once admitted, moving **that same retained row** between the prefix's own containers or borrowing it for coverage/read-back adds no second row-footprint charge. Each new container/entry/handle introduced by such a move still incurs its own charge. A genuinely copied row or a second retained checkpoint row incurs a complete row charge, even if content/key matches another; shared descendants remain handles. Genuine equal observation replay that adds no native checkpoint adds no state/transition row. No value equality, allocation address or host-dependent pointer identity selects a discount. No later drop refunds spend.
+
+8. The prefix SHALL admit its position/transition containers and initialized entries, full-key buffers, separately created Arc allocations/handles, matcher buffers, original reader/writer arenas and ownership-inspection task storage **before** their allocation, initialized append or retention. A buffer's first ownership counts one container; subsequent appends count newly retained bytes/elements, including appends within spare capacity, without rebilling its already admitted prefix. Reallocation preserves prior logical ownership; its actual full-capacity native reservation retains the original physical-allocation policy and failure. No universal capacity-to-logical-storage conversion is introduced here. A key moved from its already admitted output buffer into its admitted Arc wrapper is the same buffer and adds no second byte charge. Each separately owned key copy does. Existing key/result callbacks retain their original caller units and purposes; temporary scratch never becomes emitted-result work merely to fund it.
+
+9. Before inspecting a retained struct/enum or a child container entry, the ownership visitor SHALL admit one Work unit for that visit. Before reading a dynamic buffer's borrowed length or a scalar/identity component's borrowed ownership metadata, it SHALL admit one Work unit for that metadata visit. Repeated physical inspections spend again; already charged inspection is not repeated solely for a second estimator. Reading a borrowed length does not scan/copy its bytes and SHALL NOT be reported as byte-copy work. Any actual string comparison/scan, identity writer or numeric operation retains its original work schedule in addition to this visitor's inspections. Traversal order is declared field order and the container's existing iterator/index order. The visitor SHALL poll the original Cancel at admission boundaries and before advancing each owned-entry loop. It SHALL check the next logical charge before the corresponding ownership transfer; a denied inspection performs no inspection and a denied retention publishes no retained prefix.
+
+10. The selected Sc component SHALL contribute **zero dynamic ownership units**: ScComponent is empty and its inline marker is covered by its state row. Its owner SHALL inspect no serialization to establish that constant. The full canonical protocol key still retains Sc's unchanged encoded member. Another memory mode SHALL remain explicitly unsupported for this prefix until its actual selected owner supplies a funded shallow ownership hook; the factory SHALL NOT substitute Sc or call `MemoryModel::retained_component_bytes`'s allocating default as an inspection shortcut.
+
+11. The first original unpaid charge, poison, cancellation, checked counter/size overflow or native allocation refusal SHALL stop the projection with its existing typed owner cause, original configured bound/attempt/locus and admitted prefix. A later Cancel SHALL NOT overwrite an already latched admission or physical failure. No failed prefix or partial ownership scan confers lifecycle authority. Native `Storage` logical units SHALL NOT replace, offset or reset FR-255's separate `analysis.retained_bytes` length/fixed-entry formula, engine/model/evaluation limits, semantic result accounting or physical reservation policy. The prior incomplete-input/raw-row behavior remains the lifecycle-publication boundary, not a fabricated complete prefix after a resource stop.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -351,6 +503,20 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-48 | An untriggered forward effect is `pending` with `awaiting` while closure is open and `satisfied` without `awaiting` when closed. Missing registration, forward-effect, compensation-effect or selected-commit inputs on an open entry produce the corresponding ordered `awaiting` values; a closed entry has none. Missing recovery state remains pending or violated by FR-057-AC-4 and carries no `awaiting`. | Test |
 | FR-895-AC-49 | The three compensation ordering violations are reported in fixed order without repeats; any of them makes cause `misordered`. A commit other than the selected commit, or `commit never`, produces no after-commit violation. | Test |
 | FR-895-AC-50 | An attempt beyond the authored retry maximum publishes `retry-bound-exceeded` with cause `unexpected`, not `duplicated`; replaying an in-bound attempt key adds no violation, and an exact-bound registration is not violated. Batch and settled incremental assessment agree. | Test |
+| FR-895-AC-51 | Effect 0, failed attempt 1, successful recovery 2, successful retry 3, equal replay of attempt 1 at 4, equal replay of recovery 2 at 5 and selected commit 6 publish compensation witness `[0,1,2,3,6]`. Permuting the array to original positions `[6,2,3,0,1,4,5]` and remapping local order publishes `[3,1,2,4,0]` with unchanged causal verdict; effect remains first and selected commit last. | Test |
+| FR-895-AC-52 | An observed await or compensation attempt with no reading of its declared window clock publishes window witness `[]`, pending while open and violated/missing when closed. An evaluated in-range or out-of-range reading publishes that observation's index. An absent await observation also publishes `[]`; it never acquires another observation's index. | Test |
+| FR-895-AC-53 | A compensation-attempt observation without `outcome` refuses `invalid_runtime_input`/`missing-member` at that observation; `recovered`, `Successful` and the empty string refuse `invalid_runtime_input`/`invalid-value`. The four exact FR-236 labels are admitted and retained without substitution. | Test |
+
+| FR-895-AC-54 | An authentic initial state and successor transferred without cloning incur their complete shallow owned state/transition footprints before retention. An extra directly owned map entry, thread-path string, capture scalar or transition reporting buffer increases the charge by the rule above even when no allocation occurs at transfer. Moving an already admitted row within its prefix adds only newly introduced container/entry/handle charges; a second copied/equal-key checkpoint row incurs another row footprint. | Test |
+| FR-895-AC-55 | Replacing a shared Exact collection with a much deeper/larger shared collection, or retaining the same population/node/memo payload behind an equal number of handles, leaves ownership-visitor Work and Storage unchanged below those handles; adding another retained handle increases the handle charge. No deep retained estimator, clone, serialization or lazy numeric image is invoked. Direct owned strings/bytes, compound units, Reference effective chains, Text's separately owned normalization buffer and original-vs-alias Text cases retain their declared distinct footprints. | Test |
+| FR-895-AC-56 | A successful original source prefix and equivalent admitted-package prefix preserve native transitions/full keys and lifecycle/coverage results under ample resources. Fresh exact combined native Work/Storage limits succeed; one short in either resource denies before the corresponding visit/retention. Two prefixes that fit individually exceed a shared original allowance when their combined charge does; no fresh or replenished budget is used. | Test |
+| FR-895-AC-57 | Preconsumed original native allowance remains consumed. A preexisting first unpaid/poisoned state performs no new work/allocation; later calls retain its original resource, amount, configured bound and non-owning locus without implicit resume. Requested/Deadline cancellation before entry or during a later owned-entry visit preserves the same original cause and returns no authoritative prefix. Checked logical/capacity overflow and injected allocator failure retain their distinct existing failures and original requested amount; later cancellation does not replace an earlier failure. | Test |
+| FR-895-AC-58 | Container/entry/key/chunk/Arc/scratch admission occurs before each relevant reserve or initialized append, including appends within spare capacity. Moving a funded key buffer into its Arc wrapper does not rebill its bytes; a second copied key does. Reallocation retains its existing full physical request without refund or logical prefix rebilling. Increasing spare capacity alone changes no logical retained footprint. An ownership-walk task-stack denial occurs before its growth; no post-charge estimator is used. | Test |
+| FR-895-AC-59 | Sc supplies constant zero dynamic component ownership without invoking its serializer for the footprint, while retaining its original full-key bytes. A memory owner without a funded ownership hook returns the original typed unsupported capability boundary and never executes as Sc. Existing FR-255 retained-byte, engine/model/evaluation and result-admission controls preserve their own units, effective limits, stops and cumulative scopes. | Test |
+| FR-895-AC-60 | Original source and genuine-package recordings with actual complete native coverage of an origin event prefix, no registrations, a declared but unobserved Finish and a closed complete closure scope retain the raw refuted closure obligation with `missing`, witness `[]`, the actual checked Finish node and no separating-witness trace position. The corresponding open recording stays pending. A closed missing window-clock reading retains its actual await/compensation subject and absent position under the window rule without importing the Finish complete-scope prerequisite; an actual evaluated reading retains its actual index. Counterexample and replay preserve the exact deciding checked association, actual closed causal scope and original index associations. An observed violation retains its actual causal prefix; no zero, prefix length, other observation, full-wrapper fallback or invented node supplies missing evidence. Semantic re-encoding preserves admitted facts while original raw duplicate/header/identity defects still refuse. | Test |
+| FR-895-AC-61 | Source and genuine-package observation-decided refutations with original array `[A,B,P,D]`, actual causal order `[2,3,0,1]` and deciding observation D at original index 3 retain the causal prefix with kept-original indices `[2,3]` as compact `[P,D]`: published counterexample and FR-351 position are 1, while original assessment/witness/attempt references to D remain 3. Permuting the same facts to `[D,A,P,B]` and remapping original relationships to causal order `[2,0,1,3]` retains kept indices `[0,2]` as compact `[D,P]` with local order `[1,0]`: original and compact D positions are 0 while its causal rank is 1. Public raw replay reproduces at the compact array position and rejects an incorrect original index or causal rank; original-context reading verifies the actual private kept association and rejects foreign mappings. All projected local-order, correlation, lifecycle and supplied selection/workflow observation references share the compact scope; original result rows stay in original scope and actual checked/native transition identities are unchanged. | Test |
+| FR-895-AC-62 | Source and genuine-package recordings with two actual checked compensation definitions A/B for one business effect, shared opaque registration label and shared attempt label produce exactly two definition-qualified registration rows, each with its own supplied attempt outcome and recovery, without cross-product or merged identity. Equal replay under one qualified key adds no row/attempt/witness and keeps the first original representative; outcome mutation under that key refuses at the later /outcome, while the same labels under another valid definition remain distinct. retry_of stays inside its qualified lifetime. Interleaving A/B observations preserves definition-local outcomes, effect-first/original-index-middle/commit-last witnesses and original decision order without extra native physical steps; reused non-live native ordinals do not merge business-effect generations. Actual covered Recovered/Unrecovered statuses yield PartiallyRecovered, while a third actual Activated registration with a live thread supplies Pending precedence only after full native coverage, never from missing evidence. | Test |
+| FR-895-AC-63 | Source and genuine-package attempt observations with multiple applicable checked definitions require closed evidence `{definition}` even when registration labels differ; genuine unique-definition omission and explicit matching definition produce identical raw rows, with no explicit-invalid fallback. On compensation-attempt, activate and recovery, foreign/unknown/wrong-effect definition and missing/shape failures refuse ordinary recording admission at the exact evidence/definition or failing member before any rows or native factory; old activation/recovery foreign-definition controls now assert no retained rows. Pair those with a raw-admitted A observation bound to a genuine B native transition: the exact post-raw refusal retains the actual A assessment/rows rather than reassigning them. Existing checkpoint, trigger, record and capture native mismatches retain their post-raw boundary; actual budget, allocation, unavailable-owner, poison and cancellation sources retain their own phase and typed cause. | Test |
 
 ## Dependencies
 
@@ -364,3 +530,10 @@ looking like success, which FSpec FR-059-AC-3 requires.
 - [FR-896](FR-896-decide-a-global-conformance-claim-over-the-protocol-system-or-a-recording.md):
   the item that selects replay mode.
 - FSpec FR-059, FR-247 and FR-737.
+
+- [FR-255](FR-255-name-the-setting-that-raises-a-reached-limit.md):
+  the separate retained exploration allowance and original engine limits.
+- [FR-531](FR-531-evaluate-from-a-checked-package-read-from-its-bytes-alone.md):
+  original-budget materialization and borrowed ownership boundaries.
+- [Contract IR FR-358](ix://agent-ix/filament-contract-ir/FR-358):
+  the cumulative native logical Work and Storage allowance.

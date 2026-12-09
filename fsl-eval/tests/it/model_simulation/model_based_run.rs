@@ -102,7 +102,7 @@ fn passing_run_reports_native_operation_coverage() {
         100,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -115,7 +115,7 @@ fn passing_run_reports_native_operation_coverage() {
         100,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -213,7 +213,7 @@ fn bounded_run_reports_unreachable_within_bound() {
         100,
         3,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -275,7 +275,7 @@ fn add_big_world() -> World {
 }
 
 fn add_big_run(bits: u64, max_cases: u64) -> fsl_eval::simulation::model::ModelBasedTestResult {
-    let limits = Limits::default()
+    let limits = ExplorationLimits::default()
         .with_max_states(1_000)
         .with_max_transitions(50_000);
     add_big_run_within(bits, max_cases, limits)
@@ -284,7 +284,7 @@ fn add_big_run(bits: u64, max_cases: u64) -> fsl_eval::simulation::model::ModelB
 fn add_big_run_within(
     bits: u64,
     max_cases: u64,
-    limits: Limits,
+    limits: ExplorationLimits,
 ) -> fsl_eval::simulation::model::ModelBasedTestResult {
     let mut world = add_big_world();
     let bytes = json!({
@@ -432,7 +432,7 @@ fn failing_run_retains_replayable_counterexample_without_losing_coverage() {
         100,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -468,7 +468,7 @@ fn missing_clause_is_rejected_instead_of_reported_tested() {
         100,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     );
@@ -497,7 +497,7 @@ fn zero_model_based_limits_are_rejected_before_sampling() {
                 max_cases,
                 max_trace_length,
                 10_000,
-                Limits::default()
+                ExplorationLimits::default()
                     .with_max_states(100)
                     .with_max_transitions(1_000),
             ),
@@ -525,7 +525,7 @@ fn max_value_bits_rejects_invalid_ranges_and_finite_only_models() {
                 8,
                 Some(bits),
                 10_000,
-                Limits::default()
+                ExplorationLimits::default()
                     .with_max_states(100)
                     .with_max_transitions(1_000),
             ),
@@ -544,7 +544,7 @@ fn max_value_bits_rejects_invalid_ranges_and_finite_only_models() {
             8,
             Some(8),
             10_000,
-            Limits::default()
+            ExplorationLimits::default()
                 .with_max_states(100)
                 .with_max_transitions(1_000),
         ),
@@ -580,7 +580,7 @@ fn an_unbounded_integer_parameter_uses_and_records_max_value_bits() {
             2,
             None,
             10_000,
-            Limits::default()
+            ExplorationLimits::default()
                 .with_max_states(100)
                 .with_max_transitions(1_000),
         ),
@@ -596,7 +596,7 @@ fn an_unbounded_integer_parameter_uses_and_records_max_value_bits() {
         2,
         Some(3),
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -657,7 +657,7 @@ fn value_function_boundaries_precede_seeded_cases_in_declared_parameter_order() 
         8,
         None,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -727,7 +727,7 @@ fn unbounded_value_function_uses_size_order_partitions_before_seeded_draws() {
         8,
         Some(8),
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -773,7 +773,7 @@ fn unbounded_value_function_uses_size_order_partitions_before_seeded_draws() {
         8,
         Some(8),
         10_000,
-        Limits::default(),
+        ExplorationLimits::default(),
     )
     .expect("a case budget may end within the partition prefix");
     assert_eq!(limited.counts.generated, 1);
@@ -813,7 +813,7 @@ fn text_value_draw_uses_the_exact_unicode_scalar_domain_index() {
         11,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -859,7 +859,7 @@ fn text_partitions_are_independent_of_max_value_bits() {
             8,
             Some(bits),
             10_000,
-            Limits::default()
+            ExplorationLimits::default()
                 .with_max_states(100)
                 .with_max_transitions(1_000),
         )
@@ -947,7 +947,7 @@ fn text_value_cases_keep_normalization_partitions_and_seeded_members() {
         30,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -1007,7 +1007,7 @@ fn text_value_cases_keep_normalization_partitions_and_seeded_members() {
         12,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -1068,7 +1068,7 @@ fn unbounded_value_failure_shrinks_to_the_least_failing_integer() {
         8,
         Some(8),
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -1114,7 +1114,7 @@ fn value_shrinking_revisits_earlier_parameters_until_one_minimal() {
             100,
             8,
             10_000,
-            Limits::default(),
+            ExplorationLimits::default(),
         )
         .expect("the seeded value run");
         let Some(ModelBasedCounterexample::ValueAssignment(assignment)) = result.counterexample
@@ -1134,7 +1134,7 @@ fn value_shrinking_revisits_earlier_parameters_until_one_minimal() {
         let replay = world
             .package
             .call(
-                &fsl_eval::value::QualifiedName::unqualified("Coupled").expect("function name"),
+                &fsl_foundation::QualifiedName::unqualified("Coupled").expect("function name"),
                 assignment,
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &mut filament_exact::Meter::new(UNLIMITED),
@@ -1171,7 +1171,7 @@ fn a_model_based_precondition_treats_false_as_a_passing_point() {
         40,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -1208,7 +1208,7 @@ fn a_run_with_only_no_check_point_discards_is_inconclusive_exit_22() {
         20,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -1255,7 +1255,7 @@ fn a_model_based_postcondition_is_checked_on_its_applied_step() {
         40,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -1315,7 +1315,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
         100,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -1329,7 +1329,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
         100,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -1355,7 +1355,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
         100,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(1)
             .with_max_transitions(1_000),
     )
@@ -1498,7 +1498,7 @@ fn root_admission_disagreement_is_a_failed_result_record() {
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
-        exploration: Limits::default()
+        exploration: ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
         position_limit: 10_000,
@@ -1604,7 +1604,7 @@ fn text_domain_work_limits_settle_a_record_before_any_case() {
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             emit: fsl_package::EmitLimits::fixture(),
-            exploration: Limits::default(),
+            exploration: ExplorationLimits::default(),
             position_limit: 10_000,
         };
         let result = fsl_eval::simulation::model::run_model_based_test(
@@ -1616,7 +1616,7 @@ fn text_domain_work_limits_settle_a_record_before_any_case() {
         .expect("resource exhaustion is a run record");
         assert_eq!(result.limits.accounting.work_units, work);
         assert_eq!(result.limits.positions, 10_000);
-        assert_eq!(result.limits.exploration, Limits::default());
+        assert_eq!(result.limits.exploration, ExplorationLimits::default());
         assert_eq!(result.result, expected);
         assert!(result.provenance.size_bounded.is_empty());
         if expected == ModelBasedTestEvidence::Incomplete {
@@ -1681,7 +1681,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
-        exploration: Limits::default(),
+        exploration: ExplorationLimits::default(),
         position_limit: 10_000,
     };
     let cancel = filament_exact::Cancel::new();
@@ -1787,7 +1787,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
-        exploration: Limits::default(),
+        exploration: ExplorationLimits::default(),
         position_limit: 10_000,
     };
     let with_length = fsl_eval::simulation::model::run_model_based_test(
@@ -1839,7 +1839,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     request.max_cases = 100;
     request.max_trace_length = Some(8);
     request.max_value_bits = None;
-    request.exploration = Limits::default()
+    request.exploration = ExplorationLimits::default()
         .with_max_states(100)
         .with_max_transitions(1_000);
     let native_result = fsl_eval::simulation::model::run_model_based_test(
@@ -1865,7 +1865,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         ));
     }
 
-    request.exploration = Limits::default()
+    request.exploration = ExplorationLimits::default()
         .with_max_states(1)
         .with_max_transitions(1_000);
     let limited_result = fsl_eval::simulation::model::run_model_based_test(
@@ -1945,7 +1945,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
-        exploration: Limits::default(),
+        exploration: ExplorationLimits::default(),
         position_limit: 10_000,
     };
     let refusal = fsl_eval::simulation::model::run_model_based_test(
@@ -2059,7 +2059,7 @@ fn jam_postcondition_discards_unrelated_inc_partition_cases() {
         100,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -2115,7 +2115,7 @@ fn jam_postcondition_discards_unrelated_inc_partition_cases() {
         8,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -2153,7 +2153,7 @@ fn temporal_clause_uses_its_checked_profile_and_model_letters() {
         1,
         5,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -2190,7 +2190,7 @@ fn temporal_clause_reads_captures_from_the_activation_state() {
         1,
         1,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -2221,7 +2221,7 @@ fn temporal_violation_shrinks_and_retains_the_same_clause_failure() {
         1,
         5,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -2280,7 +2280,7 @@ fn every_work_bound_settles_incomplete_or_reports_the_unbounded_result() {
                 4,
                 3,
                 10_000,
-                Limits::default()
+                ExplorationLimits::default()
                     .with_max_states(100)
                     .with_max_transitions(1_000),
             )
@@ -2375,7 +2375,7 @@ fn counter_temporal_run(
         4,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -2499,7 +2499,7 @@ fn undefined_precondition_run(
         8,
         4,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -2561,7 +2561,7 @@ fn stepped_temporal_run(max_steps: u64) -> fsl_eval::simulation::model::ModelBas
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
-        exploration: Limits::default()
+        exploration: ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
         position_limit: 10_000,
@@ -2653,7 +2653,7 @@ fn an_undetermined_operation_carries_stopped_by_alone() {
         100,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(1)
             .with_max_transitions(1_000),
     )
@@ -2714,7 +2714,9 @@ fn the_first_value_bound_cut_names_its_prefix_and_application() {
 #[trace("FSpec-TC-2004", "FSpec-FR-190-AC-43")]
 #[test]
 fn an_exploration_limit_still_writes_the_first_value_bound_cut() {
-    let limits = Limits::default().with_max_states(1).with_max_transitions(1);
+    let limits = ExplorationLimits::default()
+        .with_max_states(1)
+        .with_max_transitions(1);
     let result = add_big_run_within(8, 100, limits);
     let cuts = &result.provenance.value_bound_cuts;
     assert!(cuts.count >= 1);
@@ -2769,7 +2771,7 @@ fn kernel_run(
         40,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -2879,7 +2881,7 @@ fn a_state_clause_trace_names_its_initial_state_and_bound_object() {
         100,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -2957,7 +2959,7 @@ fn a_liveness_clause_is_never_refuted_by_a_trace_cut_at_a_non_terminal_state() {
         30,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -3015,7 +3017,7 @@ fn a_liveness_clause_false_at_a_terminal_state_is_the_terminal_stutter_lasso() {
         30,
         8,
         10_000,
-        Limits::default()
+        ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
     )
@@ -3224,7 +3226,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         100,
         8,
         10_000,
-        Limits::default(),
+        ExplorationLimits::default(),
     )
     .unwrap();
     let repeated = run_model_based_state_invariant(
@@ -3235,7 +3237,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         100,
         8,
         10_000,
-        Limits::default(),
+        ExplorationLimits::default(),
     )
     .unwrap();
     assert_eq!(first.result, ModelBasedTestEvidence::Tested);
@@ -3322,9 +3324,9 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         1,
         8,
         10_000,
-        Limits {
+        ExplorationLimits {
             max_states: 1,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
     )
     .unwrap();
@@ -3393,7 +3395,7 @@ fn no_initial_subject_requires_a_population_bound_before_generation() {
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
-        exploration: Limits::default(),
+        exploration: ExplorationLimits::default(),
         position_limit: 10_000,
     };
     let refusal = fsl_eval::simulation::model::run_model_based_test(
@@ -3447,9 +3449,9 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
             1,
             8,
             10_000,
-            Limits {
+            ExplorationLimits {
                 max_states: budget,
-                ..Limits::default()
+                ..ExplorationLimits::default()
             },
         )
         .unwrap();
@@ -3492,9 +3494,9 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
         1,
         8,
         10_000,
-        Limits {
+        ExplorationLimits {
             max_states: 1,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
     )
     .unwrap();
@@ -3527,9 +3529,9 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
         1,
         8,
         10_000,
-        Limits {
+        ExplorationLimits {
             max_states: 1,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
     )
     .unwrap();
@@ -3548,9 +3550,9 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
         1,
         8,
         10_000,
-        Limits {
+        ExplorationLimits {
             max_states: 4,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
     )
     .unwrap();
@@ -3649,9 +3651,9 @@ fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
         1,
         8,
         10_000,
-        Limits {
+        ExplorationLimits {
             max_states: 4,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
     )
     .unwrap();
@@ -3681,9 +3683,9 @@ fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
         100,
         8,
         10_000,
-        Limits {
+        ExplorationLimits {
             max_states: 4,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
     )
     .unwrap();
@@ -3725,9 +3727,9 @@ fn no_initial_native_invariant_undefined_retains_its_undetermined_outcome() {
         1,
         8,
         10_000,
-        Limits {
+        ExplorationLimits {
             max_states: 4,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
     )
     .unwrap_err();

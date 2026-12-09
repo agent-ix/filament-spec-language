@@ -10,9 +10,9 @@
 //! package:
 //!
 //! * [`ValueTarget::select`] reads the claim's function and occurrence and
-//!   refuses a claim that selects no form ([`Selection::NoForm`]);
+//!   refuses a claim that selects no form ([`ValueCheckSelection::NoForm`]);
 //! * [`ValueTarget::evaluate`] evaluates one [`Assignment`] and reports a
-//!   [`Verdict`];
+//!   [`ValueCheckVerdict`];
 //! * [`ValueTarget::replay`] re-evaluates a violating assignment and returns
 //!   a [`ReproducedViolation`] only when the same violation recurs. That
 //!   token is the only evidence [`crate::TerminalRecord::refuted_by_assignment`]
@@ -35,17 +35,19 @@
 
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
-    Cancel, CancelCause, Incomplete, Integer, IntegerInterval, Meter, NodeKey, Outcome, Role,
-    Undefined, Value, ValueType,
+    Cancel, Integer, IntegerInterval, Meter, NodeKey, Outcome, Role, Undefined, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
+use fsl_foundation::budget::BudgetStop;
+use fsl_foundation::QualifiedName;
 use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackage};
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use std::sync::Arc;
 
 use crate::limits::AccountingLimits;
 use crate::spine::kernel_undefined_reason;
@@ -74,7 +76,7 @@ impl ClaimForm {
 
 /// Why a claim selects no evaluable target.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Selection {
+pub enum ValueCheckSelection {
     /// The claim's node and occurrence select none of the forms, or select a
     /// node the package does not hold: `declined` `invalid-input` (FSpec
     /// FR-483 "The check input").
@@ -91,7 +93,7 @@ pub enum Selection {
 pub enum PackageSelection {
     /// The claim selects no form, or the package breaks an invariant, as on
     /// the source route.
-    Selection(Selection),
+    Selection(ValueCheckSelection),
     /// The package's function does not project to an evaluator form: a
     /// parameter or result type, or a body operation, the reader has no form
     /// for.
@@ -178,18 +180,9 @@ pub struct Violation {
     pub undefined: Option<UndefinedAt>,
 }
 
-/// Why an evaluation stopped before a verdict.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Stop {
-    /// A scalar accounting counter was denied.
-    Meter(Incomplete),
-    /// The caller cancelled, or its deadline ended the run.
-    Cancelled(CancelCause),
-}
-
 /// What evaluating one assignment showed.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Verdict {
+pub enum ValueCheckVerdict {
     /// The goal holds at the assignment.
     Holds,
     /// The goal is false or undefined at the assignment.
@@ -199,7 +192,7 @@ pub enum Verdict {
     /// selected occurrence.
     NotDecisive,
     /// The evaluation stopped.
-    Stopped(Stop),
+    Stopped(BudgetStop),
     /// A called function body is outside the checked package closure.
     CallNotEvaluable,
     /// A function body could not start within the remaining `max_cases`.
@@ -290,9 +283,34 @@ pub struct ValueTarget<'p> {
     extent: Option<fsl_semantics::family::ClaimExtent>,
     parameters: Vec<TargetParameter>,
     limits: AccountingLimits,
+    scalar_smt_identity: Arc<()>,
 }
 
 impl<'p> ValueTarget<'p> {
+    /// The source-checked evaluator and graph for an authentic scalar SMT
+    /// selection. Admitted package readers are handled by the package route
+    /// rather than manufacturing source identities.
+    pub(crate) fn scalar_smt_source(
+        &self,
+    ) -> Option<(
+        &'p fsl_semantics::check::FslCheckedGraph,
+        fsl_semantics::source::CheckedNode<'p>,
+    )> {
+        let Evaluator::Source(package) = self.evaluator else {
+            return None;
+        };
+        let graph = package.graph();
+        let function = graph.callable(&self.name.render_dotted())?;
+        let state = graph.function_by_identity(function.identity)?;
+        Some((graph, state.body))
+    }
+
+    /// Opaque identity for an FR-1065 query bound to this exact target and
+    /// its retained package, profile, and definition context.
+    pub(crate) fn scalar_smt_identity(&self) -> Arc<()> {
+        Arc::clone(&self.scalar_smt_identity)
+    }
+
     /// The target of the claim at `claim` of the function named `function`.
     ///
     /// A `Boolean` function's body expression node at occurrence role
@@ -302,15 +320,19 @@ impl<'p> ValueTarget<'p> {
     ///
     /// # Errors
     ///
-    /// [`Selection`] names why the claim selects no evaluable target.
+    /// [`ValueCheckSelection`] names why the claim selects no evaluable target.
+    #[implements("FR-1065-AC-6")]
     pub fn select(
         package: &'p CheckedPackage,
         function: &str,
         claim: &OccurrenceKey,
-    ) -> Result<Self, Selection> {
+    ) -> Result<Self, ValueCheckSelection> {
         let graph = package.graph();
-        let fault = |invariant| Selection::Fault(InternalFault::new("value-check", invariant));
-        let callable = graph.callable(function).ok_or(Selection::NoForm)?;
+        let fault =
+            |invariant| ValueCheckSelection::Fault(InternalFault::new("value-check", invariant));
+        let callable = graph
+            .callable(function)
+            .ok_or(ValueCheckSelection::NoForm)?;
         let name = QualifiedName::unqualified(function)
             .map_err(|_| fault("function-name-is-an-identifier"))?;
         let semantic = graph.semantic_graph();
@@ -334,7 +356,7 @@ impl<'p> ValueTarget<'p> {
             });
         let form = if is_clause_key {
             if *callable.result != ValueType::Boolean {
-                return Err(Selection::NoForm);
+                return Err(ValueCheckSelection::NoForm);
             }
             ClaimForm::Clause
         } else {
@@ -343,14 +365,14 @@ impl<'p> ValueTarget<'p> {
                     && record.owner() == Some(function)
             });
             if !owned {
-                return Err(Selection::NoForm);
+                return Err(ValueCheckSelection::NoForm);
             }
             semantic
                 .node(claim.node().clone())
-                .ok_or(Selection::MissingNode)?;
+                .ok_or(ValueCheckSelection::MissingNode)?;
             graph
                 .occurrence(claim.node().clone(), claim.origin())
-                .ok_or(Selection::MissingNode)?;
+                .ok_or(ValueCheckSelection::MissingNode)?;
             ClaimForm::ScalarOperation
         };
         let types = graph.scope().types();
@@ -381,6 +403,7 @@ impl<'p> ValueTarget<'p> {
             extent: None,
             parameters,
             limits: AccountingLimits::default(),
+            scalar_smt_identity: Arc::new(()),
         })
     }
 
@@ -401,7 +424,7 @@ impl<'p> ValueTarget<'p> {
         claim: &OccurrenceKey,
     ) -> Result<Self, PackageSelection> {
         let fault = |invariant| {
-            PackageSelection::Selection(Selection::Fault(InternalFault::new(
+            PackageSelection::Selection(ValueCheckSelection::Fault(InternalFault::new(
                 "value-check",
                 invariant,
             )))
@@ -409,11 +432,11 @@ impl<'p> ValueTarget<'p> {
         let body = package
             .value_function_body(function)
             .map_err(PackageSelection::Unread)?
-            .ok_or(PackageSelection::Selection(Selection::NoForm))?;
+            .ok_or(PackageSelection::Selection(ValueCheckSelection::NoForm))?;
         let projection = package
             .project_value_function(function)
             .map_err(PackageSelection::Unread)?
-            .ok_or(PackageSelection::Selection(Selection::NoForm))?;
+            .ok_or(PackageSelection::Selection(ValueCheckSelection::NoForm))?;
         let selected = projection
             .selected_function()
             .ok_or_else(|| fault("projection-selects-its-function"))?;
@@ -450,13 +473,13 @@ impl<'p> ValueTarget<'p> {
         });
         let form = if is_clause_key {
             if *selected.result_type != ValueType::Boolean {
-                return Err(PackageSelection::Selection(Selection::NoForm));
+                return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
             }
             ClaimForm::Clause
         } else if record.is_some() {
             ClaimForm::ScalarOperation
         } else {
-            return Err(PackageSelection::Selection(Selection::NoForm));
+            return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
         };
         let world = package.world().map_err(|_| fault("package-world-reads"))?;
         let parameters = selected
@@ -491,7 +514,9 @@ impl<'p> ValueTarget<'p> {
             .find(|(_, occurrence)| *occurrence == claim)
             .map(|(location, _)| location.clone());
         if form == ClaimForm::ScalarOperation && claim_location.is_none() {
-            return Err(PackageSelection::Selection(Selection::MissingNode));
+            return Err(PackageSelection::Selection(
+                ValueCheckSelection::MissingNode,
+            ));
         }
         let expression = Role::new("expression");
         let loci = projection
@@ -510,6 +535,7 @@ impl<'p> ValueTarget<'p> {
             extent,
             parameters,
             limits: AccountingLimits::default(),
+            scalar_smt_identity: Arc::new(()),
         })
     }
 
@@ -526,8 +552,9 @@ impl<'p> ValueTarget<'p> {
     /// parameter's domain. A bound on a parameter that is not an integer one
     /// changes nothing.
     #[must_use]
-    #[implements("FSpec-FR-483-AC-2", "FSpec-FR-484-AC-8")]
+    #[implements("FSpec-FR-483-AC-2", "FSpec-FR-484-AC-8", "FR-1065-AC-6")]
     pub fn bounded(mut self, node: NodeKey, interval: &IntegerInterval) -> Self {
+        let mut changed = false;
         for parameter in &mut self.parameters {
             if parameter.node != node {
                 continue;
@@ -537,15 +564,20 @@ impl<'p> ValueTarget<'p> {
                     *declared = declared
                         .take()
                         .and_then(|declared| intersect(&declared, interval));
+                    changed = true;
                 }
                 ParameterDomain::Unbounded => {
                     parameter.domain = ParameterDomain::Integers(Some(interval.clone()));
+                    changed = true;
                 }
                 ParameterDomain::Boolean
                 | ParameterDomain::Values(_)
                 | ParameterDomain::Union(_)
                 | ParameterDomain::Unsupported(_) => {}
             }
+        }
+        if changed {
+            self.scalar_smt_identity = Arc::new(());
         }
         self
     }
@@ -562,9 +594,19 @@ impl<'p> ValueTarget<'p> {
         self.form
     }
 
+    /// The result domain recorded for a scalar-operation claim, if it has one.
+    pub fn result_bound(&self) -> Option<&ValueType> {
+        self.result_bound.as_ref()
+    }
+
     /// The claim's `{node, occurrence}`, the locus of every `where`.
     pub fn claim(&self) -> &OccurrenceKey {
         &self.claim
+    }
+
+    /// The checked function whose body contains this target.
+    pub fn function_name(&self) -> &QualifiedName {
+        &self.name
     }
 
     /// The function's parameters, in declared order.
@@ -608,7 +650,7 @@ impl<'p> ValueTarget<'p> {
         &self,
         assignment: &[Value],
         cancel: &Cancel,
-    ) -> Result<Verdict, InternalFault> {
+    ) -> Result<ValueCheckVerdict, InternalFault> {
         self.evaluate_with_case_budget(assignment, cancel, DEFAULT_MAX_CASES)
             .map(|(verdict, _)| verdict)
     }
@@ -622,9 +664,9 @@ impl<'p> ValueTarget<'p> {
         assignment: &[Value],
         cancel: &Cancel,
         function_case_limit: u64,
-    ) -> Result<(Verdict, u64), InternalFault> {
+    ) -> Result<(ValueCheckVerdict, u64), InternalFault> {
         if function_case_limit == 0 {
-            return Ok((Verdict::CaseLimit, 0));
+            return Ok((ValueCheckVerdict::CaseLimit, 0));
         }
         let mut meter = Meter::new(self.limits.0).with_cancel(cancel.clone());
         let objects = ObjectEnvironment::default().with_unresolved_references();
@@ -648,20 +690,20 @@ impl<'p> ValueTarget<'p> {
         let evaluation = match call.evaluation {
             Ok(evaluation) => evaluation,
             Err(CallFailure::Fault(_)) if function_case_limit_reached => {
-                return Ok((Verdict::CaseLimit, function_evaluations));
+                return Ok((ValueCheckVerdict::CaseLimit, function_evaluations));
             }
             Err(CallFailure::Fault(_)) if unavailable_imported_call => {
-                return Ok((Verdict::CallNotEvaluable, function_evaluations));
+                return Ok((ValueCheckVerdict::CallNotEvaluable, function_evaluations));
             }
             Err(CallFailure::Cancelled(cause)) => {
                 return Ok((
-                    Verdict::Stopped(Stop::Cancelled(cause)),
+                    ValueCheckVerdict::Stopped(BudgetStop::Cancelled(cause)),
                     function_evaluations,
                 ));
             }
             Err(CallFailure::Input(
                 filament_semantic_value::call::InputRefusal::UnknownFunction(_),
-            )) => return Ok((Verdict::CallNotEvaluable, function_evaluations)),
+            )) => return Ok((ValueCheckVerdict::CallNotEvaluable, function_evaluations)),
             Err(CallFailure::Fault(fault)) => return Err(fault),
             Err(_) => {
                 return Err(InternalFault::new(
@@ -671,11 +713,11 @@ impl<'p> ValueTarget<'p> {
             }
         };
         if function_case_limit_reached {
-            return Ok((Verdict::CaseLimit, function_evaluations));
+            return Ok((ValueCheckVerdict::CaseLimit, function_evaluations));
         }
         if let Some(cause) = cancel.tripped() {
             return Ok((
-                Verdict::Stopped(Stop::Cancelled(cause)),
+                ValueCheckVerdict::Stopped(BudgetStop::Cancelled(cause)),
                 function_evaluations,
             ));
         }
@@ -693,30 +735,30 @@ impl<'p> ValueTarget<'p> {
             .is_some_and(|(bound, value)| !bound.admits(value));
         let scalar_result = || {
             if out_of_bound {
-                Verdict::Violated(Violation {
+                ValueCheckVerdict::Violated(Violation {
                     undefined: Some(UndefinedAt {
                         locus: self.claim.clone(),
                         reason: "integer-out-of-range",
                     }),
                 })
             } else {
-                Verdict::Holds
+                ValueCheckVerdict::Holds
             }
         };
         let verdict = match (evaluation.outcome, self.form) {
             (
                 FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))),
                 ClaimForm::Clause,
-            ) => Verdict::Holds,
+            ) => ValueCheckVerdict::Holds,
             (
                 FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))),
                 ClaimForm::Clause,
-            ) => Verdict::Violated(Violation { undefined: None }),
+            ) => ValueCheckVerdict::Violated(Violation { undefined: None }),
             (FamilyOutcome::Evaluated(Outcome::Completed(_)), ClaimForm::ScalarOperation) => {
                 if reached {
                     scalar_result()
                 } else {
-                    Verdict::NotDecisive
+                    ValueCheckVerdict::NotDecisive
                 }
             }
             (FamilyOutcome::Evaluated(Outcome::Completed(_)), ClaimForm::Clause) => {
@@ -731,15 +773,15 @@ impl<'p> ValueTarget<'p> {
                     .as_ref()
                     .and_then(|location| self.locus_of(location));
                 match (form, at) {
-                    (ClaimForm::Clause, Some(locus)) => Verdict::Violated(Violation {
+                    (ClaimForm::Clause, Some(locus)) => ValueCheckVerdict::Violated(Violation {
                         undefined: Some(UndefinedAt {
                             locus,
                             reason: undefined_reason(reason),
                         }),
                     }),
-                    (ClaimForm::Clause, None) => Verdict::Unlocated,
+                    (ClaimForm::Clause, None) => ValueCheckVerdict::Unlocated,
                     (ClaimForm::ScalarOperation, Some(locus)) if locus == self.claim => {
-                        Verdict::Violated(Violation {
+                        ValueCheckVerdict::Violated(Violation {
                             undefined: Some(UndefinedAt {
                                 locus,
                                 reason: undefined_reason(reason),
@@ -747,7 +789,7 @@ impl<'p> ValueTarget<'p> {
                         })
                     }
                     (ClaimForm::ScalarOperation, _) if reached => scalar_result(),
-                    (ClaimForm::ScalarOperation, _) => Verdict::NotDecisive,
+                    (ClaimForm::ScalarOperation, _) => ValueCheckVerdict::NotDecisive,
                 }
             }
             (FamilyOutcome::Evaluated(Outcome::Refused(_)), ClaimForm::ScalarOperation)
@@ -755,19 +797,19 @@ impl<'p> ValueTarget<'p> {
             {
                 scalar_result()
             }
-            (FamilyOutcome::Evaluated(Outcome::Refused(_)), _) => Verdict::Refused,
+            (FamilyOutcome::Evaluated(Outcome::Refused(_)), _) => ValueCheckVerdict::Refused,
             (FamilyOutcome::Evaluated(Outcome::Incomplete(_)), ClaimForm::ScalarOperation)
                 if reached =>
             {
                 scalar_result()
             }
             (FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)), _) => {
-                Verdict::Stopped(Stop::Meter(incomplete))
+                ValueCheckVerdict::Stopped(BudgetStop::Accounting(incomplete))
             }
             (FamilyOutcome::FamilyEvaluated(_), ClaimForm::ScalarOperation) if reached => {
                 scalar_result()
             }
-            (FamilyOutcome::FamilyEvaluated(_), _) => Verdict::Refused,
+            (FamilyOutcome::FamilyEvaluated(_), _) => ValueCheckVerdict::Refused,
             #[cfg(seam_probe_replay_downstream)]
             (FamilyOutcome::__SeamProbe, _) => {
                 unreachable!("never constructed outside the probe build")
@@ -846,22 +888,24 @@ impl<'p> ValueTarget<'p> {
         }
         let (verdict, function_evaluations) =
             self.evaluate_with_case_budget(assignment, cancel, function_case_limit)?;
-        let case_limit = matches!(verdict, Verdict::CaseLimit);
+        let case_limit = matches!(verdict, ValueCheckVerdict::CaseLimit);
         Ok((
             match verdict {
-                Verdict::Violated(found) if found == *expected => Some(ReproducedViolation {
-                    assignment: assignment.to_vec(),
-                    violation: found,
-                    package_wire: self.package_assignment_wire(assignment),
-                }),
-                Verdict::Violated(_)
-                | Verdict::Holds
-                | Verdict::NotDecisive
-                | Verdict::Stopped(_)
-                | Verdict::CallNotEvaluable
-                | Verdict::CaseLimit
-                | Verdict::Refused
-                | Verdict::Unlocated => None,
+                ValueCheckVerdict::Violated(found) if found == *expected => {
+                    Some(ReproducedViolation {
+                        assignment: assignment.to_vec(),
+                        violation: found,
+                        package_wire: self.package_assignment_wire(assignment),
+                    })
+                }
+                ValueCheckVerdict::Violated(_)
+                | ValueCheckVerdict::Holds
+                | ValueCheckVerdict::NotDecisive
+                | ValueCheckVerdict::Stopped(_)
+                | ValueCheckVerdict::CallNotEvaluable
+                | ValueCheckVerdict::CaseLimit
+                | ValueCheckVerdict::Refused
+                | ValueCheckVerdict::Unlocated => None,
             },
             function_evaluations,
             case_limit,

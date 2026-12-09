@@ -123,6 +123,18 @@ fn source(file: &str, identity: &str) -> Value {
         "document": "Clocks", "formal_revision": 1})
 }
 
+fn function_source_documents(
+    invocation: &fsl_replay::InvocationDocumentRef,
+    observation: &filament_semantic_value::value_path::ObservationIdentity,
+) -> Vec<Vec<u8>> {
+    let mut documents =
+        crate::support::replay_source_documents::function_source_documents(invocation, observation);
+    let mut invocation_document: Value = serde_json::from_slice(&documents[0]).unwrap();
+    invocation_document["result"] = json!(true);
+    documents[0] = serde_json::to_vec(&invocation_document).unwrap();
+    documents
+}
+
 /// One replay of `entry` over the package `command::compile` writes for
 /// `program` and `library`, in both forms: the `native-replay/1` request
 /// file and the in-process request the same members construct.
@@ -204,6 +216,21 @@ impl Fixture {
         let graph = fsl_replay::WireGraph::of_package_value(package).unwrap();
         let occurrence = &site.site.declaration;
         let obligation = site.site.obligation_identity();
+        let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        };
+        let observation = filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/observations/replay-request-file".to_owned(),
+        };
+        let source_documents = function_source_documents(&invocation, &observation);
+        let invocation_path = self.directory.path().join("invocation.json");
+        let snapshot_path = self.directory.path().join("snapshot.json");
+        std::fs::write(&invocation_path, &source_documents[0]).unwrap();
+        std::fs::write(&snapshot_path, &source_documents[1]).unwrap();
         let request = json!({
             "profile_selections": [],
             "package": package,
@@ -218,11 +245,18 @@ impl Fixture {
                     "ordinal": occurrence.origin().ordinal().to_string()},
                 "over": null},
             "invocation": {
-                "authority": "test",
-                "identity": "ix://test/invocation",
-                "revision_namespace": "test-revisions",
-                "revision": "test-revision-1"},
-            "source": {"kind": "claim_free"},
+                "authority": invocation.authority,
+                "identity": invocation.identity,
+                "revision_namespace": invocation.revision_namespace,
+                "revision": invocation.revision},
+            "observation": {
+                "authority": observation.authority,
+                "identity": observation.identity},
+            "source": {"kind": "input", "assignments": [], "invocation": {
+                "authority": invocation.authority.clone(),
+                "identity": invocation.identity.clone(),
+                "revision_namespace": invocation.revision_namespace.clone(),
+                "revision": invocation.revision.clone()}},
             "obligation_identity": {
                 "node_id": graph.wire_value(obligation.node()).unwrap(),
                 "model": null,
@@ -236,7 +270,11 @@ impl Fixture {
             "declared_domains": [],
             "byte_provision": [
                 {"authority": AUTHORITY, "identity": PROGRAM_ID, "bytes_path": "unit.native"},
-                {"authority": AUTHORITY, "identity": LIBRARY_ID, "bytes_path": "plant.native"}]
+                {"authority": AUTHORITY, "identity": LIBRARY_ID, "bytes_path": "plant.native"},
+                {"authority": invocation.authority, "identity": invocation.identity,
+                    "bytes_path": "invocation.json"},
+                {"authority": observation.authority, "identity": observation.identity,
+                    "bytes_path": "snapshot.json"}]
         });
         write(
             self.directory.path(),
@@ -248,6 +286,16 @@ impl Fixture {
     /// The same replay constructed in process (FR-640-AC-11's request).
     fn wire(&self, package: &Value) -> ReplayRequestWire {
         let site = self.site();
+        let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        };
+        let observation = filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/observations/replay-request-file".to_owned(),
+        };
         ReplayRequestWire {
             certificate: None,
             package: canonical(package),
@@ -258,14 +306,10 @@ impl Fixture {
                 refinement_internals: None,
             }],
             replay_target: RequestTargetWire::function(entry(), site.site.declaration.clone()),
-            source: ReplaySource::ClaimFree,
-            invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-                authority: "test".to_owned(),
-                identity: "ix://test/invocation".to_owned(),
-                revision_namespace: "test-revisions".to_owned(),
-                revision: "test-revision-1".to_owned(),
-            }),
-            source_invocation: None,
+            source: ReplaySource::Input(Vec::new()),
+            invocation: Some(invocation.clone()),
+            observation: Some(observation.clone()),
+            source_invocation: Some(invocation.clone()),
             obligation_identity: site.site.obligation_identity().clone(),
             backend: "fr-862-ac-2".to_owned(),
             state_environment: StateEnvironment::default(),
@@ -286,7 +330,7 @@ impl Fixture {
                     self.library.as_bytes().to_vec(),
                 ),
             ],
-            documents: Vec::new(),
+            documents: function_source_documents(&invocation, &observation),
         }
     }
 
@@ -356,7 +400,12 @@ fn a_replay_request_file_replays_a_library_clock_from_the_package() {
         Some(json!({"lib-ms": {"kind": "timestamped_event", "timestamp_unit": "ms"}})),
     );
     let row = fixture.assert_replays_as_in_process();
-    assert_eq!(row["settlement"], "reproduced-without-witness", "{row}");
+    assert_eq!(row["settlement"], "inconclusive", "{row}");
+    assert_eq!(
+        row["disagreement"],
+        json!({"cause": "verdicts", "proved": "violation", "replayed": "success"}),
+        "{row}"
+    );
     assert_eq!(row["value"], true, "{row}");
     let mut missing = fixture.package.clone();
     missing["lock"]
@@ -378,7 +427,11 @@ fn a_replay_request_file_replays_a_library_clock_from_the_package() {
 fn a_replay_outcome_carries_and_renders_its_results() {
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(&fixture.package);
-    let result = fsl_command::command::run(&path, &crate::negotiation::Fr290).expect("replays");
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("replays");
     let rows = result.value.as_value()["results"].clone();
     let outcome = result.outcome.expect("an outcome document");
     let document: Value = serde_json::from_slice(&outcome.to_bytes().expect("serializes")).unwrap();
@@ -400,20 +453,26 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
         .expect("the compiled package is an object")
         .remove("name");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-        .expect_err("a request package without its name refuses");
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("a request package without its name refuses");
     let outcome = error.outcome_document(fsl_replay::Operation::Replay);
     let document: Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
     let locus = &document["diagnostics"][0]["locus"];
     assert_eq!(locus["kind"], "document", "{document}");
-    assert_eq!(locus["path"], path.to_string_lossy().as_ref(), "{document}");
-    assert_eq!(locus["pointer"], "/request/package/name", "{document}");
+    assert!(locus["path"].is_null(), "{document}");
+    assert_eq!(locus["pointer"], "/package/name", "{document}");
     assert_eq!(locus["member"], "name", "{document}");
     assert!(locus["object"].is_null(), "{document}");
 
     let absent = fixture.directory.path().join("absent-replay.json");
-    let error = fsl_command::command::run(&absent, &crate::negotiation::Fr290)
-        .expect_err("an absent request refuses");
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &absent,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("an absent request refuses");
     let outcome = error.outcome_document(fsl_replay::Operation::Replay);
     let document: Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
     assert!(document["diagnostics"][0]["locus"].is_null(), "{document}");
@@ -542,14 +601,18 @@ fn replay_with_limits_applies_the_callers_settings() {
     accounting
         .set(SettingName::Accounting(AccountingSetting::WorkUnits), 0)
         .unwrap();
-    let limited =
-        fsl_command::command::replay_with_limits(&path, RunLimits::default(), &accounting)
-            .expect("an exhausted budget settles, it does not refuse");
-    assert_eq!(limited.exit_code, 22);
-    let row = &limited.value.as_value()["results"][0];
-    assert_eq!(row["settlement"], "inconclusive", "{row}");
-    assert_eq!(row["limit"]["setting"], "accounting.work_units", "{row}");
-    assert_eq!(row["limit"]["bound"], "0", "{row}");
+    let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &accounting)
+        .expect_err("zero work refuses before source-observation admission");
+    let envelope = error.value().unwrap();
+    assert_eq!(envelope["code"], "resource_exhausted", "{envelope}");
+    assert_eq!(envelope["cause"], "insufficient-next-charge", "{envelope}");
+    assert!(
+        envelope["message"]
+            .as_str()
+            .unwrap()
+            .contains("Work { limit: 0, consumed: 0, requested: 1 }"),
+        "{envelope}"
+    );
 
     let mut stage = CommandLimits::replay();
     stage
@@ -598,7 +661,7 @@ fn replay_with_limits_applies_the_callers_settings() {
 #[test]
 #[trace("FR-255-AC-33")]
 fn a_replay_run_applies_or_refuses_each_override() {
-    use fsl_command::command::{run_with_overrides, RequestOverrides};
+    use fsl_command::command::{run, RequestOverrides};
     use fsl_foundation::AccountingSetting;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(&fixture.package);
@@ -620,8 +683,11 @@ fn a_replay_run_applies_or_refuses_each_override() {
             "output override",
         ),
     ] {
-        let error = run_with_overrides(&path, &overrides, &crate::negotiation::Fr290)
-            .expect_err("the override cannot be applied");
+        let error = run(&fsl_command::command::RunRequest {
+            overrides,
+            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        })
+        .expect_err("the override cannot be applied");
         let envelope = error.value().unwrap();
         assert_eq!(envelope["code"], "invalid-request", "{envelope}");
         assert!(
@@ -632,18 +698,24 @@ fn a_replay_run_applies_or_refuses_each_override() {
     assert!(!output.exists());
 
     let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let limited = run_with_overrides(
-        &path,
-        &RequestOverrides {
+    let error = run(&fsl_command::command::RunRequest {
+        overrides: RequestOverrides {
             accounting: Some(&accounting),
             ..Default::default()
         },
-        &crate::negotiation::Fr290,
-    )
-    .expect("an exhausted budget settles, it does not refuse");
-    assert_eq!(limited.exit_code, 22);
-    let row = &limited.value.as_value()["results"][0];
-    assert_eq!(row["limit"]["setting"], "accounting.work_units", "{row}");
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .expect_err("zero work refuses before source-observation admission");
+    let envelope = error.value().unwrap();
+    assert_eq!(envelope["code"], "resource_exhausted", "{envelope}");
+    assert_eq!(envelope["cause"], "insufficient-next-charge", "{envelope}");
+    assert!(
+        envelope["message"]
+            .as_str()
+            .unwrap()
+            .contains("Work { limit: 0, consumed: 0, requested: 1 }"),
+        "{envelope}"
+    );
 }
 
 /// FR-255 Behavior 15: the caller's stage setting replaces the replay
@@ -652,7 +724,7 @@ fn a_replay_run_applies_or_refuses_each_override() {
 #[test]
 #[ix_trace_rs::trace("FR-255-AC-34")]
 fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
-    use fsl_command::command::{run_with_overrides, RequestOverrides};
+    use fsl_command::command::{run, RequestOverrides};
     use fsl_foundation::Setting;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(&fixture.package);
@@ -660,20 +732,22 @@ fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
     request["request"]["stage_limits"] = json!({"s1.tokens": "1"});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
 
-    let error = run_with_overrides(&path, &Default::default(), &crate::negotiation::Fr290)
-        .expect_err("the request's one token cannot recompile the program");
+    let error = run(&fsl_command::command::RunRequest {
+        overrides: Default::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .expect_err("the request's one token cannot recompile the program");
     let envelope = error.value().unwrap();
     assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
 
     let limits = BTreeMap::from([(Setting::S1Tokens, 100_000)]);
-    let replayed = run_with_overrides(
-        &path,
-        &RequestOverrides {
+    let replayed = run(&fsl_command::command::RunRequest {
+        overrides: RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        &crate::negotiation::Fr290,
-    )
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .expect("the caller's value replaces the request's");
     assert_eq!(replayed.exit_code, 0, "{}", replayed.value);
 }
@@ -684,23 +758,25 @@ fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
 #[test]
 #[trace("FR-255-AC-52")]
 fn a_replay_run_refuses_analysis_retained_bytes() {
-    use fsl_command::command::{run_with_overrides, RequestOverrides};
+    use fsl_command::command::{run, RequestOverrides};
     use fsl_foundation::Setting;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(&fixture.package);
-    let control = run_with_overrides(&path, &Default::default(), &crate::negotiation::Fr290)
-        .expect("the control replays");
+    let control = run(&fsl_command::command::RunRequest {
+        overrides: Default::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .expect("the control replays");
     assert_eq!(control.exit_code, 0, "{}", control.value);
 
     let limits = BTreeMap::from([(Setting::AnalysisRetainedBytes, 1)]);
-    let error = run_with_overrides(
-        &path,
-        &RequestOverrides {
+    let error = run(&fsl_command::command::RunRequest {
+        overrides: RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        &crate::negotiation::Fr290,
-    )
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .expect_err("the override cannot be applied");
     let envelope = error.value().unwrap();
     assert_eq!(envelope["code"], "invalid-request", "{envelope}");
@@ -712,8 +788,11 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     request["request"]["stage_limits"] = json!({"analysis.retained_bytes": "1"});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = run_with_overrides(&path, &Default::default(), &crate::negotiation::Fr290)
-        .expect_err("the request entry cannot be applied");
+    let error = run(&fsl_command::command::RunRequest {
+        overrides: Default::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .expect_err("the request entry cannot be applied");
     let envelope = error.value().unwrap();
     assert_eq!(envelope["code"], "invalid-request", "{envelope}");
     assert!(

@@ -15,7 +15,8 @@ use fsl_semantics::model::domain_package::{
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::{
-    EffectiveId, Fact, RuleRef, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
+    DerivationDefect, EffectiveId, Fact, RuleRef, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE,
+    RULE_SUBSET,
 };
 use fsl_semantics::model::normalize::{
     normalize, normalize_with_meter, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
@@ -2064,7 +2065,7 @@ fn n10_unsorted_derivation_refuses_by_the_semantic_check() {
         "type B has a qualify fact plus at least one inherit fact"
     );
     mutated.derivation.swap(0, 1);
-    let (cause, _detail) = mutated
+    let DerivationDefect { cause, .. } = mutated
         .validate_derivation()
         .expect_err("a derivation whose ordinals no longer match array position must be refused");
     assert_eq!(
@@ -2110,7 +2111,7 @@ fn n01_type_b_preimage_validates_then_rejects_swapped_facts() {
 
     let mut swapped = type_b.preimage.clone();
     swapped.derivation.swap(0, 1);
-    let (cause, _) = swapped
+    let DerivationDefect { cause, .. } = swapped
         .validate_derivation()
         .expect_err("swapping N01's fact rows leaves the old ordinals invalid");
     assert_eq!(
@@ -2137,7 +2138,7 @@ fn n10_duplicate_path_refuses_by_the_semantic_check() {
     );
     let duplicate_inputs = mutated.derivation[0].inputs.clone();
     mutated.derivation[1].inputs = duplicate_inputs;
-    let (cause, detail) = mutated
+    let DerivationDefect { cause, detail } = mutated
         .validate_derivation()
         .expect_err("a derivation retaining the same input path twice must be refused");
     assert_eq!(
@@ -2188,15 +2189,16 @@ fn derivation_duplicate_comparison_includes_the_rule() {
     preimage.derivation[1].rule = RULE_REDEFINE;
     assert_eq!(
         preimage.validate_derivation(),
-        Err((
-            ModelRefusalCause::DuplicatePath {
+        Err(DerivationDefect {
+            cause: ModelRefusalCause::DuplicatePath {
                 original: preimage.original.clone(),
                 earlier: 0,
                 later: 1
             },
-            "ix://test/orders/A/x derivation retains the same input path at positions 0 and 1"
-                .to_owned(),
-        )),
+            detail:
+                "ix://test/orders/A/x derivation retains the same input path at positions 0 and 1"
+                    .to_owned(),
+        }),
         "the same rule/path remains refused with its native payload"
     );
 }

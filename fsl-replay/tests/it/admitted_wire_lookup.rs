@@ -48,7 +48,7 @@ fn library() -> SuppliedLibrary {
 }
 
 fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
             package_name: "fixture".to_owned(),
@@ -59,7 +59,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
         dependencies,
         limits(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the unit compiles")
 }
 
@@ -70,7 +70,7 @@ fn own() -> AdmittedCompilation {
 /// A unit importing the library, and the library's own context.
 fn importing() -> (AdmittedCompilation, AdmittedCompilation) {
     let lib = library();
-    let alone = compile_admitted(
+    let alone = compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: lib.source.clone(),
             package_name: lib.identity.clone(),
@@ -81,7 +81,7 @@ fn importing() -> (AdmittedCompilation, AdmittedCompilation) {
         &DependencyInput::default(),
         limits(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the library compiles");
     let text = format!("{HEADER}import \"test/lib\" as d;\n{UNIT}");
     let unit = admit(

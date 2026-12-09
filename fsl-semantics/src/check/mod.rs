@@ -87,6 +87,7 @@ mod guarantee;
 mod induction;
 mod numeric_conversion;
 mod rust_syntax;
+mod scc;
 mod type_environment_owner;
 pub use abstraction::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation,
@@ -97,12 +98,12 @@ pub use abstraction::{
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
 pub use clock_order::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 pub use composition::{
-    composition_components, CheckedComponent, CheckedComposition, ClauseRef, ComponentGuaranteeKey,
-    ComponentPackages, ComponentSubject, CompositionClauseFacts, CompositionCycle,
-    CompositionGraphErrorCode, CompositionGraphRefusal, CompositionGuarantee, CompositionItem,
-    CompositionName, CompositionPremise, CompositionRefusal, CompositionSlot, CompositionSlotKey,
-    CompositionSpans, CompositionSupply, ItemPlacement, MalformedMember, ReadClause, ReadComponent,
-    ReadComposition, ReadGuaranteeMember, ReadPremise, ReadSupply,
+    composition_components, strongly_connected_components, CheckedComponent, CheckedComposition,
+    ClauseRef, ComponentGuaranteeKey, ComponentPackages, ComponentSubject, CompositionClauseFacts,
+    CompositionCycle, CompositionGraphErrorCode, CompositionGraphRefusal, CompositionGuarantee,
+    CompositionItem, CompositionName, CompositionPremise, CompositionRefusal, CompositionSlot,
+    CompositionSlotKey, CompositionSpans, CompositionSupply, ItemPlacement, MalformedMember,
+    ReadClause, ReadComponent, ReadComposition, ReadGuaranteeMember, ReadPremise, ReadSupply,
     GUARANTEE_POWERSET_COMPOSITION_PROFILE,
 };
 pub use dispatch_link::PendingLinks;
@@ -140,7 +141,7 @@ pub mod union_fixture;
 // FR-087-AC-13). Only the layer-4 reader's tests use it, so it is public
 // only under `test-support` (no test-only `pub`).
 #[cfg(any(test, feature = "test-support"))]
-pub mod imports;
+mod imports;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) mod imports;
 pub(crate) mod ir;
@@ -194,6 +195,98 @@ pub mod test_support {
 
     use super::{FslCheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
 
+    /// Test-only signature index used by downstream family contract tests.
+    pub struct Signatures(super::Signatures);
+
+    impl Default for Signatures {
+        fn default() -> Self {
+            Self(super::Signatures::default())
+        }
+    }
+
+    impl Signatures {
+        pub(crate) fn inner(&self) -> &super::Signatures {
+            &self.0
+        }
+    }
+
+    /// One resolved test signature accepted by [`declarations_for`].
+    pub struct Signature(super::Signature);
+
+    impl Signature {
+        pub(crate) fn new(signature: super::Signature) -> Self {
+            Self(signature)
+        }
+
+        pub(crate) fn inner(&self) -> &super::Signature {
+            &self.0
+        }
+    }
+
+    /// Test-only limits for direct family checks.
+    pub struct StageLimits(crate::family::StageLimits);
+
+    /// Unbounded stage limits used by direct family contract tests.
+    pub fn limits() -> StageLimits {
+        StageLimits(super::family::fixtures::limits())
+    }
+
+    /// Construct a family context from the test-only state wrappers.
+    pub fn check_context<'a, D>(
+        declarations: &'a D,
+        limits: StageLimits,
+        meter: &'a mut Meter,
+        diagnostics: &'a mut crate::family::test_support::DiagnosticSink,
+        scopes: &'a mut crate::family::test_support::ScopeStack,
+    ) -> crate::family::CheckContext<'a, D> {
+        super::family::fixtures::check_context(
+            declarations,
+            limits.0,
+            meter,
+            diagnostics.inner_mut(),
+            scopes.inner_mut(),
+        )
+    }
+
+    /// A `Boolean`-result fixture signature for [`declarations_for`].
+    pub fn declaration_signature(name: &str) -> Signature {
+        Signature::new(super::family::fixtures::declaration_signature(name))
+    }
+
+    /// Build a direct family declaration fixture for downstream tests.
+    pub fn declarations_for<'a>(
+        scope: &'a super::Scope,
+        signatures: &'a Signatures,
+        own_signature: &'a Signature,
+        dispatch_tables: &'a [super::DispatchTable],
+        checking_limits: filament_semantic_value::checking::CheckingLimits,
+        location: &'a filament_semantic_value::location::ExpressionLocation,
+    ) -> super::ValueDeclarations<'a> {
+        super::family::fixtures::declarations_for(
+            scope,
+            signatures.inner(),
+            own_signature.inner(),
+            dispatch_tables,
+            checking_limits,
+            location,
+        )
+    }
+
+    /// A test-only view of one imported package's exported names.
+    pub struct ImportedNames<'a>(super::imports::ImportedNames<'a>);
+
+    impl<'a> ImportedNames<'a> {
+        /// Build a name index from an admitted import view.
+        pub fn of(view: &'a crate::library::ImportView) -> Self {
+            Self(super::imports::ImportedNames::of(view))
+        }
+
+        /// Resolve one exported name through the admitted view.
+        pub fn resolve(&self, name: &str) -> Result<filament_exact::NodeKey, super::CheckCause> {
+            self.0.resolve(name)
+        }
+    }
+
     /// Explicit test fixture for checker tests that assert no reward value.
     pub struct ZeroRewardEvaluator;
 
@@ -209,6 +302,7 @@ pub mod test_support {
         }
     }
 }
+
 mod settings;
 mod source_model;
 pub use source_model::{
@@ -291,7 +385,7 @@ use check::{bind_parameters, reserved_slot_refusal, Typer};
 // tests build the resolved `Signature` `declarations_for` takes as
 // `own_signature`; no shipped caller outside `check` names it.
 #[cfg(any(test, feature = "test-support"))]
-pub use check::{Signature, Signatures};
+pub(crate) use check::{Signature, Signatures};
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use check::{Signature, Signatures};
 use facts::Definedness;
@@ -299,13 +393,13 @@ use filament_exact::Identifier;
 
 use crate::family::FamilyContract;
 use filament_exact::{Cancel, ValueType};
-use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
-use fsl_foundation::diagnostic::{Locus, StageFailure};
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     scoped, standalone, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, NodeMap,
     NodeValueMap, Seq, ValueMap, With,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
+use fsl_foundation::diagnostic::{Locus, StageFailure};
 use fsl_foundation::source::provenance::SourceRegion;
 
 pub use lowering::use_capture::{
@@ -326,7 +420,7 @@ pub use profile::{
 };
 // Named only by `fixtures::measure_resolved`'s return type.
 #[cfg(any(test, feature = "test-support"))]
-pub use family::DeclarationMetrics;
+use family::DeclarationMetrics;
 pub use lowering::{
     model_root_key, AdmittedModel, ForeignView, ModelClause, SemanticGraph, SemanticNode,
     SourceCollection, SourceEnumDeclaration, SourceEnumMember,
@@ -555,9 +649,8 @@ pub fn builtin_text_type_key(
 // the layer-5 evaluator's tests reach them without widening the items.
 #[cfg(any(test, feature = "test-support"))]
 pub use family::fixtures::{
-    admitted_source, check_context, declaration, declaration_signature, declarations_for,
-    empty_scope, fixture_source, json_depth, limits, measure_resolved, received_kernel_causes,
-    root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
+    admitted_source, declaration, empty_scope, fixture_source, json_depth, measure_resolved,
+    received_kernel_causes, root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
     CheckedChildren, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,
@@ -657,6 +750,17 @@ pub use protocol_clause::{
     CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolNodeKeys, CheckedRole, CheckedVia,
     ControlStep, EdgeKind, Port, PortRef, ProtocolNodeId,
 };
+
+/// Convert a checker-owned protocol control identity to the checked-term
+/// identity used by package projection.
+#[must_use]
+#[implements("FR-400-AC-3")]
+pub fn checked_protocol_node_id(
+    node: ProtocolNodeId,
+) -> filament_checked::model::protocol::ProtocolNodeId {
+    filament_checked::model::protocol::ProtocolNodeId::new(node.0)
+}
+
 pub use protocol_controls::{CheckedChannel, CheckedOrdering};
 pub use protocol_memory::{
     AccessClass, CheckedAccess, CheckedFence, CheckedMemory, CheckedParallelMemory,
@@ -1784,6 +1888,10 @@ pub struct ClauseSite {
 /// field (FSpec FR-828).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ClauseStepReads {
+    /// Protocol declaration indices named by the reads. Node indices are
+    /// protocol-local, so this set is needed to distinguish equal control
+    /// ordinals in different protocols (FSpec FR-828-AC-6).
+    pub protocols: BTreeSet<usize>,
     /// The `send` and `receive` nodes whose message identity is read.
     pub message: BTreeSet<ProtocolNodeId>,
     /// The `receive` nodes whose delivery identity is read.
@@ -1838,7 +1946,7 @@ impl TemporalClauseNode {
     /// node and identity field (FSpec FR-828). A step read is legal only in a
     /// temporal clause's own expressions, so the clause's conditions,
     /// aggregate expressions, guard and capture initializers hold every one.
-    #[implements("FR-205-AC-17")]
+    #[implements("FR-205-AC-17", "FSpec-FR-828-AC-6")]
     pub fn step_reads(&self) -> ClauseStepReads {
         // Every field is named so that a new expression root fails to
         // compile here until it is walked or set aside.
@@ -1880,6 +1988,7 @@ impl TemporalClauseNode {
             .chain(captures.iter().map(|(body, _)| body))
         {
             for read in body.evaluator_view().step_reads() {
+                reads.protocols.insert(read.protocol);
                 let set = match read.field {
                     filament_checked::node::StepIdentityField::Message => &mut reads.message,
                     filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,
@@ -2121,16 +2230,6 @@ impl CheckedExpression {
     /// The checked expression's whole node arena.
     pub fn body(&self) -> &ir::CheckedBody {
         &self.root
-    }
-
-    /// Source-free expression projection used by evaluator consumers.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::expression::CheckedExpression {
-        filament_checked::construct::checked_expression(
-            self.parameters.clone(),
-            self.root.evaluator_view().clone(),
-            self.slots,
-        )
     }
 
     /// The evaluation slot count evaluation allocates.
@@ -4409,6 +4508,7 @@ impl FslCheckedGraph {
         )
     }
 
+    #[implements("FSpec-FR-143-AC-6")]
     fn check_clause_expression_inner(
         &self,
         parameters: Vec<(String, ValueType)>,
@@ -4445,7 +4545,60 @@ impl FslCheckedGraph {
         );
         let mut typer = typer.with_context(cx.reborrow(&self.scope));
         typer.include_formed_units(&self.evaluation_units);
-        bind_parameters(&mut typer, &parameters, &location)?;
+        if let Err(refusal) = bind_parameters(&mut typer, &parameters, &location) {
+            fn contains_composite_key(value_type: &ValueType, missing: &str) -> bool {
+                let mut pending = Vec::new();
+                if pending.try_reserve(1).is_err() {
+                    return false;
+                }
+                pending.push(value_type);
+                while let Some(value_type) = pending.pop() {
+                    match value_type {
+                        ValueType::Composite(key) if key.to_string() == missing => return true,
+                        ValueType::Option(payload) => {
+                            if pending.try_reserve(1).is_err() {
+                                return false;
+                            }
+                            pending.push(payload);
+                        }
+                        ValueType::Collection(collection) => {
+                            if pending.try_reserve(1).is_err() {
+                                return false;
+                            }
+                            pending.push(collection.element());
+                        }
+                        ValueType::Map(map) => {
+                            if pending.try_reserve(2).is_err() {
+                                return false;
+                            }
+                            pending.push(map.key());
+                            pending.push(map.values());
+                        }
+                        _ => {}
+                    }
+                }
+                false
+            }
+            // This entry point accepts kernel `ValueType` handles from its
+            // caller, not source type spellings. A composite handle from a
+            // different package has no name in this graph; reporting its
+            // opaque key as `MissingName` leaks an internal identity and
+            // disagrees with the typed-expression boundary's type-mismatch
+            // contract.
+            let foreign_composite = match refusal.cause.as_ref() {
+                CheckCause::MissingName(missing) => parameters
+                    .iter()
+                    .any(|(_, value_type)| contains_composite_key(value_type, missing)),
+                _ => false,
+            };
+            if foreign_composite {
+                return Err(SemanticCheckRefusal::ill_typed(
+                    &location,
+                    filament_exact::IllTypedCause::TypeMismatch,
+                ));
+            }
+            return Err(refusal);
+        }
         let root = match target {
             ClauseExpressionTarget::Conversion(target) => {
                 let converted = typer.infer_conversion(expression, target, &location)?;
@@ -5597,673 +5750,4 @@ fn register_protocol_sites(
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
-mod tests {
-    use filament_exact::{Origin, Role};
-    use ix_trace_rs::trace;
-
-    use super::*;
-
-    /// Population metadata added by the canonical vocabulary integration
-    /// joins the same table as other retained collections without dropping
-    /// either declaration, any key segment, or either mapped entry.
-    /// Provenance: QSL-1358, QSL-381; retained-field integration regression.
-    #[test]
-    fn protocol_population_types_debug_joins_the_shared_node_table() {
-        use filament_exact::{NodeKey, PathSegment};
-        let mut graph = depth_forms::declarations(depth_forms::Form::Add, 2)
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &crate::check::test_support::ZeroRewardEvaluator,
-            )
-            .unwrap();
-        let leaf = NodeKey::new(
-            "population_scope",
-            vec![PathSegment::Text("population_leaf".into())],
-            0,
-        )
-        .unwrap();
-        let mut root = leaf.clone();
-        for ordinal in 0..1_000 {
-            root = NodeKey::new(
-                "population_scope",
-                vec![
-                    PathSegment::Text("population_operand".into()),
-                    PathSegment::Node(root),
-                ],
-                ordinal,
-            )
-            .unwrap();
-        }
-        let first = filament_checked::key::DeclarationKey::fixture("first_population");
-        let second = filament_checked::key::DeclarationKey::fixture("second_population");
-        graph
-            .protocol_population_types
-            .insert(root.clone(), (first.clone(), Vec::new()));
-        graph
-            .protocol_population_types
-            .insert(leaf.clone(), (second.clone(), Vec::new()));
-        graph.model_roots.extend([root, leaf]);
-        let text = format!("{graph:?}");
-        let field = text
-            .split("protocol_population_types: ")
-            .nth(1)
-            .unwrap()
-            .split(", model_roots: ")
-            .next()
-            .unwrap();
-        assert!(
-            field.starts_with("{#"),
-            "population keys use table references: {field}"
-        );
-        assert!(field.contains(&format!("{first:?}")));
-        assert!(field.contains(&format!("{second:?}")));
-        assert!(
-            !field.contains("NodeKey("),
-            "no nested identity is repeated in the map: {field}"
-        );
-        assert_eq!(text.matches("population_scope:[").count(), 1_001);
-        assert_eq!(text.matches("\"population_leaf\"").count(), 1);
-    }
-
-    /// QSL-821: `type_admission` and `pending_refusal` keep the reached
-    /// ceiling, so the refinement classifier can name it; a failure that is
-    /// no ceiling keeps none.
-    #[test]
-    fn a_type_admission_ceiling_keeps_its_limit() {
-        use filament_semantic_value::declaration::{
-            EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind, PendingFieldFailure,
-            StorageRequest, StorageUnit,
-        };
-        let ceiling = || EnvironmentLimit::new(EnvironmentLimitKind::AncestorSteps, 5, 6);
-        let expected = Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-            fsl_foundation::Setting::EnvironmentAncestorSteps,
-            5,
-            6,
-        )));
-
-        let CheckCause::TypeAdmission { code, limit, .. } =
-            type_admission(EnvironmentFailure::Limit(ceiling()))
-        else {
-            panic!("expected a type admission cause");
-        };
-        assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
-        assert_eq!(limit, expected);
-
-        let CheckCause::TypeAdmission { limit, .. } =
-            pending_refusal(PendingFieldFailure::Limit(ceiling()))
-        else {
-            panic!("expected a type admission cause");
-        };
-        assert_eq!(limit, expected);
-
-        let CheckCause::TypeAdmission { limit, .. } = type_admission(
-            EnvironmentFailure::Allocation(StorageRequest::new(8, StorageUnit::Bytes)),
-        ) else {
-            panic!("expected a type admission cause");
-        };
-        assert_eq!(limit, None);
-    }
-
-    /// Shallow shared-owner control: moving original refusal payloads preserves
-    /// their identity and order, and an escaped owner prevents later mutation.
-    #[trace("FR-356-AC-14")]
-    #[test]
-    fn retained_refusal_sources_move_once_and_reject_mutation_after_sharing() {
-        let graph = declarations(vec![FunctionDeclaration::new(
-            "retained",
-            Vec::new(),
-            fsl_forms::TypeForm::builtin(
-                fsl_forms::BuiltinType::Boolean,
-                fsl_foundation::Span { start: 0, end: 0 },
-            ),
-            None,
-            Expression::boolean(true),
-        )])
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &crate::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("the actual checked graph");
-        let refusals = ["first", "second"].map(|name| SemanticCheckRefusal {
-            location: filament_semantic_value::location::ExpressionLocation::at(
-                filament_semantic_value::location::ExpressionOwner::Expression,
-                &[],
-            ),
-            cause: Box::new(CheckCause::MissingName(name.to_owned())),
-        });
-        let original_first = refusals[0].cause.as_ref() as *const CheckCause;
-        let original_second = refusals[1].cause.as_ref() as *const CheckCause;
-        let graph = graph.with_unit_refusals(Vec::from(refusals), None);
-        let graph = graph
-            .try_map_unit_refusals(|mut refusals| {
-                refusals.reverse();
-                (refusals, None)
-            })
-            .expect("the fresh graph moves its original payloads");
-        assert!(std::ptr::eq(
-            graph.unit_refusals()[0].cause.as_ref(),
-            original_second
-        ));
-        assert!(std::ptr::eq(
-            graph.unit_refusals()[1].cause.as_ref(),
-            original_first
-        ));
-
-        let retained: Vec<_> = graph.retained_unit_refusals().collect();
-        let called = std::cell::Cell::new(false);
-        let graph = graph
-            .try_map_unit_refusals(|_| {
-                called.set(true);
-                (Vec::new(), None)
-            })
-            .expect_err("an escaped source rejects mutation");
-        assert!(
-            !called.get(),
-            "the rejected transform never receives the causes"
-        );
-        assert_eq!(graph.package_name(), "test-package");
-        assert_eq!(graph.unit_refusals().len(), 2);
-        assert!(std::ptr::eq(
-            graph.unit_refusals()[0].cause.as_ref(),
-            original_second
-        ));
-        drop(graph);
-        assert!(std::ptr::eq(retained[0].cause.as_ref(), original_second));
-        assert!(std::ptr::eq(retained[1].cause.as_ref(), original_first));
-        assert!(
-            matches!(retained[0].cause.as_ref(), CheckCause::MissingName(name) if name == "second")
-        );
-        assert!(
-            matches!(retained[1].cause.as_ref(), CheckCause::MissingName(name) if name == "first")
-        );
-    }
-
-    fn declarations(functions: Vec<FunctionDeclaration>) -> PackageDeclarations {
-        PackageDeclarations {
-            functions,
-            ..PackageDeclarations::new(
-                family::fixtures::fixture_source(),
-                "test-package",
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-        }
-    }
-
-    /// PR #300 review finding 1: a real composite declaration in
-    /// `PackageDeclarations.types` becomes a real `CheckedTypeNode`,
-    /// convertible through C-26, not only in `identity`'s own
-    /// hand-constructed unit tests.
-    ///
-    /// FR-092-AC-12: the checked type node's id is the record's FR-092 node
-    /// key, the key of its semantic-graph node, not the handle the caller
-    /// passed to `CompositeDeclaration::new`.
-    #[trace("TC-259", "FR-088-AC-7")]
-    #[test]
-    fn composite_declaration_becomes_a_real_checked_type_node() {
-        use filament_exact::{NodeKey, Presence};
-        use filament_semantic_value::declaration::FieldDeclaration;
-        use filament_semantic_value::declaration::{
-            CompositeDeclaration, CompositeShape, TypeEnvironment,
-        };
-
-        let field = FieldDeclaration::new("flag", ValueType::Boolean, Presence::Required);
-        let key = NodeKey::new(
-            "test-package".to_owned(),
-            vec![filament_exact::PathSegment::Text(
-                "Flagged-handle".to_owned(),
-            )],
-            0,
-        )
-        .unwrap();
-        let composite =
-            CompositeDeclaration::new(key.clone(), "Flagged", CompositeShape::Record(vec![field]));
-        let types = TypeEnvironment::new([composite], []).expect("one record admits cleanly");
-        let graph = PackageDeclarations {
-            types,
-            ..PackageDeclarations::new(
-                family::fixtures::fixture_source(),
-                "test-package",
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-        }
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &crate::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("one record declaration checks cleanly");
-
-        let nodes: Vec<&CheckedTypeNode> = graph.checked_type_nodes().collect();
-        assert_eq!(nodes.len(), 1, "exactly the one declared composite");
-        let node = nodes[0].node();
-        assert_ne!(node, key, "the caller's handle is not a node id");
-        let declared = graph
-            .semantic_graph()
-            .node(node.clone())
-            .expect("the checked type node's id is a graph node's key");
-        assert_eq!(
-            declared.declaration().map(|name| name[0].as_str()),
-            Some("Flagged")
-        );
-        assert_eq!(graph.checked_type_node(node), Some(nodes[0]));
-        assert!(graph.checked_type_node(key.clone()).is_none());
-        assert_eq!(
-            to_kernel_value_type(nodes[0]),
-            filament_exact::ValueType::Composite(key)
-        );
-    }
-
-    /// PR #300 review round 2 (HIGH-2): a package-qualified declared name
-    /// (`"P::R"`, the FR-143 R-03 fixture convention, `tests/it/
-    /// composite_values.rs`) gets a real checked type node -- the prior
-    /// code silently dropped any composite whose declared name was not
-    /// itself a single valid `Identifier` (no refusal, no diagnostic,
-    /// `check()` still returning `Ok`, review round 2's own probe: "0
-    /// checked type nodes, check returns Ok, no refusal or diagnostic").
-    /// The node id is the record's FR-092 key (FR-092-AC-12), whose
-    /// `declaration` carries the qualified name's segments.
-    #[trace("TC-252", "FR-088-AC-9")]
-    #[test]
-    fn composite_type_node_for_a_qualified_declared_name() {
-        use filament_exact::{NodeKey, Presence};
-        use filament_semantic_value::declaration::FieldDeclaration;
-        use filament_semantic_value::declaration::{
-            CompositeDeclaration, CompositeShape, TypeEnvironment,
-        };
-
-        let field = FieldDeclaration::new("flag", ValueType::Boolean, Presence::Required);
-        let key = NodeKey::new(
-            "test-package".to_owned(),
-            vec![filament_exact::PathSegment::Text("P::R-handle".to_owned())],
-            0,
-        )
-        .unwrap();
-        let composite =
-            CompositeDeclaration::new(key.clone(), "P::R", CompositeShape::Record(vec![field]));
-        let types = TypeEnvironment::new([composite], []).expect("one record admits cleanly");
-        let graph = PackageDeclarations {
-            types,
-            ..PackageDeclarations::new(
-                family::fixtures::fixture_source(),
-                "test-package",
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-        }
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &crate::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("a package-qualified declared name checks cleanly");
-
-        let nodes: Vec<&CheckedTypeNode> = graph.checked_type_nodes().collect();
-        assert_eq!(
-            nodes.len(),
-            1,
-            "a package-qualified declared name must still get a checked type node"
-        );
-        assert_ne!(nodes[0].node(), key);
-        let declared = graph
-            .semantic_graph()
-            .node(nodes[0].node())
-            .expect("the checked type node's id is a graph node's key");
-        let name: Vec<&str> = declared
-            .declaration()
-            .unwrap_or_default()
-            .iter()
-            .map(|segment| segment.as_str())
-            .collect();
-        assert_eq!(name, ["P", "R"]);
-    }
-
-    /// PR #300 review round 2 (HIGH-1, L10): the enum/Sum companion to
-    /// `composite_declaration_becomes_a_real_checked_type_node` above --
-    /// round 1's own review named this as a real gap ("no real-`check()`
-    /// test for the enum/Sum path"). A real `AdmittedEnumDeclaration`, admitted the
-    /// same way `fsl-eval/tests/it/collection_algebra.rs`'s own fixtures build one,
-    /// becomes a real `CheckedTypeNode::Sum` whose own node id is exactly
-    /// `AdmittedEnumDeclaration::key()` -- the same identity `Typer::type_named`
-    /// and every `EnumValue::declaration()` already resolve a reference
-    /// against (FR-088-AC-7 step 4) -- and whose `VariantId`s are minted
-    /// from that same key, never a second, parallel one (FR-088-AC-10).
-    #[trace("TC-259", "FR-088-AC-7")]
-    #[trace("TC-1339", "FR-534-AC-1")]
-    #[test]
-    fn enum_declaration_becomes_a_real_checked_type_node() {
-        use crate::value::enumeration::{
-            AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
-        };
-        use crate::value::semantic_node::{NodeOwner, OwnerSelection, OwnerSubject};
-        use filament_exact::{NodeKey, PathSegment};
-        use serde_json::json;
-
-        let owners = OwnerSelection::new([NodeOwner::Definition(OwnerSubject::new(
-            "agent-ix",
-            "example-model",
-            "example-model",
-        ))]);
-        let declaration_json = json!({
-            "version": "filament.enum-declaration-node/v1",
-            "owner": {"kind": "definition", "authority": "agent-ix", "identity": "example-model", "package_name": "example-model"},
-            "qualified_declaration": ["Example", "Status"],
-            "ordered": false,
-            "members": ["Active", "Closed"],
-        });
-        let declaration_preimage = EnumDeclarationPreimage::from_json(declaration_json).unwrap();
-        let declaration_key = NodeKey::new(
-            "example-model".to_owned(),
-            vec![
-                PathSegment::Text("Example".to_owned()),
-                PathSegment::Text("Status".to_owned()),
-            ],
-            0,
-        )
-        .unwrap();
-        let declaration =
-            AdmittedEnumDeclaration::admit(declaration_preimage, declaration_key.clone(), &owners)
-                .unwrap();
-
-        let members = ["Active", "Closed"]
-            .into_iter()
-            .map(|case| {
-                let member_preimage = EnumMemberPreimage::new(declaration.key(), case).unwrap();
-                let member_key = NodeKey::new(
-                    "example-model".to_owned(),
-                    vec![
-                        PathSegment::Text("Example".to_owned()),
-                        PathSegment::Text("Status".to_owned()),
-                        PathSegment::Text(case.to_owned()),
-                    ],
-                    0,
-                )
-                .unwrap();
-                declaration
-                    .admit_member(&member_preimage, member_key)
-                    .unwrap()
-            })
-            .collect();
-
-        let enums = vec![EnumBinding {
-            name: "Status".to_owned(),
-            declaration,
-            members,
-        }];
-        let graph = PackageDeclarations {
-            enums,
-            ..PackageDeclarations::new(
-                family::fixtures::fixture_source(),
-                "test-package",
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-        }
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &crate::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("one enum declaration checks cleanly");
-
-        let mut checked_nodes = 0;
-        let typer = Typer::new(
-            &graph.scope,
-            &graph.functions.signatures,
-            CheckingLimits::default(),
-            &mut checked_nodes,
-            fsl_forms::ClauseKind::Body,
-        );
-        let declared = ValueType::Enum(graph.scope.enums()[0].shape());
-        assert!(typer
-            .check_declared_type(
-                &declared,
-                &filament_semantic_value::location::ExpressionLocation::at(
-                    filament_semantic_value::location::ExpressionOwner::Expression,
-                    &[1, 3]
-                )
-            )
-            .is_ok());
-
-        let nodes: Vec<&CheckedTypeNode> = graph.checked_type_nodes().collect();
-        assert_eq!(nodes.len(), 1, "exactly the one declared enum");
-        assert_eq!(
-            nodes[0].node(),
-            declaration_key,
-            "the checked type node's id must be the declaration's own existing key"
-        );
-        assert_eq!(
-            graph.checked_type_node(declaration_key.clone()),
-            Some(nodes[0])
-        );
-
-        let filament_exact::ValueType::Enum(ref shape) = to_kernel_value_type(nodes[0]) else {
-            panic!("the sum form must convert to ValueType::Enum");
-        };
-        for case in ["Active", "Closed"] {
-            assert!(shape.contains(
-                &crate::value::enumeration::mint_variant_id(declaration_key.clone(), case).unwrap()
-            ));
-        }
-    }
-
-    /// PR #300 review finding 7: TC-249's own identity/occurrence-key
-    /// mechanism, demonstrated through a real `check()` run rather than
-    /// only a hand-built `OccurrenceMap` (`identity`'s own unit test keeps
-    /// that mechanism coverage; this is the real-checker, adverse
-    /// companion FR-088-AC-3 also names). This crate has no `claim`/
-    /// `temporal`/`protocol` clause syntax yet (FR-088-CON-1 scopes clause
-    /// identity to the identity/occurrence-key mechanism only, not the
-    /// syntax that would produce one), so the closest real,
-    /// checker-produced case of "one identity, two distinct occurrences"
-    /// is two calls to the same function with the same arguments: the
-    /// FR-093 call node's key hashes the callee's key and the arguments
-    /// alone, never a resolved index or the caller's own identity, so both
-    /// call sites share one node -- the same
-    /// "structurally identical content shares one id" premise ADR-013 O-04
-    /// states for clause identity -- while `check`'s own `OccurrenceMap`
-    /// still gives each call site its own (role, ordinal), exactly O-07's
-    /// shape.
-    #[trace("TC-249", "FR-088-AC-3")]
-    #[test]
-    fn call_occurrences_of_the_same_callee_share_an_identity_and_disambiguate_by_occurrence_key() {
-        fn literal_function(name: &str, body: Expression) -> FunctionDeclaration {
-            FunctionDeclaration::new(
-                name,
-                Vec::new(),
-                fsl_forms::TypeForm::builtin(
-                    fsl_forms::BuiltinType::Boolean,
-                    fsl_foundation::Span { start: 0, end: 0 },
-                ),
-                None,
-                body,
-            )
-        }
-        let call_helper = || Expression::call("helper".to_owned(), Vec::new());
-        let graph = declarations(vec![
-            literal_function("helper", Expression::boolean(true)),
-            literal_function("caller_one", call_helper()),
-            literal_function("caller_two", call_helper()),
-        ])
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &crate::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("two callers of one no-argument function check cleanly");
-
-        // Steps 2-3: both call sites mint the same identity, but distinct
-        // occurrence keys.
-        let call_identity = graph
-            .semantic_graph()
-            .nodes()
-            .find(|node| node.semantic_form() == "call")
-            .map(SemanticNode::key)
-            .expect("the call node was lowered");
-        assert_eq!(
-            graph
-                .semantic_graph()
-                .nodes()
-                .filter(|node| node.semantic_form() == "call")
-                .count(),
-            1,
-            "both call sites lower to one node"
-        );
-        let first = Origin::new(Role::new("expression"), 0);
-        let second = Origin::new(Role::new("expression"), 1);
-        let first_location = graph
-            .occurrence(call_identity.clone(), &first)
-            .expect("the first call site was recorded")
-            .clone();
-        let second_location = graph
-            .occurrence(call_identity.clone(), &second)
-            .expect("the second call site was recorded")
-            .clone();
-
-        // Step 4: (identity, occurrence key) disambiguates what identity
-        // alone cannot; a third, never-recorded ordinal resolves to
-        // nothing rather than aliasing an existing occurrence.
-        assert_ne!(
-            first_location, second_location,
-            "two distinct source occurrences must not collapse to one location"
-        );
-        let third = Origin::new(Role::new("expression"), 2);
-        assert_eq!(graph.occurrence(call_identity.clone(), &third), None);
-
-        // Step 5 (adverse, R-05): renaming both callers changes their
-        // *diagnostic* location text (each `Location` names its own
-        // enclosing function, exactly as a diagnostic pointer should), but
-        // leaves the shared call *identity* and both *occurrence keys*
-        // (role, ordinal) unchanged -- display/diagnostic text is never
-        // load-bearing for identity or the occurrence key that
-        // disambiguates it, only for where a human-readable message points.
-        let renamed = declarations(vec![
-            literal_function("helper", Expression::boolean(true)),
-            literal_function("renamed_caller_one", call_helper()),
-            literal_function("renamed_caller_two", call_helper()),
-        ])
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &crate::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("renaming the callers changes no checking outcome");
-        assert!(
-            renamed.occurrence(call_identity.clone(), &first).is_some(),
-            "the same call identity and first occurrence key still resolve after renaming"
-        );
-        assert!(
-            renamed.occurrence(call_identity.clone(), &second).is_some(),
-            "the same call identity and second occurrence key still resolve after renaming"
-        );
-        assert_ne!(
-            renamed.occurrence(call_identity, &first),
-            Some(&first_location),
-            "the diagnostic location's own embedded function name is expected to change"
-        );
-    }
-
-    /// ADR-013 O-07 (FR-322): every node of a checked package's semantic
-    /// graph has at least one source occurrence. A function with a
-    /// parameter, a call and a conditional lowers type, parameter,
-    /// expression and function nodes, and each is recorded.
-    #[trace("TC-420", "FR-095-AC-1")]
-    #[test]
-    fn every_lowered_node_has_a_source_occurrence() {
-        let boolean = || {
-            fsl_forms::TypeForm::builtin(
-                fsl_forms::BuiltinType::Boolean,
-                fsl_foundation::Span { start: 0, end: 0 },
-            )
-        };
-        let graph = declarations(vec![
-            FunctionDeclaration::new(
-                "helper",
-                vec![("flag".to_owned(), boolean())],
-                boolean(),
-                None,
-                Expression::name("flag".to_owned()),
-            ),
-            FunctionDeclaration::new(
-                "caller",
-                Vec::new(),
-                boolean(),
-                None,
-                Expression::if_then_else(
-                    Expression::boolean(true),
-                    Expression::call("helper".to_owned(), vec![Expression::boolean(false)]),
-                    Expression::boolean(false),
-                ),
-            ),
-        ])
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &crate::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("a caller of a one-parameter function checks");
-        let mut nodes = 0;
-        for node in graph.semantic_graph().nodes() {
-            nodes += 1;
-            assert!(
-                graph.occurrences.has(node.key()),
-                "node {} ({}) has no source occurrence",
-                node.key(),
-                node.semantic_form()
-            );
-        }
-        assert!(nodes >= 5, "only {nodes} nodes lowered");
-    }
-
-    /// A resolved-signature entry keyed past `functions` stands in for no
-    /// declaration, and is refused rather than ignored.
-    #[test]
-    fn an_out_of_range_resolved_signature_is_refused() {
-        let mut resolved_signatures = check::ResolvedSignatures::default();
-        resolved_signatures.insert(0, (Vec::new(), ValueType::Boolean));
-        let refusals = PackageDeclarations {
-            resolved_signatures,
-            ..PackageDeclarations::new(
-                family::fixtures::fixture_source(),
-                "test-package",
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-        }
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &crate::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect_err("index 0 names no function");
-        assert!(matches!(
-            refusals.as_slice(),
-            [SemanticCheckRefusal { cause, .. }] if matches!(
-                cause.as_ref(),
-                CheckCause::InvalidDispatchDeclaration(box_detail) if matches!(
-                    **box_detail,
-                InvalidDispatchDeclaration::ResolvedSignatureOutOfRange { index: 0 }
-                )
-            )
-        ));
-    }
-}
-
-/// FR-401-AC-3: `WrongSnapshotCause` lives in `filament-semantic-value`, and
-/// `check` leaves no name for it.
-///
-/// ```compile_fail,E0432
-/// use fsl_semantics::check::WrongSnapshotCause;
-/// ```
-///
-/// A positive control: the surviving `CheckCause` still imports cleanly, so
-/// the failure above is the removed name, not a broken module path.
-///
-/// ```
-/// use fsl_semantics::check::CheckCause;
-/// fn _use(_: Option<CheckCause>) {}
-/// ```
-#[cfg(doctest)]
-use ix_trace_rs::trace;
-
-#[cfg(doctest)]
-#[trace("FR-401-AC-3")]
-struct Fr401Ac3Doctests;
+include!("check_tests.rs");

@@ -34,6 +34,20 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
         &selected,
     )
     .unwrap();
+    let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "agent-ix".to_owned(),
+        identity: "test:lowering-intake-boundaries/observation".to_owned(),
+    };
+    let documents = crate::support::replay_source_documents::function_source_documents(
+        &invocation,
+        &observation,
+    );
     let assignments = supplied
         .iter()
         .map(|(name, value)| CanonicalAssignment {
@@ -56,18 +70,9 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(selected, located.site.declaration.clone()),
         source: EnvelopeSource::Input(assignments).into(),
-        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
-        source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
+        invocation: Some(invocation.clone()),
+        observation: Some(observation),
+        source_invocation: Some(invocation),
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "boundary-producer".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
@@ -81,7 +86,7 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
             "test:lowering-intake-boundaries".to_owned(),
             text.into_bytes(),
         )],
-        documents: Vec::new(),
+        documents,
     }
 }
 

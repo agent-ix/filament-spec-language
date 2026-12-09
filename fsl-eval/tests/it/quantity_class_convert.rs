@@ -9,7 +9,8 @@ use filament_exact::{
     ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     BodyTerm, CheckCause, LeafTerm, LiteralValue, MemberTerm, Obligation, OperationMode, Operator,
@@ -951,8 +952,11 @@ fn with_bare<T>(
     use fsl_model_intake::package_input;
     use fsl_semantics::library::LibraryName;
 
-    let emission = fsl_package::emit_checked(package, fsl_package::EmitLimits::fixture())
-        .expect("the checked unit emits");
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked unit emits");
     let no_models =
         fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model inputs");
     let read = fsl_package::read_evaluation_emission(

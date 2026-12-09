@@ -918,7 +918,7 @@ fn clocked_random_replay_rejects_a_draw_from_another_transition() {
 #[test]
 fn timed_steps_on_each_holding_claim_stops_as_not_yet() {
     let record = settle(&steps_late_activation(), "LateActivationHolds");
-    let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
         panic!("a typed stop, not a terminal record: {record:#?}");
     };
     let cause = disposed

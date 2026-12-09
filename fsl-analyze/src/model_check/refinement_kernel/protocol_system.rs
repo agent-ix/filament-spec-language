@@ -22,10 +22,10 @@ use fsl_replay::{ModelCheckLimit, ReachedLimit};
 use fsl_replay::refinement_data::{
     AbstractProtocolSystemData, ProtocolSystemKind, ReplayStop, ReplayTransitions,
 };
-pub use fsl_replay::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
+pub(super) use fsl_replay::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
 
 /// Producer-owned protocol execution over the one native storage type.
-pub struct AbstractProtocolSystem<'a>(pub AbstractProtocolSystemData<'a>);
+pub(crate) struct AbstractProtocolSystem<'a>(pub AbstractProtocolSystemData<'a>);
 
 /// At most one caller value, for `analysis.retained_bytes`: every other row,
 /// and that one when unset, takes its published default.
@@ -118,7 +118,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// Open the selected protocol system using the model and bindings already
     /// admitted for the refinement's abstract subject.
     #[implements("FR-148-AC-1")]
-    pub fn new(
+    pub(crate) fn new(
         model: ModelSystem<'a>,
         subject: &ProtocolSubject<'a>,
     ) -> Result<Self, ProtocolRefusal> {
@@ -178,7 +178,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// Bound the protocol closures one replay runs over this system to
     /// `max_transitions` in total, counting from none consumed (FR-255-AC-30).
-    pub fn bound_replay_transitions(&self, max_transitions: u64) {
+    pub(crate) fn bound_replay_transitions(&self, max_transitions: u64) {
         self.0.replay_transitions.max.set(max_transitions);
         self.0.replay_transitions.consumed.set(0);
         *self.0.replay_transitions.retained.borrow_mut() = fresh_retained(None);
@@ -189,7 +189,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// counters, so the check and the replay spend one allowance
     /// (FR-255-AC-28). Call after [`Self::bound_replay_transitions`].
     #[implements("FR-255-AC-47")]
-    pub fn share_replay_retained(&self, retained: &Budget) {
+    pub(crate) fn share_replay_retained(&self, retained: &Budget) {
         *self.0.replay_transitions.retained.borrow_mut() = retained.clone();
     }
 
@@ -197,14 +197,14 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// (`analysis.retained_bytes`), counting from none used. Call after
     /// [`Self::bound_replay_transitions`], which restores the default.
     #[implements("FR-255-AC-47")]
-    pub fn bound_replay_retained(&self, bytes: u64) {
+    pub(crate) fn bound_replay_retained(&self, bytes: u64) {
         *self.0.replay_transitions.retained.borrow_mut() = fresh_retained(Some(bytes));
     }
 
     /// The `analysis.retained_bytes` allowance the closure paths of this
     /// replay are charged to. Clones share its total.
     #[must_use]
-    pub fn replay_retained(&self) -> Budget {
+    pub(crate) fn replay_retained(&self) -> Budget {
         self.0.replay_transitions.retained.borrow().clone()
     }
 
@@ -243,7 +243,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// The total transition allowance of the replay and what it has used.
     #[must_use]
-    pub fn replay_transitions(&self) -> (u64, u64) {
+    pub(crate) fn replay_transitions(&self) -> (u64, u64) {
         (
             self.0.replay_transitions.max.get(),
             self.0.replay_transitions.consumed.get(),
@@ -257,7 +257,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     }
 
     /// The abstract model shared with the ordinary refinement mapper.
-    pub fn model(&self) -> &ModelSystem<'a> {
+    pub(crate) fn model(&self) -> &ModelSystem<'a> {
         match &self.0.inner {
             ProtocolSystemKind::Sc(system) => system.model(),
             ProtocolSystemKind::Tso(system) => system.model(),
@@ -266,7 +266,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     }
 
     /// Initial states of the abstract protocol, settled one at a time.
-    pub fn initial(
+    pub(crate) fn initial(
         &self,
     ) -> Box<dyn Iterator<Item = Result<ProtocolCandidate, ProtocolRefusal>> + '_> {
         match &self.0.inner {
@@ -289,7 +289,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     }
 
     /// The model state embedded in one protocol candidate.
-    pub fn model_state<'s>(&self, state: &'s ProtocolCandidate) -> Option<&'s ModelSimState> {
+    pub(crate) fn model_state<'s>(&self, state: &'s ProtocolCandidate) -> Option<&'s ModelSimState> {
         match (&self.0.inner, state) {
             (ProtocolSystemKind::Sc(_), ProtocolCandidate::Sc(state)) => Some(state.model()),
             (ProtocolSystemKind::Tso(_), ProtocolCandidate::Tso(state)) => Some(state.model()),
@@ -301,7 +301,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// The checked binder names of a step node, in the same order as its
     /// emitted record. Scalar binders use a one-field observation record.
     #[implements("FR-630-AC-13")]
-    pub fn binder_names(&self, transition: &ProtocolTransition) -> Option<Vec<String>> {
+    pub(crate) fn binder_names(&self, transition: &ProtocolTransition) -> Option<Vec<String>> {
         match &self.0.inner {
             ProtocolSystemKind::Sc(system) => system.transition_binder_names(transition),
             ProtocolSystemKind::Tso(system) => system.transition_binder_names(transition),
@@ -310,7 +310,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     }
 
     #[implements("FR-630-AC-13")]
-    pub fn protocol_name(&self) -> &str {
+    pub(crate) fn protocol_name(&self) -> &str {
         &self.0.protocol
     }
 
@@ -319,7 +319,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// node-row argument fills (FR-141-AC-15). `node` is a full control path
     /// when it has a `/`, else the node's own name, which must name exactly
     /// one control; otherwise no types are returned.
-    pub fn node_binder_types(&self, node: &str) -> Vec<filament_exact::ValueType> {
+    pub(crate) fn node_binder_types(&self, node: &str) -> Vec<filament_exact::ValueType> {
         match &self.0.inner {
             ProtocolSystemKind::Sc(system) => system.protocol_node_binder_types(node),
             ProtocolSystemKind::Tso(system) => system.protocol_node_binder_types(node),
@@ -330,7 +330,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// FR-148's specification environment assumptions: the protocol's
     /// derived scheduler and memory fairness members. Authored protocol
     /// constraints are supplied by the checked request when present.
-    pub fn environment_fairness(&self) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
+    pub(crate) fn environment_fairness(&self) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
         match &self.0.inner {
             ProtocolSystemKind::Sc(system) => system.fairness_set(&[]),
             ProtocolSystemKind::Tso(system) => system.fairness_set(&[]),
@@ -341,7 +341,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// FR-148's specification assumptions, including only operation-class
     /// fairness rows on clauses directly required by the selected protocol.
     #[implements("FR-148-AC-8")]
-    pub fn assumption_fairness(
+    pub(crate) fn assumption_fairness(
         &self,
     ) -> Result<Vec<ProtocolAssumptionFairness>, ProtocolFairnessError> {
         let mut members: Vec<_> = self
@@ -381,13 +381,13 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// The checked operation-fairness rows from directly required temporal
     /// clauses, with each row's exact clause identity.
-    pub fn required_temporal_fairness(&self) -> &[RequiredTemporalFairness] {
+    pub(crate) fn required_temporal_fairness(&self) -> &[RequiredTemporalFairness] {
         &self.0.required_temporal_fairness
     }
 
     /// FR-148/FR-379: classify one admitted protocol candidate with its
     /// checked terminal declaration.
-    pub fn terminal_class(
+    pub(crate) fn terminal_class(
         &self,
         state: &ProtocolCandidate,
     ) -> Result<Option<fsl_eval::simulation::model::TerminalClass>, ExpansionStop> {
@@ -397,7 +397,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// One bounded expansion and its terminal classification for an
     /// admitted protocol candidate.
-    pub fn successors_and_terminal(
+    pub(crate) fn successors_and_terminal(
         &self,
         state: &ProtocolCandidate,
     ) -> Result<Option<ExpandedAndClassified>, ExpansionStop> {
@@ -407,7 +407,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// [`Self::successors_and_terminal`] with what a method bound (the
     /// memory bound, the live-instance bound) left of the state unexpanded.
-    pub fn successors_cut_and_terminal(
+    pub(crate) fn successors_cut_and_terminal(
         &self,
         state: &ProtocolCandidate,
     ) -> Result<Option<(ExpandedAndClassified, Cut)>, ExpansionStop> {
@@ -449,7 +449,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// The protocol transition's complete binder record as FR-181's typed
     /// canonical bytes; `None` for a transition with no record binder.
-    pub fn binder_record_bytes(
+    pub(crate) fn binder_record_bytes(
         &self,
         transition: &ProtocolTransition,
     ) -> Result<Option<Vec<u8>>, ExpansionStop> {
@@ -462,7 +462,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// The protocol transition's complete binder record in its admitted
     /// typed canonical JSON form.
-    pub fn binder_record_json(
+    pub(crate) fn binder_record_json(
         &self,
         transition: &ProtocolTransition,
     ) -> Result<Option<serde_json::Value>, ExpansionStop> {
@@ -475,7 +475,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// The full canonical key of one state, including protocol control and
     /// memory-model components.
-    pub fn state_key(
+    pub(crate) fn state_key(
         &self,
         state: &ProtocolCandidate,
     ) -> Result<(Vec<u8>, fsl_eval::simulation::StateKey), EncodingRefusal> {
@@ -496,7 +496,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     }
 
     /// Canonical identity bytes of one abstract protocol transition.
-    pub fn transition_key(
+    pub(crate) fn transition_key(
         &self,
         transition: &ProtocolTransition,
     ) -> Result<Vec<u8>, EncodingRefusal> {
@@ -509,7 +509,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// Expand one candidate, preserving the transition IDs supplied by the
     /// admitted system.
-    pub fn successors(
+    pub(crate) fn successors(
         &self,
         state: &ProtocolCandidate,
     ) -> Result<Expansion<ProtocolTransition, ProtocolCandidate, ModelFinding>, ExpansionStop> {

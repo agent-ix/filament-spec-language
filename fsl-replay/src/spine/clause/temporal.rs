@@ -1417,6 +1417,26 @@ pub fn clause_trace_binding(
     })
 }
 
+/// The ledger and window bounds of a package temporal run.
+#[derive(Clone, Copy, Debug)]
+pub struct TemporalBounds {
+    /// The system setting `progress.covered_positions` (FR-255): the most
+    /// positions, each record sample's content fingerprint with it (FR-993),
+    /// the ledger covers.
+    pub covered_positions: u64,
+    /// The caller's `monitor.max_window_values` bound (FR-194).
+    pub max_window_values: u64,
+}
+
+impl Default for TemporalBounds {
+    fn default() -> Self {
+        Self {
+            covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+            max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+        }
+    }
+}
+
 /// FR-283: one temporal clause run over a checked package, with no source to
 /// compile: the caller supplies the sources the checked package was built
 /// from and, for a clock-bearing trace, the emission it authenticates
@@ -1453,6 +1473,8 @@ pub struct PackageTemporalRequest<'a> {
     /// `Progressed` or `Timestamped` trace unauthenticated (FR-820), with no
     /// `authenticated_temporal_selection` in its report.
     pub authentication: Option<TemporalAuthentication<'a>>,
+    /// The ledger and window bounds.
+    pub bounds: TemporalBounds,
     /// The caller's handle, polled at every charge of the run's meter.
     pub cancel: &'a filament_exact::Cancel,
 }
@@ -1464,31 +1486,8 @@ pub struct PackageTemporalRequest<'a> {
 /// authenticated selection.
 #[implements("FR-194-AC-3")]
 pub fn run_package_temporal(request: &PackageTemporalRequest<'_>) -> ClauseRunReport {
-    run_package_temporal_bounded(
-        request,
-        fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
-        fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-    )
-}
-
-/// [`run_package_temporal`] under the system setting
-/// `progress.covered_positions` (FR-255): the most positions, each record
-/// sample's content fingerprint with it (FR-993), the ledger covers; and the
-/// caller's `monitor.max_window_values` bound (FR-194).
-#[implements("FR-194-AC-3")]
-pub fn run_package_temporal_bounded(
-    request: &PackageTemporalRequest<'_>,
-    covered_positions: u64,
-    max_window_values: u64,
-) -> ClauseRunReport {
     let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
-    run_package_temporal_over(
-        request,
-        None,
-        covered_positions,
-        max_window_values,
-        &mut meter,
-    )
+    run_package_temporal_over(request, None, &mut meter)
 }
 
 /// [`run_package_temporal`] reading `tape` in place of the record samples the
@@ -1497,8 +1496,6 @@ pub fn run_package_temporal_bounded(
 pub(crate) fn run_package_temporal_over(
     request: &PackageTemporalRequest<'_>,
     tape: Option<TapeInput<'_>>,
-    covered_positions: u64,
-    max_window_values: u64,
     meter: &mut Meter,
 ) -> ClauseRunReport {
     let provisions = Provisions {
@@ -1517,13 +1514,13 @@ pub(crate) fn run_package_temporal_over(
         sources: request.sources,
         // FR-516: the capacity is the system setting
         // `progress.covered_positions` (FR-255), not a request member.
-        progress_capacity: covered_positions,
+        progress_capacity: request.bounds.covered_positions,
         emit: crate::spine::PackageLimits::default().emit(),
     };
     run_temporal_meter(
         &run,
         &TemporalRun {
-            max_window_values,
+            max_window_values: request.bounds.max_window_values,
             name: request.name,
             trace: request.trace,
             over: request.over,
@@ -1563,6 +1560,11 @@ pub struct PackageSampledRequest<'a> {
     /// The record samples as canonical value text in the selected finite,
     /// lasso, timed, progressed or timestamped trace.
     pub trace: &'a TraceInput,
+    /// The admitted package timed clocks authenticate against; `None` is
+    /// `package`'s own.
+    pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
+    /// The invocation's retained native join ledger, if the run charges one.
+    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
     /// The evaluation meter's accounting limits.
     pub accounting: filament_exact::ScalarLimits,
 }
@@ -1805,24 +1807,14 @@ fn package_disposition(
 pub fn run_package_sampled(
     request: &PackageSampledRequest<'_>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
-    run_sampled(request, Some(request.package.package()), None)
-}
-
-/// Run record samples with timed clock authentication from their admitted package.
-pub fn run_package_sampled_authenticated(
-    request: &PackageSampledRequest<'_>,
-    package: &filament_contract_model::CheckedPackageV2,
-) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
-    run_sampled(request, Some(package), None)
-}
-
-/// Run package samples under the invocation's retained native join ledger.
-pub fn run_package_sampled_authenticated_with_budget(
-    request: &PackageSampledRequest<'_>,
-    package: &filament_contract_model::CheckedPackageV2,
-    native_join_budget: std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
-) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
-    run_sampled(request, Some(package), Some(native_join_budget))
+    let authenticated = request
+        .authenticated
+        .unwrap_or_else(|| request.package.package());
+    run_sampled(
+        request,
+        Some(authenticated),
+        request.native_join_budget.clone(),
+    )
 }
 
 /// FR-267 "Run identity wire": bind `report` to the admitted `package` the
@@ -3680,8 +3672,10 @@ fn shared_window_run(
     let named_atom_region = named_region.into_inner();
     let mut atom_names = BTreeMap::new();
     let mut atom_regions = regions.into_inner();
-    for pair in &evaluation.support {
-        let atom = source_formula_node_id(pair.atom);
+    for (_, atom_index) in
+        SharedWindowEvaluation::from_arc(std::sync::Arc::clone(&evaluation)).support_positions()
+    {
+        let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom_index);
         if atom_names.contains_key(&atom) {
             continue;
         }
@@ -3696,7 +3690,7 @@ fn shared_window_run(
         disposition: ClauseDisposition::Temporal(verdict),
         visits: evaluation.visits,
         report: Some(FiniteWindowReportView::Shared(SharedFiniteWindowReport {
-            evaluation,
+            evaluation: SharedWindowEvaluation::from_arc(evaluation),
             atom_names,
             atom_regions,
             named_atom_region,
@@ -4160,11 +4154,7 @@ fn undefined_violation_at(disposition: &ClauseDisposition) -> Option<u64> {
             Some(*at)
         }
         ClauseDisposition::Temporal(TemporalVerdict::SharedWindowUndefined(evaluation)) => {
-            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
-            else {
-                return None;
-            };
-            Some(undefined.at.index())
+            evaluation.undefined_position()
         }
         _ => None,
     }
@@ -4596,12 +4586,14 @@ fn shared_window_verdict<E>(
                 },
             }
         }
-        WindowVerdict::Undefined(_) => {
-            TemporalVerdict::SharedWindowUndefined(std::sync::Arc::clone(evaluation))
-        }
+        WindowVerdict::Undefined(_) => TemporalVerdict::SharedWindowUndefined(std::sync::Arc::new(
+            SharedWindowEvaluation::from_arc(std::sync::Arc::clone(evaluation)),
+        )),
         WindowVerdict::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete.clone()),
         WindowVerdict::FamilyIncomplete(_) => {
-            TemporalVerdict::SharedWindowFamilyIncomplete(std::sync::Arc::clone(evaluation))
+            TemporalVerdict::SharedWindowFamilyIncomplete(std::sync::Arc::new(
+                SharedWindowEvaluation::from_arc(std::sync::Arc::clone(evaluation)),
+            ))
         }
         WindowVerdict::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
@@ -4728,7 +4720,7 @@ pub enum FiniteWindowReportView {
 #[derive(Debug)]
 pub struct SharedFiniteWindowReport {
     /// The original support, premises, identity and terminal cause.
-    pub evaluation: std::sync::Arc<fsl_eval::temporal::WindowEvaluation>,
+    pub evaluation: SharedWindowEvaluation,
     /// Names already resolved for this report, indexed by producer formula id.
     pub atom_names: BTreeMap<fsl_semantics::check::FormulaNodeId, String>,
     /// Source regions already resolved for the named atoms.
@@ -4748,6 +4740,80 @@ pub struct SharedFiniteWindowReport {
     pub correction: Option<super::correction::CorrectionRecord>,
     /// The obligation instance whose evidence this report retains.
     pub key: super::correction::EvidenceKey,
+}
+
+/// Private evaluator storage kept behind the replay-owned public view.
+#[derive(Debug)]
+struct SharedWindowEvaluationStorage(std::sync::Arc<fsl_eval::temporal::WindowEvaluation>);
+
+/// A replay-owned view of a carried finite-window evaluation.
+///
+/// The evaluator result remains retained internally, while its public API
+/// exposes only replay-owned values and primitive support identities.
+#[derive(Clone, Debug)]
+pub struct SharedWindowEvaluation {
+    inner: std::sync::Arc<SharedWindowEvaluationStorage>,
+}
+
+impl SharedWindowEvaluation {
+    fn from_arc(inner: std::sync::Arc<fsl_eval::temporal::WindowEvaluation>) -> Self {
+        Self {
+            inner: std::sync::Arc::new(SharedWindowEvaluationStorage(inner)),
+        }
+    }
+
+    pub(crate) fn as_inner(&self) -> &fsl_eval::temporal::WindowEvaluation {
+        &self.inner.0
+    }
+
+    /// The retained content identity.
+    #[implements("FR-100-AC-8")]
+    pub fn identity(&self) -> &str {
+        &self.inner.0.identity.0
+    }
+
+    /// The finite-window settlement basis.
+    #[implements("FR-100-AC-8")]
+    pub fn basis(&self) -> SettlementBasis {
+        window_basis(self.inner.0.basis)
+    }
+
+    /// The retained premise assessment.
+    #[implements("FR-100-AC-8")]
+    pub fn assessment(&self) -> FiniteWindowAssessment {
+        match self.inner.0.premises.assessment {
+            fsl_eval::temporal::Assessment::Completed => FiniteWindowAssessment::Completed,
+            fsl_eval::temporal::Assessment::Failed => FiniteWindowAssessment::Failed,
+        }
+    }
+
+    /// Support position and producer atom indices, in evaluator order.
+    #[implements("FR-100-AC-8")]
+    pub fn support_positions(&self) -> impl ExactSizeIterator<Item = (u64, usize)> + '_ {
+        self.inner
+            .0
+            .support
+            .iter()
+            .map(|pair| (pair.position.index(), pair.atom.index()))
+    }
+
+    /// The carried undefined position, when this is an undefined terminal.
+    #[implements("FR-100-AC-8")]
+    pub fn undefined_position(&self) -> Option<u64> {
+        match &self.inner.0.verdict {
+            fsl_eval::temporal::WindowVerdict::Undefined(undefined) => Some(undefined.at.index()),
+            _ => None,
+        }
+    }
+
+    /// Whether the carried terminal is family-incomplete.
+    #[implements("FR-100-AC-8")]
+    pub fn is_family_incomplete(&self) -> bool {
+        matches!(
+            &self.inner.0.verdict,
+            fsl_eval::temporal::WindowVerdict::FamilyIncomplete(_)
+        )
+    }
 }
 
 impl FiniteWindowReportView {
@@ -4771,7 +4837,7 @@ impl FiniteWindowReportView {
     pub fn basis(&self) -> SettlementBasis {
         match self {
             Self::Owned(report) => report.basis,
-            Self::Shared(report) => window_basis(report.evaluation.basis),
+            Self::Shared(report) => report.evaluation.basis(),
         }
     }
 
@@ -4779,7 +4845,7 @@ impl FiniteWindowReportView {
     pub fn identity(&self) -> &str {
         match self {
             Self::Owned(report) => &report.identity,
-            Self::Shared(report) => &report.evaluation.identity.0,
+            Self::Shared(report) => report.evaluation.identity(),
         }
     }
 
@@ -4832,10 +4898,7 @@ impl FiniteWindowReportView {
     pub fn assessment(&self) -> FiniteWindowAssessment {
         match self {
             Self::Owned(report) => report.premises.assessment,
-            Self::Shared(report) => match report.evaluation.premises.assessment {
-                fsl_eval::temporal::Assessment::Completed => FiniteWindowAssessment::Completed,
-                fsl_eval::temporal::Assessment::Failed => FiniteWindowAssessment::Failed,
-            },
+            Self::Shared(report) => report.evaluation.assessment(),
         }
     }
 

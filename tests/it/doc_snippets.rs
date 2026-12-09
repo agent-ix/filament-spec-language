@@ -158,7 +158,7 @@ fn run_at_stage(fence: &Fence) -> Result<Option<String>, String> {
         serde_json::to_vec(&value).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())?;
-    match command::compile_outcome(&request) {
+    match command::compile(&fsl_command::command::CompileRequest::new(&request)) {
         Ok(compiled) => first_refusal(compiled.document()),
         Err(error) => first_refusal(&error.outcome_document(fsl_replay::Operation::Package)),
     }

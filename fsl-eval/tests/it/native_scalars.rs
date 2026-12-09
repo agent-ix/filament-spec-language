@@ -15,7 +15,8 @@ use filament_exact::{
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::intake::SelectedModels;
@@ -405,8 +406,11 @@ fn both_routes(functions: &str, entry: &str, arguments: &[Value]) -> (String, St
     use fsl_semantics::library::LibraryName;
     let package = package(functions);
     let source = debug_of(&run(&package, entry, arguments.to_vec()));
-    let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-        .expect("the checked package emits its native literals");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked package emits its native literals");
     let no_models =
         fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
     let read = fsl_package::read_evaluation_emission(

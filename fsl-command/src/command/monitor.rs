@@ -11,7 +11,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{Negotiate, RegistryEntry, SettledRun};
 use fsl_analyze::analyze::Engine;
-use fsl_analyze::monitor::{MonitorClause, MonitorRefusal, SettleTrigger, Settlement};
+use fsl_analyze::monitor::{MonitorClause, MonitorRefusal, MonitorSettlement, SettleTrigger};
 use fsl_analyze::monitor_session::{
     ClauseStatus, MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession, MonitorStamp,
     MonitorState, MonitorStep, MonitorTraceKind,
@@ -21,8 +21,8 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::source::Source;
 use fsl_replay::spine::{
     read_cover, read_ledger, read_lower_boundary, read_progress_assertion, read_sample_text,
-    read_trace_binding, write_clause_run_result, write_ledger, OverObject, ProgressLowerBoundary,
-    TimestampedMissingValuation, TimestampedOrderKey,
+    read_trace_binding, write_clause_run_result, write_ledger, ClauseRequestReadError, OverObject,
+    ProgressLowerBoundary, TimestampedMissingValuation, TimestampedOrderKey,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -232,7 +232,7 @@ fn event(
 
 /// FR-644: a settlement as its closed JSON object, counts as decimal strings.
 #[implements("FR-644-AC-6")]
-fn settlement_value(settlement: &Settlement) -> Value {
+fn settlement_value(settlement: &MonitorSettlement) -> Value {
     let mut members = serde_json::Map::new();
     members.insert("step".to_owned(), json!(settlement.step.to_string()));
     members.insert("trigger".to_owned(), json!(settlement.trigger.as_str()));
@@ -444,8 +444,11 @@ enum Position {
 fn timed_record_number(
     value: &Value,
     member: &str,
-) -> std::result::Result<fsl_package::number::ExactRational, (String, String)> {
-    let refuse = |reason: &str| (member.to_owned(), reason.to_owned());
+) -> std::result::Result<fsl_package::number::ExactRational, ClauseRequestReadError> {
+    let refuse = |reason: &str| ClauseRequestReadError {
+        member: member.to_owned(),
+        reason: reason.to_owned(),
+    };
     let text = value
         .as_str()
         .ok_or_else(|| refuse("is a canonical exact rational string"))?;
@@ -461,8 +464,11 @@ fn read_record(
     line: &[u8],
     snapshots: &BTreeMap<String, Vec<u8>>,
     kind: MonitorTraceKind,
-) -> std::result::Result<Record, (String, String)> {
-    let refuse = |member: &str, reason: &str| (member.to_owned(), reason.to_owned());
+) -> std::result::Result<Record, ClauseRequestReadError> {
+    let refuse = |member: &str, reason: &str| ClauseRequestReadError {
+        member: member.to_owned(),
+        reason: reason.to_owned(),
+    };
     // Inspect raw names before Value can discard a duplicate. The shared
     // reader charges its arena against the already supplied record bytes.
     let bound = u64::try_from(line.len()).map_err(|error| refuse("record", &error.to_string()))?;
@@ -694,6 +700,7 @@ fn read_routed(
         limits,
         deadline_ms: request.deadline_ms,
         invocation: None,
+        source_observation: None,
     }))
 }
 
@@ -737,27 +744,31 @@ fn read_inputs(
         return Err(invalid_target("invalid MonitorTarget"));
     }
     let max_activations = caller.monitor_max_activations();
-    if target.is_some() && max_activations.is_none() {
-        return Err(invalid_target(
-            "monitor.max_activations is required when target is present",
-        ));
-    }
+    let target = match (target, max_activations) {
+        (Some(target), Some(max_activations)) => Some((target, max_activations)),
+        (Some(_), None) => {
+            return Err(invalid_target(
+                "monitor.max_activations is required when target is present",
+            ));
+        }
+        (None, Some(_)) => {
+            return Err(invalid(
+                "limits",
+                "setting `monitor.max_activations` is unavailable without target",
+            ));
+        }
+        (None, None) => None,
+    };
     let has_target = target.is_some();
-    if !has_target && max_activations.is_some() {
-        return Err(invalid(
-            "limits",
-            "setting `monitor.max_activations` is unavailable without target",
-        ));
-    }
     let routed = read_routed(intake, &mut request, caller, has_target)?;
-    let target = target.map(|target| fsl_replay::MonitorTarget {
+    let target = target.map(|(target, max_activations)| fsl_replay::MonitorTarget {
         counter: target.counter,
         unit: target.unit,
         width_bits: target.width_bits,
         uncertainty: exact_rational(target.uncertainty),
         max_event_rate: target.max_event_rate.map(exact_rational),
         max_reading_gap: target.max_reading_gap,
-        max_activations: max_activations.expect("a target requires caller activation capacity"),
+        max_activations,
     });
     if let Some(target) = target.as_ref() {
         let Some(prepare) = target_preparer.as_mut() else {
@@ -958,11 +969,12 @@ fn drive(
                         // under a handle the stream's cancellation does not reach: a
                         // cancelled emission would remember nothing and the analyze
                         // read would emit without the clock selections.
-                        let _ = fsl_package::emit_dependency_with_temporal_selections_and_cancel(
+                        let _ = fsl_package::emit(
                             checked.package(),
-                            selections,
-                            &Cancel::new(),
-                            routed.limits.emit,
+                            &fsl_package::EmitRequest::new(routed.limits.emit)
+                                .selections(selections)
+                                .cancel(&Cancel::new())
+                                .dependency(),
                         );
                         super::analyze::settle_items(
                             checked.package(),
@@ -1061,7 +1073,7 @@ fn stream(
         let position = observed.checked_sub(1);
         let record = match read_record(&line, &inputs.snapshots, inputs.kind) {
             Ok(record) => record,
-            Err((member, reason)) => {
+            Err(ClauseRequestReadError { member, reason }) => {
                 refused += 1;
                 emit(refusal_event(index, position, &member, &reason));
                 continue;
@@ -1223,7 +1235,7 @@ fn file_lines(intake: &mut super::Intake<'_>, path: Option<&str>) -> Result<Vec<
 /// no additional engines to the selected starting registry.
 pub struct MonitorProviders<'a> {
     /// The caller's negotiator, the one `analyze_with_providers` and
-    /// `run_with_providers` take (FR-961).
+    /// `command::run` take (FR-961).
     pub negotiate: &'a dyn Negotiate,
     /// The driver's started process providers, each its `Process`
     /// descriptor and transport.
@@ -1373,17 +1385,13 @@ where
     caller
         .require(super::limits::LimitedOperation::Monitor)
         .map_err(|mismatch| {
-            Box::new(RunError {
-                cause: invalid("limits", mismatch.to_string()),
-                sources: crate::Sources::default(),
-            })
+            Box::new(RunError::new(
+                invalid("limits", mismatch.to_string()),
+                crate::Sources::default(),
+            ))
         })?;
-    let engines = super::analyze::engines_with(providers, options).map_err(|cause| {
-        Box::new(RunError {
-            cause,
-            sources: crate::Sources::default(),
-        })
-    })?;
+    let engines = super::analyze::engines_with(providers, options)
+        .map_err(|cause| Box::new(RunError::new(cause, crate::Sources::default())))?;
     let settle = Settle {
         negotiate,
         engines: &engines,

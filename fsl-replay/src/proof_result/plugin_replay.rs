@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use super::{InconclusiveCause, TerminalRecord, TerminalValue};
 use crate::execute::{process_provider_obligation, BoundEntries, IdentityEncodeError};
-use crate::identity::{DeclaredDomain, DefinitionSourceRef, QualifiedName};
+use crate::identity::{DeclaredDomain, DefinitionSourceRef};
 use crate::limits::CallerLimits;
 use crate::outcome::OutcomeDiagnostic;
 use crate::request::{
@@ -31,8 +31,10 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::source::{Source, SourceLabel};
+use fsl_foundation::QualifiedName;
 use fsl_foundation::{BackendId, Code, RequestIndex, SettingLimits};
 use fsl_semantics::check::Capability;
+use ix_trace_rs::implements;
 
 /// The occurrence role and ordinal of a function's declaration (ADR-013 O-09).
 const DECLARATION_ROLE: &str = "declaration";
@@ -98,8 +100,10 @@ impl PluginReplayContext {
     /// The context of the package `checked` and `emitted`, compiled with
     /// `models` under `limits`: the `CheckedUnit` from `check`, the
     /// `EmittedUnit` that `package` emitted from it, the `AdmittedModels`
-    /// from `select`, and the run's `CallerLimits`, whose `spine` limits the
-    /// compile ran under (FR-278).
+    /// from `select`, the run's `CallerLimits`, whose `spine` limits the
+    /// compile ran under (FR-278), and the selected invocation and
+    /// pre-snapshot source documents.
+    #[implements("FR-290-AC-12", "FR-290-AC-15", "FR-071-AC-33")]
     pub fn new(
         checked: &CheckedUnit,
         emitted: &EmittedUnit,
@@ -108,6 +112,7 @@ impl PluginReplayContext {
         source_invocation: crate::InvocationDocumentRef,
         invocation: crate::InvocationDocumentRef,
         observation: ObservationIdentity,
+        source_documents: Vec<Vec<u8>>,
     ) -> Self {
         let graph = checked.package().graph();
         let functions = (0..)
@@ -142,11 +147,12 @@ impl PluginReplayContext {
                 source.text().as_bytes().to_vec(),
             )
         });
-        let documents: Vec<Vec<u8>> = models
+        let mut documents: Vec<Vec<u8>> = models
             .packages()
             .values()
             .map(|document| document.to_json_bytes())
             .collect();
+        documents.extend(source_documents);
         let byte_provision = sources
             .collect::<BTreeMap<_, _>>()
             .into_iter()

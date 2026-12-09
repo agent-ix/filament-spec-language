@@ -36,7 +36,7 @@ use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
-use crate::fault::translate as fault;
+use crate::prepared::fault;
 use fsl_eval::execution::coverage::{first_outside_body, OutsideCoverage as Outside};
 use fsl_eval::value::collections::Shape as IterationShape;
 
@@ -193,6 +193,7 @@ pub(crate) enum OpKind {
         integer: bool,
         target_boolean: bool,
         target_integer: bool,
+        count_occurrence: bool,
     },
     FrameEnter,
     FrameAddress,
@@ -365,7 +366,7 @@ pub(crate) fn integer_to_i64(value: &Integer) -> Option<i64> {
     i64::try_from(if value.is_negative() { -wide } else { wide }).ok()
 }
 
-fn native_interval((low, high): (i128, i128)) -> Result<NativeIntegerInterval, Failure> {
+fn native_interval((low, high): (i128, i128)) -> Result<NativeIntegerInterval, PrepareFailure> {
     NativeIntegerInterval::new(low, high).map_err(|_| fault("jit-native-interval-is-ordered"))
 }
 
@@ -690,7 +691,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     Some(State::Unsupported) => {
                         let outside = self.unsupported_call(site)?;
                         let Some(frame) = stack.pop() else {
-                            return Err(fault("jit-function-compile-stack-present"));
+                            return Err(fault("jit-function-compile-stack-present").into());
                         };
                         self.define_stub(
                             frame.id,
@@ -710,7 +711,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 }
             } else {
                 let Some(frame) = stack.pop() else {
-                    return Err(fault("jit-function-compile-stack-present"));
+                    return Err(fault("jit-function-compile-stack-present").into());
                 };
                 let recursive = self.recursive_group.contains_key(&frame.index);
                 match self.build_declared(
@@ -729,7 +730,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                         self.state
                             .insert(frame.index, State::Done(frame.id, result_ty));
                     }
-                    Ok(_) => return Err(fault("jit-function-result-type-matches")),
+                    Ok(_) => return Err(fault("jit-function-result-type-matches").into()),
                     Err(Failure::Unsupported(outside)) => {
                         self.define_stub(
                             frame.id,
@@ -747,7 +748,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         match self.state.get(&index) {
             Some(State::Done(id, ty)) => Ok((*id, *ty)),
             Some(State::Unsupported) => Err(self.placeholder(index)),
-            Some(State::Declared(..)) | None => Err(fault("jit-function-compile-completed")),
+            Some(State::Declared(..)) | None => Err(fault("jit-function-compile-completed").into()),
         }
     }
 
@@ -765,7 +766,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 continue;
             }
             let Some(function) = self.graph.function_state(index) else {
-                return Err(fault("jit-function-index"));
+                return Err(fault("jit-function-index").into());
             };
             let mut calls = Vec::new();
             let mut body_pending = vec![function.body];
@@ -862,7 +863,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             graph.function_state(index),
             graph.function_identity_at(index),
         ) else {
-            return Err(fault("jit-function-index"));
+            return Err(fault("jit-function-index").into());
         };
         let Some(callable) = graph.callable_by_identity(identity) else {
             self.state.insert(index, State::Unsupported);
@@ -924,7 +925,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     fn placeholder(&self, index: usize) -> Failure {
         match self.graph.function_state(index) {
             Some(function) => Failure::Unsupported(untranslated(function.body)),
-            None => fault("jit-function-index"),
+            None => fault("jit-function-index").into(),
         }
     }
 
@@ -958,9 +959,10 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 cranelift_module::Linkage::Export,
                 &signature,
             )
-            .map_err(|_| fault("jit-declare-function"))
+            .map_err(|_| fault("jit-declare-function").into())
     }
 
+    #[implements("FR-560-AC-3")]
     fn define_stub(&mut self, id: FuncId, recursive: bool) -> Result<(), Failure> {
         let module = &mut *self.module;
         let pointer = module.target_config().pointer_type();
@@ -980,6 +982,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         {
             let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
             let block = builder.create_block();
+            builder.append_block_params_for_function_params(block);
             builder.switch_to_block(block);
             let zero = builder.ins().iconst(types::I64, 0);
             builder.ins().return_(&[zero]);
@@ -1084,7 +1087,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             }
             let (result, ty) = emitter.emit_tail(body, 0)?;
             if let Some(invariant) = emitter.refused {
-                return Err(fault(invariant));
+                return Err(fault(invariant).into());
             }
             if !emitter.terminated {
                 if recursive {
@@ -1116,7 +1119,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Some(code) => {
                 u64::try_from(code.code_buffer().len()).map_err(|_| fault("jit-code-size"))?
             }
-            None => return Err(fault("jit-code-missing")),
+            None => return Err(fault("jit-code-missing").into()),
         };
         module.clear_context(&mut context);
         self.meter.charge_block(code_bytes)?;
@@ -1144,7 +1147,7 @@ impl Emitter<'_, '_, '_> {
             .function_state(*function)
             .and_then(|function| function.parameters.get(position))
         else {
-            return Err(fault("jit-call-parameter-present"));
+            return Err(fault("jit-call-parameter-present").into());
         };
         let target_ty = type_of(parameter_type).unwrap_or(Ty::Opaque);
         Ok(OpKind::FrameArgument {
@@ -1152,12 +1155,13 @@ impl Emitter<'_, '_, '_> {
             integer: matches!(source_ty, Ty::Int(..)),
             target_boolean: target_ty == Ty::Boolean,
             target_integer: matches!(target_ty, Ty::Int(..)),
+            count_occurrence: true,
         })
     }
 
     fn unsupported_operation(&self, node: CheckedNode<'_>) -> Failure {
         let Some(key) = self.graph.node_key(node) else {
-            return fault("jit-unsupported-operation-has-node-key");
+            return fault("jit-unsupported-operation-has-node-key").into();
         };
         Failure::Unsupported(Outside {
             construct: filament_eval::UntranslatableConstruct::Operation(key.clone()),
@@ -1361,6 +1365,7 @@ impl Emitter<'_, '_, '_> {
                     integer: matches!(ty, Ty::Int(..)),
                     target_boolean: *ty == Ty::Boolean,
                     target_integer: matches!(ty, Ty::Int(..)),
+                    count_occurrence: false,
                 },
                 (arguments_builder, Ty::Opaque),
                 (*value, *ty),
@@ -1579,7 +1584,7 @@ impl Emitter<'_, '_, '_> {
                 emitter.emit(node, 0)?
             };
             if let Some(invariant) = emitter.refused {
-                return Err(fault(invariant));
+                return Err(fault(invariant).into());
             }
             let return_function = emitter
                 .return_function
@@ -2118,7 +2123,7 @@ impl Emitter<'_, '_, '_> {
                 zero,
             );
             if let Some(invariant) = emitter.refused {
-                return Err(fault(invariant));
+                return Err(fault(invariant).into());
             }
             let zero_pointer = emitter.builder.ins().iconst(pointer, 0);
             emitter.builder.ins().return_call_indirect(
@@ -2815,6 +2820,7 @@ impl Emitter<'_, '_, '_> {
                     integer: matches!(left_result_ty, Ty::Int(..)),
                     target_boolean: left_result_ty == Ty::Boolean,
                     target_integer: matches!(left_result_ty, Ty::Int(..)),
+                    count_occurrence: false,
                 },
                 (frame, Ty::Opaque),
                 (left_result, left_result_ty),
@@ -3092,6 +3098,7 @@ impl Emitter<'_, '_, '_> {
                 integer: matches!(pending_ty, Ty::Int(..)),
                 target_boolean: false,
                 target_integer: matches!(pending_ty, Ty::Int(..)),
+                count_occurrence: false,
             },
             (record, Ty::Opaque),
             (pending, pending_ty),

@@ -992,7 +992,7 @@ fn original_document() -> (Value, Value, Value) {
 #[trace("TC-145", "FR-056-AC-1", "FR-056-AC-5")]
 #[test]
 fn admitted_declarations_retain_their_original_meaning_and_member_origins() {
-    use fsl_semantics::model::admitted::AdmittedPackage;
+    use fsl_semantics::model::admitted::AdmittedModelPackage;
     let package_identity = "test/origins";
     let (document, source_origin, relationship_origin) = original_document();
     let bytes = serde_json::to_vec(&document).unwrap();
@@ -1005,7 +1005,7 @@ fn admitted_declarations_retain_their_original_meaning_and_member_origins() {
     )
     .expect("a complete valid source document reads");
     let package =
-        AdmittedPackage::admit(package, &mut default_meter()).expect("all declarations admit");
+        AdmittedModelPackage::admit(package, &mut default_meter()).expect("all declarations admit");
     assert_eq!(package.len(), 5);
     let declaration = package.declaration("A").unwrap();
     let original = declaration
@@ -2394,7 +2394,7 @@ fn a_map_keyed_by_an_unbounded_package_rational_is_refused() {
     };
     let refused = |declarations: &str| -> bool {
         match assemble(declarations) {
-            Err(refusal) => refusal.errors.iter().any(|error| {
+            Err(refusal) => refusal.errors().iter().any(|error| {
                 error.cause.code() == Code::IllTyped
                     && error
                         .cause
@@ -2757,9 +2757,10 @@ mod float_members {
     fn check_clause(clause: &str) -> Result<(), Vec<(Code, Option<String>)>> {
         let body =
             format!("invariant I using v on Config::ConfigVersion at current {{ {clause} }}\n");
-        let declarations = admit_and_assemble_with_body(&rule_document(), &body).map_err(
-            |AssemblyRefusal { errors, .. }| {
-                errors
+        let declarations =
+            admit_and_assemble_with_body(&rule_document(), &body).map_err(|refusal| {
+                refusal
+                    .errors()
                     .iter()
                     .map(|error| {
                         (
@@ -2768,8 +2769,7 @@ mod float_members {
                         )
                     })
                     .collect::<Vec<_>>()
-            },
-        )?;
+            })?;
         declarations
             .check(
                 CheckMode::Linked,
@@ -3065,8 +3065,11 @@ fn unbounded_multiplicity_with_nonzero_lower_bound_is_unsupported_feature() {
         serde_json::json!({"lower": 1, "ordered": false, "unique": true});
     let refusal = assemble_model_document(package, &document, "unbounded-positive-lower")
         .expect_err("an unbounded positive lower bound has no kernel collection type");
-    let [error] = refusal.errors.as_slice() else {
-        panic!("one unsupported model field refusal: {:?}", refusal.errors);
+    let [error] = refusal.errors() else {
+        panic!(
+            "one unsupported model field refusal: {:?}",
+            refusal.errors()
+        );
     };
     assert_eq!(
         error.cause.catalog_code().to_string(),

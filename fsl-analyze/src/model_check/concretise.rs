@@ -378,6 +378,7 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::counter::CounterStarts as _;
     use filament_exact::{LimitKind, ScalarLimits};
     use filament_semantic_value::checking::CheckMode;
     use fsl_eval::simulation::model::ModelSystem;
@@ -400,7 +401,7 @@ mod tests {
             crate::counter::CONTRACT,
             CheckMode::Linked,
         );
-        let mut documents = crate::counter::Documents::new(document);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("lift-identity", &[("a", 0)])];
         let subject = crate::counter::subject(
             &package,
@@ -463,7 +464,7 @@ mod tests {
             crate::counter::CONTRACT,
             CheckMode::Linked,
         );
-        let mut documents = crate::counter::Documents::new(document);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("lift-work", &[("a", 0), ("b", 0), ("c", 0)])];
         let subject = crate::counter::subject(
             &package,

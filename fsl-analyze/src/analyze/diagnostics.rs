@@ -18,7 +18,20 @@ pub(crate) fn uses_ra(memory: &ResolvedMemory) -> bool {
         .any(|parallel| parallel.model == MemoryModelName::Ra)
 }
 
-/// Resolve the selected source or admitted package definition by its own route.
+/// Whether the selected protocol's effective request memory needs diagnostics.
+#[implements("FSpec-FR-520-AC-11")]
+pub(crate) fn protocol_requires_grant(protocol: &super::request::ProtocolBinding) -> bool {
+    protocol
+        .memory
+        .iter()
+        .any(|selection| selection.model == MemoryModelName::Ra)
+        || protocol
+            .effective
+            .iter()
+            .any(|(_, model)| *model == MemoryModelName::Ra)
+}
+
+/// Resolve a protocol's default or explicit memory over the selected route.
 #[implements("FSpec-FR-520-AC-11")]
 pub(crate) fn requires_grant(
     input: &ModelCheckInput<'_>,

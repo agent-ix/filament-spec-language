@@ -32,7 +32,7 @@ fn fixture() -> World {
 dimension Length;
 unit m : Length = rational(1, 1);
 function seeded using e(): Boolean pure {
-  (1 m * 1 m) / 1 m = 1 m
+  2 m * 2 m = 2 m * 2 m
 }
 "#
             .to_owned(),

@@ -3,6 +3,8 @@
 //! subject. Each test feeds observations one at a time and compares the
 //! session with FR-283's batch `monitor`, or with the batch trace run.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_exact::Cancel;
 use fsl_analyze::monitor::{
     MonitorClause, MonitorLimits, MonitorRefusal, MonitorVerdict, DEFAULT_RETAINED_POSITIONS,
@@ -144,15 +146,21 @@ fn world_source(source: &str) -> World {
     )
     .expect("the unit parses");
     let selections = selections(&cst);
-    let unit = spine::check_with_temporal_selections_and_execution_points(
-        &parsed,
-        "fixture".to_owned(),
-        &StateClauseExecutionPoints::new(),
-        &selections,
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+    let unit = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&StateClauseExecutionPoints::new()),
+        },
+        fsl_replay::spine::UnitCheckOptions {
+            temporal_selections: &selections,
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
+        },
     )
     .expect("the unit checks")
     .into_value();
@@ -245,6 +253,7 @@ impl World {
                 .collect(),
         );
         run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: self.unit.package(),
             packages: &self.packages,
             model_limits: ModelNormalizationLimits::default(),
@@ -274,6 +283,7 @@ impl World {
             .iter()
             .map(|name| {
                 let report = run_package_temporal(&PackageTemporalRequest {
+                    bounds: Default::default(),
                     package: self.unit.package(),
                     packages: &self.packages,
                     model_limits: ModelNormalizationLimits::default(),
@@ -593,6 +603,7 @@ fn a_regressing_stamp_is_refused_and_the_ledger_equals_the_batch_run() {
         }),
     };
     let request = PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),
@@ -638,6 +649,7 @@ fn a_regressing_stamp_is_refused_and_the_ledger_equals_the_batch_run() {
     // facts from the earlier G5 request that already listed stamp 7.
     let prior_partial_ledger = prior_partial_ledger.expect("the actual prior G5 ledger");
     let latest_batch = run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         trace: &latest,
         ledger: Some(&prior_partial_ledger),
         ..request
@@ -919,7 +931,19 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
                 "{name}: {:?}",
                 report.disposition
             );
-            let bytes = spine::write_clause_run_result(report).unwrap();
+            let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: 10_000_000,
+                    output_bytes: 16_777_216,
+                },
+            );
+            let bytes = spine::write_clause_run_result_for_with_admission(
+                report,
+                None,
+                None,
+                &mut output_owner,
+            )
+            .unwrap();
             let spine::NativeRunResult::Clause(decoded) =
                 spine::read_native_run_result(&bytes).unwrap()
             else {
@@ -1339,7 +1363,7 @@ fn a_closed_trace_clause_settles_on_b_s_and_records_its_deciding_reading() {
                 assert!(report.ledger.is_none(), "no ledger on a Finite trace");
                 assert_eq!(
                     status.settlement(),
-                    Some(&fsl_analyze::monitor::Settlement {
+                    Some(&fsl_analyze::monitor::MonitorSettlement {
                         step: 3,
                         trigger: fsl_analyze::monitor::SettleTrigger::Decided,
                         reading: Some(fsl_analyze::monitor::DecidingReading {
@@ -1367,7 +1391,7 @@ fn a_closed_trace_clause_settles_on_b_s_and_records_its_deciding_reading() {
     let outcome = session.finish(&cancel).expect("ends");
     assert_eq!(
         outcome.settlements,
-        vec![fsl_analyze::monitor::Settlement {
+        vec![fsl_analyze::monitor::MonitorSettlement {
             step: 2,
             trigger: fsl_analyze::monitor::SettleTrigger::Finish,
             reading: None,
@@ -1643,7 +1667,7 @@ fn recent_reports_incomplete_at_the_retained_positions_limit() {
     assert_eq!(category(&step, 0), Category::Incomplete);
     assert_eq!(
         step.statuses[0].1.settlement(),
-        Some(&fsl_analyze::monitor::Settlement {
+        Some(&fsl_analyze::monitor::MonitorSettlement {
             step: 3,
             trigger: fsl_analyze::monitor::SettleTrigger::Limit,
             reading: None,
@@ -1832,6 +1856,7 @@ fn a_progressed_finish_returns_the_batch_report_under_the_latest_assertion() {
         binding: events_binding(),
     };
     let batch = run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),
@@ -1870,7 +1895,7 @@ fn settled_before_end(outcome: &fsl_analyze::monitor::MonitorOutcome) -> Vec<boo
 #[test]
 #[trace("TC-1666", "FR-643-AC-1")]
 fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
-    use crate::counter::{document, mixed_package_with_clauses, Documents};
+    use crate::counter::{document, mixed_package_with_clauses};
     use fsl_replay::spine::OverObject;
     let document = document(false);
     let (package, source) = mixed_package_with_clauses(
@@ -1881,7 +1906,7 @@ fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
             ("Small", "", "always holds(c.value <= 1)"),
         ],
     );
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let values = [0, 1, 2, 1, 0];
     let refs: Vec<_> = values
         .iter()
@@ -1935,6 +1960,7 @@ fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
             .collect();
         let over = over();
         run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: &package,
             packages: &documents.packages,
             model_limits: ModelNormalizationLimits::default(),
@@ -2120,6 +2146,28 @@ fn members(report: &ClauseRunReport) -> String {
         report.witness.is_some(),
         report.consequent_source_events,
     )
+}
+
+/// Compare the canonical published report while omitting run-specific usage.
+/// Owned and carried reports share the same wire meaning even when their
+/// in-memory `FiniteWindowReportView` variants differ.
+fn published_members(report: &ClauseRunReport) -> serde_json::Value {
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    let bytes =
+        spine::write_clause_run_result_for_with_admission(report, None, None, &mut output_owner)
+            .expect("the report has an admitted wire representation");
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&bytes).expect("the clause result is canonical JSON");
+    document
+        .as_object_mut()
+        .expect("the clause result is an object")
+        .remove("usage");
+    document
 }
 
 /// FR-820-AC-1 (TC-2320): `Bounded`, `Reaches` and `always holds(level <= 1)`
@@ -2961,6 +3009,7 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             progressed_under(&[0, 1], progress(20))
         };
         let expected = run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: world.unit.package(),
             packages: &world.packages,
             model_limits: open.limits.model,
@@ -2976,8 +3025,8 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             cancel: &Cancel::new(),
         });
         assert_eq!(
-            members(&limited.report),
-            members(&expected),
+            published_members(&limited.report),
+            published_members(&expected),
             "{clock}: the complete limited report equals batch under the same ceiling"
         );
     }
@@ -3180,6 +3229,7 @@ fn a_restored_mark_undoes_one_call() {
 /// state reads it.
 fn batch_over(world: &World, name: &str, trace: &TraceInput) -> ClauseRunReport {
     run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),
@@ -3391,6 +3441,7 @@ fn batch_from(
     ledger: Option<&spine::ProgressLedger>,
 ) -> ClauseRunReport {
     run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),
@@ -3692,7 +3743,7 @@ fn a_different_record_sample_at_a_covered_position_is_refused() {
 #[test]
 #[trace("TC-2320", "FR-820-AC-1")]
 fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
-    use crate::counter::{document, mixed_package_with_clauses, Documents};
+    use crate::counter::{document, mixed_package_with_clauses};
     use fsl_replay::spine::OverObject;
     let document = document(false);
     let (package, source) = mixed_package_with_clauses(
@@ -3703,7 +3754,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
             ("Small", "", "always holds(c.value <= 1)"),
         ],
     );
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let mut values = vec![0, 1, 2, 1, 0];
     values.extend((0..115).map(|index| index % 2));
     let refs: Vec<_> = values
@@ -3752,6 +3803,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
     };
     let batch = |name: &str, upto: usize| {
         run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: &package,
             packages: &documents.packages,
             model_limits: ModelNormalizationLimits::default(),
@@ -3819,6 +3871,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
         steps.push(work(&advance.report.usage));
         if index % 40 == 0 || index + 1 == values.len() {
             let batch = run_package_temporal(&PackageTemporalRequest {
+                bounds: Default::default(),
                 package: &package,
                 packages: &documents.packages,
                 model_limits: ModelNormalizationLimits::default(),
@@ -3854,7 +3907,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
 #[test]
 #[trace("TC-2320", "FR-820-AC-1")]
 fn a_progressed_snapshot_state_reports_the_batch_report() {
-    use crate::counter::{document, mixed_package_with_clauses, Documents};
+    use crate::counter::{document, mixed_package_with_clauses};
     use fsl_replay::spine::OverObject;
     let document = document(false);
     let (package, source) = mixed_package_with_clauses(
@@ -3865,7 +3918,7 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
         ],
         &[],
     );
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let values = [0, 1, 2, 1, 0];
     let refs: Vec<_> = values
         .iter()
@@ -3939,6 +3992,7 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
                 .assert_progress(&progress(index as u64), &cancel)
                 .expect("progresses");
             let batch = run_package_temporal(&PackageTemporalRequest {
+                bounds: Default::default(),
                 package: &package,
                 packages: &documents.packages,
                 model_limits: ModelNormalizationLimits::default(),
@@ -4250,6 +4304,7 @@ fn a_re_delivered_changed_sample_is_refused_in_batch_and_carried_evaluation() {
             binding: events_binding(),
         };
         run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: world.unit.package(),
             packages: &world.packages,
             model_limits: ModelNormalizationLimits::default(),
@@ -4480,25 +4535,25 @@ fn the_covered_positions_bound_counts_each_fingerprinted_sample() {
         _ => None,
     };
 
-    let batch = spine::run_package_temporal_bounded(
-        &PackageTemporalRequest {
-            package: world.unit.package(),
-            packages: &world.packages,
-            model_limits: ModelNormalizationLimits::default(),
-            snapshots: &DocumentProvision::new(),
-            observation_limits: ObservationLimits::default(),
-            accounting: UNLIMITED,
-            name: "Past",
-            trace: &progressed_levels(&[1, 2, 3], 2),
-            over: None,
-            ledger: Some(&held),
-            sources: &world.sources,
-            authentication: None,
-            cancel: &Cancel::new(),
+    let batch = spine::run_package_temporal(&PackageTemporalRequest {
+        package: world.unit.package(),
+        packages: &world.packages,
+        model_limits: ModelNormalizationLimits::default(),
+        snapshots: &DocumentProvision::new(),
+        observation_limits: ObservationLimits::default(),
+        accounting: UNLIMITED,
+        name: "Past",
+        trace: &progressed_levels(&[1, 2, 3], 2),
+        over: None,
+        ledger: Some(&held),
+        sources: &world.sources,
+        authentication: None,
+        bounds: spine::TemporalBounds {
+            covered_positions: 2,
+            ..Default::default()
         },
-        2,
-        fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-    );
+        cancel: &Cancel::new(),
+    });
     assert_eq!(
         limited(&batch),
         Some((2, "progress.covered_positions")),
@@ -4839,7 +4894,7 @@ fn a_window_becomes_a_final_verdict_once_completeness_covers_it() {
 fn an_incomplete_window_short_of_min_count_is_two_valued() {
     let levels = [2, 0, 2, 0, 1, 1];
     let covered = clause_progressed("TwosMin", &levels, &[(5, 5)]).remove(0);
-    assert_eq!(members(&covered.0), members(&covered.1));
+    assert_eq!(published_members(&covered.0), published_members(&covered.1));
     assert!(
         matches!(
             covered.1.disposition,
@@ -4849,7 +4904,7 @@ fn an_incomplete_window_short_of_min_count_is_two_valued() {
         covered.1.disposition
     );
     let (carried, batch) = clause_progressed("TwosMin", &levels, &[(2, 5)]).remove(0);
-    assert_eq!(members(&carried), members(&batch));
+    assert_eq!(published_members(&carried), published_members(&batch));
     assert!(
         !format!("{:?}", batch.disposition).contains("InsufficientData"),
         "{:?}",
@@ -5628,6 +5683,7 @@ fn qsl_2750_batch_over(world: &World, name: &str, trace: &TraceInput) -> ClauseR
     )
     .expect("the fixture's same temporal selections authenticate");
     run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),

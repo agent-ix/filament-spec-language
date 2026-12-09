@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! ADR-011 §6.1 layer 5, S6a (ADR-011 §7.3 X-8): the evaluator
 //! `value::expression` -- `CheckedPackage::call` and `evaluate` through
 //! [`value::CheckedPackageEvaluation`], the S6a seam and its
@@ -93,7 +94,8 @@
 //! fixture so an earlier type error cannot hide a later admission attempt.
 //!
 //! ```no_run
-//! use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+//! use fsl_eval::value::CheckedPackageEvaluation;
+//! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
 //! use fsl_semantics::{check::CheckedExpression, model::object_environment::ObjectEnvironment};
 //! use filament_exact::Meter;
@@ -225,7 +227,8 @@
 //! typed setup above compiles without the extra pair.
 //!
 //! ```compile_fail,E0061
-//! use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+//! use fsl_eval::value::CheckedPackageEvaluation;
+//! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
@@ -237,7 +240,8 @@
 //! ```
 //!
 //! ```compile_fail,E0061
-//! use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+//! use fsl_eval::value::CheckedPackageEvaluation;
+//! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
@@ -249,7 +253,8 @@
 //! ```
 //!
 //! ```compile_fail,E0061
-//! use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+//! use fsl_eval::value::CheckedPackageEvaluation;
+//! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
@@ -261,7 +266,8 @@
 //! ```
 //!
 //! ```compile_fail,E0061
-//! use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+//! use fsl_eval::value::CheckedPackageEvaluation;
+//! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;

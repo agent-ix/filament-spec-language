@@ -1061,16 +1061,77 @@ fn present_nonempty<'de, D: serde::Deserializer<'de>>(
     nonempty(decoder).map(Some)
 }
 
+/// Storage reserved before native work for the original finished accounting value.
+#[derive(Debug)]
+pub struct RecordingAccountingStorage {
+    cell: std::sync::Arc<std::sync::OnceLock<Result<ItemAccounting, AccountingError>>>,
+}
+/// Immutable original accounting, initialized by consuming its one storage owner.
+#[derive(Clone, Debug)]
+pub struct RecordedRecordingAccounting {
+    cell: std::sync::Arc<std::sync::OnceLock<Result<ItemAccounting, AccountingError>>>,
+}
+impl RecordingAccountingStorage {
+    #[implements("FR-621-AC-42")]
+    pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+        crate::protocol_analysis::admit_native_protocol_charge(
+            system,
+            original,
+            cancel,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            (std::mem::size_of::<std::sync::OnceLock<Result<ItemAccounting, AccountingError>>>()
+                + 2 * std::mem::size_of::<usize>()) as u128,
+            locus,
+        )?;
+        Ok(Self {
+            cell: std::sync::Arc::new(std::sync::OnceLock::new()),
+        })
+    }
+
+    /// This uncloneable storage has no other initializer or exposed cell.
+    #[implements("FR-621-AC-42")]
+    pub fn record(
+        self,
+        original: Result<ItemAccounting, AccountingError>,
+    ) -> RecordedRecordingAccounting {
+        self.cell.get_or_init(|| original);
+        RecordedRecordingAccounting { cell: self.cell }
+    }
+}
+impl RecordedRecordingAccounting {
+    #[implements("FR-621-AC-42")]
+    pub fn original(&self) -> &Result<ItemAccounting, AccountingError> {
+        // Only record(), which initializes before constructing Self, constructs this type.
+        self.cell
+            .get()
+            .expect("the original accounting storage was initialized")
+    }
+}
+
 /// The nested outcome view of the same owned accounting data.
 #[derive(Clone, Debug)]
 pub(super) struct OutcomeAccounting {
     core: Result<Option<ItemAccounting>, AccountingError>,
+    original_recording: Option<RecordedRecordingAccounting>,
+    omit_partial_failure_err: bool,
 }
 
 impl Serialize for OutcomeAccounting {
     #[implements("FR-286-AC-3")]
     #[implements("FR-286-AC-31")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(original) = &self.original_recording {
+            return original
+                .original()
+                .as_ref()
+                .map_err(serde::ser::Error::custom)?
+                .serialize(serializer);
+        }
         let core = self.core.as_ref().map_err(serde::ser::Error::custom)?;
         let Some(core) = core else {
             return Err(serde::ser::Error::custom(
@@ -1087,7 +1148,39 @@ impl OutcomeAccounting {
     pub(super) fn core(&self) -> Result<Option<&ItemAccounting>, &AccountingError> {
         self.core.as_ref().map(Option::as_ref)
     }
+    #[implements("FR-621-AC-42")]
+    pub(super) fn from_recording_owner(original: RecordedRecordingAccounting) -> Self {
+        Self {
+            core: Ok(None),
+            original_recording: Some(original),
+            omit_partial_failure_err: false,
+        }
+    }
+
+    /// Chosen only by the original partial acquisition-failure attachment.
+    /// The actual Err remains owned; direct serialization still fails on it.
+    #[implements("FR-621-AC-42", "FR-990-AC-20")]
+    pub(super) fn from_partial_recording_failure(original: RecordedRecordingAccounting) -> Self {
+        Self {
+            core: Ok(None),
+            original_recording: Some(original),
+            omit_partial_failure_err: true,
+        }
+    }
+
+    #[implements("FR-621-AC-42")]
+    pub(super) fn from_original_recording(core: Result<ItemAccounting, AccountingError>) -> Self {
+        Self {
+            core: core.map(Some),
+            original_recording: None,
+            omit_partial_failure_err: false,
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
+        if let Some(original) = &self.original_recording {
+            return self.omit_partial_failure_err && original.original().is_err();
+        }
         matches!(&self.core, Ok(None))
     }
 
@@ -1098,16 +1191,24 @@ impl OutcomeAccounting {
     ) -> Self {
         Self {
             core: ItemAccounting::new(request_index, settled_by).map(Some),
+            original_recording: None,
+            omit_partial_failure_err: false,
         }
     }
 
     pub(super) fn empty() -> Self {
-        Self { core: Ok(None) }
+        Self {
+            core: Ok(None),
+            original_recording: None,
+            omit_partial_failure_err: false,
+        }
     }
 
     pub(super) fn from_terminal(record: &crate::TerminalRecord) -> Self {
         Self {
             core: ItemAccounting::from_terminal(record).map(Some),
+            original_recording: None,
+            omit_partial_failure_err: false,
         }
     }
 
@@ -1115,6 +1216,8 @@ impl OutcomeAccounting {
     pub(super) fn from_admitted_terminal(record: &crate::TerminalRecord) -> Self {
         Self {
             core: ItemAccounting::from_admitted_terminal(record).map(Some),
+            original_recording: None,
+            omit_partial_failure_err: false,
         }
     }
 
@@ -1128,7 +1231,11 @@ impl OutcomeAccounting {
             }
             Ok(Some(core))
         })();
-        Self { core }
+        Self {
+            core,
+            original_recording: None,
+            omit_partial_failure_err: false,
+        }
     }
 }
 

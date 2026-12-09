@@ -26,6 +26,7 @@ pub(super) const B9: &[&str] = &[
     "fsl_eval::automaton::timed_claim::PositionAutomaton",
     "fsl_eval::automaton::timed_window::Read",
     "fsl_eval::automaton::timed_window::Stamp",
+    "fsl_eval::automaton::timed_window::WindowAtomStop",
     "fsl_eval::automaton::timed_window::WindowClaim",
     "fsl_eval::automaton::timed_window::WindowClaim::new",
     "fsl_eval::automaton::timed_window::WindowRefusal",
@@ -80,7 +81,6 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::parse",
     "fsl_replay::spine::lifecycle::parse_with_context",
     "fsl_replay::spine::lifecycle::select",
-    "fsl_replay::spine::lifecycle::check_with_execution_points_and_source_inputs",
 ];
 pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
     "fsl_replay::target::ModelSubjectTarget",
@@ -192,7 +192,7 @@ pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
     "fsl_eval::simulation::model::task_product::TaskProductTransition",
     "fsl_eval::simulation::model::task_product::TaskTransitionAction",
     "fsl_eval::simulation::model::task_product::TaskTransitionIdentity",
-    "fsl_eval::value::collections::Halt",
+    "fsl_eval::value::collections::ValueCollectionHalt",
     "fsl_eval::value::collections::Shape",
     "fsl_eval::value::collections::Spec",
     "fsl_eval::value::collections::Iteration",
@@ -421,15 +421,27 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-51"],
     ),
     (
-        "fsl_replay::model_check::replay::replay_protocol_trace",
-        &["R-51"],
-    ),
-    (
         "fsl_replay::model_check::replay::replay_protocol_trace_with_temporal_selections",
         &["R-51"],
     ),
     (
         "fsl_replay::model_check::replay::replay_protocol_trace_from_package",
+        &["R-51"],
+    ),
+    (
+        "fsl_replay::model_check::replay::replay_protocol_trace_from_model_subject",
+        &["R-51"],
+    ),
+    (
+        "fsl_replay::model_check::replay::replay_protocol_trace_from_model_subject_package",
+        &["R-51"],
+    ),
+    (
+        "fsl_replay::model_check::replay::replay_protocol_model_subject_with_temporal_selections",
+        &["R-51"],
+    ),
+    (
+        "fsl_replay::model_check::replay::replay_protocol_model_subject_from_package",
         &["R-51"],
     ),
     (
@@ -450,10 +462,6 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     ),
     (
         "fsl_replay::model_check::graph_replay::replay_model_graph_with_temporal_selections",
-        &["R-54"],
-    ),
-    (
-        "fsl_replay::model_check::graph_replay::replay_model_graph_with_cancel",
         &["R-54"],
     ),
     (
@@ -547,10 +555,15 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::shared_wire::transition::TransitionIdentity::borrowed", "C-2"),
     ("fsl_replay::shared_wire::transition::TransitionIdentity::into_model", "C-3"),
     ("fsl_replay::spine::native_result::temporal::fairness_wire", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::project_native_protocol_output", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::read_native_protocol_node_key", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::read_native_protocol_step_owned", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::materialize_recording_read_json", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::materialize_recording_read_json_with_ordinary_items", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::project_native_protocol_node_text", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::project_native_protocol_recording_witness", "C-2"),
+    ("fsl_replay::model_check::replay::native_wire::clone_recording_read_json", "C-2"),
     ("fsl_replay::fault::contract", "C-4"),
-    ("fsl_replay::fault::malformed_probability_certificate", "C-4"),
-    ("fsl_replay::fault::malformed_probability_document", "C-4"),
-    ("fsl_replay::fault::malformed_probability_document_member", "C-4"),
     ("fsl_replay::fault::identity", "C-4"),
     ("fsl_replay::refinement::step::refinement_step", "C-4"),
     ("fsl_replay::outcome::counterexample::write_temporal", "C-1"),
@@ -559,7 +572,18 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::hybrid_replay::HybridCounterexample::from_wire", "C-1"),
     ("fsl_replay::shared_wire::transition::protocol_transition_wire", "C-1"),
     ("fsl_replay::shared_wire::transition::protocol_send_record_wire", "C-1"),
-    ("fsl_replay::fault::smt_proof", "C-4"),
+    (
+        "fsl_replay::shared_wire::transition::protocol_transition_wire_with_budget",
+        "C-1",
+    ),
+    (
+        "fsl_replay::shared_wire::transition::protocol_send_record_wire_with_budget",
+        "C-1",
+    ),
+    (
+        "fsl_replay::shared_wire::transition::protocol_wire_from_native",
+        "C-1",
+    ),
     ("fsl_replay::outcome::read_outcome_document", "C-1"),
     ("fsl_replay::probability_certificate::digital_probability_product_key", "C-1"),
     ("fsl_replay::probability_certificate::document::key::delay::digital_probability_product_key_with_delay", "C-1"),

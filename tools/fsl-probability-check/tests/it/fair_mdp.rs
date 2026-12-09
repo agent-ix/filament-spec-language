@@ -3,7 +3,7 @@
 //! independent `fsl-probability-check` process.
 
 use super::bounded::{document, mutate, request_with, requests_with_accounting, run};
-use fsl_analyze::analyze::Settlement;
+use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use fsl_replay::{ProofBasis, TerminalValue};
 use ix_trace_rs::trace;
@@ -66,7 +66,7 @@ fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
     accounting.work_units = CHECKER_FIXTURE_WORK;
     let (requests, settlement) =
         requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
-    let Settlement::Terminal(record) = &settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial fair lower settles terminal: {settlement:?}");
     };
     assert!(
@@ -154,7 +154,7 @@ fn a_partial_fair_lower_cannot_credit_an_omitted_target() {
     accounting.work_units = CHECKER_FIXTURE_WORK;
     let (requests, settlement) =
         requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
-    let Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the unproved prefix settles terminal: {settlement:?}");
     };
     assert!(
@@ -292,7 +292,7 @@ fn fair_eventual_interval_documents_are_accepted_by_separate_checker_processes()
     let [lower, upper] = requests.as_slice() else {
         panic!("the interval proof carries both documents: {settlement:?}");
     };
-    let Settlement::Terminal(record) = &settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("the interval proof settles terminal: {settlement:?}");
     };
     assert!(

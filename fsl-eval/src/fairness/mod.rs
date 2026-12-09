@@ -33,5 +33,5 @@ pub use constraint::{visibility_constraints, Constraint, Obligation, Strength, V
 pub use error::FairnessError;
 pub use graph::{Edge, EdgeLabel, Graph, GraphView, Identity, Vertex};
 pub use lasso::{check_loop, LassoFairness, LoopStep};
-pub use refine::{analyze, Analysis, Outcome, Step, Steps};
+pub use refine::{analyze, Analysis, FairnessRefinementStep, Outcome, Steps};
 pub use scc::{components, is_live, Component};

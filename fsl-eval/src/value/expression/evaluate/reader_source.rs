@@ -169,7 +169,7 @@ impl<'arena> fsl_semantics::source::footprint::ReadNode<'arena> for ReaderNode<'
 }
 
 /// One state clause of the package, its declaration and projected body.
-pub struct ProjectedClause {
+pub(crate) struct ProjectedClause {
     /// The clause's declaration row.
     pub declaration: fsl_package::BareStateClauseDeclaration,
     /// The clause's body as evaluator nodes.

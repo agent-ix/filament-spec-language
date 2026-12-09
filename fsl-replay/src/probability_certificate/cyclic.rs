@@ -2,11 +2,12 @@
 //! FR-201 closed cyclic DTMC admission and checker-owned support analysis.
 
 use super::*;
+use crate::certificate::scc::ComponentVisit;
 
 /// Check original subject acyclicity before constructing native unbounded
 /// refutation paths. This grants admission only and emits no document or
 /// product keys, so certificate transport-byte limits do not apply.
-pub fn admit_acyclic_probabilistic_refutation_subject(
+pub(super) fn admit_acyclic_probabilistic_refutation_subject(
     system: &ModelSystem<'_>,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
@@ -518,50 +519,22 @@ pub(super) fn analyze(
             return Err(ProbabilityDocumentError::Malformed);
         }
     }
-    let mut visited = vec![false; n];
-    let mut order = Vec::with_capacity(n);
-    for start in 0..n {
-        visit(cancel, meter)?;
-        if visited[start] {
-            continue;
-        }
-        visited[start] = true;
-        let mut stack = vec![(start, 0_usize)];
-        while let Some((node, edge)) = stack.last_mut() {
-            visit(cancel, meter)?;
-            if let Some(&next) = outgoing[*node].get(*edge) {
-                *edge += 1;
-                if !visited[next] {
-                    visited[next] = true;
-                    stack.push((next, 0));
-                }
-            } else {
-                order.push(*node);
-                stack.pop();
-            }
-        }
-    }
-    let mut component = vec![usize::MAX; n];
-    let mut count = 0;
-    for start in order.into_iter().rev() {
-        visit(cancel, meter)?;
-        if component[start] != usize::MAX {
-            continue;
-        }
-        component[start] = count;
-        let mut stack = vec![start];
-        while let Some(node) = stack.pop() {
-            visit(cancel, meter)?;
-            for &next in &reverse[node] {
-                visit(cancel, meter)?;
-                if component[next] == usize::MAX {
-                    component[next] = count;
-                    stack.push(next);
-                }
-            }
-        }
-        count += 1;
-    }
+    let mut account = |event| match event {
+        ComponentVisit::OrderRoot
+        | ComponentVisit::OrderStep
+        | ComponentVisit::AssignmentRoot
+        | ComponentVisit::AssignmentNode
+        | ComponentVisit::AssignmentEdge => visit(cancel, meter),
+        ComponentVisit::OrderNode | ComponentVisit::TarjanStep => Ok(()),
+    };
+    let (component, components) = crate::certificate::scc::component_assignment_with_visits(
+        &outgoing,
+        &reverse,
+        None,
+        &mut account,
+        || ProbabilityDocumentError::Malformed,
+    )?;
+    let count = components.len();
     let mut closed = vec![true; count];
     let mut has_target = vec![false; count];
     for node in 0..n {

@@ -7,7 +7,10 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 fn compile_in_process(directory: &Path) -> Result<Vec<u8>, Box<fsl_command::command::RunError>> {
-    fsl_command::command::compile(&directory.join("compile.json"))
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+        &directory.join("compile.json"),
+    ))
+    .map(|outcome| outcome.package_bytes().to_vec())
 }
 
 /// The complete-V1 compile fixture (FR-027-AC-5).
@@ -136,7 +139,11 @@ fn compile_refuses_extraction_before_reading_selected_files() {
                 "extraction":extraction}}});
         let request_path = directory.path().join("compile.json");
         std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
-        let error = fsl_command::command::compile(&request_path).unwrap_err();
+        let error = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+            &request_path,
+        ))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .unwrap_err();
         let value = error.value().unwrap();
         assert_eq!(error.category().exit_code(), 20);
         assert_eq!(value["code"], "extraction-requires-run", "{value}");
@@ -200,11 +207,11 @@ fn source_selection_and_dependent_byte_refusals_are_typed() {
         "x".repeat(8 * 1024 * 1024)
     );
     spine_request(directory.path(), oversized.as_bytes());
-    let error = fsl_command::command::compile_outcome_with_limits_and_overrides(
-        &directory.path().join("compile.json"),
-        fsl_command::command::RunLimits::default(),
-        &fsl_command::command::RequestOverrides::default(),
-    )
+    let error = fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(fsl_command::command::RunLimits::default()),
+        overrides: fsl_command::command::RequestOverrides::default(),
+        ..fsl_command::command::CompileRequest::new(&directory.path().join("compile.json"))
+    })
     .err()
     .expect("the dependent-byte ceiling refuses the oversized source");
     let value = error.value().unwrap();
@@ -290,20 +297,18 @@ fn compile_accepts_a_multi_unit_program_array() {
         fsl_replay::spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
             .unwrap()
             .into_value();
-    let checked = fsl_replay::spine::check_units_with_refinement_internals(
+    let checked = fsl_replay::spine::check_units(
         &admitted,
-        "test:unit-a".to_owned(),
-        fsl_replay::spine::SourceInputs {
-            refinement_internals: Some(json!([])),
-            temporal_selections: &[],
-            clocks: None,
-            check_mode: None,
-            integer_division: None,
+        fsl_replay::spine::UnitCheckOptions {
+            refinement_internals: Some(&json!([])),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "test:unit-a".to_owned(),
+                &models,
+                &dependencies,
+                limits,
+                &cancel,
+            )
         },
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
     )
     .unwrap()
     .into_value();
@@ -469,7 +474,9 @@ fn compile_program_array_file_count_refusal_names_the_programs_group() {
     let path = directory.path().join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
 
-    let error = fsl_command::command::compile(&path).unwrap_err();
+    let error = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .unwrap_err();
     let value = error.value().unwrap();
     assert_eq!(error.category().exit_code(), 22);
     assert_eq!(value["code"], "resource_exhausted", "{value}");
@@ -1012,20 +1019,18 @@ fn refinement_internals_compile_matches_the_spine_composition() {
         )
         .unwrap()
         .into_value();
-        let checked = fsl_replay::spine::check_units_with_refinement_internals(
+        let checked = fsl_replay::spine::check_units(
             &admitted,
-            "test:spine".to_owned(),
-            fsl_replay::spine::SourceInputs {
-                refinement_internals: root_internals,
-                temporal_selections: &[],
-                clocks: None,
-                check_mode: None,
-                integer_division: None,
+            fsl_replay::spine::UnitCheckOptions {
+                refinement_internals: root_internals.as_ref(),
+                ..fsl_replay::spine::UnitCheckOptions::new(
+                    "test:spine".to_owned(),
+                    &models,
+                    &dependencies,
+                    limits,
+                    &cancel,
+                )
             },
-            &models,
-            &dependencies,
-            limits,
-            &cancel,
         )
         .unwrap()
         .into_value();
@@ -1291,17 +1296,17 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
         fsl_foundation::Setting::S1InputBytes,
         source_bytes as u64 - 1,
     )]);
-    let s1_error = fsl_command::command::compile_outcome_with_limits_and_overrides(
-        &path,
-        fsl_command::command::RunLimits {
+    let s1_error = fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(fsl_command::command::RunLimits {
             dependent_bytes: 8_388_609,
             ..Default::default()
-        },
-        &fsl_command::command::RequestOverrides {
+        }),
+        overrides: fsl_command::command::RequestOverrides {
             limits: Some(&spine_limits),
             ..Default::default()
         },
-    )
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
     .err()
     .expect("raising the aggregate ceiling does not raise the per-source S1 ceiling");
     let s1_failure = s1_error.value().unwrap();
@@ -1320,11 +1325,11 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
         limits: Some(&spine_limits),
         ..Default::default()
     };
-    let error = fsl_command::command::compile_outcome_with_limits_and_overrides(
-        &path,
-        fsl_command::command::RunLimits::default(),
-        &overrides,
-    )
+    let error = fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(fsl_command::command::RunLimits::default()),
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
     .err()
     .expect("a fitting S1 ceiling does not raise the aggregate ceiling");
     let value = error.value().unwrap();
@@ -1334,14 +1339,14 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
     assert_eq!(value["details"]["maximum"], 8_388_608, "{value}");
     assert!(value.get("artifact").is_none(), "{value}");
 
-    let outcome = fsl_command::command::compile_outcome_with_limits_and_overrides(
-        &path,
-        fsl_command::command::RunLimits {
+    let outcome = fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(fsl_command::command::RunLimits {
             dependent_bytes: 8_388_609,
             ..Default::default()
-        },
-        &overrides,
-    )
+        }),
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     assert!(!outcome.package_bytes().is_empty());
 }
@@ -1372,11 +1377,11 @@ fn rational_literal_over_the_default_bit_ceiling_refuses_at_its_literal() {
         limits: Some(&limits),
         ..Default::default()
     };
-    let error = match fsl_command::command::compile_outcome_with_limits_and_overrides(
-        &directory.path().join("compile.json"),
-        fsl_command::command::RunLimits::default(),
-        &overrides,
-    ) {
+    let error = match fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(fsl_command::command::RunLimits::default()),
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&directory.path().join("compile.json"))
+    }) {
         Ok(_) => panic!("a 65,537-bit literal exceeds the 65,536-bit default"),
         Err(error) => error,
     };

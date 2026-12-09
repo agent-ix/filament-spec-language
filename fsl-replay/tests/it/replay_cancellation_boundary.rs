@@ -4,11 +4,10 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause};
-use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedEvent, SuppliedPhase};
 use fsl_replay::{
-    replay_with_cancel, CallSiteUnit, CanonicalAssignment, DependencyInput, Identifier,
-    QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
-    RequestClocks, RequestTargetWire, SourceIdentity, StateEnvironment, WitnessValue,
+    replay, CallSiteUnit, CanonicalAssignment, DependencyInput, Identifier, QualifiedName,
+    ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource, RequestClocks,
+    RequestTargetWire, SourceIdentity, StateEnvironment, WitnessValue,
 };
 use ix_trace_rs::trace;
 
@@ -16,11 +15,10 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     function p using v(x: Int[0, 9]): Boolean pure { x > 3 }\n";
 
-/// TC-757 partial: replay stops at the first supplied-value charge after a
-/// handle is cancelled, preserving the installed cause and producing no arm.
-#[trace("TC-757")]
+/// TC-757: a handle cancelled before the call denies replay before evaluation.
+#[trace("TC-757", "FR-100-AC-18")]
 #[test]
-fn replay_preserves_cancellation_at_the_first_conversion_charge() {
+fn replay_denies_a_pre_cancelled_request_before_evaluation() {
     let source = SourceIdentity::new("agent-ix", "test:replay-cancellation");
     let name = QualifiedName::new(vec![Identifier::new("p").expect("function name")])
         .expect("qualified function name");
@@ -50,6 +48,10 @@ fn replay_preserves_cancellation_at_the_first_conversion_charge() {
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
+        }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/observation/tc-757-replay-cancellation".to_owned(),
         }),
         source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
@@ -88,20 +90,22 @@ fn replay_preserves_cancellation_at_the_first_conversion_charge() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let stop = match replay_with_cancel(
-            wire.clone(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            ReplayLimits::default(),
-            &cancel,
-        ) {
-            Err(ReplayRefusal::Supplied(stop)) => stop,
-            other => panic!("cancelled replay must stop at conversion, got {other:?}"),
-        };
-        assert_eq!(stop.cause, SuppliedCause::Cancelled(cause));
-        assert_eq!(stop.limit(), None);
-        assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
-        assert_eq!(stop.context.parameter, Some(0));
-        assert_eq!(stop.context.event, Some(SuppliedEvent::WitnessPreflight));
-        assert_eq!(stop.context.consumed, 0);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: wire.accounting_limits.work_units,
+                output_bytes: u64::MAX,
+            },
+        );
+        let refusal = replay(fsl_replay::ReplayJob {
+            cancel: Some(&cancel),
+            ..fsl_replay::ReplayJob::new(
+                wire.clone(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                ReplayLimits::default(),
+                &mut output_owner,
+            )
+        });
+        assert!(matches!(refusal, Err(ReplayRefusal::Cancelled(found)) if found == cause));
+        assert_eq!(output_owner.work_units(), 0);
     }
 }

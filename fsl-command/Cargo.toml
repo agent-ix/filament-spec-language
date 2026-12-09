@@ -75,6 +75,8 @@ fsl-package = { path = "../fsl-package", features = ["test-support"] }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 # FR-400-AC-9: command unit tests construct checked declaration keys.
 filament-checked = { workspace = true, features = ["test-support"] }
+# The one-deadline-timer guard parses this crate's sources.
+syn = { version = "2.0.119", features = ["full", "visit"] }
 
 [[test]]
 name = "it"

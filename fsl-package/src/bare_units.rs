@@ -6,6 +6,8 @@
 //! source route admits its units through, so that a bytes-only evaluation
 //! resolves a quantity's unit exactly as the source route does.
 
+use std::collections::BTreeSet;
+
 use filament_contract_model::nominal_reads::{
     NominalDeclarationRow, NominalIdentity, NominalReadCode,
 };
@@ -59,8 +61,9 @@ impl UnitDefinitions {
         Some(magnitude.mul(&source.canonical().scale().div(target.canonical().scale())?))
     }
 
-    /// Read a source-owned base Time dimension and one direct non-affine unit.
-    #[implements("FR-940-AC-39")]
+    /// Read a source-owned base Time dimension and a non-affine unit with its
+    /// source-owned conversion chain.
+    #[implements("FR-940-AC-29", "FR-940-AC-39")]
     pub(crate) fn direct_time_nodes(
         &self,
         package: &CheckedPackageV2,
@@ -78,14 +81,7 @@ impl UnitDefinitions {
         {
             return None;
         }
-        let (unit_definition, _) = self.units.iter().find(|(_, key)| key == unit)?;
-        let payload = UnitPayload::of(unit_definition)?;
-        if payload.dimension() != dimension
-            || payload.offset().numerator() != &Integer::from(0_i64)
-            || payload.target().is_some()
-        {
-            return None;
-        }
+        let (unit_definition, unit_key) = self.units.iter().find(|(_, key)| key == unit)?;
         let [unit_name] = unit_definition.qualified_declaration() else {
             return None;
         };
@@ -134,19 +130,49 @@ impl UnitDefinitions {
                 dimension_definition,
             ))),
         };
-        let payload = UnitPayload::of(unit_definition)?;
-        let unit_node = TimeNominalNode {
-            key: unit.clone(),
-            form: TimeNominalForm::Unit,
-            origin: origin(
-                unit,
-                unit_definition.owner(),
-                unit_definition.qualified_declaration(),
-            )?,
-            dependencies: vec![dimension.clone()],
-            nominal: Some(NominalPayload::Unit(payload)),
-        };
-        Some((unit_name.clone(), vec![dimension_node, unit_node]))
+        let mut chain = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut current = (unit_definition, unit_key);
+        loop {
+            let definition = current.0;
+            let key = current.1;
+            if !seen.insert(key.clone()) || definition.dimension() != dimension {
+                return None;
+            }
+            let payload = UnitPayload::of(definition)?;
+            if payload.offset().numerator() != &Integer::from(0_i64) {
+                return None;
+            }
+            let [_name] = definition.qualified_declaration() else {
+                return None;
+            };
+            let target = definition.target().cloned();
+            chain.push((key.clone(), definition, target.clone()));
+            let Some(target) = target else {
+                break;
+            };
+            current = self
+                .units
+                .iter()
+                .find(|(_, candidate)| candidate == &target)
+                .map(|(definition, key)| (definition, key))?;
+        }
+        let mut nodes = vec![dimension_node];
+        for (key, definition, target) in chain.into_iter().rev() {
+            let payload = UnitPayload::of(definition)?;
+            let mut dependencies = vec![dimension.clone()];
+            if let Some(target) = target {
+                dependencies.push(target);
+            }
+            nodes.push(TimeNominalNode {
+                key: key.clone(),
+                form: TimeNominalForm::Unit,
+                origin: origin(&key, definition.owner(), definition.qualified_declaration())?,
+                dependencies,
+                nominal: Some(NominalPayload::Unit(payload)),
+            });
+        }
+        Some((unit_name.clone(), nodes))
     }
 
     /// Read clock metadata from the table admitted with these definitions.
@@ -592,8 +618,11 @@ mod tests {
                 )
                 .expect("the unit checks"),
         );
-        let emission = crate::emit_checked(&checked, crate::EmitLimits::fixture())
-            .expect("the declarations emit");
+        let emission = crate::emit(
+            &checked,
+            &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+        )
+        .expect("the declarations emit");
         let wire: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).expect("the emitted wire");
         let mut evidence = CheckedPackageEvidence::new();

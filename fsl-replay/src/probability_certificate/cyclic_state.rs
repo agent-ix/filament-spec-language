@@ -438,60 +438,10 @@ fn strongly_connected(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
-    let mut number = sized(count, usize::MAX);
-    let mut low = sized(count, 0_usize);
-    let mut on_stack = sized(count, false);
-    let mut stack = Vec::new();
-    let mut next = 0_usize;
-    let mut parts = Vec::new();
-    for root in set {
-        if number[*root] != usize::MAX {
-            continue;
-        }
-        number[*root] = next;
-        low[*root] = next;
-        next += 1;
-        stack.push(*root);
-        on_stack[*root] = true;
-        let mut calls: Vec<(usize, usize)> = vec![(*root, 0)];
-        while let Some(&(node, edge)) = calls.last() {
-            visit(cancel, meter)?;
-            if let Some(&successor) = adjacent[node].get(edge) {
-                if let Some(top) = calls.last_mut() {
-                    top.1 += 1;
-                }
-                if number[successor] == usize::MAX {
-                    number[successor] = next;
-                    low[successor] = next;
-                    next += 1;
-                    stack.push(successor);
-                    on_stack[successor] = true;
-                    calls.push((successor, 0));
-                } else if on_stack[successor] {
-                    low[node] = low[node].min(number[successor]);
-                }
-            } else {
-                calls.pop();
-                if let Some(&(parent, _)) = calls.last() {
-                    low[parent] = low[parent].min(low[node]);
-                }
-                if low[node] == number[node] {
-                    let mut part = Vec::new();
-                    loop {
-                        let member = stack.pop().ok_or(ProbabilityDocumentError::Malformed)?;
-                        on_stack[member] = false;
-                        part.push(member);
-                        if member == node {
-                            break;
-                        }
-                    }
-                    part.sort_unstable();
-                    parts.push(part);
-                }
-            }
-        }
-    }
-    Ok(parts)
+    let mut account = |_| visit(cancel, meter);
+    crate::certificate::scc::tarjan_components(set, adjacent, count, &mut account, || {
+        ProbabilityDocumentError::Malformed
+    })
 }
 
 /// The inclusive bound on the violated quantity a claim bound requires:

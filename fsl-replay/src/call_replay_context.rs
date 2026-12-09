@@ -12,7 +12,7 @@
 use filament_exact::Cancel;
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::bound::ProofBound;
-use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
@@ -20,10 +20,11 @@ use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::call_requirements::{associate, package_name_of, CallRequirement, CallRequirements};
+use crate::compile::CompileUnit;
 use crate::limits::CallerLimits;
 use crate::proof_result::{PluginReplayContext, PluginReplayRefusal};
 use crate::request::ReplayRequestWire;
-use crate::spine::{run_reading, Call, CallOutcome, DependencyInput, RunRefusal};
+use crate::spine::{run_reading, Call, CallOutcome, DependencyInput, RunRefusal, RunRequest};
 use crate::witness::CanonicalAssignment;
 
 /// A checked package's identity and document-type contract version,
@@ -273,6 +274,34 @@ impl RunWithReplayContext {
     }
 }
 
+/// What one [`run_with_replay_context`] reads: the run's inputs (FR-100) and
+/// what its replay context copies into each request it builds.
+pub struct ReplayContextRun<'a> {
+    /// The program.
+    pub unit: CompileUnit<'a>,
+    /// The admitted domain packages.
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    /// The supplied library dependencies.
+    pub dependencies: &'a DependencyInput,
+    /// The run's `SpineLimits` are `limits.spine`; the context copies the
+    /// rest into each request it builds.
+    pub limits: CallerLimits,
+    /// The source invocation document.
+    pub source_invocation: crate::InvocationDocumentRef,
+    /// The invocation document.
+    pub invocation: crate::InvocationDocumentRef,
+    /// The selected observation.
+    pub observation: ObservationIdentity,
+    /// The source documents the requests carry.
+    pub source_documents: Vec<Vec<u8>>,
+    /// The call.
+    pub call: &'a Call,
+    /// The call's object context.
+    pub objects: &'a ObjectEnvironment,
+    /// The run's cancel handle.
+    pub cancel: &'a Cancel,
+}
+
 /// [`run_with_requirements`](crate::run_with_requirements) that also returns
 /// the run's [`CallReplayContext`] (FR-404). The source compiles once; the
 /// outcome, members and context come from that compile. The
@@ -283,6 +312,7 @@ impl RunWithReplayContext {
 /// refusal returns no context and no members.
 #[implements(
     "FR-404-AC-1",
+    "FR-404-AC-2",
     "FR-404-AC-3",
     "FR-404-AC-5",
     "FR-404-AC-6",
@@ -290,83 +320,45 @@ impl RunWithReplayContext {
     "FR-404-AC-10",
     "FR-404-AC-11"
 )]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "run's signature (FR-100): the request's fields, the object context and the cancel handle"
-)]
 pub fn run_with_replay_context(
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: CallerLimits,
-    source_invocation: crate::InvocationDocumentRef,
-    invocation: crate::InvocationDocumentRef,
-    observation: ObservationIdentity,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    cancel: &Cancel,
+    request: ReplayContextRun<'_>,
 ) -> Result<RunWithReplayContext, Box<RunRefusal>> {
-    package_name_of(&package_name)?;
-    run_with_replay_context_using_allocator(
-        &PROCESS_RUN_TOKEN_ALLOCATOR,
-        source,
-        package_name,
-        path,
-        bytes,
+    package_name_of(&request.unit.package_name)?;
+    run_with_replay_context_using_allocator(&PROCESS_RUN_TOKEN_ALLOCATOR, request)
+}
+
+#[implements("FR-404-AC-1", "FR-404-AC-2", "FR-404-AC-11")]
+fn run_with_replay_context_using_allocator(
+    allocator: &RunTokenAllocator,
+    request: ReplayContextRun<'_>,
+) -> Result<RunWithReplayContext, Box<RunRefusal>> {
+    let ReplayContextRun {
+        unit,
         packages,
         dependencies,
         limits,
         source_invocation,
         invocation,
         observation,
+        source_documents,
         call,
         objects,
         cancel,
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the public replay-context entry passes its complete run input and allocator"
-)]
-#[implements("FR-404-AC-1", "FR-404-AC-11")]
-fn run_with_replay_context_using_allocator(
-    allocator: &RunTokenAllocator,
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: CallerLimits,
-    source_invocation: crate::InvocationDocumentRef,
-    invocation: crate::InvocationDocumentRef,
-    observation: ObservationIdentity,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    cancel: &Cancel,
-) -> Result<RunWithReplayContext, Box<RunRefusal>> {
+    } = request;
     let run_token = allocator
         .next()
         .ok_or_else(|| Box::new(RunRefusal::RunTokenExhausted))?;
     let (outcome, (members, context, package_id)) = run_reading(
-        source,
-        package_name,
-        path,
-        bytes,
-        packages,
-        dependencies,
-        limits.spine,
-        call,
-        objects,
-        &fsl_eval::execution::SuppliedBackends::default(),
-        &fsl_eval::execution::PrepareLimits::default(),
-        None,
-        cancel,
-        |checked, emitted, models| {
+        RunRequest::new(
+            unit,
+            packages,
+            dependencies,
+            limits.spine,
+            call,
+            objects,
+            cancel,
+        ),
+        move |checked, emitted, models| {
             let graph = checked.package().graph();
             let members = associate(graph.requirements(), graph, &call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
@@ -379,6 +371,7 @@ fn run_with_replay_context_using_allocator(
                 source_invocation,
                 invocation,
                 observation,
+                source_documents,
             );
             Ok((members, context, package_id))
         },
@@ -405,6 +398,7 @@ mod tests {
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::bound::DomainKind;
     use fsl_foundation::bound::FiniteBound;
+    use fsl_foundation::SourceIdentity;
     use std::collections::BTreeMap;
 
     use super::*;
@@ -441,24 +435,32 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        run_with_replay_context(
-            SourceIdentity::new("a", "u"),
-            "fixture".to_owned(),
-            "unit.native",
-            source.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            limits,
-            crate::test_invocation_ref(),
-            crate::test_invocation_ref(),
-            ObservationIdentity {
-                authority: "fixture".to_owned(),
-                identity: "selected-observation".to_owned(),
+        let source_invocation = crate::test_invocation_ref();
+        let invocation = crate::test_invocation_ref();
+        let observation = ObservationIdentity {
+            authority: "fixture".to_owned(),
+            identity: "selected-observation".to_owned(),
+        };
+        let source_documents =
+            crate::test_support::function_source_documents(&source_invocation, &observation);
+        run_with_replay_context(crate::ReplayContextRun {
+            unit: crate::CompileUnit {
+                source: SourceIdentity::new("a", "u"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: source.as_bytes(),
             },
-            &call,
-            &ObjectEnvironment::default(),
-            &Cancel::new(),
-        )
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            limits,
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+            call: &call,
+            objects: &ObjectEnvironment::default(),
+            cancel: &Cancel::new(),
+        })
         .expect("the call runs")
     }
 
@@ -514,17 +516,23 @@ mod tests {
             &call.function,
         )
         .expect("requirements associate with the call");
+        let source_invocation = crate::test_invocation_ref();
+        let invocation = crate::test_invocation_ref();
+        let observation = ObservationIdentity {
+            authority: "fixture".to_owned(),
+            identity: "selected-observation".to_owned(),
+        };
+        let source_documents =
+            crate::test_support::function_source_documents(&source_invocation, &observation);
         let context = PluginReplayContext::new(
             checked,
             emitted,
             models,
             limits,
-            crate::test_invocation_ref(),
-            crate::test_invocation_ref(),
-            ObservationIdentity {
-                authority: "fixture".to_owned(),
-                identity: "selected-observation".to_owned(),
-            },
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
         );
         let package_id = PackageId::from_checked_package(checked.package());
         let run_token = PROCESS_RUN_TOKEN_ALLOCATOR
@@ -578,11 +586,13 @@ mod tests {
         .into_value();
         let checked = spine::check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )
         .expect("checks")
         .into_value();
@@ -680,24 +690,34 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
+        let source_invocation = crate::test_invocation_ref();
+        let invocation = crate::test_invocation_ref();
+        let observation = ObservationIdentity {
+            authority: "fixture".to_owned(),
+            identity: "selected-observation".to_owned(),
+        };
+        let source_documents =
+            crate::test_support::function_source_documents(&source_invocation, &observation);
         let refusal = run_with_replay_context_using_allocator(
             &allocator,
-            SourceIdentity::new("a", "u"),
-            "fixture".to_owned(),
-            "unit.native",
-            b"this is not valid source",
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            CallerLimits::default(),
-            crate::test_invocation_ref(),
-            crate::test_invocation_ref(),
-            ObservationIdentity {
-                authority: "fixture".to_owned(),
-                identity: "selected-observation".to_owned(),
+            crate::ReplayContextRun {
+                unit: crate::CompileUnit {
+                    source: SourceIdentity::new("a", "u"),
+                    package_name: "fixture".to_owned(),
+                    path: "unit.native",
+                    bytes: b"this is not valid source",
+                },
+                packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                dependencies: &DependencyInput::default(),
+                limits: CallerLimits::default(),
+                source_invocation,
+                invocation,
+                observation,
+                source_documents,
+                call: &call,
+                objects: &ObjectEnvironment::default(),
+                cancel: &Cancel::new(),
             },
-            &call,
-            &ObjectEnvironment::default(),
-            &Cancel::new(),
         )
         .expect_err("exhaustion refuses before parsing or selecting the missing function");
         assert!(matches!(*refusal, RunRefusal::RunTokenExhausted));
@@ -759,8 +779,7 @@ mod tests {
                 assert_eq!(wire.stage_limits.get(name), expected, "{name}");
             }
         }
-        let packages = crate::package_input_for_wire(&wire);
-        let replayed = crate::replay(wire, &packages, ReplayLimits::default());
+        let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
         let settled =
             TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(
@@ -822,8 +841,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(wire.obligation_identity, expected);
-        let packages = crate::package_input_for_wire(&wire);
-        let replayed = crate::replay(wire, &packages, ReplayLimits::default());
+        let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
         let refuted =
             TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(refuted.value(), TerminalValue::Refuted));
@@ -866,17 +884,23 @@ mod tests {
             },
         )
         .expect("the oracle compiles independently under Kernel");
+        let source_invocation = crate::test_invocation_ref();
+        let invocation = crate::test_invocation_ref();
+        let observation = ObservationIdentity {
+            authority: "fixture".to_owned(),
+            identity: "selected-observation".to_owned(),
+        };
+        let source_documents =
+            crate::test_support::function_source_documents(&source_invocation, &observation);
         let oracle = PluginReplayContext::new(
             &composed.checked,
             &composed.emitted_unit,
             &composed.models,
             CallerLimits::default(),
-            crate::test_invocation_ref(),
-            crate::test_invocation_ref(),
-            ObservationIdentity {
-                authority: "fixture".to_owned(),
-                identity: "selected-observation".to_owned(),
-            },
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
         );
         let theirs = oracle
             .request(member.occurrence(), &bounds, &plugin(), input(parameter, x))
@@ -922,7 +946,7 @@ mod tests {
                 .members
                 .function
                 .as_ref()
-                .map(ToString::to_string),
+                .map(fsl_foundation::QualifiedName::render_double_colon),
             Some(function.to_owned())
         );
         assert_eq!(
@@ -960,11 +984,10 @@ mod tests {
         );
         assert!(matches!(undefined.outcome(), CallOutcome::Undefined { .. }));
         let settle = |wire| {
-            let packages = crate::package_input_for_wire(&wire);
             TerminalRecord::from_plugin_counterexample(
                 RequestIndex::new(0),
                 plugin(),
-                crate::replay(wire, &packages, ReplayLimits::default()),
+                crate::replay_with_fixture_packages(wire, ReplayLimits::default()),
             )
         };
         let record = settle(kernel_member_request(&source, &undefined, "r", 0));

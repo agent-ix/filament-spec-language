@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! Outer adapter from FCD package documents to FSL's FCD-free model input.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub use agent_ix_extraction_frontend::ArtifactInput;
 use fsl_forms::cst::ParserContext;
 pub use fsl_foundation::IntakeLimits;
+use fsl_semantics::model::intake::meaning;
 pub use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::normalize::Refusals;
 pub use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
@@ -30,17 +33,39 @@ pub use model_unit::{
 pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<ModelPackageInput, ModelRefusal> {
+    package_input_inner(documents, false).map(|(input, _)| input)
+}
+
+/// Reads package documents while retaining the exact bytes of direct package
+/// JSON inputs, keyed by the identity extracted by the normal intake path.
+/// Model-unit sources are compiled to neutral documents and therefore have no
+/// original package-document bytes in the returned map.
+#[implements("FR-517-AC-2")]
+pub fn package_input_with_original_bytes<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<(ModelPackageInput, BTreeMap<String, Vec<u8>>), ModelRefusal> {
+    package_input_inner(documents, true)
+}
+
+fn package_input_inner<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+    retain_original_bytes: bool,
+) -> Result<(ModelPackageInput, BTreeMap<String, Vec<u8>>), ModelRefusal> {
     let mut input = ModelPackageInput::new();
+    let mut original_bytes = BTreeMap::new();
     let context = ParserContext::new();
     for bytes in documents {
         if model_unit::looks_like_model_unit(&context, bytes) {
             let compiled = model_unit::compile_model_unit_bytes(&context, bytes)?;
             insert_compiled_document(&mut input, compiled)?;
         } else {
-            insert_document(&mut input, bytes)?;
+            let identity = insert_document(&mut input, bytes)?;
+            if retain_original_bytes {
+                original_bytes.insert(identity, bytes.to_vec());
+            }
         }
     }
-    Ok(input)
+    Ok((input, original_bytes))
 }
 
 /// Reads the domain-package documents from a replay provision, leaving state
@@ -158,7 +183,7 @@ fn insert_compiled_document(
         })
 }
 
-fn insert_document(input: &mut ModelPackageInput, bytes: &[u8]) -> Result<(), ModelRefusal> {
+fn insert_document(input: &mut ModelPackageInput, bytes: &[u8]) -> Result<String, ModelRefusal> {
     let document = parse_document(
         bytes,
         IntakeLimits {
@@ -181,7 +206,8 @@ fn insert_document(input: &mut ModelPackageInput, bytes: &[u8]) -> Result<(), Mo
                 identity: identity.clone(),
             },
             detail: format!("two supplied domain packages declare identity {identity:?}"),
-        })
+        })?;
+    Ok(identity)
 }
 
 fn refusal(detail: impl Into<String>) -> ModelRefusal {
@@ -228,6 +254,7 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
         .diagnostics
         .into_iter()
         .filter(|diagnostic| diagnostic.severity == agent_ix_semantic_ir::diag::Severity::Error)
+        .filter(|diagnostic| !rational_value_type_schema_diagnostic(&envelope, diagnostic))
         .collect();
     if !diagnostics.is_empty() {
         let refusals: Vec<_> = diagnostics
@@ -263,8 +290,108 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
         .iter()
         .find_map(|(key, value)| (key == "ir").then_some(value))
         .expect("the validation envelope contains ir");
-    value_from_json(ir).map_err(|error| single_refusal(refusal(error)))
+    value_from_json(ir).map_err(|error| single_refusal(refusal(error.to_string())))
 }
+
+/// Whether a shared semantic-IR diagnostic only reports one of the members
+/// FSL adds to `value-type/v1` for exact Rational values: the `rational`
+/// scalar, its four bound keywords and its `unit`. The shared validator's
+/// vocabulary lacks them; FSL's Rational reader decides them. Every other
+/// finding on a bound constraint (its identity, origin, diagnostic code and
+/// member set) stays with the shared validator.
+#[implements("FR-505-AC-1")]
+#[ix_trace_rs::string_edge]
+fn rational_value_type_schema_diagnostic(
+    envelope: &agent_ix_semantic_ir::json::Json,
+    diagnostic: &agent_ix_semantic_ir::diag::Located,
+) -> bool {
+    use agent_ix_semantic_ir::json::Json;
+
+    if diagnostic.code != agent_ix_semantic_ir::schema::SCHEMA_VIOLATION {
+        return false;
+    }
+    let Some(rest) = diagnostic.pointer.strip_prefix("/ir/types/") else {
+        return false;
+    };
+    let mut segments = rest.split('/');
+    let Some(position) = segments.next().and_then(|text| text.parse::<usize>().ok()) else {
+        return false;
+    };
+    let Some(ir) = envelope.get("ir") else {
+        return false;
+    };
+    let Some(declared) = ir.get("types").and_then(|types| types.at(position)) else {
+        return false;
+    };
+    let is_value_type = declared.get("kind").is_some_and(|kind| {
+        ir.get("constructs")
+            .and_then(Json::as_array)
+            .and_then(|constructs| {
+                constructs.iter().rev().find(|entry| {
+                    entry.get("kind").is_some_and(|entry| {
+                        ["module", "name"].iter().all(|part| {
+                            entry.get(part).and_then(Json::as_str)
+                                == kind.get(part).and_then(Json::as_str)
+                        })
+                    })
+                })
+            })
+            .and_then(|entry| entry.get("construct")?.get("meaning")?.as_str())
+            == Some(meaning::VALUE_TYPE)
+    });
+    if declared.get("scalar").and_then(Json::as_str) != Some("rational") || !is_value_type {
+        return false;
+    }
+    match segments.next() {
+        Some("scalar" | "unit") => true,
+        Some("constraints") => {
+            let Some(constraint) = segments
+                .next()
+                .and_then(|index| index.parse::<usize>().ok())
+                .and_then(|index| declared.get("constraints")?.at(index))
+            else {
+                return false;
+            };
+            let is_bound = constraint
+                .get("keyword")
+                .and_then(Json::as_str)
+                .is_some_and(|keyword| {
+                    [
+                        "minNumerator",
+                        "maxNumerator",
+                        "minDenominator",
+                        "maxDenominator",
+                    ]
+                    .contains(&keyword)
+                });
+            is_bound
+                && match segments.next() {
+                    // The shared validator reports an unknown keyword at the
+                    // constraint itself, where it also reports a missing or an
+                    // extra member: only a constraint with exactly its members
+                    // leaves the keyword as the finding.
+                    None => constraint.as_object().is_some_and(|members| {
+                        members.len() == CONSTRAINT_MEMBERS.len()
+                            && CONSTRAINT_MEMBERS
+                                .iter()
+                                .all(|name| constraint.get(name).is_some())
+                    }),
+                    Some(member) => member == "operands",
+                }
+        }
+        _ => false,
+    }
+}
+
+/// The members the shared semantic-IR schema gives a constraint.
+const CONSTRAINT_MEMBERS: [&str; 6] = [
+    "identity",
+    "keyword",
+    "operands",
+    "appliesTo",
+    "diagnosticCode",
+    "origin",
+];
 
 #[implements("FR-056-AC-19", "FR-056-AC-73")]
 fn grouped_reader_refusals(
@@ -693,8 +820,19 @@ fn document_location(tokens: &[String]) -> String {
     location
 }
 
+/// Why a read package document has no `serde_json` value.
+#[derive(Debug, thiserror::Error)]
+enum ValueTreeError {
+    #[error("package number {lexeme} has no serde_json representation")]
+    Number { lexeme: String },
+    #[error("package document has no root value")]
+    NoRoot,
+}
+
 #[implements("FR-260-AC-5")]
-fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<serde_json::Value, String> {
+fn value_from_json(
+    root: &agent_ix_semantic_ir::json::Json,
+) -> Result<serde_json::Value, ValueTreeError> {
     use agent_ix_semantic_ir::json::Json;
 
     enum Work<'a> {
@@ -712,9 +850,9 @@ fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<serde_json
             Work::Visit(Json::Number(lexeme)) => {
                 let number = lexeme.parse::<serde_json::Number>().ok();
                 let Some(number) = number else {
-                    return Err(format!(
-                        "package number {lexeme} has no serde_json representation"
-                    ));
+                    return Err(ValueTreeError::Number {
+                        lexeme: lexeme.clone(),
+                    });
                 };
                 values.push(serde_json::Value::Number(number));
             }
@@ -740,9 +878,7 @@ fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<serde_json
             }
         }
     }
-    values
-        .pop()
-        .ok_or_else(|| "package document has no root value".to_owned())
+    values.pop().ok_or(ValueTreeError::NoRoot)
 }
 
 #[cfg(test)]
@@ -750,6 +886,24 @@ mod conversion_tests {
     use super::{fcd_refusal, value_from_json};
     use fsl_semantics::model::normalize::ModelRefusalCause;
     use ix_trace_rs::trace;
+
+    #[trace("FR-517-AC-2")]
+    #[test]
+    fn package_intake_retains_original_bytes_by_the_shared_identity() {
+        let fixture = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
+        let mut bytes = b" \n".to_vec();
+        bytes.extend_from_slice(fixture);
+        let (documents, original_bytes) =
+            super::package_input_with_original_bytes([bytes.as_slice()])
+                .expect("the package document admits");
+
+        assert!(documents.get("acme/orders").is_some());
+        assert_eq!(
+            original_bytes.get("acme/orders"),
+            Some(&bytes),
+            "retained bytes are exact and are keyed by the identity intake extracted"
+        );
+    }
 
     #[trace("FR-056-AC-19", "FR-506-AC-2")]
     #[test]

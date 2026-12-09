@@ -586,7 +586,7 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
     assert!(no_fair_cycle(&unreduced), "{unreduced:?}");
 }
 
-/// FR-153 "Limits": with the run's meter large enough for every expansion
+/// FR-153 "ExplorationLimits": with the run's meter large enough for every expansion
 /// but below the cost of AC-2's cycle groups and orbit closures, the run
 /// explores the whole quotient product (18 states) and then stops
 /// `Stopped(ResourceExhausted, …)` naming the evaluation meter (the meter
@@ -595,7 +595,7 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
 #[test]
 fn the_annotated_quotient_charges_the_run_meter() {
     let mut world = configs(REFUTATION);
-    world.meter = ScalarLimits {
+    world.extra.meter = ScalarLimits {
         work_units: 100,
         ..UNLIMITED
     };

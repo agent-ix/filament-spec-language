@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed projection of original transition constructor and identity refusals.
 
+use alloc::string::String;
+use core::fmt;
 use ix_trace_rs::implements;
 
 use filament_semantic_value::catalog::CatalogCode;
@@ -8,8 +10,9 @@ use filament_semantic_value::model_transition::{
     InvalidModelTransition, TransitionCause, TransitionSite,
 };
 use filament_semantic_value::semantic_node::IdentityRefusal;
+use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{
     serialize_native_stopped, serialize_refused, CatalogRef, DetailRef, DiagnosticWireError,
@@ -50,12 +53,67 @@ pub(super) fn generic_pair_valid_with_fields(
 
 /// The original native constructor site; JSON index spelling belongs to the
 /// existing exact unsigned codec. No site exists for identity-only failures.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
 pub(super) enum Site {
     Operation,
     Receiver,
     Argument { index: U64String },
+}
+
+impl<'de> Deserialize<'de> for Site {
+    #[implements("FSpec-FR-331-AC-80", "FSpec-FR-331-AC-84")]
+    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        struct SiteVisitor;
+        impl<'de> Visitor<'de> for SiteVisitor {
+            type Value = Site;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a closed transition site object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Site, A::Error> {
+                let mut kind: Option<String> = None;
+                let mut index: Option<U64String> = None;
+                while let Some(field) = map.next_key::<String>()? {
+                    match field.as_str() {
+                        "type" => {
+                            if kind.is_some() {
+                                return Err(de::Error::duplicate_field("type"));
+                            }
+                            kind = Some(map.next_value()?);
+                        }
+                        "index" => {
+                            if index.is_some() {
+                                return Err(de::Error::duplicate_field("index"));
+                            }
+                            index = Some(map.next_value()?);
+                        }
+                        _ => {
+                            let _: de::IgnoredAny = map.next_value()?;
+                            return Err(de::Error::unknown_field(&field, &["type", "index"]));
+                        }
+                    }
+                }
+                match kind
+                    .as_deref()
+                    .ok_or_else(|| de::Error::missing_field("type"))?
+                {
+                    "operation" if index.is_none() => Ok(Site::Operation),
+                    "receiver" if index.is_none() => Ok(Site::Receiver),
+                    "argument" => Ok(Site::Argument {
+                        index: index.ok_or_else(|| de::Error::missing_field("index"))?,
+                    }),
+                    "operation" | "receiver" => Err(de::Error::unknown_field("index", &["type"])),
+                    other => Err(de::Error::unknown_variant(
+                        other,
+                        &["operation", "receiver", "argument"],
+                    )),
+                }
+            }
+        }
+        decoder.deserialize_map(SiteVisitor)
+    }
 }
 
 impl Site {

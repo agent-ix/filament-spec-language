@@ -17,6 +17,7 @@ pub use filament_contract_model::CertificateMember;
 pub(crate) mod fairness;
 pub(crate) mod protocol_fairness;
 pub(crate) mod resources;
+pub(crate) mod settlement;
 use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
@@ -441,19 +442,18 @@ impl Serialize for CertificateLocus {
 mod alethe;
 pub(crate) mod automaton;
 mod check;
-pub mod closed_form;
-pub mod closure;
-pub mod product;
+pub(crate) mod closed_form;
+pub(crate) mod closure;
+pub(crate) mod product;
 mod recording;
-pub mod scc;
-pub mod simulation;
-pub mod smt;
-pub mod state_graph;
-mod step_position;
-pub mod subject;
-pub mod task_product;
-pub mod zone;
-pub mod zone_certificate;
+pub(crate) mod scc;
+pub(crate) mod simulation;
+pub(crate) mod smt;
+pub(crate) mod state_graph;
+pub(crate) mod subject;
+pub(crate) mod task_product;
+pub(crate) mod zone;
+pub(crate) mod zone_certificate;
 
 #[cfg(test)]
 mod tests {

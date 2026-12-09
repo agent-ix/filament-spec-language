@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Literal loop invariants execute from admitted bytes at real repeat decisions.
 
+use crate::fill::CellStarts as _;
 use fsl_foundation::source::SourceLabel;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -23,7 +24,7 @@ fn request(
         crate::fill::attempt("Touch", "touch", "TouchPre", "t", "true")
     );
     let body = crate::fill::contracts("self.v = 0") + &crate::fill::protocol("P", "", &run, "d");
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("s0", &[("c", 0)]);
     let snapshots = documents.snapshots.into_values().collect::<Vec<_>>();
     request_over(
@@ -33,6 +34,7 @@ fn request(
         &snapshots,
         json!({"invocation": {"authority": "test", "identity": "loop-analysis",
         "revision_namespace": "test", "revision": "1"},
+        "source_observation": {"authority": "test", "identity": "s0"},
         "subject": {"protocol": {"protocol": "P",
         "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
         "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
@@ -203,7 +205,7 @@ fn literal_loop_invariant_source_evaluator_has_no_charges() {
             .expect("actual producer handoff compiles");
         let checked = compiled.checked();
         let graph = checked.graph();
-        let mut documents = crate::fill::Documents::new();
+        let mut documents = crate::fill::documents();
         let selected = documents.start("s0", &[("c", 0)]);
         let (objects, _) = admit_trace_snapshot(
             graph.model_selections(),

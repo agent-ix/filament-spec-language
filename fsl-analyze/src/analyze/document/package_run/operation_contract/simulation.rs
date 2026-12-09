@@ -22,10 +22,12 @@ use fsl_semantics::model::operation::OperationLookup;
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;
 
+use super::OperationContractFact;
+
 type Domains = BTreeMap<DomainKey, DomainKind>;
 
 /// The facts of one package refinement's generated occurrences.
-pub struct SimulationFacts {
+pub(super) struct SimulationFacts {
     /// Each step row's concrete operation, in declaration order.
     pub operations: Vec<ContractOperationIdentity>,
     /// Each generated occurrence's extent: the initial-state rule, then one
@@ -39,33 +41,36 @@ pub struct SimulationFacts {
 /// # Errors
 /// Names the admitted fact that is unavailable.
 #[implements("FR-940-AC-54")]
-pub fn simulation_facts(
+pub(super) fn simulation_facts(
     view: RefinementView<'_>,
     input: &PackageModelInput<'_>,
     refinement: &dyn RefinementRead,
     position_limit: u64,
-) -> Result<SimulationFacts, &'static str> {
+) -> Result<SimulationFacts, OperationContractFact> {
     let package = input.package();
     let model = input.refinement_model();
     let lifting = crate::model_check::refinement_kernel::object_mappings(refinement)
         .map(|object| {
             let abstract_type = model
                 .type_identity(object.abstract_type())
-                .ok_or("abstract object type identity")?;
+                .ok_or(OperationContractFact::AbstractObjectTypeIdentity)?;
             let concrete_type = model
                 .type_identity(object.concrete_type())
-                .ok_or("concrete object type identity")?;
+                .ok_or(OperationContractFact::ConcreteObjectTypeIdentity)?;
             Ok((abstract_type, concrete_type))
         })
-        .collect::<Result<BTreeMap<_, _>, &'static str>>()?;
+        .collect::<Result<BTreeMap<_, _>, OperationContractFact>>()?;
     let mut operations = Vec::new();
     let mut open = Vec::new();
     for row in view.steps() {
-        let source = row.source_node.as_ref().ok_or("protocol step")?;
+        let source = row
+            .source_node
+            .as_ref()
+            .ok_or(OperationContractFact::ProtocolStep)?;
         let (declaring, name) = operation_of(package, model, source)?;
         let anchor = package
             .node_key(source)
-            .ok_or("concrete operation anchor")?;
+            .ok_or(OperationContractFact::ConcreteOperationAnchor)?;
         operations.push(ContractOperationIdentity {
             declaring,
             name,
@@ -77,14 +82,6 @@ pub fn simulation_facts(
     let mut extents = vec![ClaimExtent::from_domains(shared.clone())];
     for (identity, open) in operations.iter().zip(&open) {
         let mut domains = shared.clone();
-        add_covering_population(model, identity.declaring.clone(), &mut domains)?;
-        for clause in input.state_clauses() {
-            if clause.operation.as_ref()
-                == Some(&(identity.declaring.clone(), identity.name.clone()))
-            {
-                add_clause_populations(package, clause, model, &mut domains)?;
-            }
-        }
         operation_type_domains(input, identity, open, position_limit, &mut domains)?;
         extents.push(ClaimExtent::from_domains(domains));
     }
@@ -100,16 +97,16 @@ fn operation_of(
     package: &BarePackage<'_>,
     model: &StateModel,
     node: &CheckedNodeId,
-) -> Result<(EffectiveId, String), &'static str> {
+) -> Result<(EffectiveId, String), OperationContractFact> {
     let (context, name) = package
         .operation_anchor(node)
-        .ok_or("selected operation declaration")?;
+        .ok_or(OperationContractFact::SelectedOperationDeclaration)?;
     let owner = package
         .object_declaration_key(context)
-        .ok_or("selected object identity")?;
+        .ok_or(OperationContractFact::SelectedObjectIdentity)?;
     let declaring = model
         .type_identity(&owner)
-        .ok_or("operation owner type identity")?;
+        .ok_or(OperationContractFact::OperationOwnerTypeIdentity)?;
     Ok((declaring, name))
 }
 
@@ -120,7 +117,7 @@ fn open_argument_types(
     input: &PackageModelInput<'_>,
     lifting: &BTreeMap<EffectiveId, EffectiveId>,
     target: &RefinementStepTarget,
-) -> Result<Vec<ValueType>, &'static str> {
+) -> Result<Vec<ValueType>, OperationContractFact> {
     let RefinementStepTarget::Operation {
         operation,
         arguments,
@@ -136,7 +133,7 @@ fn open_argument_types(
         return Ok(Vec::new());
     }
     let RefinementKey::Local(node) = operation else {
-        return Err("external abstract owner");
+        return Err(OperationContractFact::ExternalAbstractOwner);
     };
     let (declaring, name) = operation_of(input.package(), input.refinement_model(), node)?;
     let model_input = input.input();
@@ -145,7 +142,7 @@ fn open_argument_types(
             .operations
             .resolve(model_input.types, declaring, &name)
     else {
-        return Err("abstract operation signature");
+        return Err(OperationContractFact::AbstractOperationSignature);
     };
     arguments
         .iter()
@@ -161,7 +158,7 @@ fn open_argument_types(
 fn lift(
     lifting: &BTreeMap<EffectiveId, EffectiveId>,
     value_type: &ValueType,
-) -> Result<ValueType, &'static str> {
+) -> Result<ValueType, OperationContractFact> {
     fold(&mut Lift { lifting }, value_type)
 }
 
@@ -177,13 +174,13 @@ impl<'v> Fold for Lift<'v> {
     /// The container being rebuilt.
     type Frame = &'v ValueType;
     type Out = ValueType;
-    type Err = &'static str;
+    type Err = OperationContractFact;
 
     fn enter(
         &mut self,
         value_type: &'v ValueType,
         kids: &mut Kids<'_, '_, &'v ValueType>,
-    ) -> Result<Entered<&'v ValueType, ValueType>, &'static str> {
+    ) -> Result<Entered<&'v ValueType, ValueType>, OperationContractFact> {
         match value_type {
             ValueType::Reference(object) => Ok(Entered::Done(ValueType::Reference(
                 self.lifting.get(object).unwrap_or(object).clone(),
@@ -208,11 +205,11 @@ impl<'v> Fold for Lift<'v> {
         &mut self,
         value_type: &'v ValueType,
         kids: &mut [ValueType],
-    ) -> Result<ValueType, &'static str> {
+    ) -> Result<ValueType, OperationContractFact> {
         let mut parts = kids
             .iter_mut()
             .map(|kid| std::mem::replace(kid, ValueType::Boolean));
-        let mut part = || parts.next().ok_or("lifted type part");
+        let mut part = || parts.next().ok_or(OperationContractFact::LiftedTypePart);
         match value_type {
             ValueType::Option(_) => Ok(ValueType::option(part()?)),
             ValueType::Collection(collection) => Ok(ValueType::collection(
@@ -222,7 +219,7 @@ impl<'v> Fold for Lift<'v> {
                 let key = part()?;
                 let values = part()?;
                 let lifted = filament_exact::MapType::new(key, values, map.bound())
-                    .map_err(|_| "open argument map key")?;
+                    .map_err(|_| OperationContractFact::OpenArgumentMapKey)?;
                 Ok(ValueType::Map(std::sync::Arc::new(lifted)))
             }
             other => Ok(other.clone()),
@@ -237,32 +234,45 @@ fn shared_domains(
     view: RefinementView<'_>,
     input: &PackageModelInput<'_>,
     refinement: &dyn RefinementRead,
-) -> Result<Domains, &'static str> {
+) -> Result<Domains, OperationContractFact> {
     let package = input.package();
     let model = input.refinement_model();
     let region = view
         .declaration_region()
-        .ok_or("refinement declaration source")?;
-    let concrete_types: BTreeSet<_> = model
-        .object_type_identities_for_package(refinement.concrete_model())
-        .ok_or("simulation concrete model object types")?
-        .into_iter()
-        .collect();
-    let mut shared = Domains::new();
+        .ok_or(OperationContractFact::RefinementDeclarationSource)?;
+    let mut mapped_types = BTreeSet::new();
+    let mut projection_types = BTreeSet::new();
     for object in crate::model_check::refinement_kernel::object_mappings(refinement) {
-        let concrete = model
+        let abstract_type = model
+            .type_identity(object.abstract_type())
+            .ok_or(OperationContractFact::SimulationAbstractObjectIdentity)?;
+        let concrete_type = model
             .type_identity(object.concrete_type())
-            .ok_or("simulation concrete object identity")?;
-        add_covering_population(model, concrete, &mut shared)?;
+            .ok_or(OperationContractFact::SimulationConcreteObjectIdentity)?;
+        mapped_types.insert(concrete_type.clone());
+        projection_types.extend([abstract_type, concrete_type]);
+    }
+    let mut shared = Domains::new();
+    for concrete_type in &mapped_types {
+        add_covering_population(model, concrete_type.clone(), &mut shared)?;
     }
     for field in view.objects().iter().flat_map(|object| &object.fields) {
         let projection = package
             .project_refinement_row(&field.expression, region, input.refinement_world())
-            .map_err(|_| "simulation mapping projection")?;
-        add_projection_populations(&projection, model, &mut shared)?;
+            .map_err(|_| OperationContractFact::SimulationMappingProjection)?;
+        add_projection_populations(&projection, model, &projection_types, &mut shared)?;
     }
     for clause in input.state_clauses() {
-        if clause.invariant && concrete_types.contains(&clause.context) {
+        let Some(context) = model.type_key(clause.context.clone()) else {
+            continue;
+        };
+        let context_identity = model
+            .type_identity(context)
+            .ok_or(OperationContractFact::SimulationInvariantContextIdentity)?;
+        if clause.invariant
+            && context.package == refinement.concrete_model()
+            && !mapped_types.contains(&context_identity)
+        {
             add_clause_populations(package, clause, model, &mut shared)?;
         }
     }
@@ -274,10 +284,10 @@ fn add_covering_population(
     model: &StateModel,
     object: EffectiveId,
     domains: &mut Domains,
-) -> Result<(), &'static str> {
+) -> Result<(), OperationContractFact> {
     let population = model
-        .covering_population(object)
-        .map_err(|_| "ambiguous simulation population")?;
+        .covering_population(object.clone())
+        .map_err(|_| OperationContractFact::AmbiguousSimulationPopulation)?;
     let Some(population) = population else {
         return Ok(());
     };
@@ -286,7 +296,7 @@ fn add_covering_population(
     }
     let key = model
         .population_domain_key(&population)
-        .ok_or("simulation population identity")?;
+        .ok_or(OperationContractFact::SimulationPopulationIdentity)?;
     domains.insert(key, DomainKind::Population);
     Ok(())
 }
@@ -295,32 +305,40 @@ fn add_covering_population(
 fn add_projection_populations(
     projection: &ReaderProtocolProjection,
     model: &StateModel,
+    excluded: &BTreeSet<EffectiveId>,
     domains: &mut Domains,
-) -> Result<(), &'static str> {
+) -> Result<(), OperationContractFact> {
     let mut pending = vec![projection.root()];
     let mut visited = BTreeSet::new();
     while let Some(index) = pending.pop() {
         if !visited.insert(index) {
             continue;
         }
-        match projection.kind(index).ok_or("simulation projection node")? {
+        match projection
+            .kind(index)
+            .ok_or(OperationContractFact::SimulationProjectionNode)?
+        {
             NodeKind::Reaches { edge, .. } => {
-                add_covering_population(model, edge.owner.clone(), domains)?;
+                if !excluded.contains(&edge.owner) {
+                    add_covering_population(model, edge.owner.clone(), domains)?;
+                }
             }
             NodeKind::ReachesEnd {
                 relationship, near, ..
             } => {
                 let object = model
                     .relationship_end_object(relationship, *near)
-                    .ok_or("simulation relationship end identity")?;
-                add_covering_population(model, object, domains)?;
+                    .ok_or(OperationContractFact::SimulationRelationshipEndIdentity)?;
+                if !excluded.contains(&object) {
+                    add_covering_population(model, object, domains)?;
+                }
             }
             _ => {}
         }
         pending.extend(
             projection
                 .children(index)
-                .ok_or("simulation projection children")?
+                .ok_or(OperationContractFact::SimulationProjectionChildren)?
                 .iter()
                 .copied(),
         );
@@ -334,12 +352,17 @@ fn add_clause_populations(
     clause: &StateClauseEntry,
     model: &StateModel,
     domains: &mut Domains,
-) -> Result<(), &'static str> {
+) -> Result<(), OperationContractFact> {
     add_covering_population(model, clause.context.clone(), domains)?;
     let projected = package
         .project_state_clause(&clause.identity, &clause.name)
-        .map_err(|_| "simulation clause projection")?;
-    add_projection_populations(projected.projection(), model, domains)
+        .map_err(|_| OperationContractFact::SimulationClauseProjection)?;
+    add_projection_populations(
+        projected.projection(),
+        model,
+        &BTreeSet::<EffectiveId>::new(),
+        domains,
+    )
 }
 
 #[implements("FR-940-AC-54")]
@@ -349,10 +372,10 @@ fn operation_type_domains(
     open_parameter_types: &[ValueType],
     position_limit: u64,
     domains: &mut Domains,
-) -> Result<(), &'static str> {
+) -> Result<(), OperationContractFact> {
     let model_input = input.input();
     let OperationLookup::Declared {
-        declaring,
+        declaring: _,
         operation,
     } = model_input.operations.resolve(
         model_input.types,
@@ -360,9 +383,9 @@ fn operation_type_domains(
         &identity.name,
     )
     else {
-        return Err("simulation operation signature");
+        return Err(OperationContractFact::SimulationOperationSignature);
     };
-    let mut types = vec![ValueType::Reference(declaring)];
+    let mut types = Vec::new();
     if let Some(result) = operation.result() {
         types.push(result.clone());
     }
@@ -377,14 +400,14 @@ fn operation_type_domains(
         .iter()
         .enumerate()
         .map(|(position, value_type)| {
-            let position =
-                u32::try_from(position).map_err(|_| "simulation operation type position")?;
+            let position = u32::try_from(position)
+                .map_err(|_| OperationContractFact::SimulationOperationTypePosition)?;
             Ok((identity.anchor.clone(), vec![position], value_type))
         })
-        .collect::<Result<Vec<_>, &'static str>>()?;
+        .collect::<Result<Vec<_>, OperationContractFact>>()?;
     let extent =
         fsl_semantics::family::classify_extent_at(&roots, model_input.types, position_limit)
-            .map_err(|_| "simulation operation type extent")?;
+            .map_err(|_| OperationContractFact::SimulationOperationTypeExtent)?;
     if let ClaimExtent::Unbounded(unbounded) = extent {
         domains.extend(unbounded.iter().map(|(key, kind)| (key.clone(), kind)));
     }
@@ -398,13 +421,13 @@ mod lift_tests {
     use filament_exact::{CollectionKind, CollectionType, EffectiveId, MapType, ValueType};
     use ix_trace_rs::trace;
 
-    use super::lift;
+    use super::{lift, OperationContractFact};
 
     /// The recursive rebuild [`lift`] replaced, kept as its oracle.
     fn recursive(
         lifting: &BTreeMap<EffectiveId, EffectiveId>,
         value_type: &ValueType,
-    ) -> Result<ValueType, &'static str> {
+    ) -> Result<ValueType, OperationContractFact> {
         match value_type {
             ValueType::Reference(object) => Ok(ValueType::Reference(
                 lifting.get(object).unwrap_or(object).clone(),
@@ -418,8 +441,8 @@ mod lift_tests {
             ValueType::Map(map) => {
                 let key = recursive(lifting, map.key())?;
                 let values = recursive(lifting, map.values())?;
-                let lifted =
-                    MapType::new(key, values, map.bound()).map_err(|_| "open argument map key")?;
+                let lifted = MapType::new(key, values, map.bound())
+                    .map_err(|_| OperationContractFact::OpenArgumentMapKey)?;
                 Ok(ValueType::Map(std::sync::Arc::new(lifted)))
             }
             other => Ok(other.clone()),

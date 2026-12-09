@@ -173,7 +173,7 @@ pub(super) fn run_model(
         max_candidates,
     } = trace
     else {
-        return crate::fault::model_trace("model-run-has-a-model-trace");
+        return faulted_run("model-run-has-a-model-trace");
     };
     let mut admitted = AdmissionUsage::default();
     let stopped = |disposition, admitted: AdmissionUsage| ModelRun {
@@ -232,7 +232,7 @@ pub(super) fn run_model(
         }
     }
     let Some(universes) = universes(run.provisions.snapshots, universe_documents) else {
-        return crate::fault::model_trace("admitted-universe-snapshot-reads");
+        return faulted_run("admitted-universe-snapshot-reads");
     };
     let request = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(run.package),
@@ -278,7 +278,7 @@ pub(super) fn run_model(
         Err(fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(failure)) => {
             return stopped(ClauseDisposition::Admit(failure), admitted);
         }
-        Err(_) => return crate::fault::model_trace("model-clause-has-letters"),
+        Err(_) => return faulted_run("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
     let evaluator_clause = clause.evaluator_view();
@@ -431,7 +431,7 @@ pub(super) fn run_behaviours(
     }
     let Some(mut universes) = universes(run.provisions.snapshots, std::slice::from_ref(initial))
     else {
-        return crate::fault::model_trace("admitted-universe-snapshot-reads").disposition;
+        return faulted_run("admitted-universe-snapshot-reads").disposition;
     };
     for universe in &mut universes {
         universe.keys.sort();
@@ -458,11 +458,11 @@ pub(super) fn run_behaviours(
     // This path enumerates every behavior for a package clause. It is not
     // checking a recorded binding, so an empty list is a valid empty result.
     let Ok(instances) = system.instances(&clause.over().1) else {
-        return crate::fault::model_trace("model-instances-are-listed").disposition;
+        return faulted_run("model-instances-are-listed").disposition;
     };
     let letters = match system.clause_letters(node) {
         Ok(letters) => letters,
-        Err(_) => return crate::fault::model_trace("model-clause-has-letters").disposition,
+        Err(_) => return faulted_run("model-clause-has-letters").disposition,
     };
     let evaluator_clause = clause.evaluator_view();
     match crate::model_check::trace_engine::behaviour_valuations(
@@ -536,7 +536,7 @@ pub fn run_package_behaviours(
     } = request;
     let Some(mut universes) = universes(snapshots, std::slice::from_ref(initial)) else {
         return Err(Box::new(
-            crate::fault::model_trace("admitted-universe-snapshot-reads").disposition,
+            faulted_run("admitted-universe-snapshot-reads").disposition,
         ));
     };
     for universe in &mut universes {
@@ -561,12 +561,12 @@ pub fn run_package_behaviours(
     // validate a recorded object binding, and an empty set remains readable.
     let Ok(instances) = system.instances(&clause.over().1) else {
         return Err(Box::new(
-            crate::fault::model_trace("model-instances-are-listed").disposition,
+            faulted_run("model-instances-are-listed").disposition,
         ));
     };
     let Ok(letters) = system.package_clause_letters(clause, key) else {
         return Err(Box::new(
-            crate::fault::model_trace("model-clause-has-letters").disposition,
+            faulted_run("model-clause-has-letters").disposition,
         ));
     };
     let evaluator_clause = clause.evaluator_view();
@@ -658,7 +658,7 @@ pub(super) fn model_counterexample(
             }),
         ),
         None => (
-            crate::fault::model_trace("violation-has-its-counterexample").disposition,
+            faulted_run("violation-has-its-counterexample").disposition,
             None,
         ),
     }
@@ -699,6 +699,18 @@ pub(super) fn replay_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
             "invalid-value",
             BTreeMap::from([("reason", other.to_string())]),
         ),
+    }
+}
+
+/// Builds the model-clause run for a replay invariant failure.
+fn faulted_run(invariant: &'static str) -> ModelRun {
+    ModelRun {
+        disposition: ClauseDisposition::EvaluateFault(crate::fault::identity(
+            "temporal", invariant,
+        )),
+        usage: ClauseRunUsage::default(),
+        decisive: None,
+        counterexample: None,
     }
 }
 

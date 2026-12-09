@@ -97,6 +97,27 @@ impl<'a> ModelSystem<'a> {
         super::encode::semantic_enc(&self.model, state.state(), self.typing())
     }
 
+    /// Write the protocol key's semantic member using the original admitted projection.
+    #[implements("FR-120-AC-42")]
+    pub(crate) fn write_semantic_into<S: filament_canonical::Sink + ?Sized>(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), super::ModelKeyError> {
+        super::encode::bounded::write_semantic_into(
+            &self.model,
+            state.state(),
+            self.typing(),
+            identity,
+            budget,
+            cancel,
+            writer,
+        )
+    }
+
     /// Every value of `value_type` over the objects of `state`, in FR-120's
     /// domain order, each counted against `budget`; `None` when the type
     /// has no finite domain here (FR-120 "Bounds").
@@ -234,7 +255,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         selected: Option<&str>,
-    ) -> Result<Vec<(ObjectReference, contracts::Verdict)>, ExpansionStop> {
+    ) -> Result<Vec<(ObjectReference, contracts::ClauseEvaluationVerdict)>, ExpansionStop> {
         contracts::invariant_values(&walk_of(self, state, None)?, selected)
     }
 

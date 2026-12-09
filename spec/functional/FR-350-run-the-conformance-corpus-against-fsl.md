@@ -91,6 +91,7 @@ the entry point a caller of that subject uses:
 | `runtime` | the reference runtime, native analysis and the replay facade | `run`, `analyze`, `replay` |
 | `tool` | the formatter, native analysis and the prove route | `format`, `analyze`, `prove` |
 | `tool` (protocol analysis projection) | one public native local-projection or realizability outcome | `protocol-analysis` |
+| `tool` (recording analysis projection) | public native recording outcomes from source or an admitted package | `recording-analysis` |
 | `tool` (linked protocol roles) | native compilation and strict package readback | `linked-protocol` |
 | `tool` (contextual composition) | the scoped admitted composition settlement | `planner-settlement` |
 | `tool` (composition cycles) | the public native cycle outcome and independent control | `composition-analysis` |
@@ -225,6 +226,38 @@ result is null SHALL retain the actual nested item diagnostic, including its
 code, cause, detail and item attribution. The runner SHALL compare the entire
 envelope without extracting a diagnostic or inventing a source region or locus.
 
+
+### Recording analysis subject
+
+The `tool/recording-analysis` subject SHALL use the same injected native analysis
+host, `native-analyze/1` intake, listed-file staging, effective limits and
+cancellation as `tool/analyze`. It SHALL admit either the listed source program
+or the original listed checked-package handoff. Package selection SHALL NOT
+compile a source sibling. Missing hosts SHALL refuse before input I/O; duplicate,
+unlisted or unsafe request references SHALL refuse before host execution.
+
+The adapter SHALL pass the actual complete native outcome bytes to the shared
+strict outcome reader before projection. The original native host operation
+retains context-bearing recording-reference validation; the adapter SHALL NOT
+construct a second context, parser, evaluator or subprocess. Ordinary
+`tool/analyze` SHALL retain its complete-envelope comparison.
+
+The compared recording value SHALL be
+`{items:[{request_index,claim_name,recording,obligations,instance_recovery}]}`.
+Recording items SHALL retain their native request order. Each `obligations`
+array SHALL contain the actual channel-premise, window and compensation rows in
+publication order, preserving whole rows, optional-member presence and equal-looking
+entries. The adapter SHALL copy actual recording identity and instance-recovery
+facts without grouping, repair, normalization or inference of global success.
+
+Only the shared reader's explicit incomplete-input or typed lifecycle-evidence
+refusal form SHALL instead project each actual
+`{request_index,claim_name,recording,obligations,record}` without
+`instance_recovery`. An ordinary completed result with missing required evidence
+SHALL refuse. A native failure without an admitted recording payload SHALL retain
+its original complete envelope, including catalog cause and typed locus/limit.
+Changing any independently authored projected expectation SHALL fail the vector
+and its capability, not classify the mismatch unsupported.
 
 ### Protocol analysis and recovering CST subjects
 
@@ -638,7 +671,7 @@ category vocabulary. It SHALL distinguish:
 - whole unsupported eligibility: a known unsupported root with no items or
   with only known unsupported items, after complete validation.
 
-The normal-build shared entry is `qualify::assess_native_outcome(value:
+The normal-build shared entry is `fsl_qualification::qualify::assess_native_outcome(value:
 &serde_json::Value)`. It returns the existing types
 `(Result<Result<fsl_replay::OutcomeDocumentRead, fsl_replay::OutcomeReadError>,
 fsl_foundation::canonical_json::CanonicalJsonError>,
@@ -722,7 +755,7 @@ retain the per-vector oracle settlements defined above.
 | FR-350-AC-40 | The worked Pick request independently checks canonical integer candidate 7 for square 49 and matches the whole synthesis wrapper and thirteen-member outcome, including actual explored/work counts, limits, lineage and nulls. Missing declaration or zero work bound retains the owning public Execute refusal document. A bare 7 or a generator-only assertion cannot satisfy comparison. | Test |
 | FR-350-AC-41 | Independently changing an expected retained trace witness, provenance member, plan step disposition or synthesis candidate fails full-value comparison although the outer status is unchanged. Real conditional members and nulls are preserved. Two equal executions retain their actual complete public document bytes for determinism; an absent lifecycle outcome on a valid specialized success is not a tool failure and never causes a fabricated lifecycle wrapper. | Test |
 | FR-350-AC-42 | In a fixture holding one valid function-entry vector and one valid vector of each recognized specialized family, the shared parity caller builds only the function case and reports the three specialized vectors not selected under FR-563. No function call, executed comparison, parity PASS or unbuildable finding is attributed to those three specialized modes. Selected defective function cases retain their existing unbuildable-case behavior; corpus equality does not establish specialized parity. | Test |
-| FR-350-AC-43 | Every vector whose subject is `tool/prove`, `tool/analyze`, `language/export`, `tool/protocol-analysis`, `tool/parse-cst`, `tool/linked-protocol`, `tool/linked-assembly`, `tool/planner-settlement`, `tool/composition-analysis` or `tool/protocol-refinement` executes instead of being skipped; no vector of those subjects settles `uncovered` because of its subject. Each pair is claimed in one table that the runner dispatches from, so a later subject adds its pair in one place. | Test |
+| FR-350-AC-43 | Every vector whose subject is `tool/prove`, `tool/analyze`, `language/export`, `tool/protocol-analysis`, `tool/recording-analysis`, `tool/parse-cst`, `tool/linked-protocol`, `tool/linked-assembly`, `tool/planner-settlement`, `tool/composition-analysis` or `tool/protocol-refinement` executes instead of being skipped; no vector of those subjects settles `uncovered` because of its subject. Each pair is claimed in one table that the runner dispatches from, so a later subject adds its pair in one place. | Test |
 | FR-350-AC-44 | A `tool/prove` vector runs its one listed `native-prove/1` request, else its one listed `source` file as the operand, through the public prove route (`prove_with_limits`) under the effective limits and compares the settled outcome's first diagnostic, else its result, with the category's exit code as `exit_code`, to the authored expectation as a value. A corpus expectation that the route no longer gives settles `failed`, never `unsupported`; the runner simulates no route it does not call. A prove request that negotiates claim items, or a vector with no request or source, is a corpus-decode failure. A `tool/analyze` vector runs the same native analyze route as AC-27. | Test |
 | FR-350-AC-45 | A `language/export` vector carrying one listed `native-run/1` request with an `export` member runs the public explicit-export route and matches its authored value or refusal; a request without an `export` member, or a vector with no request, is a corpus-decode failure. | Test |
 | FR-350-AC-46 | Every `(consumer_type, operation)` pair of the pinned published fixture is executed by an adapter or named, with a reason, in the runner's out-of-scope list; a pair in neither fails the test. `tool/generate` is listed out of scope because its public route needs a driver-owned `GenerateExecutor` (lowering and backend dispatch) that FSL does not supply. | Test |
@@ -746,6 +779,10 @@ retain the per-vector oracle settlements defined above.
 | FR-350-AC-71 | A tool/composition-analysis vector compares the actual public native cycle disposition, ordered cycle members and absent backend/basis, alongside its independent Local result. Changing the expected cycle cause or a discharge pool index fails comparison. No supplied premise authorizes another declaration or operation. | Test |
 | FR-350-AC-72 | A tool/protocol-refinement vector reaches actual native admission, checking and replay and compares label, proof basis, certification, settlement basis, typed failure and actual typed replay status/cause/limit. Source and genuinely admitted-package routes agree for the independently authored CAS and lost-update cases; a changed expected failure position fails comparison. No Boolean or result label supplies replay authority. | Test |
 | FR-350-AC-73 | A tool/linked-assembly vector's `request.models` references resolve to at least two distinct model package identities through public model intake; it compiles and reads the checked package, and compares each selected role member's original package and node identity. Equal local port names across packages remain distinct; an unresolved port retains its typed source-owned refusal. Reordering independent listed units preserves each binding; substituting the expected package/member makes comparison fail. | Test |
+
+| FR-350-AC-74 | A tool/recording-analysis vector invokes the original injected native analysis host with its listed source or genuine checked-package handoff, original request paths, selected recording identity, effective limits and cancellation. A missing host refuses before input I/O; duplicate requests, duplicate listed paths, unlisted dependencies and absolute or parent-traversing source/package references prevent host execution. Package vectors never compile a source sibling; ordinary tool/analyze keeps its complete outcome envelope. | Test |
+| FR-350-AC-75 | After shared strict outcome reading and the host's original-context recording validation, recording-analysis compares native recording items in request order with actual request_index, claim_name, recording identity and instance_recovery. Its obligation subsequence retains each complete channel-premise/window/compensation row in publication order, including equal-looking rows, witnesses, attempt outcomes and actual optional-member presence. Independent pending/violated rows never infer global success; changing any expected selected identity, verdict, order or summary fails vector and capability comparison. | Test |
+| FR-350-AC-76 | Only explicit incomplete-input and precisely typed lifecycle-evidence-refusal recording dispositions admitted by the shared strict reader replace instance_recovery with the actual native record, retaining actual raw obligation rows. Missing required witness, attempt outcomes or summary on ordinary completed output refuses before comparison; no null/empty/default summary is inserted. Native failures without an admitted recording payload retain their complete original catalog-coded envelope and typed member locus/limit. | Test |
 
 ## Dependencies
 

@@ -15,7 +15,7 @@ use fsl_replay::spine::{
     RefusalCause, SpineLimits, SuppliedLibrary,
 };
 use fsl_replay::Cancel;
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{
     BackendDescriptor, Candidate, CandidateOutcome, ItemEvidence, RegistrationRefusal, Registry,
 };
@@ -567,11 +567,13 @@ pub fn compile_unit(input: &UnitInput) -> Compilation {
     };
     let checked = match spine::check(
         &parsed,
-        package_name_of(&input.identity),
-        &models,
-        &input.dependencies,
-        input.limits,
-        &cancellation,
+        fsl_replay::spine::UnitCheckOptions::new(
+            package_name_of(&input.identity),
+            &models,
+            &input.dependencies,
+            input.limits,
+            &cancellation,
+        ),
     ) {
         Ok(checked) => checked.into_value(),
         Err(failure) => return classify_failure(failure),
@@ -788,7 +790,7 @@ fn load_entry(directory: &Path) -> Result<LoadedEntry, LoadError> {
 /// The optional FR-331 request seam. The layer's typed witness request
 /// carries both capability kind and extent; each call is for one candidate.
 pub type NegotiationFn<'a> =
-    dyn FnMut(WitnessRequest, &Candidate, &CheckedStateClause) -> Disposition + 'a;
+    dyn FnMut(WitnessRequest, &Candidate, &CheckedStateClause) -> RouteDisposition + 'a;
 
 /// FR-345's public comparison core. A caller supplies the compile seam,
 /// caller-owned registry snapshot and, optionally, one witness negotiator.
@@ -1105,13 +1107,13 @@ fn witness_result(
         .map(|candidate| {
             let disposition = negotiation(witness_request, candidate, clause);
             let (name, supports) = match &disposition {
-                Disposition::Supported(target) if target.id() == candidate.id() => {
+                RouteDisposition::Supported(target) if target.id() == candidate.id() => {
                     ("supported", true)
                 }
-                Disposition::Supported(_) => ("supported-other-backend", false),
-                Disposition::RequiresBound => ("requires-bound", false),
-                Disposition::Unsupported => ("unsupported", false),
-                Disposition::InvalidRequest => ("invalid-request", false),
+                RouteDisposition::Supported(_) => ("supported-other-backend", false),
+                RouteDisposition::RequiresBound => ("requires-bound", false),
+                RouteDisposition::Unsupported => ("unsupported", false),
+                RouteDisposition::InvalidRequest => ("invalid-request", false),
             };
             supported |= supports;
             CandidateResult {

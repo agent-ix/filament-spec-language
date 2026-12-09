@@ -1801,7 +1801,7 @@ fn a_unit_alias_or_sequence_types_each_position_and_refuses_a_ghost_unit() {
         )
         .expect_err("a ghost unit refuses");
         let mut named: Vec<(Code, String, String)> = refusal
-            .errors
+            .errors()
             .iter()
             .map(|error| {
                 let fsl_semantics::check::AssemblyCause::UnresolvedModelQuantityType {
@@ -4525,7 +4525,7 @@ fn a_clock_reference_native_pseudo_name_is_refused_at_the_field() {
 
 /// Native-target constraints preserve their keyword locus and catalog code.
 #[trace("TC-3084", "FR-1040-AC-8", "FSpec-FR-154-AC-51")]
-#[trace("TC-145", "FR-056-AC-2")]
+#[trace("TC-145", "FR-056-AC-2", "FR-230-AC-25")]
 #[test]
 fn native_target_constraint_refusals_name_the_keyword() {
     let mut documents = Vec::new();
@@ -4572,17 +4572,13 @@ fn native_target_constraint_refusals_name_the_keyword() {
         else {
             panic!("{native}: {refusal:?}")
         };
-        let expected_node = if native == "Clock" {
-            watch.clone()
-        } else {
-            format!("{watch}/constraints/{keyword}")
-        };
+        let expected_node = format!("{watch}/constraints/{keyword}");
         assert_eq!(node, &expected_node);
         if native == "Clock" {
             assert!(
                 refusals[0]
                     .detail
-                    .contains("agent-ix.semantic-ir.CONSTRAINT_NOT_APPLICABLE"),
+                    .contains("keyword: \"maxLength\" states no bound on a clock or a quantity"),
                 "{refusal:?}"
             );
         }
@@ -4594,8 +4590,8 @@ fn native_target_constraint_refusals_name_the_keyword() {
         );
     }
 
-    // A shared-reader refusal ends the whole document's intake before the
-    // otherwise-invalid Integer alias reaches FSL's declaration checks.
+    // Clock and Integer declaration refusals stay in reader order, with
+    // the Clock constraint reported before the Integer min constraint.
     let mut combined = documents.remove(0);
     let watch = combined["types"]
         .as_array_mut()
@@ -4621,14 +4617,14 @@ fn native_target_constraint_refusals_name_the_keyword() {
     other["constraints"][0]["appliesTo"] = json!(package("Other"));
     combined["types"].as_array_mut().expect("types").push(other);
     let refusal = crate::model_operations::admit(&serde_json::to_vec(&combined).expect("JSON"))
-        .expect_err("shared keyword refusal ends document intake");
+        .expect_err("both native bound constraints are invalid");
     let fsl_semantics::model::intake::UnitIntakeCause::Refused(refusals) = &refusal.cause else {
         panic!("{refusal:?}")
     };
     assert_eq!(
         refusals.len(),
-        1,
-        "the reader-refused document admits no FSL declaration checks: {refusal:?}"
+        2,
+        "both invalid native bounds are retained in reader order: {refusal:?}"
     );
     let actual: Vec<_> = refusals
         .iter()
@@ -4647,12 +4643,20 @@ fn native_target_constraint_refusals_name_the_keyword() {
         .collect();
     assert_eq!(
         actual,
-        [(
-            package("Watch"),
-            "TypeDefinition.constraints[1].keyword"
-                .parse()
-                .expect("member path")
-        )]
+        [
+            (
+                format!("{}/constraints/maxLength", package("Watch")),
+                "TypeDefinition.constraints[1].keyword"
+                    .parse()
+                    .expect("member path")
+            ),
+            (
+                format!("{}/constraints/min", package("Other")),
+                "TypeDefinition.constraints[0].keyword"
+                    .parse()
+                    .expect("member path")
+            ),
+        ]
     );
 }
 

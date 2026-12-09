@@ -515,6 +515,78 @@ fn budgets_and_cancellation_stop_the_search() {
     );
 }
 
+/// A covered successor is stored nowhere, so budgets that `NoLateReply`'s
+/// search and divergence checks fill exactly still prove it, and a budget the
+/// search alone fills accepts each covered successor before the divergence
+/// check is denied.
+#[trace("TC-694", "FR-239-AC-16")]
+#[test]
+fn a_full_budget_accepts_a_covered_successor() {
+    let world = rpc(4);
+    let run = |limits| claim(&world, limits, &Cancel::new());
+    let ZoneCheckOutcome::Holds { certificate, stats } = run(ZoneCheckLimits::default()) else {
+        panic!("NoLateReply holds at T = 4");
+    };
+    // Breadth first, the last stored node is expanded with every node stored,
+    // so an edge out of it is a covered successor met at a full search.
+    let last = certificate.nodes.len() - 1;
+    assert!(certificate.edges.iter().any(|edge| edge.from == last));
+
+    let states = stats.symbolic_states + stats.divergence_states;
+    let at = ZoneCheckLimits {
+        max_symbolic_states: states,
+        max_zone_bytes: stats.zone_bytes,
+        ..ZoneCheckLimits::default()
+    };
+    let ZoneCheckOutcome::Holds { stats: fitted, .. } = run(at) else {
+        panic!("the filled budgets prove it");
+    };
+    assert_eq!(fitted, stats);
+    let stopped = |limits| match run(limits) {
+        ZoneCheckOutcome::Stopped { cause, stats } => (cause, stats),
+        other => panic!("expected a stop, got {other:?}"),
+    };
+    let fewer_states = ZoneCheckLimits {
+        max_symbolic_states: states - 1,
+        ..at
+    };
+    assert_eq!(
+        stopped(fewer_states).0,
+        ZoneStop::LimitReached(ZoneCheckLimit::MaxSymbolicStates(states - 1))
+    );
+    let fewer_bytes = ZoneCheckLimits {
+        max_zone_bytes: stats.zone_bytes - 1,
+        ..at
+    };
+    assert_eq!(
+        stopped(fewer_bytes).0,
+        ZoneStop::LimitReached(ZoneCheckLimit::MaxZoneBytes(stats.zone_bytes - 1))
+    );
+
+    // The search alone, at a full state budget and then a full byte budget:
+    // every edge, covered ones included, is retained before the stop.
+    let (cause, searched) = stopped(ZoneCheckLimits {
+        max_symbolic_states: stats.symbolic_states,
+        ..ZoneCheckLimits::default()
+    });
+    assert_eq!(
+        cause,
+        ZoneStop::LimitReached(ZoneCheckLimit::MaxSymbolicStates(stats.symbolic_states))
+    );
+    assert_eq!(searched.symbolic_states, stats.symbolic_states);
+    assert_eq!(searched.retained_edges, stats.retained_edges);
+    let (cause, bytes) = stopped(ZoneCheckLimits {
+        max_zone_bytes: searched.zone_bytes,
+        ..ZoneCheckLimits::default()
+    });
+    assert_eq!(
+        cause,
+        ZoneStop::LimitReached(ZoneCheckLimit::MaxZoneBytes(searched.zone_bytes))
+    );
+    assert_eq!(bytes.symbolic_states, stats.symbolic_states);
+    assert_eq!(bytes.retained_edges, stats.retained_edges);
+}
+
 /// The `Ticker` model: `step` while `n < 2` (here `phase`) needs `x >= 1`,
 /// resets `x` and increments `n`; the time invariant `x <= 1` applies while
 /// `n < 2`, or always when `locked`.
@@ -1966,6 +2038,13 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
                     TemporalOutcome::Violated { at: actual },
                     TemporalOutcome::Violated { at: expected },
                 ) => assert_eq!(actual, expected),
+                (
+                    TemporalOutcome::InsufficientData(actual),
+                    TemporalOutcome::InsufficientData(expected),
+                ) => assert_eq!(actual, expected),
+                (TemporalOutcome::Undefined(actual), TemporalOutcome::Undefined(expected)) => {
+                    assert_eq!(actual, expected)
+                }
                 (actual, expected) => panic!(
                     "{formula} on {:?}, p {:?}, q {:?}, odd {:?}: {actual:?} != {expected:?}",
                     unrolled.stamps, unrolled.p, unrolled.q, unrolled.odd

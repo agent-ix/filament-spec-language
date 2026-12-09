@@ -500,7 +500,7 @@ pub enum Packages {
 
 /// What the cargo arguments select, as far as the guard supports it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Selection {
+pub struct TestSuiteSelection {
     /// Whether `cargo test` runs the selected libraries' doc-tests: true
     /// unless the arguments name a target kind.
     pub doctests: bool,
@@ -541,7 +541,7 @@ fn package_name<'a>(
     Ok(value.split('@').next().unwrap_or(value).to_owned())
 }
 
-impl Selection {
+impl TestSuiteSelection {
     /// Read the package and target selection out of the arguments before any
     /// `--`. `--lib`, `--bins`, `--tests`, `--benches`, `--examples`,
     /// `--all-targets` and the named forms (`--bin x`, `--test=x`, ...) select
@@ -1221,7 +1221,7 @@ fn lane_named(name: &str) -> Option<&'static Lane> {
 /// A lane's empty-suite declarations are valid only for the package and
 /// feature scope that `make ci` assigned to that lane.
 fn validate_lane_selection(lane: &Lane, cargo_args: &[OsString]) -> Result<()> {
-    let selection = Selection::from_cargo_args(cargo_args)?;
+    let selection = TestSuiteSelection::from_cargo_args(cargo_args)?;
     let mut all_features = false;
     let mut other_features = false;
     for argument in cargo_args {
@@ -1584,7 +1584,7 @@ fn in_scope(
     declared: &[EmptySuite],
     workspace: Option<&Workspace>,
     workspace_root: &Path,
-    selection: &Selection,
+    selection: &TestSuiteSelection,
 ) -> Vec<EmptySuite> {
     let (Some(workspace), Packages::Workspace { excluded }) = (workspace, &selection.packages)
     else {
@@ -1611,7 +1611,7 @@ pub fn run_lane(
     target_dir: Option<&Path>,
     echo: &mut impl Write,
 ) -> Result<String> {
-    let selection = Selection::from_cargo_args(cargo_args)?;
+    let selection = TestSuiteSelection::from_cargo_args(cargo_args)?;
     let workspace = read_workspace(workspace_root, cargo_args)?;
     let selected_package_ids = workspace.select_ids(&selection.packages);
     let artifacts = read_artifacts(
@@ -2782,7 +2782,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             (&["--test=it"][..], false),
             (&["-p", "a", "--lib", "--tests"][..], false),
         ] {
-            let selection = Selection::from_cargo_args(&cargo_args(arguments))
+            let selection = TestSuiteSelection::from_cargo_args(&cargo_args(arguments))
                 .unwrap_or_else(|error| panic!("{arguments:?}: {error}"));
             assert_eq!(selection.doctests, doctests, "{arguments:?}");
         }
@@ -2792,7 +2792,8 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     #[trace("TC-950", "NFR-014-AC-1")]
     fn a_doc_only_selection_is_refused_before_cargo_runs() {
         for arguments in [&["--doc"][..], &["-p", "a", "--doc"][..], &["--doc=1"][..]] {
-            let error = Selection::from_cargo_args(&cargo_args(arguments)).expect_err("--doc");
+            let error =
+                TestSuiteSelection::from_cargo_args(&cargo_args(arguments)).expect_err("--doc");
             assert!(
                 matches!(&error, Error::TestSuitesUnsupportedSelection { argument, .. }
                     if argument == "--doc"),
@@ -2816,8 +2817,8 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
     }
 
-    fn select(arguments: &[&str]) -> Selection {
-        Selection::from_cargo_args(&cargo_args(arguments))
+    fn select(arguments: &[&str]) -> TestSuiteSelection {
+        TestSuiteSelection::from_cargo_args(&cargo_args(arguments))
             .unwrap_or_else(|error| panic!("{arguments:?}: {error}"))
     }
 
@@ -2873,7 +2874,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             (&["-p"][..], "-p"),
             (&["--exclude", "a/b", "--workspace"][..], "--exclude"),
         ] {
-            let error = Selection::from_cargo_args(&cargo_args(arguments))
+            let error = TestSuiteSelection::from_cargo_args(&cargo_args(arguments))
                 .expect_err("an unsupported selection");
             assert!(
                 matches!(&error, Error::TestSuitesUnsupportedSelection { argument, .. }
@@ -2989,8 +2990,11 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
         let parsed = select(&["--workspace", "--exclude", "b", "--exclude", "c"]);
         assert_eq!(
-            Selection::from_cargo_args(&exclude_arguments(&cargo_args(&["--workspace"]), &skipped))
-                .expect("the exclusions parse as a selection"),
+            TestSuiteSelection::from_cargo_args(&exclude_arguments(
+                &cargo_args(&["--workspace"]),
+                &skipped
+            ))
+            .expect("the exclusions parse as a selection"),
             parsed
         );
     }
@@ -4421,28 +4425,6 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             );
         }
 
-        #[test]
-        #[trace("TC-950", "NFR-014-AC-1")]
-        fn an_unknown_package_is_refused_by_cargo_before_the_guard_checks_anything() {
-            let dir = doc_workspace("test = false\n");
-            let error = run_doc_workspace(&dir, DOC_FIXTURE_E_EMPTY, &["-p", "no-such-package"])
-                .expect_err("cargo refuses an unknown package");
-            assert!(
-                matches!(
-                    error,
-                    Error::TestSuitesCargoFailed {
-                        step: "cargo test --no-run",
-                        ..
-                    }
-                ),
-                "{error}"
-            );
-            assert_eq!(i32::from(error.exit_code()), {
-                let direct =
-                    direct_cargo_code(&dir, &["test", "--no-run", "-p", "no-such-package"]);
-                assert_ne!(direct, 0);
-                direct
-            });
-        }
+        include!("test_suites_unknown_package_test.rs");
     }
 }

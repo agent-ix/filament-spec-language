@@ -57,6 +57,8 @@ unicode-ident = "1.0.24"
 unicode-normalization = "0.1.25"
 
 [dev-dependencies]
+# TC-565 exercises the semantic IR schema's closed population-object boundary.
+agent-ix-semantic-ir = { workspace = true }
 # Tests run S1 directly (FR-091-AC-20). Shipped code reaches S1 only through
 # `fsl_forms::cst`: layer 3 has no layer-1 dependency (ADR-011 §6.1).
 fsl-cst = { path = "../fsl-cst" }
@@ -64,7 +66,7 @@ fsl-cst = { path = "../fsl-cst" }
 # normalization takes per declaration (FR-083).
 filament-specification = { workspace = true }
 # The owner's audited allocator fixture isolates denial to the current test thread.
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0004f6e311f308066d0fe15ac20993b49df89418" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
 # `tests/it/{ieee_profiles,quantities}.rs` build expected big-integer values.
 num-bigint = "0.4.8"
 num-traits = "0.2.19"

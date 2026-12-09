@@ -4,7 +4,8 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{admit_text, Meter, Outcome, TextPayload, TextProfile, TextType, Value};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{DependencyInput, SourceIdentity};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -33,11 +34,13 @@ fn compile(source: &str) -> spine::CheckedUnit {
         .into_value();
     spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("source checks")
     .into_value()

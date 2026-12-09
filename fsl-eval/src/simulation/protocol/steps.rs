@@ -43,8 +43,8 @@ use super::program::{Cursor, Join, Rest};
 use super::race::AccessRecord;
 use super::settle::Settled;
 use super::{
-    undetermined, Bound, Disposition, Instance, Parallel, ParallelKey, PendingAccess,
-    ProtocolRefusal, ProtocolState, ProtocolSystem, Thread,
+    undetermined, Bound, Instance, Parallel, ParallelKey, PendingAccess, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, ProtocolThreadDisposition, Thread,
 };
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 use crate::simulation::footprint::Location;
@@ -52,8 +52,8 @@ use crate::simulation::model::encode::{reference_enc, value_enc, Enc};
 use crate::simulation::model::FootprintError;
 use crate::simulation::model::ModelKeyExpansionError;
 use crate::simulation::model::{
-    Applied, CandidateCount, ClauseOutcome, FirstApplication, ModelFinding, ModelSimState,
-    Observed, ObservedIdentities, OperationRef, Verdict, EXHAUSTED,
+    Applied, CandidateCount, ClauseEvaluationVerdict, ClauseOutcome, FirstApplication,
+    ModelFinding, ModelSimState, Observed, ObservedIdentities, OperationRef, EXHAUSTED,
 };
 use crate::simulation::subject::Cut;
 
@@ -99,27 +99,7 @@ pub(super) struct Reader<'r> {
     pub(super) node: ProtocolNodeId,
 }
 
-/// The JCS bytes of `value` under the identity limits.
-pub(super) fn jcs(value: &impl filament_canonical::Encode) -> Result<Vec<u8>, ProtocolRefusal> {
-    crate::simulation::key::canonical_bytes(value, super::identity_limits())
-        .map_err(|_| ProtocolRefusal::fault("a-protocol-identity-encodes"))
-}
-
-/// Canonical protocol identity bytes under the operation's representation allowance.
-#[implements("FR-259-AC-6", "FR-259-AC-7")]
-pub(super) fn jcs_with_identity(
-    value: &impl filament_canonical::Encode,
-    identity: IdentityLimits,
-) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
-    crate::simulation::key::canonical_bytes(value, identity)
-}
-
-pub(super) fn default_expansion_stop(error: ModelKeyExpansionError) -> ExpansionStop {
-    match error {
-        ModelKeyExpansionError::Expansion(stop) => stop,
-        ModelKeyExpansionError::Key(_) => super::broken(),
-    }
-}
+include!("steps_identity_helpers.rs");
 
 /// Whether `policy` holds over `completed` of the joined labels (FSpec
 /// FR-171): `all`, every one; `any`, one; `quorum(n)`, `n`.
@@ -163,7 +143,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let model_identities = self.model.transition_identities(&state.model)?;
         for instance in state.instances.values() {
             for (path, thread) in &instance.threads {
-                if thread.disposition != Disposition::Running {
+                if thread.disposition != ProtocolThreadDisposition::Running {
                     continue;
                 }
                 let Rest::Node(node) = thread.rest else {
@@ -321,7 +301,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut running = Vec::new();
         for (ordinal, instance) in &state.instances {
             for (path, thread) in &instance.threads {
-                if thread.disposition == Disposition::Running {
+                if thread.disposition == ProtocolThreadDisposition::Running {
                     running.push((
                         jcs_with_identity(path, identity)?,
                         *ordinal,
@@ -477,7 +457,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let empty_transitions = BTreeSet::new();
         for (instance_ordinal, instance) in &state.instances {
             for (path, thread) in &instance.threads {
-                if thread.disposition == Disposition::Cancelled {
+                if thread.disposition == ProtocolThreadDisposition::Cancelled {
                     continue;
                 }
                 let mut observations = Vec::new();
@@ -524,7 +504,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             }
                         }
                     }
-                    Rest::End if thread.disposition == Disposition::Completed => {
+                    Rest::End if thread.disposition == ProtocolThreadDisposition::Completed => {
                         observations.push(path.clone());
                     }
                     _ => {}
@@ -673,9 +653,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                             frame,
                                             observed.state(),
                                         )?
-                                        .unwrap_or(Verdict::True)
+                                        .unwrap_or(ClauseEvaluationVerdict::True)
                                     };
-                                    if !matches!(verdict, Verdict::True) {
+                                    if !matches!(verdict, ClauseEvaluationVerdict::True) {
                                         continue;
                                     }
                                 }
@@ -916,7 +896,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 if let Some(thread) = instance.threads.get_mut(path) {
                     thread.rest = rest;
                     if rest == Rest::End {
-                        thread.disposition = Disposition::Completed;
+                        thread.disposition = ProtocolThreadDisposition::Completed;
                     }
                 }
                 Ok(true)
@@ -966,12 +946,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             self.evaluate(constraint, frame, observed)?
         } else {
             self.evaluate_package_control(node, frame, observed)?
-                .unwrap_or(Verdict::True)
+                .unwrap_or(ClauseEvaluationVerdict::True)
         };
         Ok(match verdict {
-            Verdict::True => true,
-            Verdict::False => false,
-            Verdict::Undecided(outcome) => {
+            ClauseEvaluationVerdict::True => true,
+            ClauseEvaluationVerdict::False => false,
+            ClauseEvaluationVerdict::Undecided(outcome) => {
                 findings.push(undetermined(self.program.text(node)?, outcome));
                 false
             }
@@ -1057,7 +1037,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let instance = state.instances.get(&thread.instance)?;
         if let Some(message) = self.program.messages.get(&node) {
             let running = instance.threads.get(thread)?;
-            if running.disposition != Disposition::Running || running.rest != Rest::Node(node) {
+            if running.disposition != ProtocolThreadDisposition::Running
+                || running.rest != Rest::Node(node)
+            {
                 return None;
             }
             if !instance.pending_sends.contains_key(&(thread.clone(), node))
@@ -1095,7 +1077,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .filter(|_| self.weak_parallel_paths.is_empty())
         {
             let running = instance.threads.get(thread)?;
-            if running.disposition != Disposition::Running || running.rest != Rest::Node(node) {
+            if running.disposition != ProtocolThreadDisposition::Running
+                || running.rest != Rest::Node(node)
+            {
                 return None;
             }
             let verdict = if let Some(constraint) = attempt.constraint {
@@ -1104,9 +1088,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             } else {
                 self.evaluate_package_control(node, frame.clone(), &state.model)
                     .ok()?
-                    .unwrap_or(Verdict::True)
+                    .unwrap_or(ClauseEvaluationVerdict::True)
             };
-            if !matches!(verdict, Verdict::True) {
+            if !matches!(verdict, ClauseEvaluationVerdict::True) {
                 return None;
             }
         }
@@ -1490,9 +1474,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
             };
             let disposition = if rest == Rest::End {
-                Disposition::Completed
+                ProtocolThreadDisposition::Completed
             } else {
-                Disposition::Running
+                ProtocolThreadDisposition::Running
             };
             instance.threads.insert(
                 child.clone(),
@@ -1606,8 +1590,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let Some((_, parallel)) = Self::joined_instance(instance, path, node) else {
             return Err(ProtocolRefusal::fault("a-waiting-join-has-its-instance").into());
         };
-        let is_completed =
-            |label: &String| parallel.dispositions.get(label) == Some(&Disposition::Completed);
+        let is_completed = |label: &String| {
+            parallel.dispositions.get(label) == Some(&ProtocolThreadDisposition::Completed)
+        };
         if let CheckedJoinPolicy::Predicate { function } = &join.policy {
             // The function receives one Boolean per distinct joined label, in
             // ascending UTF-8 byte order whatever order the join lists them.
@@ -1622,14 +1607,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .evaluate_join_predicate(function, arguments, &mut meter)
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
             return match super::evaluation_verdict(evaluation)? {
-                Verdict::True => Ok(true),
-                Verdict::False => Ok(false),
-                Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => Err(ExpansionStop {
-                    allocation_requested: None,
-                    cause: EXHAUSTED,
-                    limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
-                }),
-                Verdict::Undecided(outcome) => {
+                ClauseEvaluationVerdict::True => Ok(true),
+                ClauseEvaluationVerdict::False => Ok(false),
+                ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
+                    Err(ExpansionStop {
+                        allocation_requested: None,
+                        cause: EXHAUSTED,
+                        limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
+                    })
+                }
+                ClauseEvaluationVerdict::Undecided(outcome) => {
                     findings.push(undetermined(self.program.text(node)?, outcome));
                     Ok(false)
                 }
@@ -1677,17 +1664,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let cancelled: Vec<&ThreadPath> = branches
                 .iter()
                 .filter(|branch| {
-                    instance
-                        .threads
-                        .get(*branch)
-                        .is_some_and(|thread| thread.disposition == Disposition::Running)
+                    instance.threads.get(*branch).is_some_and(|thread| {
+                        thread.disposition == ProtocolThreadDisposition::Running
+                    })
                 })
                 .collect();
             let within =
                 |thread: &ThreadPath| cancelled.iter().any(|branch| branch.is_prefix_of(thread));
             for (thread_path, thread) in &mut instance.threads {
-                if within(thread_path) && thread.disposition == Disposition::Running {
-                    thread.disposition = Disposition::Cancelled;
+                if within(thread_path) && thread.disposition == ProtocolThreadDisposition::Running {
+                    thread.disposition = ProtocolThreadDisposition::Cancelled;
                 }
             }
             for (inner, parallel) in &mut instance.parallels {
@@ -1786,12 +1772,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             self.evaluate(constraint, frame, &observed)?
         } else {
             self.evaluate_package_control(step.node, frame, &observed)?
-                .unwrap_or(Verdict::True)
+                .unwrap_or(ClauseEvaluationVerdict::True)
         };
         match constraint {
-            Verdict::True => {}
-            Verdict::False => return Ok(()),
-            Verdict::Undecided(outcome) => {
+            ClauseEvaluationVerdict::True => {}
+            ClauseEvaluationVerdict::False => return Ok(()),
+            ClauseEvaluationVerdict::Undecided(outcome) => {
                 gathered
                     .findings
                     .push(undetermined(self.program.text(step.node)?, outcome));
@@ -2071,12 +2057,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     self.evaluate_observed(constraint, frame, observed)?
                 } else {
                     self.evaluate_package_control(node, frame, observed.state())?
-                        .unwrap_or(Verdict::True)
+                        .unwrap_or(ClauseEvaluationVerdict::True)
                 };
                 match verdict {
-                    Verdict::True => {}
-                    Verdict::False => continue,
-                    Verdict::Undecided(outcome) => {
+                    ClauseEvaluationVerdict::True => {}
+                    ClauseEvaluationVerdict::False => continue,
+                    ClauseEvaluationVerdict::Undecided(outcome) => {
                         gathered.findings.push(undetermined(&text, outcome));
                         continue;
                     }
@@ -2491,12 +2477,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     self.evaluate_observed(constraint, frame, &observed)?
                 } else {
                     self.evaluate_package_control(node, frame, observed.state())?
-                        .unwrap_or(Verdict::True)
+                        .unwrap_or(ClauseEvaluationVerdict::True)
                 };
                 match verdict {
-                    Verdict::True => {}
-                    Verdict::False => continue,
-                    Verdict::Undecided(outcome) => {
+                    ClauseEvaluationVerdict::True => {}
+                    ClauseEvaluationVerdict::False => continue,
+                    ClauseEvaluationVerdict::Undecided(outcome) => {
                         gathered.findings.push(undetermined(text, outcome));
                         continue;
                     }
@@ -3011,10 +2997,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// Every thread of the instance but `path` has left `running` (ST-9).
     fn others_settled(instance: &Instance, path: &ThreadPath) -> bool {
-        instance
-            .threads
-            .iter()
-            .all(|(other, thread)| other == path || thread.disposition != Disposition::Running)
+        instance.threads.iter().all(|(other, thread)| {
+            other == path || thread.disposition != ProtocolThreadDisposition::Running
+        })
     }
 
     /// ST-9: once every other thread of the instance has left `running`,
@@ -3049,9 +3034,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     *value = Some(record.clone());
                 }
                 match self.evaluate_package_finish(frame, &state.model)? {
-                    Some(Verdict::True) | None => true,
-                    Some(Verdict::False) => false,
-                    Some(Verdict::Undecided(outcome)) => {
+                    Some(ClauseEvaluationVerdict::True) | None => true,
+                    Some(ClauseEvaluationVerdict::False) => false,
+                    Some(ClauseEvaluationVerdict::Undecided(outcome)) => {
                         gathered.findings.push(undetermined(&finish.text, outcome));
                         false
                     }
@@ -3100,7 +3085,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             return Ok(());
         };
         // Each branch thread's disposition, recorded on its instance.
-        let owners: Vec<(ThreadPath, ParallelKey, String, Disposition)> = instance
+        let owners: Vec<(ThreadPath, ParallelKey, String, ProtocolThreadDisposition)> = instance
             .threads
             .iter()
             .filter_map(|(path, thread)| {
@@ -3114,7 +3099,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 return Err(ProtocolRefusal::fault("a-branch-thread-has-its-instance"));
             };
             parallel.dispositions.insert(label.clone(), *disposition);
-            if parallel.settled && *disposition != Disposition::Running {
+            if parallel.settled && *disposition != ProtocolThreadDisposition::Running {
                 leaving.insert(path.clone());
             }
         }
@@ -3126,7 +3111,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 || parallel
                     .dispositions
                     .values()
-                    .any(|disposition| *disposition == Disposition::Running)
+                    .any(|disposition| *disposition == ProtocolThreadDisposition::Running)
         });
         // Each live thread keeps an entry of its environment while it
         // reaches a reader of the entry's node.
@@ -3145,7 +3130,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let running: Vec<&ThreadPath> = instance
             .threads
             .iter()
-            .filter(|(_, thread)| thread.disposition == Disposition::Running)
+            .filter(|(_, thread)| thread.disposition == ProtocolThreadDisposition::Running)
             .map(|(path, _)| path)
             .collect();
         let counting: BTreeSet<ThreadPath> = running.into_iter().cloned().collect();
@@ -3180,7 +3165,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let Some(thread) = instance.threads.get(at) else {
                 return Ok(false);
             };
-            if thread.disposition == Disposition::Cancelled {
+            if thread.disposition == ProtocolThreadDisposition::Cancelled {
                 return Ok(false);
             }
             if self.program.reads_from(thread.rest, slot) {
@@ -3237,7 +3222,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut blocked = Vec::new();
         for instance in state.instances.values() {
             for (path, thread) in &instance.threads {
-                if thread.disposition != Disposition::Running || stepping.contains(path) {
+                if thread.disposition != ProtocolThreadDisposition::Running
+                    || stepping.contains(path)
+                {
                     continue;
                 }
                 let Some(cause) =
@@ -3273,7 +3260,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             if instance
                 .threads
                 .get(&path)
-                .is_some_and(|thread| thread.disposition == Disposition::Running)
+                .is_some_and(|thread| thread.disposition == ProtocolThreadDisposition::Running)
             {
                 keyed.push((jcs_with_identity(&path, identity)?, path));
             }
@@ -3435,5 +3422,88 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
             },
         )
+    }
+}
+
+impl<M: MemoryModel> super::ProtocolSystem<'_, M> {
+    /// Pull only the original initial roots needed by the numeric selector.
+    ///
+    /// Original engine/model/scalar bounds govern root construction. The
+    /// supplied budget admits the new prefix's pull/inspection work before
+    /// invoking the original iterator; it does not fund engine internals.
+    ///
+    /// # Errors
+    /// Original initial construction, resource and typed cancellation refusals.
+    #[implements("FR-126-AC-26", "FR-120-AC-42")]
+    pub fn initial_at_for_prefix_with_budget(
+        &self,
+        selected: usize,
+        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<super::ProtocolState<M>>, crate::simulation::model::ModelKeyExpansionError>
+    {
+        let poll = || {
+            cancel.poll();
+            cancel.tripped().map_or(Ok(()), |cause| {
+                Err(crate::simulation::model::ModelKeyError::Cancelled(cause))
+            })
+        };
+        poll()?;
+        filament_exact::IntegerDecimalBudget::work(budget, 1)
+            .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
+        poll()?;
+        let mut initial = crate::simulation::TransitionSystem::initial_iter(self);
+        for ordinal in 0..=selected {
+            poll()?;
+            filament_exact::IntegerDecimalBudget::work(budget, 1)
+                .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
+            let next = match initial.next() {
+                Some(Err(refusal)) => return Err(refusal.into()),
+                other => other,
+            };
+            poll()?;
+            match next {
+                None => return Ok(None),
+                Some(Err(refusal)) => return Err(refusal.into()),
+                Some(Ok(state)) if ordinal == selected => return Ok(Some(state)),
+                Some(Ok(_)) => {}
+            }
+        }
+        Ok(None)
+    }
+
+    /// Expand the actual execution state without applying cycle/visited
+    /// quotient renaming. Existing candidates, scalar evaluation, memory,
+    /// live-instance and identity bounds remain the original engine's.
+    ///
+    /// # Errors
+    /// Original expansion, resource and typed cancellation refusals.
+    #[implements("FR-120-AC-42")]
+    pub fn concrete_successors_for_prefix_with_budget(
+        &self,
+        state: &super::ProtocolState<M>,
+        identity: IdentityLimits,
+        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        crate::simulation::subject::Bounded<ProtocolTransition, super::ProtocolState<M>>,
+        crate::simulation::model::ModelKeyExpansionError,
+    > {
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(crate::simulation::model::ModelKeyError::Cancelled(cause).into());
+        }
+        filament_exact::IntegerDecimalBudget::work(budget, 1)
+            .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(crate::simulation::model::ModelKeyError::Cancelled(cause).into());
+        }
+        let result = self.expand_bounded_with_identity(state, identity)?;
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(crate::simulation::model::ModelKeyError::Cancelled(cause).into());
+        }
+        Ok(result)
     }
 }

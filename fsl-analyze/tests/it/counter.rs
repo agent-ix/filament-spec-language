@@ -7,7 +7,6 @@
 //! model-check tests build from it.
 
 use filament_semantic_value::checking::CheckMode;
-use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Meter, ObjectId, ObjectReference, ScalarLimits, Value};
@@ -17,15 +16,16 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, PopulationUniverse,
 };
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
-use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{
     declared_type_universe_for, DocumentRef, ObservationLimits,
 };
 use serde_json::{json, Value as Json};
+
+use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 
 pub(crate) const PACKAGE: &str = "test/counter";
 
@@ -217,34 +217,21 @@ pub(crate) fn declarations_with_model_profile(
     declarations_from_text(document, text)
 }
 
+/// The source every `Counter` unit is parsed under.
+const SOURCE: UnitSource<'static> = UnitSource {
+    authority: "agent-ix",
+    identity: "counter",
+    path: "counter.native",
+};
+
 fn declarations_from_text(document: &[u8], text: String) -> PackageDeclarations {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = fsl_model_intake::package_input([document]).unwrap();
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        SourceIdentity::new("agent-ix", "counter"),
-        "counter.native",
-        text.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
+    shared_world::declarations(
+        &text,
+        &SOURCE,
+        "package",
         &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
-    })
-    .expect("the operation clauses parse");
-    PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "package".to_owned(),
-        built,
-        models,
+        OperationClauses::Parsed,
         Vec::new(),
     )
     .expect("the unit assembles")
@@ -260,6 +247,19 @@ pub(crate) fn package_with_mode(document: &[u8], body: &str, mode: CheckMode) ->
     let graph = declarations(document, body)
         .check(
             mode,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
+    CheckedPackage::link(graph)
+}
+
+/// [`package`] of [`unit_text_with_profiles`]'s unit.
+pub(crate) fn package_with_profiles(document: &[u8], profiles: &str, body: &str) -> CheckedPackage {
+    let text = unit_text_with_profiles(PACKAGE, profiles, body);
+    let graph = declarations_from_text(document, text)
+        .check(
+            CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
         )
@@ -316,7 +316,6 @@ pub(crate) fn mixed_package_with_clauses(
     bounded: &[(&str, &str, &str)],
     infinite: &[(&str, &str, &str)],
 ) -> (CheckedPackage, fsl_foundation::Source) {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let mut text = unit_text("").replace(
         "profile t0 = \"filament.temporal.infinite-trace/v1\";",
         "profile t0 = \"filament.temporal.infinite-trace/v1\";\nprofile t1 = \"filament.temporal.event-position.false-extension/v1\";",
@@ -327,16 +326,11 @@ pub(crate) fn mixed_package_with_clauses(
     for (name, fairness, formula) in bounded {
         text += &clause_text(name, fairness, formula).replace(" using t0 ", " using t1 ");
     }
-    let source = fsl_cst::parse(
-        &qsl3309_parser_context,
-        SourceIdentity::new("agent-ix", "counter"),
-        "counter.native",
-        text.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit")
-    .source()
-    .clone();
+    let source = shared_world::parse_unit(&fsl_cst::ParserContext::new(), &text, &SOURCE)
+        .expect("S1 parses the unit")
+        .0
+        .source()
+        .clone();
     let graph = declarations_from_text(document, text)
         .check(
             CheckMode::Linked,
@@ -422,25 +416,15 @@ pub(crate) fn package_with_clauses_mode(
     (CheckedPackage::link(graph), clauses)
 }
 
-/// A subject's documents: the domain package and the snapshots.
-pub(crate) struct Documents {
-    pub(crate) document: Vec<u8>,
-    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
-    pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
-}
-
-impl Documents {
-    pub(crate) fn new(document: Vec<u8>) -> Self {
-        Self {
-            packages: fsl_model_intake::package_input([document.as_slice()]).unwrap(),
-            document,
-            snapshots: BTreeMap::new(),
-        }
-    }
-
+/// The `counters` snapshots of a subject's documents.
+pub(crate) trait CounterStarts {
     /// An initialization snapshot named `name` of the counters `objects`,
     /// each `(key, value)`, provisioned here.
-    pub(crate) fn start(&mut self, name: &str, objects: &[(&str, i64)]) -> DocumentRef {
+    fn start(&mut self, name: &str, objects: &[(&str, i64)]) -> DocumentRef;
+}
+
+impl CounterStarts for ModelDocuments {
+    fn start(&mut self, name: &str, objects: &[(&str, i64)]) -> DocumentRef {
         let objects: Vec<Json> = objects
             .iter()
             .map(|(key, value)| {
@@ -448,32 +432,12 @@ impl Documents {
                     "fields": {"value": {"integer": value.to_string()}}})
             })
             .collect();
-        let header = json!({"identity": PACKAGE});
-        let document = json!({
-            "format": "filament.state.snapshot/v1",
-            "identity": {"authority": "test", "identity": name},
-            "observation": "current", "model": header,
-            "anchor": {"kind": "initialization", "name": "start"},
-            "populations": [{"population": ident("counters"), "complete": true,
-                "objects": objects}],
-        });
-        let bytes = document.to_string().into_bytes();
-        self.snapshots.insert(
-            fsl_semantics::model::observation::document_reference(&bytes)
-                .expect("a document names itself"),
-            bytes,
-        );
-        DocumentRef {
-            authority: "test".to_owned(),
-            identity: name.to_owned(),
-        }
-    }
-
-    /// The bytes of each provisioned snapshot, by label.
-    pub(crate) fn snapshot_bytes(
-        &self,
-    ) -> impl Iterator<Item = (&fsl_semantics::model::observation::DocumentRef, &Vec<u8>)> {
-        self.snapshots.iter()
+        self.write(
+            name,
+            PACKAGE,
+            vec![json!({"population": ident("counters"), "complete": true,
+                "objects": objects})],
+        )
     }
 }
 
@@ -524,7 +488,7 @@ pub(crate) const ZERO: ScalarLimits = ScalarLimits {
 /// The subject over `package` from `initial` with universe `keys`.
 pub(crate) fn subject<'a>(
     package: &'a CheckedPackage,
-    documents: &'a Documents,
+    documents: &'a ModelDocuments,
     initial: Vec<DocumentRef>,
     keys: &[&str],
     meter: ScalarLimits,
@@ -551,7 +515,7 @@ pub(crate) fn subject<'a>(
 /// The reference of the counter `object` in `package`'s universe rule.
 pub(crate) fn reference(
     package: &CheckedPackage,
-    documents: &Documents,
+    documents: &ModelDocuments,
     object: &str,
 ) -> ObjectReference {
     let (effective, universe) = declared_type_universe_for(
@@ -621,42 +585,13 @@ pub(crate) fn package_from_text_with_mode(
     text: &str,
     mode: CheckMode,
 ) -> CheckedPackage {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        SourceIdentity::new("agent-ix", "counter"),
-        "counter.native",
-        text.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
-        &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
-    })
-    .expect("the operation clauses parse");
-    let graph = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "package".to_owned(),
-        built,
-        models,
-        Vec::new(),
-    )
-    .expect("the unit assembles")
-    .check(
-        mode,
-        CheckingLimits::default(),
-        &fsl_eval::value::S6aRewardEvaluator,
-    )
-    .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
+    let graph = declarations_from_text(document, text.to_owned())
+        .check(
+            mode,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     CheckedPackage::link(graph)
 }
 

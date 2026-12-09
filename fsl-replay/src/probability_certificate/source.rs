@@ -340,11 +340,18 @@ fn check_recompiled(
         .into_value();
     let checked = spine::check(
         &parsed,
-        request.package_name.to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits.spine,
-        cancel,
+        crate::spine::UnitCheckOptions {
+            package_name: request.package_name.to_owned(),
+            models: &models,
+            dependencies: &DependencyInput::default(),
+            limits: limits.spine,
+            cancel,
+            integer_division: None,
+            temporal_selections: &[],
+            clocks: None,
+            refinement_internals: None,
+            check_mode: None,
+        },
     )
     .map_err(|failure| ProbabilitySourceError::Compile(Box::new(failure)))?
     .into_value();
@@ -524,7 +531,7 @@ impl HeldCertificate {
         package: &[u8],
         item: &ObligationIdentity,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-        let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(package)
+        let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(package)
             .map_err(|_| ProbabilityDocumentError::Malformed)?;
         let mut structural = graph
             .structural_value(&self.document)

@@ -1423,9 +1423,11 @@ fn clock_reference_enumeration_on_the_source_route() {
             fsl_package::EmitLimits::fixture(),
         )
         .expect("the actual emitted package is admitted");
-        let emission =
-            fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-                .expect("emits");
+        let emission = fsl_package::emit(
+            &world.package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("emits");
         let rows = emission
             .identity_rows(
                 read.admitted(),
@@ -1531,8 +1533,11 @@ fn with_bare_system<R>(
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the actual emitted package is admitted");
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("emits");
     let rows = emission
         .identity_rows(
             read.admitted(),
@@ -4461,7 +4466,7 @@ fn a_record_with_an_unbounded_component_requires_a_bound() {
         let explored = fsl_eval::simulation::model::explore_model(
             &held,
             BOUND_POSITIONS,
-            fsl_eval::simulation::Limits::default(),
+            fsl_eval::simulation::ExplorationLimits::default(),
             || false,
         );
         let Err(NotSimulated::RequiresBound(bound)) = explored else {
@@ -5002,7 +5007,7 @@ fn a_candidate_slot_keeps_its_matched_clock_or_is_fresh() {
 #[test]
 fn exploration_reaches_every_value_of_a_bounded_clock_collection() {
     use fsl_eval::simulation::model::explore_model;
-    use fsl_eval::simulation::Limits;
+    use fsl_eval::simulation::ExplorationLimits;
     use fsl_eval::simulation::Outcome;
 
     let world = world_holding(
@@ -5018,8 +5023,10 @@ fn exploration_reaches_every_value_of_a_bounded_clock_collection() {
             "ts": {"sequence": []}}),
     );
     let held = system(&world);
-    let exploration =
-        explore_model(&held, BOUND_POSITIONS, Limits::default(), || false).expect("explores");
+    let exploration = explore_model(&held, BOUND_POSITIONS, ExplorationLimits::default(), || {
+        false
+    })
+    .expect("explores");
     let Outcome::Exhaustive(stats) = &exploration.outcome else {
         panic!("an exhaustive run: {:?}", exploration.outcome);
     };
@@ -8335,7 +8342,7 @@ fn a_protocol_event_record_ranges_a_clock_reference_over_the_declared_places() {
     let reachable = system
         .reachable(
             std::num::NonZeroUsize::new(1).expect("one worker"),
-            fsl_eval::simulation::Limits::default().max_states,
+            fsl_eval::simulation::ExplorationLimits::default().max_states,
         )
         .expect("the bounded protocol explores");
     let reads = reachable.states[0]
@@ -8421,7 +8428,7 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
-        exploration: fsl_eval::simulation::Limits::default(),
+        exploration: fsl_eval::simulation::ExplorationLimits::default(),
         position_limit: 10_000,
     };
     let refused = run_model_based_test(

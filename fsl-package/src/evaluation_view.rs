@@ -417,6 +417,7 @@ impl SelectedProtocolTerm<'_, '_> {
 #[error("{limit}: {native}")]
 pub struct NativeJoinLimitError {
     /// The native refusal, including its structural locus and admitted work.
+    #[source]
     pub native: crate::NativeJoinFailure,
     /// The stage limit with its configured bound and attempted total.
     pub limit: fsl_foundation::diagnostic::LimitExceeded,

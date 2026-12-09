@@ -21,8 +21,8 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::hyper::{HyperSlot, ParameterBinding};
 use fsl_eval::model_subject::{AtomStop, ModelInstance};
 use fsl_eval::simulation::model::{
-    rows_of, verdict, ClauseOutcome, ModelEvaluator, ModelSimState, ModelSystem, ReferenceBindings,
-    Verdict,
+    rows_of, verdict, ClauseEvaluationVerdict, ClauseOutcome, ModelEvaluator, ModelSimState,
+    ModelSystem, ReferenceBindings,
 };
 use fsl_eval::temporal::AtomReading;
 use ix_trace_rs::implements;
@@ -212,7 +212,10 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
 }
 
 /// The object type that parameter `index` of `clause` declares.
-fn parameter_type(clause: &CheckedHyperClause, index: usize) -> Result<EffectiveId, LettersRefusal> {
+fn parameter_type(
+    clause: &CheckedHyperClause,
+    index: usize,
+) -> Result<EffectiveId, LettersRefusal> {
     clause
         .parameters()
         .get(index)
@@ -287,9 +290,9 @@ impl ReplayLetters<'_, '_, '_> {
             _ => broken("the-evaluation-is-admitted"),
         })?;
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
-            Verdict::True => Ok(AtomReading::True),
-            Verdict::False => Ok(AtomReading::False),
-            Verdict::Undecided(outcome) => {
+            ClauseEvaluationVerdict::True => Ok(AtomReading::True),
+            ClauseEvaluationVerdict::False => Ok(AtomReading::False),
+            ClauseEvaluationVerdict::Undecided(outcome) => {
                 if let Some(cause) = outcome.undefined_cause() {
                     Ok(AtomReading::Undefined(cause))
                 } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
@@ -325,9 +328,9 @@ mod tests {
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
     };
     use fsl_eval::simulation::TransitionSystem;
+    use fsl_model_intake::package_input;
     use fsl_package::EmitLimits;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_model_intake::package_input;
     use fsl_semantics::model::intake::ModelPackageInput;
     use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
     use ix_trace_rs::trace;
@@ -337,10 +340,9 @@ mod tests {
 
     /// The checked unit: one hyper clause over two traces of ConfigVersion.
     fn unit(body: &str) -> ComposedUnit {
-        let packages = package_input([
-            crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
-        ])
-        .expect("the original ConfigVersion domain admits");
+        let packages =
+            package_input([crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+                .expect("the original ConfigVersion domain admits");
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile inf = \"filament.temporal.infinite-trace/v1\";\n\
@@ -462,7 +464,11 @@ mod tests {
         .expect("the actual source model system admits")
     }
 
-    fn instance(system: &ModelSystem<'_>, clause: &CheckedHyperClause, key: &str) -> ParameterBinding {
+    fn instance(
+        system: &ModelSystem<'_>,
+        clause: &CheckedHyperClause,
+        key: &str,
+    ) -> ParameterBinding {
         let over = ValueType::Reference(clause.parameters()[0].object().clone());
         let instance = system
             .instances(&over)
@@ -497,7 +503,10 @@ mod tests {
     fn atom_reads_each_component_state_in_its_own_system() {
         let unit = unit(EQUAL);
         let clause = unit.package.graph().hyper_clauses()[0].evaluator_view();
-        let (one, two) = (inputs(&[("a", 1)], &["a"], false), inputs(&[("a", 2)], &["a"], false));
+        let (one, two) = (
+            inputs(&[("a", 1)], &["a"], false),
+            inputs(&[("a", 2)], &["a"], false),
+        );
         let (first, second) = (system(&unit, &one), system(&unit, &two));
         let package = SubjectPackage::Source {
             package: &unit.package,
@@ -505,14 +514,9 @@ mod tests {
         };
         let cancel = Cancel::new();
         let evaluator = package.input().evaluator;
-        let letters = ReplayLetters::new(
-            &package,
-            evaluator,
-            &clause,
-            vec![&first, &second],
-            &cancel,
-        )
-        .expect("the letters admit");
+        let letters =
+            ReplayLetters::new(&package, evaluator, &clause, vec![&first, &second], &cancel)
+                .expect("the letters admit");
         let bound = [instance(&first, &clause, "a")];
         let initial = |system: &ModelSystem<'_>| {
             system.initial_states().expect("the initial state")[0].clone()
@@ -564,7 +568,10 @@ mod tests {
             &[&state, &state],
             &mut meter(&cancel),
         );
-        assert!(matches!(reading, Ok(AtomReading::Undefined(_))), "{reading:?}");
+        assert!(
+            matches!(reading, Ok(AtomReading::Undefined(_))),
+            "{reading:?}"
+        );
     }
 
     #[test]
@@ -597,7 +604,10 @@ mod tests {
             &[&foreign, &foreign],
             &mut meter(&cancel),
         );
-        assert!(matches!(reading, Err(AtomStop::Unobservable(_))), "{reading:?}");
+        assert!(
+            matches!(reading, Err(AtomStop::Unobservable(_))),
+            "{reading:?}"
+        );
     }
 
     #[test]
@@ -630,7 +640,10 @@ mod tests {
             &[&state, &state],
             &mut empty,
         );
-        assert!(matches!(reading, Err(AtomStop::Incomplete(_))), "{reading:?}");
+        assert!(
+            matches!(reading, Err(AtomStop::Incomplete(_))),
+            "{reading:?}"
+        );
     }
 
     #[test]

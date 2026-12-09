@@ -49,13 +49,14 @@ pub fn replay_with_parse_calls(
     request: fsl_replay::ReplayRequestWire,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: fsl_replay::ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> (
     Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal>,
     u64,
 ) {
-    let mut parse_calls = 0;
-    let result = fsl_replay::replay_with_parse_counter(request, packages, limits, &mut parse_calls);
-    (result, parse_calls)
+    let (result, source_parse_calls, _) =
+        replay_with_all_parse_calls(request, packages, limits, output_owner);
+    (result, source_parse_calls)
 }
 
 /// Run replay while counting both source parses and package document parses.
@@ -63,21 +64,18 @@ pub fn replay_with_all_parse_calls(
     request: fsl_replay::ReplayRequestWire,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: fsl_replay::ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> (
     Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal>,
     u64,
     u64,
 ) {
-    let mut source_parse_calls = 0;
-    let mut package_parse_calls = 0;
-    let result = fsl_replay::replay_with_parse_counts(
-        request,
-        packages,
-        limits,
-        &mut source_parse_calls,
-        &mut package_parse_calls,
-    );
-    (result, source_parse_calls, package_parse_calls)
+    let mut counts = fsl_replay::ParseCounts::default();
+    let result = fsl_replay::replay(fsl_replay::ReplayJob {
+        parse_counts: Some(&mut counts),
+        ..fsl_replay::ReplayJob::new(request, packages, limits, output_owner)
+    });
+    (result, counts.source, counts.packages)
 }
 
 /// The counted workload of one axis input.

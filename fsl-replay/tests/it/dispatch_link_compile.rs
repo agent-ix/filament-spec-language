@@ -18,7 +18,8 @@ use filament_exact::{
     UniverseId, Value as Quire,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, DocumentRef, Observation,
@@ -168,11 +169,13 @@ fn compile(
         .into_value();
     Ok(spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(refusal)?
     .into_value())
@@ -213,14 +216,18 @@ fn compile_text_with_execution_points(
     let models = spine::select(&parsed, packages, limits.model, &cancel)
         .map_err(refusal)?
         .into_value();
-    Ok(spine::check_with_execution_points(
-        &parsed,
-        "fixture".to_owned(),
-        execution_points,
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+    Ok(spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(execution_points),
+        },
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(refusal)?
     .into_value())
@@ -901,7 +908,7 @@ fn a_unit_with_linked_dispatch_emits_a_package() {
          pre c using v on Config::ConfigVersion::probe { self.size() > 0 }\n",
     );
     let emit = || {
-        fsl_replay::compile_package(
+        fsl_replay::compile_package(fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
                 source: SourceIdentity::new("a", "u"),
                 package_name: "fixture".to_owned(),
@@ -913,7 +920,7 @@ fn a_unit_with_linked_dispatch_emits_a_package() {
             &DependencyInput::default(),
             fsl_replay::StageLimits::default(),
             fsl_replay::ReplayLimits::default(),
-        )
+        ))
         .unwrap_or_else(|refusal| panic!("the linked unit emits, got {refusal:?}"))
     };
     let (first, second) = (emit(), emit());
@@ -1578,19 +1585,25 @@ fn a_clause_function_is_a_known_owner_and_no_fault() {
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let result = fsl_replay::run_with_requirements(&fsl_replay::RequirementsRun {
-        source: SourceIdentity::new("a", "u"),
-        package_name: "fixture".to_owned(),
-        path: "unit.native",
-        bytes: text.as_bytes(),
-        packages: &packages,
-        dependencies: &DependencyInput::default(),
-        limits: SpineLimits::default(),
-        call: &call,
-        objects: &fsl_replay::ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
-    })
-    .expect("a clause function's record is no fault");
+    let dependencies = DependencyInput::default();
+    let objects = fsl_replay::ObjectEnvironment::default();
+    let cancel = Cancel::new();
+    let request = fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: SourceIdentity::new("a", "u"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: text.as_bytes(),
+        },
+        &packages,
+        &dependencies,
+        SpineLimits::default(),
+        &call,
+        &objects,
+        &cancel,
+    );
+    let (result, ()) = fsl_replay::run_with_requirements(request, |_, _| ())
+        .expect("a clause function's record is no fault");
     assert_eq!(result.requirements().members().len(), 1);
 }
 
@@ -1628,11 +1641,13 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
         .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("checks")
     .into_value();
@@ -1660,6 +1675,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             authority: "test".to_owned(),
             identity: "selected-observation".to_owned(),
         },
+        Vec::new(),
     );
     let graph = checked.package().graph();
     let (synthesized, inc): (Vec<_>, Vec<_>) = graph
@@ -1681,9 +1697,12 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             fsl_replay::PluginReplayRefusal::NotReplayable { key: key.clone() }
         );
         let settled = refusal.record(fsl_replay::RequestIndex::new(0), plugin.clone());
-        assert!(matches!((settled.value()).native_value(), fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
+        assert!(matches!(
+            (settled.value()).native_value(),
+            fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
                 Code::UnknownRequiredFeature
-            ))));
+            ))
+        ));
     }
     // The unit's own function is replayable.
     for (key, _) in inc {

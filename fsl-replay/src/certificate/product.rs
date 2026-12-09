@@ -321,19 +321,13 @@ pub enum ProductClosureRefusal {
     Stopped(IncompleteCause),
     /// Model settlement preserved a source refusal from funded replay output.
     #[error(transparent)]
-    Settlement(#[from] crate::ModelCheckSettlementError),
+    Settlement(#[from] super::settlement::ModelCheckSettlementError),
     /// The product's clause evaluation produced a semantic incomplete result.
     #[error("hyper product clause evaluation is semantically incomplete")]
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The supplied subject or binding does not admit.
     #[error("hyper certificate input does not admit: {0}")]
     Input(&'static str),
-    /// An invalid HP-5 binding, retaining its exact unconsumed native source.
-    #[error("hyper certificate input does not admit: HP-5-instance")]
-    InvalidExistentialInstance {
-        /// The original instance, including its certificate, witnesses and counts.
-        instance: crate::model_check::existential_outcome::ExistentialInstanceOutcome,
-    },
     /// A subject's model does not admit.
     #[error("hyper certificate model does not admit: {0}")]
     Admission(Box<fsl_semantics::model::observation::AdmissionFailure>),
@@ -361,7 +355,6 @@ impl ProductClosureRefusal {
             Self::Stopped(_)
             | Self::FamilyIncomplete(_)
             | Self::Input(_)
-            | Self::InvalidExistentialInstance { .. }
             | Self::OutputAdmission { .. }
             | Self::Recompute(_) => None,
         }
@@ -1003,7 +996,7 @@ impl<'r, 's> Product<'r, 's> {
         }
     }
 
-    fn take_halt(&self) -> Option<fsl_eval::hyper::Halt> {
+    fn take_halt(&self) -> Option<fsl_eval::hyper::HyperProductHalt> {
         match self {
             Self::Universal(product) => product.take_halt(),
             Self::Witness(product) => product.take_halt(),
@@ -1018,7 +1011,7 @@ fn product_stop(
     request: &HyperOriginals<'_, '_>,
     limits: &ModelCheckLimits,
 ) -> Result<ProductClosureRefusal, ProductClosureRefusal> {
-    use fsl_eval::hyper::Halt;
+    use fsl_eval::hyper::HyperProductHalt;
     let clause = request.hyper_clause()?;
     let stopped = |limit, value| {
         ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
@@ -1032,34 +1025,38 @@ fn product_stop(
             .take_halt()
             .ok_or(ProductClosureRefusal::Recompute("product-halt"))?
         {
-            Halt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
+            HyperProductHalt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
                 ProductClosureRefusal::NativeConstruction(stop)
             }
-            Halt::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation { requested }) => {
-                ProductClosureRefusal::NativeConstruction(
-                    fsl_eval::simulation::ExpansionStop::allocation(requested),
-                )
-            }
-            Halt::Atom(fsl_eval::model_subject::AtomStop::Refused(
+            HyperProductHalt::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                requested,
+            }) => ProductClosureRefusal::NativeConstruction(
+                fsl_eval::simulation::ExpansionStop::allocation(requested),
+            ),
+            HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Refused(
                 fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
             )) => ProductClosureRefusal::NativeConstruction(
                 fsl_eval::simulation::ExpansionStop::allocation(requested),
             ),
-            Halt::Atom(fsl_eval::model_subject::AtomStop::Unobservable(stop))
+            HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Unobservable(stop))
                 if stop.allocation_requested.is_some() =>
             {
                 ProductClosureRefusal::NativeConstruction(stop)
             }
-            Halt::Automaton(value) => stopped(ModelCheckLimit::MaxAutomatonStates, value),
-            Halt::WitnessSet(_) => stopped(ModelCheckLimit::MaxWitnessSet, limits.max_witness_set),
-            Halt::Meter(counter) => stopped(
+            HyperProductHalt::Automaton(value) => {
+                stopped(ModelCheckLimit::MaxAutomatonStates, value)
+            }
+            HyperProductHalt::WitnessSet(_) => {
+                stopped(ModelCheckLimit::MaxWitnessSet, limits.max_witness_set)
+            }
+            HyperProductHalt::Meter(counter) => stopped(
                 ModelCheckLimit::EvaluationMeter { counter },
                 crate::meter_bound(&request.meter, counter),
             ),
-            Halt::Cancelled(source) => {
+            HyperProductHalt::Cancelled(source) => {
                 ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source })
             }
-            Halt::Expansion { component, stop } => match stop.limit {
+            HyperProductHalt::Expansion { component, stop } => match stop.limit {
                 Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(counter)) => stopped(
                     ModelCheckLimit::EvaluationMeter { counter },
                     crate::meter_bound(&request.meter, counter),
@@ -1085,18 +1082,19 @@ fn product_stop(
                 }
                 None => ProductClosureRefusal::Recompute("expansion"),
             },
-            Halt::ConstraintUndefined(_) => {
+            HyperProductHalt::ConstraintUndefined(_) => {
                 // Core products apply no selected state constraint. A halt
                 // here refuses reconstruction; it can never accept a proof.
                 ProductClosureRefusal::Recompute("constraint-undefined")
             }
-            Halt::Atom(fsl_eval::model_subject::AtomStop::FamilyIncomplete(cause))
-            | Halt::ConstraintFamilyIncomplete(cause) => {
+            HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::FamilyIncomplete(cause))
+            | HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
                 ProductClosureRefusal::FamilyIncomplete(cause)
             }
-            Halt::AutomatonKey(_) | Halt::Atom(_) | Halt::Encoding(_) | Halt::Fault(_) => {
-                ProductClosureRefusal::Recompute("product-halt")
-            }
+            HyperProductHalt::AutomatonKey(_)
+            | HyperProductHalt::Atom(_)
+            | HyperProductHalt::Encoding(_)
+            | HyperProductHalt::Fault(_) => ProductClosureRefusal::Recompute("product-halt"),
         },
     )
 }

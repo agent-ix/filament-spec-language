@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! The first-party reference hybrid provider `fsl-hybrid-reference` (FR-1019,
 //! ADR-011 layer H). It implements [`fsl_replay::HybridProvider`], which
 //! `fsl-replay` defines so this crate sits below `fsl-analyze` with no
@@ -362,11 +363,13 @@ fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> CheckedGraph {
         .into_value();
     fsl_replay::spine::check(
         &parsed,
-        "producer-plan".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "producer-plan".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("the authored hybrid model checks")
     .into_value()

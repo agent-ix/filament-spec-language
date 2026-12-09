@@ -26,6 +26,7 @@ use filament_exact::{
     ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
+use filament_walk::drop_children;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
     same_rewards, Action, ClockValuation, GuardedStep, ModelKeyBudget, ModelKeyError,
@@ -33,7 +34,7 @@ use fsl_eval::simulation::model::{
     TimedState, TimedStop, TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_replay::{
     ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
     DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
@@ -47,11 +48,13 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
-use num_traits::{One, ToPrimitive, Zero};
+use num_traits::{ToPrimitive, Zero};
 use serde_json::{json, Value as JsonValue};
 
+use super::digital_grid;
 use super::region::Region;
 use super::residual::{self, Residual};
+use super::store::ProductStateStore;
 use super::unbounded::{maximal_end_components_from, same_action, Choice, Graph};
 use super::window::{
     FractionPhase, FractionRead, FractionWeight, IntervalPhase, Reading, WindowControl,
@@ -1915,8 +1918,7 @@ fn scale_of_in(
         }
     }
     drop(note);
-    let mut scale = BigInt::one();
-    for denominator in &denominators {
+    let scale = digital_grid::common_scale(denominators, |scale, denominator| {
         if let Some(budget) = admission.as_deref_mut() {
             let bits = scale.bits().saturating_add(denominator.bits()).max(1);
             budget
@@ -1924,8 +1926,8 @@ fn scale_of_in(
                 .and_then(|()| budget.reserve_storage(bits.saturating_mul(8).div_ceil(8)))
                 .map_err(|_| source_admission_refusal(budget.refusal(ModelKeyError::Denied)))?;
         }
-        scale = scale.lcm(denominator);
-    }
+        Ok::<(), ProductRefusal>(())
+    })?;
     let scale = scale
         .to_u64()
         .filter(|scale| *scale > 0)
@@ -2210,11 +2212,7 @@ fn caps_of_in(
         .places()
         .iter()
         .map(|place| {
-            largest
-                .get(place.clock().index())
-                .copied()
-                .unwrap_or(0)
-                .checked_add(1)
+            digital_grid::integer_cap(largest.get(place.clock().index()).copied().unwrap_or(0))
                 .ok_or_else(|| fault("cap-fits-u64"))
         })
         .collect()
@@ -2480,8 +2478,8 @@ type SourceCapacity<'a, E> = Option<(
     &'a mut dyn FnMut(ModelKeyError) -> E,
 )>;
 
-mod source_collections;
-use source_collections::{SourceMap, SourceSet};
+pub(super) mod source_collections;
+use source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
 
 struct Builder<'r, 'a, 'c> {
     claim: &'c CheckedProbabilisticClaim,
@@ -2565,7 +2563,7 @@ fn timed_refusal(stop: TimedStop) -> Halt {
 #[implements("FR-204-AC-45")]
 pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> ProductRefusal {
     match error {
-        ProbabilityDocumentError::Accounting(error) => ProductRefusal::PredicateRefused(
+        ProbabilityDocumentError::Accounting(error) => ProductRefusal::predicate_refused(
             fsl_eval::simulation::model::ClauseOutcome::Incomplete(*error),
         ),
         ProbabilityDocumentError::Cancelled(cause) => {
@@ -2697,7 +2695,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         .work(Integer::one()),
                 )
                 .map_err(|error| {
-                    Halt::from(ProductRefusal::PredicateRefused(
+                    Halt::from(ProductRefusal::predicate_refused(
                         fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
                     ))
                 })?;
@@ -3259,7 +3257,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 .capacity()
                 .checked_mul(2)
                 .map_or(needed, |doubled| needed.max(doubled));
-            let bytes = target.checked_mul(std::mem::size_of::<T>());
+            let bytes = target.checked_mul(ProductStateStore::reserved_bytes_per_state(values));
             reserve(bytes)?;
             let bytes = bytes.ok_or_else(|| failure(ModelKeyError::SizeOverflow))?;
             values
@@ -3276,17 +3274,13 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-204-AC-45")]
     fn source_buffer<T>(&self, count: usize) -> Step<Vec<T>> {
         self.admit_source_buffer::<T>(count)?;
-        if self.caller_admission.is_none() {
+        let Some(caller) = self.caller_admission.as_ref() else {
             return Ok(Vec::with_capacity(count));
-        }
+        };
         let mut values = Vec::new();
         values.try_reserve_exact(count).map_err(|_| {
             let bytes = count.saturating_mul(std::mem::size_of::<T>());
-            let mut admission = self
-                .caller_admission
-                .as_ref()
-                .expect("the constructor caller admission is present")
-                .borrow_mut();
+            let mut admission = caller.borrow_mut();
             Self::admission_error(admission.refusal(ModelKeyError::Encoding(
                 fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
             )))
@@ -3332,16 +3326,12 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-204-AC-45")]
     fn copy_values(&self, values: &[Value]) -> Step<Vec<Value>> {
-        if self.caller_admission.is_none() {
+        let Some(caller) = self.caller_admission.as_ref() else {
             return Ok(values.to_vec());
-        }
+        };
         let mut output = self.source_buffer(values.len())?;
         for value in values {
-            let mut admission = self
-                .caller_admission
-                .as_ref()
-                .expect("the source caller admission is present")
-                .borrow_mut();
+            let mut admission = caller.borrow_mut();
             output.push(
                 self.system
                     .clone_value_with_budget(
@@ -3358,16 +3348,12 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-204-AC-45")]
     fn copy_rewards(&self, rewards: &[(Identifier, Value)]) -> Step<Vec<(Identifier, Value)>> {
-        if self.caller_admission.is_none() {
+        let Some(caller) = self.caller_admission.as_ref() else {
             return Ok(rewards.to_vec());
-        }
+        };
         let mut output = self.source_buffer(rewards.len())?;
         for (name, value) in rewards {
-            let mut admission = self
-                .caller_admission
-                .as_ref()
-                .expect("the source caller admission is present")
-                .borrow_mut();
+            let mut admission = caller.borrow_mut();
             admission
                 .work(
                     u64::try_from(name.as_str().len())
@@ -4329,20 +4315,20 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let clocks: Vec<u64> = if self.caller_admission.is_some() {
             let mut clocks = self.source_buffer(state.clocks.len().min(self.caps.len()))?;
-            clocks.extend(state.clocks.iter().zip(&self.caps).map(|(value, cap)| {
-                if value < cap {
-                    value + 1
-                } else {
-                    *value
-                }
-            }));
+            clocks.extend(
+                state
+                    .clocks
+                    .iter()
+                    .zip(&self.caps)
+                    .map(|(value, cap)| digital_grid::tick(*value, *cap)),
+            );
             clocks
         } else {
             state
                 .clocks
                 .iter()
                 .zip(&self.caps)
-                .map(|(value, cap)| if value < cap { value + 1 } else { *value })
+                .map(|(value, cap)| digital_grid::tick(*value, *cap))
                 .collect()
         };
         let valuation = self.valuation(&clocks)?;
@@ -5711,13 +5697,13 @@ impl<'c> Builder<'_, '_, 'c> {
         })? {
             return Ok(*known);
         }
-        if self.nodes.len() >= self.max_states {
+        if ProductStateStore::state_count(&self.nodes) >= self.max_states {
             return Err(Self::stopped(
                 ModelCheckLimit::ExactProbMaxStates,
                 self.max_states,
             ));
         }
-        let id = self.nodes.len();
+        let id = ProductStateStore::state_count(&self.nodes);
         let initial = parent
             .map(|parent| self.nodes[parent].initial)
             .unwrap_or(initial);
@@ -5738,14 +5724,17 @@ impl<'c> Builder<'_, '_, 'c> {
             .insert_by(target.key.clone(), id, admission, &mut |left, right| {
                 Self::source_keys_compare(admission, left, right)
             })?;
-        self.nodes.push(Node {
-            key: target.key,
-            state: target.state,
-            truths: target.truths,
-            parent: parent.map(|parent| (parent, step)),
-            initial,
-            resolution: target.resolution,
-        });
+        ProductStateStore::push_state(
+            &mut self.nodes,
+            Node {
+                key: target.key,
+                state: target.state,
+                truths: target.truths,
+                parent: parent.map(|parent| (parent, step)),
+                initial,
+                resolution: target.resolution,
+            },
+        );
         if !decided {
             Self::reserve_source_queue_capacity(
                 self.caller_admission.as_ref(),
@@ -5762,30 +5751,37 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-877-AC-10", "FR-204-AC-45")]
     fn admit_state(&mut self, key: &ProbKey) -> Step<()> {
         let admission = self.caller_admission.as_ref();
-        if self
+        let known = self
             .index
             .get_by(key, &mut |left, right| {
                 Self::source_keys_compare(admission, left, right)
             })?
-            .is_some()
-            || self
-                .pending_keys
-                .get_by(key, &mut |left, right| {
-                    Self::source_keys_compare(admission, left, right)
-                })?
-                .is_some()
-        {
-            return Ok(());
-        }
-        if self.nodes.len().saturating_add(self.pending_keys.len()) >= self.max_states {
-            if matches!(self.form, Form::MeanTime { .. }) && !self.nodes.is_empty() {
-                self.partial = true;
-                return Ok(());
+            .is_some();
+        let pending = self
+            .pending_keys
+            .get_by(key, &mut |left, right| {
+                Self::source_keys_compare(admission, left, right)
+            })?
+            .is_some();
+        match state_admission(
+            known,
+            pending,
+            ProductStateStore::state_count(&self.nodes),
+            self.pending_keys.len(),
+            self.max_states,
+        ) {
+            StateAdmission::Existing | StateAdmission::Pending => return Ok(()),
+            StateAdmission::AtLimit => {
+                if matches!(self.form, Form::MeanTime { .. }) && !self.nodes.is_empty() {
+                    self.partial = true;
+                    return Ok(());
+                }
+                return Err(Self::stopped(
+                    ModelCheckLimit::ExactProbMaxStates,
+                    self.max_states,
+                ));
             }
-            return Err(Self::stopped(
-                ModelCheckLimit::ExactProbMaxStates,
-                self.max_states,
-            ));
+            StateAdmission::New => {}
         }
         if self.symbolic_elapsed || self.lattice_probe {
             let bytes = u64::try_from(key.model.len())
@@ -6326,7 +6322,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 let unit = filament_exact::UnitId::declared(self.timed.source().unit_node.clone());
                 rewards.push((name, Value::Quantity(Quantity::new(magnitude, unit))));
             }
-            if self.nodes.len() >= self.max_states
+            if ProductStateStore::state_count(&self.nodes) >= self.max_states
                 && self
                     .index
                     .get_by(&edge.target.key, &mut |left, right| {
@@ -8214,7 +8210,7 @@ impl<'c> Builder<'_, '_, 'c> {
             .ok_or_else(|| fault("a-digital-not-stochastic-refusal-has-a-product-key"))?;
         Err(ProductRefusal::NotStochastic {
             state,
-            identity: transition.clone(),
+            identity: Box::new(transition.clone()),
         }
         .into())
     }
@@ -8614,7 +8610,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         .clocks
                         .iter()
                         .zip(&self.caps)
-                        .map(|(value, cap)| value.saturating_add(first).min(*cap))
+                        .map(|(value, cap)| digital_grid::advance(*value, first, *cap))
                         .collect();
                     let mut edge = self.delay_move(DelayMove {
                         at,
@@ -9999,9 +9995,21 @@ impl<'c> Builder<'_, '_, 'c> {
             let accepts = super::tail::plain_deadline_tail_accepts(
                 kind,
                 phase,
-                reachable,
-                body,
-                self.maximise,
+                if reachable {
+                    super::tail::WindowReachability::Reachable
+                } else {
+                    super::tail::WindowReachability::Unreachable
+                },
+                if body {
+                    super::tail::BodyValue::Holds
+                } else {
+                    super::tail::BodyValue::Fails
+                },
+                if self.maximise {
+                    super::tail::Objective::Maximise
+                } else {
+                    super::tail::Objective::Minimise
+                },
             );
             decided.push((
                 ProbStateId(index),
@@ -10074,255 +10082,7 @@ mod observer_tests;
 #[cfg(test)]
 mod source_prefix_tests;
 
-#[cfg(test)]
-mod receipt_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    fn world() -> crate::timed_world::World {
-        crate::timed_world::world_with_mode(
-            &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
-            "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
-             profile d = \"filament.value.integer-division.truncating/v1\";\n",
-            &format!(
-                "{}\n\
-                 function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
-                 pre A using v on M::Call::a {{ self.phase = 0 }}\n\
-                 post APost using v on M::Call::a {{ self.phase = 1 }}\n\
-                 pre B using v on M::Call::b {{ self.phase = 0 }}\n\
-                 delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
-                 delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
-                 workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
-                 probabilistic Q using inf on M over (c: M::Call) under W on origin {{ \
-                 long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}",
-                crate::timed_world::DENSE,
-            ),
-            filament_semantic_value::checking::CheckMode::Kernel,
-        )
-    }
-
-    #[trace("FR-196-AC-14", "FR-196-AC-31", "FR-203-AC-33")]
-    #[test]
-    fn undefined_digital_mixed_receipt_names_every_positive_original_row_before_reading_the_post() {
-        let world = crate::timed_world::world_with_mode(
-            &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
-            "profile timed = \"filament.temporal.timed/v1\";\n\
-             profile d = \"filament.value.integer-division.truncating/v1\";\n",
-            &format!("{}\n\
-                function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
-                pre A using v on M::Call::a {{ self.phase = 0 }}\n\
-                post APost using v on M::Call::a {{ self.phase = 1 }}\n\
-                pre B using v on M::Call::b {{ self.phase = 0 and self.x >= 1 ms and self.x <= 2 ms }}\n\
-                delay M::Call::a ~ discrete {{ 1 ms: 1, 3 ms: 1 }};\n\
-                workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
-                probabilistic Q using timed on M over (c: M::Call) under W on origin {{ \
-                expected elapsed until holds(quotient(1 - c.phase) < 0) <= 4 ms }}", crate::timed_world::DENSE),
-            filament_semantic_value::checking::CheckMode::Kernel,
-        );
-        let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-        let cancel = Cancel::new();
-        let limits = ExactProbLimits::default();
-        let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(false)).unwrap();
-        let Err(Halt::Undefined(path)) = builder.explore() else {
-            panic!("A at the first original tie makes the target undefined");
-        };
-        let ProductAction::FreeDelays(rows) = path.steps[0]
-            .choice
-            .as_ref()
-            .expect("actual full mixed choice")
-        else {
-            panic!("mixed action, not Identity(selected)");
-        };
-        assert_eq!(rows.len(), 2);
-        assert_eq!(
-            rows.iter().map(|row| row.given[0].1).collect::<Vec<_>>(),
-            [1, 3]
-        );
-        assert!(rows
-            .iter()
-            .all(|row| row.given.len() == 1 && row.free.len() == 1));
-        assert!(rows
-            .iter()
-            .all(|row| row.free[0].1 == fsl_replay::FreeDelay::Tick(1)));
-        assert_eq!(
-            path.steps[0].choice_source.as_deref(),
-            Some(path.initial_key.as_ref())
-        );
-        assert_eq!(
-            path.position, 1,
-            "off-row policy completion must not read a later hypothetical post"
-        );
-        assert_eq!(path.probability, Rational::new(Integer::one(), Integer::from(4_u64)).unwrap(), "G=1 has mass one half, then A wins the two-operation tie with one half; no other G gives this first-A prefix");
-        let product = path
-            .steps
-            .iter()
-            .fold(one(), |mass, step| mass.mul(&step.probability));
-        assert_eq!(product, path.probability);
-    }
-
-    #[trace("FR-196-AC-8", "FR-196-AC-13", "FR-203-AC-33")]
-    #[test]
-    fn first_undefined_tied_post_keeps_due_key_and_automatic_choice_receipt() {
-        let world = world();
-        let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-        let cancel = Cancel::new();
-        let limits = ExactProbLimits::default();
-        let mut builder = configured(&system, timed, claim, &limits, &cancel, None).unwrap();
-        let Err(Halt::Undefined(path)) = builder.explore() else {
-            panic!("the actual first A post must make P undefined");
-        };
-        assert_eq!(path.position, 1);
-        assert_eq!(path.steps.len(), 1);
-        assert_eq!(path.steps[0].draw.as_ref().unwrap().len(), 0);
-        assert!(
-            path.steps[0].choice_source.is_none(),
-            "the workload draw is automatic"
-        );
-        assert!(
-            matches!(&path.steps[0].choice, Some(ProductAction::Identity(identity)) if identity.operation.ends_with("/a\",\"package\":\"test/timed\"}"))
-        );
-        let key: JsonValue =
-            serde_json::from_slice(path.key.certificate_state.as_ref().unwrap().as_bytes())
-                .unwrap();
-        assert_eq!(key[7][0], "tied");
-        assert_eq!(
-            key[7][1].as_array().unwrap().len(),
-            1,
-            "disabled B is retained at the failing read before neutral discharge"
-        );
-        assert_eq!(
-            path.steps[0].target.certificate_state,
-            path.key.certificate_state
-        );
-        assert_eq!(
-            path.probability,
-            Rational::new(Integer::one(), Integer::from(2_u64)).unwrap()
-        );
-        assert!(matches!(
-            path.read,
-            UndefinedRead::Predicate(super::super::PredicateRole::Target)
-        ));
-    }
-
-    #[trace("FR-196-AC-13", "FR-196-AC-14", "FR-196-AC-28", "FR-204-AC-45")]
-    #[test]
-    fn original_trace_copy_keeps_context_full_policy_decision_source_and_nonempty_chain() {
-        let world = world();
-        let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-        let cancel = Cancel::new();
-        let limits = ExactProbLimits::default();
-        let mut builder = configured(&system, timed, claim, &limits, &cancel, None).unwrap();
-        let Err(Halt::Undefined(path)) = builder.explore() else {
-            panic!("actual undefined source prefix");
-        };
-        let state = &builder.nodes[0].state;
-        let identities = system
-            .actions_with_cancel(&state.model, &cancel)
-            .unwrap()
-            .unwrap();
-        let a = identities
-            .iter()
-            .find(|action| action.identity.operation.contains("/a\""))
-            .unwrap()
-            .identity
-            .clone();
-        let b = identities
-            .iter()
-            .find(|action| action.identity.operation.contains("/b\""))
-            .unwrap()
-            .identity
-            .clone();
-        let policy = ProductAction::FreeDelays(vec![
-            FreeDelayRow {
-                given: vec![(a.clone(), 1)],
-                free: vec![(b.clone(), fsl_replay::FreeDelay::Tick(2))],
-            },
-            FreeDelayRow {
-                given: vec![(a.clone(), 3)],
-                free: vec![(b.clone(), fsl_replay::FreeDelay::Tick(1))],
-            },
-        ]);
-        let mut reached = builder
-            .copy_state(state)
-            .unwrap_or_else(|_| panic!("legacy state copy"));
-        reached.tied = vec![b];
-        let trace = TraceStep {
-            choice_source: Some(Box::new((*path.initial_key).clone())),
-            choice: Some(policy.clone()),
-            action: Some(a.clone()),
-            draw: Some(Vec::new()),
-            probability: path.probability.clone(),
-            elapsed_ticks: 1,
-            chain: vec![TraceHop {
-                choice_source: Some(Box::new((*path.initial_key).clone())),
-                choice: Some(policy.clone()),
-                action: a,
-                draw: Vec::new(),
-                probability: path.probability.clone(),
-                elapsed_ticks: 1,
-                reached,
-                target: Some((*path.key).clone()),
-            }],
-        };
-        let work = filament_exact::WorkScope::new(system.meter_limits());
-        let mut meter = work.meter();
-        let mut storage = 31;
-        builder.caller_admission = Some(Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
-            &mut meter,
-            &mut storage,
-            1 << 24,
-            &cancel,
-        ))));
-        let copied = builder
-            .copy_source_trace(&trace)
-            .unwrap_or_else(|_| panic!("contextual original trace copy"));
-        assert_eq!(copied.choice, Some(policy.clone()));
-        assert_eq!(
-            copied.choice_source.as_deref(),
-            trace.choice_source.as_deref()
-        );
-        assert_eq!(copied.chain.len(), 1);
-        assert_eq!(copied.chain[0].choice, Some(policy));
-        assert_eq!(copied.chain[0].reached.tied, trace.chain[0].reached.tied);
-        assert_eq!(copied.chain[0].target, trace.chain[0].target);
-        assert!(copied.choice_source.as_ref().unwrap().binding.is_some());
-        let steps = builder
-            .path_steps(&copied, &path.key)
-            .unwrap_or_else(|_| panic!("the same admitted path projection"));
-        assert_eq!(steps[0].choice, copied.chain[0].choice);
-        assert_eq!(
-            steps[0].choice_source.as_deref(),
-            trace.choice_source.as_deref()
-        );
-        assert!(steps[0].draw.as_ref().is_some_and(Vec::is_empty));
-        drop(builder);
-        assert!(
-            storage > 31,
-            "new receipt copies retain the original consumed storage prefix"
-        );
-    }
-}
+include!("digital_receipt_tests.rs");
 
 #[cfg(test)]
 mod current_ready_tests {
@@ -10703,12 +10463,13 @@ mod current_ready_tests {
                         value: 19,
                     })),
                 ) => {}
-                (
-                    1,
-                    Halt::Refusal(ProductRefusal::PredicateRefused(
-                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                    )),
-                ) => assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits),
+                (1, Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
+                    let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome
+                    else {
+                        panic!("the original work limit outcome is retained")
+                    };
+                    assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
+                }
                 (
                     2,
                     Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
@@ -11114,12 +10875,14 @@ mod potential_enabled_tests {
                             CancelCause::Deadline,
                         )))),
                     ) => {}
-                    (
-                        1,
-                        Err(Halt::Refusal(ProductRefusal::PredicateRefused(
-                            fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                        ))),
-                    ) => assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits),
+                    (1, Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome)))) => {
+                        let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) =
+                            *outcome
+                        else {
+                            panic!("the original work limit outcome is retained")
+                        };
+                        assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
+                    }
                     _ => panic!("the collector retains its original first stop"),
                 }
                 if case == 2 {
@@ -11132,9 +10895,14 @@ mod potential_enabled_tests {
                 }
                 if case == 1 {
                     match builder.validate_current_posts(initial.discrete(), c) {
-                        Err(Halt::Refusal(ProductRefusal::PredicateRefused(
-                            fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                        ))) => assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits),
+                        Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
+                            let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) =
+                                *outcome
+                            else {
+                                panic!("the original work limit outcome is retained")
+                            };
+                            assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
+                        }
                         _ => panic!("selected validation preserves the original exhausted work"),
                     }
                 }
@@ -11153,3 +10921,19 @@ mod dynamic_chain_tests;
 
 #[cfg(test)]
 mod complete_policy_tests;
+
+#[cfg(test)]
+mod state_store_tests {
+    use super::{Node, ProductStateStore};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-204-AC-45")]
+    fn digital_store_keeps_the_original_node_slot_charge() {
+        let store = Vec::<Node>::new();
+        assert_eq!(
+            ProductStateStore::reserved_bytes_per_state(&store),
+            std::mem::size_of::<Node>()
+        );
+    }
+}

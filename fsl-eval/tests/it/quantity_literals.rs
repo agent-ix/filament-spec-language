@@ -8,7 +8,8 @@ use filament_exact::{Meter, Outcome, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::{CheckCause, SemanticCheckRefusal};
@@ -319,8 +320,11 @@ fn a_package_typed_unit_conversion_evaluates_true_for_two_ticks() {
     assert!(!truth(&package, "k1_at_three_ticks"));
     assert!(truth(&package, "chained"));
     // The emit path carries the model-owned unit nodes.
-    fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-        .expect("the package with package-owned units emits");
+    fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package with package-owned units emits");
 }
 
 /// FR-497-AC-4 (TC-1287): a source-checked carried conversion returns its

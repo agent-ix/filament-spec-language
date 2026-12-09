@@ -34,6 +34,7 @@ use fsl_foundation::diagnostic::{StageFailure, Staged};
 /// `examples/config-version/spine.rs` writes its spine files from.
 #[path = "../../../../examples/config-version/spine_unit.rs"]
 pub(super) mod config_version_unit;
+mod fr400_parity;
 
 /// An emit fixture the corpus emits. Each reuses an emit-test fixture or
 /// helper; [`FORMS_UNIT`], [`CYCLIC_EQUALITY`] and the systems-interface
@@ -50,8 +51,7 @@ enum Fixture {
     DeclaredTypes,
     /// TC-435: `tests/fixtures/spine-compile.native`.
     SpineCompile,
-    /// TC-442: `tests/fixtures/spine-model.native` against its domain
-    /// package.
+    /// TC-442: `tests/fixtures/spine-model.native` against its domain package.
     SpineModel,
     /// TC-442's spine-model unit with a `Population<M::Gadget>[3]`
     /// parameter, the form FR-093-AC-8 lowers (source text spells no
@@ -873,6 +873,10 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
         (K::Relation(RelationForm::Population), NO_RECORD_FORM),
         (K::Relation(RelationForm::Membership), NO_RECORD_FORM),
         (K::Relation(RelationForm::CausalRelation), NO_RECORD_FORM),
+        (
+            K::Relation(RelationForm::Induction),
+            "FSL retains checked inductions in semantics but lowers no induction relation node",
+        ),
         (K::State(StateForm::Transition), NO_TAG),
         (K::State(StateForm::Snapshot), NO_TAG),
         (K::Temporal(TemporalForm::Clock), NO_TAG),
@@ -4604,6 +4608,50 @@ fn recursive_f_emission_and_admission_terminate() {
         "the recursive fixture's emission peaked at {} bytes, past {CEILING}",
         measured.bytes_max
     );
+}
+
+/// FR-093-AC-19 (TC-416): lowering's SCC refactor preserves the canonical
+/// bytes of recursive packages that exercise distinct component member orders.
+#[trace("FR-093-AC-19", "TC-416")]
+#[test]
+fn recursive_fixture_canonical_bytes_are_stable() {
+    let fixtures = [
+        (
+            Fixture::RecursiveF,
+            include_bytes!("../../../tests/fixtures/scc-order/recursive-f.json").as_slice(),
+        ),
+        (
+            Fixture::Tree,
+            include_bytes!("../../../tests/fixtures/scc-order/tree.json").as_slice(),
+        ),
+        (
+            Fixture::ExtentRecords,
+            include_bytes!("../../../tests/fixtures/scc-order/extent-records.json").as_slice(),
+        ),
+        (
+            Fixture::CyclicEquality,
+            include_bytes!("../../../tests/fixtures/scc-order/cyclic-equality.json").as_slice(),
+        ),
+    ];
+
+    let mut mismatches = Vec::new();
+    for (fixture, expected) in fixtures {
+        let emitted = fixture.emit();
+        assert_eq!(emitted.len(), 1, "{fixture:?} emits one package");
+        let actual = emitted[0].emission.package.bytes();
+        let first_difference = actual
+            .iter()
+            .zip(expected)
+            .position(|(actual, expected)| actual != expected);
+        if actual != expected {
+            mismatches.push(format!(
+                "{fixture:?}: expected {} bytes, got {} bytes, first difference at {first_difference:?}",
+                expected.len(),
+                actual.len(),
+            ));
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 
 /// FSpec FR-825 and FR-290 (#826): an `operation-contract` record is written

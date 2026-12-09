@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analyze API, CLI, and package integration tests.
 
+#[path = "../support/world.rs"]
+mod shared_world;
+
 mod model_intake_support;
 
 mod alias_identity;
@@ -39,6 +42,7 @@ mod false_claim_hyper;
 mod false_claim_routes;
 mod false_claim_timed;
 mod fill;
+mod finite_hyper_proof_certification;
 mod fixture_ids;
 mod fr114_process_attempt;
 mod graph_world;
@@ -82,6 +86,7 @@ mod protocol_counted_support;
 mod protocol_item_bounds;
 mod protocol_por;
 mod protocol_read_back;
+mod protocol_recording_fixture_handoffs;
 mod protocol_reduction_precheck;
 mod provider_external_contract;
 mod provider_schema_support;
@@ -89,6 +94,9 @@ mod provider_test_support;
 mod provision_contract;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
+mod recording_fixture;
+mod recording_public_refusals;
+mod recording_root_input;
 mod reference_literal_binding;
 mod reference_model;
 #[path = "../../../tests/support/refinement_cas.rs"]
@@ -98,6 +106,7 @@ mod relation_claims;
 mod relation_claims_support;
 mod resource_exhausted_exit;
 mod shared_wire_conformance;
+mod shared_world_contract;
 mod stack_safe_analysis_request;
 mod stack_safe_operation_contract;
 mod stack_safe_recording;

@@ -16,7 +16,7 @@ const CLOCK: &str = "ix://filament/native/Clock";
 
 /// ConfigVersion with the clock `x`, `attemptUpdate`'s frame naming `x`
 /// too, and, when `parameter` holds, `attemptUpdate(c: Clock)`.
-fn document(parameter: bool) -> Vec<u8> {
+pub(super) fn document(parameter: bool) -> Vec<u8> {
     let mut document: Value = serde_json::from_slice(&clocked_document_with(false)).expect("JSON");
     let operation = &mut document["types"][1]["operations"][0];
     operation["frame"]["modifies"]
@@ -64,7 +64,7 @@ type TypedGraph = (
 
 /// The emitted wire of the unit over `document` with `body`, and the
 /// unit's text.
-fn emitted(document: &[u8], body: &str) -> (String, Value) {
+pub(super) fn emitted(document: &[u8], body: &str) -> (String, Value) {
     let (unit, wire, _) = emitted_with_graph(document, body);
     (unit, wire)
 }
@@ -2333,7 +2333,7 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
     )
     .unwrap_or_else(|refusal| panic!("the entire original emission strictly admits: {refusal:?}"));
     assert!(read.emission().omitted().is_empty());
-    let wire_graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+    let wire_graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
         read.emission().package().bytes(),
     )
     .expect("the actual emitted identity graph");

@@ -31,6 +31,7 @@ use crate::certificate::closure::{
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
 use crate::certificate::scc::ProofCertificate;
+use crate::certificate::settlement::ModelCheckSettlementError;
 use crate::certificate::smt::{
     check_smt_proof, validate_smt_proof_basis, SmtProofCheck, SmtProofOutcome,
 };
@@ -44,9 +45,10 @@ use crate::model_check::replay::{
 };
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, ProofBasis, RecordWarnings, SettlementBasis, SharedCertificateLocus,
-    StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord, TerminalRecordRefusal,
-    TerminalValue, UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
+    MemoryBoundMember, ProofBasis, RecordWarning, RecordWarnings, SettlementBasis,
+    SharedCertificateLocus, StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord,
+    TerminalRecordRefusal, TerminalValue, UnavailabilityCause,
+    WeakAccessFailure as OutcomeWeakAccessFailure,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ProtocolSubject;
@@ -138,9 +140,6 @@ pub enum Truth {
     /// No truth was settled.
     Unavailable,
 }
-
-/// A warning on an EN-1 terminal record's `warnings` (FSpec FR-331).
-pub type RecordWarning = fsl_foundation::diagnostic::LoadBufferingWarning<ModelTransition>;
 
 /// One EN-1 item's terminal record (FR-127 Outputs). Only the settlement maps
 /// of this crate construct one, so a `refuted` record always came from a
@@ -345,89 +344,6 @@ impl<T: SubjectTransition, D> SettlementProduct<T, D> {
                 source
             }
         };
-    }
-}
-
-/// A model-check settlement failure that preserves either the native stop or
-/// the complete certificate rejection when request-owned retention is refused.
-#[derive(Debug, thiserror::Error)]
-pub enum ModelCheckSettlementError {
-    /// Native certificate construction stopped before the terminal record.
-    #[error("native certificate construction stopped: {0:?}")]
-    NativeConstruction(ExpansionStop),
-    /// The original rejection, including its rule and typed locus, could not
-    /// be retained under the request's output owner.
-    #[error("request output admission refused certificate locus retention: {failure:?}")]
-    OutputAdmission {
-        /// The original typed rejection returned with its locus intact.
-        rejection: CertificateRejection,
-        /// The original typed output-admission denial.
-        failure: OutputAdmissionFailure,
-    },
-    /// The original refinement replay result could not be retained under the
-    /// request's output owner.
-    #[error("request output admission refused refinement replay retention: {failure:?}")]
-    ReplayRetention {
-        /// The original replay settlement returned unchanged on denial.
-        original: crate::model_check::refinement_replay::RefinementTraceSettlement,
-        /// The original typed output-admission denial.
-        failure: OutputAdmissionFailure,
-    },
-    /// Replay could not materialize its request-owned output and did not
-    /// produce a terminal result.
-    #[error("replay output materialization failed: {0}")]
-    ReplayMaterialization(ReplayRefusal),
-    /// The shared run-end record could not be retained under the request owner.
-    #[error("request output admission refused run-end retention: {failure:?}")]
-    RunEndAdmission {
-        /// The original typed output-admission denial.
-        failure: OutputAdmissionFailure,
-    },
-}
-
-impl ModelCheckSettlementError {
-    /// Borrow the native replay refusal whose output materialization prevented
-    /// settlement, when one did.
-    pub fn replay_refusal(&self) -> Option<&ReplayRefusal> {
-        match self {
-            Self::ReplayMaterialization(refusal) => Some(refusal),
-            Self::NativeConstruction(_)
-            | Self::OutputAdmission { .. }
-            | Self::ReplayRetention { .. }
-            | Self::RunEndAdmission { .. } => None,
-        }
-    }
-
-    /// Borrow the output-admission failure, when settlement stopped because
-    /// retained output could not be admitted.
-    pub fn admission_failure(&self) -> Option<&OutputAdmissionFailure> {
-        match self {
-            Self::OutputAdmission { failure, .. }
-            | Self::ReplayRetention { failure, .. }
-            | Self::RunEndAdmission { failure } => Some(failure),
-            Self::ReplayMaterialization(refusal) => refusal.output_admission_failure(),
-            Self::NativeConstruction(_) => None,
-        }
-    }
-
-    /// The original host-allocation request, when settlement preserved one.
-    pub fn native_allocation_requested(&self) -> Option<usize> {
-        match self {
-            Self::NativeConstruction(stop) => stop.allocation_requested,
-            Self::ReplayMaterialization(
-                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested },
-            ) => Some(*requested),
-            Self::ReplayMaterialization(refusal) => refusal.native_allocation_requested(),
-            Self::OutputAdmission { .. }
-            | Self::ReplayRetention { .. }
-            | Self::RunEndAdmission { .. } => None,
-        }
-    }
-}
-
-impl From<ExpansionStop> for ModelCheckSettlementError {
-    fn from(stop: ExpansionStop) -> Self {
-        Self::NativeConstruction(stop)
     }
 }
 
@@ -1136,9 +1052,9 @@ pub fn settle_model_check_over_stutter_closure(
 /// closure) or [`check_protocol_components`] (a component certificate, the
 /// only proof of a TP-4 clause);
 /// a `Violated` outcome's counterexample is handed to `replay` (in
-/// production [`replay_protocol_trace`]).
+/// production [`replay_protocol_trace_with_temporal_selections`]).
 ///
-/// [`replay_protocol_trace`]: crate::model_check::replay::replay_protocol_trace
+/// [`replay_protocol_trace_with_temporal_selections`]: crate::model_check::replay::replay_protocol_trace_with_temporal_selections
 /// # Errors
 ///
 /// Returns the original physical native construction failure or the original
@@ -2265,8 +2181,8 @@ mod family_incomplete_settlement_tests {
     #[test]
     #[trace("FR-090-AC-27", "FR-259-AC-7")]
     fn rejected_locus_denial_keeps_rule_locus_and_typed_owner_failure() {
+        use crate::certificate::settlement::ModelCheckSettlementError;
         use crate::certificate::{CertificateLocus, CertificateRule};
-        use crate::model_check::settle::ModelCheckSettlementError;
         use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 
         let locus = "/proof/rejected".to_owned();

@@ -278,10 +278,10 @@ pub fn clause_target<'p>(
     function: &ValueFunction,
     claim: &OccurrenceKey,
 ) -> ClauseTarget<'p> {
-    use fsl_replay::value_check::{PackageSelection, Selection, ValueTarget};
+    use fsl_replay::value_check::{PackageSelection, ValueCheckSelection, ValueTarget};
     match ValueTarget::select_package(view, function, claim) {
         Ok(target) => ClauseTarget::Target(Box::new(target)),
-        Err(PackageSelection::Selection(Selection::NoForm)) => ClauseTarget::NotAForm,
+        Err(PackageSelection::Selection(ValueCheckSelection::NoForm)) => ClauseTarget::NotAForm,
         Err(refusal) => ClauseTarget::Unread(refusal),
     }
 }

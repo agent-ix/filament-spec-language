@@ -8,6 +8,7 @@
 //! cells` has the cells of the universe as its population, and `activation
 //! on each (x: M::Level)` triggers on the four values of `Level`.
 
+use crate::fill::CellStarts as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::FormulaNodeId;
@@ -34,25 +35,22 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{Location, SubjectSystem, TransitionSystem};
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
-use fsl_package::CheckedPackage;
 use fsl_replay::{
-    node_occurrence, replay_protocol_trace, settle_protocol_check, CounterexampleKind, Execution,
-    IncompleteCause, InconclusiveCause, InstanceBound, ModelCheckItem, ModelCheckLimit,
-    ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult,
-    ModelTraceSubject, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel,
-    StatedInstanceBound, TemporalCounterexample, TerminalValue, Truth, UndecidedCause,
-    UndefinedLocus,
+    node_occurrence, settle_protocol_check, CounterexampleKind, Execution, IncompleteCause,
+    InconclusiveCause, InstanceBound, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
+    ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult, ModelTraceSubject,
+    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, StatedInstanceBound,
+    TemporalCounterexample, TerminalValue, Truth, UndecidedCause, UndefinedLocus,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::model_request::ModelRequest;
 use fsl_semantics::check::CheckCause;
-use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
 use crate::fill::{
     attempt, check_refusals, class_of, contracts, document, instance, json_of, model_subject,
-    package_with, reachable, sc_system, source_memory, universe, v, Documents, Reached, PACKAGE,
+    package_with, reachable, sc_system, source_memory, universe, v, Reached, PACKAGE,
 };
 use crate::model_settle_support::{envelope_at, protocol_anchor, request};
 use crate::protocol_compensation::{pay_run, refund, REFUND};
@@ -90,15 +88,15 @@ pub(crate) fn role(max: u64, lifetime: &str) -> String {
 /// An `event Work` taken `by r`.
 const WORK: &str = "event Work by r as (worked: Boolean) { worked };";
 
-/// The unit's world: cells `keys`, each starting at `v = start` for every
-/// `start`, one initial snapshot per start.
-pub(crate) struct World {
+/// What this file holds next to the shared world.
+pub(crate) struct RoleExtra {
     body: String,
-    documents: Documents,
-    initial: Vec<DocumentRef>,
-    checked: CheckedPackage,
     keys: Vec<&'static str>,
 }
+
+/// The unit's world: cells `keys`, each starting at `v = start` for every
+/// `start`, one initial snapshot per start.
+pub(crate) type World = crate::shared_world::World<RoleExtra>;
 
 impl World {
     pub(crate) fn new(body: &str, keys: &[&'static str], starts: &[i64]) -> Self {
@@ -117,7 +115,7 @@ impl World {
         starts: &[i64],
         mode: CheckMode,
     ) -> Self {
-        let mut documents = Documents::new();
+        let mut documents = crate::fill::documents();
         let initial = starts
             .iter()
             .enumerate()
@@ -127,11 +125,13 @@ impl World {
             })
             .collect();
         Self {
-            body: body.to_owned(),
+            package: crate::fill::package_with_mode(profiles, body, mode),
             documents,
             initial,
-            checked: crate::fill::package_with_mode(profiles, body, mode),
-            keys: keys.to_vec(),
+            extra: RoleExtra {
+                body: body.to_owned(),
+                keys: keys.to_vec(),
+            },
         }
     }
 
@@ -143,10 +143,10 @@ impl World {
     pub(crate) fn subject(&self) -> ProtocolSubject<'_> {
         ProtocolSubject {
             model: model_subject(
-                &self.checked,
+                &self.package,
                 &self.documents,
                 self.initial.clone(),
-                &self.keys,
+                &self.extra.keys,
             ),
             protocol: "R".to_owned(),
             over: crate::fill::instance("c"),
@@ -155,7 +155,7 @@ impl World {
                 model: PACKAGE.to_owned(),
             }],
             capacities: Vec::new(),
-            memory: source_memory(&self.checked, "R"),
+            memory: source_memory(&self.package, "R"),
         }
     }
 }
@@ -164,7 +164,7 @@ impl World {
     /// The unit's one claim as an item, its atom read by `letters`.
     fn claim<'a>(&'a self, letters: &'a dyn ModelLetters) -> ModelCheckItem<'a> {
         ModelCheckItem::Clause {
-            clause: self.checked.graph().temporal_clauses()[0].clause(),
+            clause: self.package.graph().temporal_clauses()[0].clause(),
             letters,
         }
     }
@@ -226,7 +226,7 @@ impl World {
         max_live_instances: Option<u64>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
-        let selections = crate::fill::tcb_01_event_position_selection(&self.checked);
+        let selections = crate::fill::tcb_01_event_position_selection(&self.package);
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
@@ -302,12 +302,13 @@ impl World {
             output_owner,
             &Cancel::new(),
             |payload, _owner| {
-                let (node, occurrence) = protocol_anchor(&self.checked, "R");
-                let unit = crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &self.body)
-                    .into_bytes();
+                let (node, occurrence) = protocol_anchor(&self.package, "R");
+                let unit =
+                    crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &self.extra.body)
+                        .into_bytes();
                 crate::model_intake_support::replay_protocol_trace(
                     request(
-                        &self.checked,
+                        &self.package,
                         &[],
                         &document(),
                         self.documents.snapshots.iter(),
@@ -317,7 +318,7 @@ impl World {
                         model: ModelTraceSubject {
                             timed: None,
                             initial: self.initial.clone(),
-                            universes: universe(&self.keys),
+                            universes: universe(&self.extra.keys),
                             expansion: ExpansionLimits {
                                 max_candidates: 1_000_000,
                             },
@@ -347,15 +348,15 @@ impl World {
         payload: TemporalCounterexample<ProtocolTransition>,
         max_live_instances: Option<u64>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        let unit =
-            crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE_P, &self.body).into_bytes();
-        let node = &self.checked.graph().temporal_clauses()[0];
+        let unit = crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE_P, &self.extra.body)
+            .into_bytes();
+        let node = &self.package.graph().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let subject = self.subject();
         crate::model_intake_support::replay_protocol_trace(
             request(
-                &self.checked,
+                &self.package,
                 &[],
                 &document(),
                 self.documents.snapshots.iter(),
@@ -365,7 +366,7 @@ impl World {
                 model: ModelTraceSubject {
                     timed: None,
                     initial: self.initial.clone(),
-                    universes: universe(&self.keys),
+                    universes: universe(&self.extra.keys),
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
@@ -1927,7 +1928,7 @@ fn requests_differing_only_in_max_live_instances_share_one_obligation_identity()
         &[0],
     );
     let letters = CellV { holds: |v| v <= 3 };
-    let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.checked);
+    let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let request = |max_live_instances| ProtocolCheckRequest {
         fingerprint: None,
         spill_memory_ceiling_bytes: None,
@@ -1943,7 +1944,7 @@ fn requests_differing_only_in_max_live_instances_share_one_obligation_identity()
         limits: ModelCheckLimits::default(),
         ignore_memory_constraints: false,
     };
-    let [clause] = world.checked.graph().temporal_clauses() else {
+    let [clause] = world.package.graph().temporal_clauses() else {
         panic!("one declared clause");
     };
     let obligation = |request: &ProtocolCheckRequest<'_>| ItemObligation {
@@ -2028,7 +2029,7 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
         .iter()
         .map(|resolved| (resolved.parallel.clone(), resolved.model))
         .collect();
-    let graph = world.checked.graph();
+    let graph = world.package.graph();
     let clause = node_occurrence(&graph.temporal_clauses()[0]);
     let settle = |limits: &DerivedLimits| {
         let written = protocol_request_under(
@@ -2046,7 +2047,7 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
             panic!("one deadlock-freedom item");
         };
         let temporal_clock_selections =
-            crate::fill::tcb_01_event_position_selection(&world.checked);
+            crate::fill::tcb_01_event_position_selection(&world.package);
         let item = ProtocolItem {
             request: ProtocolCheckRequest {
                 fingerprint: None,
@@ -2988,6 +2989,8 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
             bound,
             ReplayLimits::default(),
             &Cancel::new(),
+            None,
+            None,
         )
     };
     assert_eq!(
@@ -3001,6 +3004,8 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         Some(4),
         ReplayLimits::default().with_input_bytes(1),
         &Cancel::new(),
+        None,
+        None,
     )
     .expect_err("the real protocol payload exceeds one byte");
     assert_eq!(
@@ -3028,9 +3033,18 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         &[0],
     );
     let subject = world.subject();
+    assert!(subject.model.simulation.input.source_package().is_some());
+    assert!(
+        subject.model.simulation.input.reference_budget().is_none(),
+        "raw source replay preserves its explicit legacy admission mode"
+    );
+    let selected_instance =
+        fsl_foundation::WorkflowInstanceKey::try_new("test-runtime".to_owned(), vec![0, 255, 128])
+            .expect("original explicitly selected workflow");
     let recording = serde_json::json!({
         "format": "filament.protocol-recording/1",
         "protocol": "R",
+        "execution_instance": selected_instance,
         "observations": [{"kind": "event", "node": "R::Main::Work", "role": "w", "record": false}],
         "local_order": {"w": [0]},
         "correlations": [],
@@ -3038,9 +3052,29 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
     });
     let bytes = serde_json::to_vec(&recording).expect("the valid recording bytes");
     let actual = u64::try_from(bytes.len()).expect("the fixture fits u64");
+    let checked = world
+        .package
+        .graph()
+        .protocol("R")
+        .expect("original checked protocol");
+    let work = checked
+        .controls
+        .controls
+        .iter()
+        .find(|node| node.name == "Work")
+        .expect("authored checked Work")
+        .node;
+    let deciding_node = world
+        .package
+        .graph()
+        .protocol_node_keys("R")
+        .expect("original checked identities")
+        .nodes[&work]
+        .clone();
     let payload = ConformanceCounterexample::Recording {
         recording: bytes,
-        trace_position: 0,
+        trace_position: Some(0),
+        deciding_node: deciding_node.clone(),
     };
     let replay = |payload: &ConformanceCounterexample, bound| {
         replay_counterexample(
@@ -3049,12 +3083,29 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
             None,
             ReplayLimits::default().with_input_bytes(bound),
             &Cancel::new(),
+            Some(&selected_instance),
+            None,
         )
     };
     assert_eq!(
         replay(&payload, actual).expect("the recording fits its exact byte length"),
         ConformanceReplay::Reproduced
     );
+    let wrong_target = ConformanceCounterexample::Recording {
+        recording: serde_json::to_vec(&recording).expect("valid original recording"),
+        trace_position: Some(0),
+        deciding_node: world
+            .package
+            .graph()
+            .protocol_node_keys("R")
+            .expect("original checked keys")
+            .nodes[&checked.finish.as_ref().expect("declared Finish").0]
+            .clone(),
+    };
+    assert!(matches!(
+        replay(&wrong_target, actual).expect("different admitted target is parity"),
+        ConformanceReplay::ReplayParity { .. }
+    ));
     let refused = replay(&payload, actual - 1)
         .expect_err("the real recording exceeds the supplied positive bound");
     assert_eq!(
@@ -3069,7 +3120,8 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
     undeclared_role["local_order"] = serde_json::json!({"Courier": [0]});
     let malformed = ConformanceCounterexample::Recording {
         recording: serde_json::to_vec(&undeclared_role).expect("recording JSON"),
-        trace_position: 0,
+        trace_position: Some(0),
+        deciding_node: deciding_node.clone(),
     };
     let refusal = replay(&malformed, fsl_replay::DEFAULT_REPLAY_INPUT_BYTES)
         .expect_err("an unknown role remains an admission defect");
@@ -3078,6 +3130,84 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         "invalid_runtime_input/missing-name"
     );
     assert_eq!(refusal.position(), Some(0));
+}
+
+/// Raw source replay preserves legacy admission and checks the actual missing
+/// target, independently of its refuted label and absent observation position.
+#[trace("FR-991-AC-4", "FR-895-AC-60")]
+#[test]
+fn recording_replay_closed_absence_compares_its_actual_checked_target_without_native_budget() {
+    use fsl_analyze::protocol_analysis::conformance::{
+        replay_counterexample, ConformanceCounterexample, ConformanceReplay,
+    };
+    let world = World::new(
+        &unit(
+            ORIGIN,
+            "",
+            "",
+            "sequence Main { event Work by w as (worked: Boolean) { worked }; }",
+        ),
+        &["c"],
+        &[0],
+    );
+    let subject = world.subject();
+    assert!(subject.model.simulation.input.reference_budget().is_none());
+    let checked = world
+        .package
+        .graph()
+        .protocol("R")
+        .expect("original checked protocol");
+    let keys = world
+        .package
+        .graph()
+        .protocol_node_keys("R")
+        .expect("original checked identities");
+    let finish = keys.nodes[&checked.finish.as_ref().expect("declared Finish").0].clone();
+    let work = checked
+        .controls
+        .controls
+        .iter()
+        .find(|control| control.name == "Work")
+        .expect("original Work")
+        .node;
+    let selected_instance =
+        fsl_foundation::WorkflowInstanceKey::try_new("test-runtime".to_owned(), vec![0, 255, 128])
+            .expect("original selected workflow");
+    let recording = serde_json::json!({
+        "format":"filament.protocol-recording/1", "protocol":"R", "execution_instance":selected_instance,
+        "observations":[{"kind":"event","node":"R::Main::Work","role":"w","record":true}],
+        "local_order":{"w":[0]}, "correlations":[],
+        "closure":{"state":"closed","premises":[{"kind":"execution","node":"R::Done"}]}
+    });
+    let replay = |recording: &Json, deciding_node| {
+        replay_counterexample(
+            &subject,
+            &ConformanceCounterexample::Recording {
+                recording: serde_json::to_vec(recording).expect("original recording"),
+                trace_position: None,
+                deciding_node,
+            },
+            None,
+            ReplayLimits::default(),
+            &Cancel::new(),
+            Some(&selected_instance),
+            None,
+        )
+    };
+    assert_eq!(
+        replay(&recording, finish.clone()).expect("eligible closed absence"),
+        ConformanceReplay::Reproduced
+    );
+    assert!(matches!(
+        replay(&recording, keys.nodes[&work].clone()).expect("different checked target"),
+        ConformanceReplay::ReplayParity { .. }
+    ));
+    let mut open = recording;
+    open["closure"] = serde_json::json!({"state":"open","premises":[]});
+    assert!(matches!(
+        replay(&open, finish).expect("open absence remains pending"),
+        ConformanceReplay::ReplayParity { .. }
+    ));
 }
 
 /// FR-217-AC-11: the FR-433 document of a native protocol deadlock refutation
@@ -3099,10 +3229,10 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
         &crate::fill::instance("c"),
     )
     .expect("the over reference resolves");
-    let (_, item) = protocol_anchor(&world.checked, "R");
+    let (_, item) = protocol_anchor(&world.package, "R");
     let written = fsl_replay::protocol_temporal_wire(
         &counterexample,
-        &fsl_replay::ProtocolWire {
+        &fsl_replay::outcome::ProtocolWire {
             protocol: "R".to_owned(),
             over,
             roles: subject
@@ -3120,7 +3250,7 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
         model: ModelTraceSubject {
             timed: None,
             initial: world.initial.clone(),
-            universes: universe(&world.keys),
+            universes: universe(&world.extra.keys),
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
@@ -3137,7 +3267,7 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
     };
     let limits = fsl_replay::CallerLimits::default();
     let source = fsl_replay::CheckedItemSource {
-        package: &world.checked,
+        package: &world.package,
         packages: &world.documents.packages,
         snapshots: &world.documents.snapshots,
         limits: &limits,
@@ -3201,3 +3331,5 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
     assert!(bump(&mut step["prefix"][last]["transition"]));
     refused(step, &format!("/prefix/{last}/transition"));
 }
+
+mod native_prefix;

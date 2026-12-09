@@ -349,7 +349,8 @@ impl FromIterator<(Setting, u64)> for StageLimits {
 /// an entry, and it takes a source reference.
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct ByteProvision {
-    bytes: BTreeMap<(String, String), Vec<u8>>,
+    bytes: BTreeMap<(String, String), Arc<Vec<u8>>>,
+    entries: Vec<(String, String, Arc<Vec<u8>>)>,
     documents: Vec<Arc<Vec<u8>>>,
 }
 
@@ -376,11 +377,15 @@ impl ByteProvision {
         named: impl IntoIterator<Item = (String, &'a DefinitionSourceRef)>,
     ) -> Result<Self, ReplayRequestRefusal> {
         let mut bytes = BTreeMap::new();
+        let mut preserved = Vec::with_capacity(entries.len());
         for (authority, identity, content) in entries {
-            bytes.insert((authority, identity), content);
+            let content = Arc::new(content);
+            bytes.insert((authority.clone(), identity.clone()), Arc::clone(&content));
+            preserved.push((authority, identity, content));
         }
         let provision = Self {
             bytes,
+            entries: preserved,
             documents: documents.into_iter().map(Arc::new).collect(),
         };
         for (named_by, source) in named {
@@ -400,7 +405,15 @@ impl ByteProvision {
     pub fn get(&self, source: &DefinitionSourceRef) -> Option<&[u8]> {
         self.bytes
             .get(&(source.authority().to_owned(), source.identity().to_owned()))
-            .map(Vec::as_slice)
+            .map(|bytes| bytes.as_slice())
+    }
+
+    /// Every named source occurrence, retaining duplicates until replay has
+    /// resolved whether they bind the same selected observation artifact.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &str, &[u8])> {
+        self.entries.iter().map(|(authority, identity, bytes)| {
+            (authority.as_str(), identity.as_str(), bytes.as_slice())
+        })
     }
 
     /// The domain package and state documents the provision carries, each
@@ -891,6 +904,10 @@ pub enum ReplayRequestRefusal {
         /// The request member refusal category.
         cause: InvocationIdentityCause,
     },
+    /// The source-selected invocation or snapshot identity is provisioned
+    /// more than once with different raw bytes.
+    #[error("identity_content_conflict/invalid-value at /replay/observation: selected source artifact has conflicting bytes")]
+    IdentityContentConflict,
     /// The encoded request exceeds the configured reader bound.
     #[error(transparent)]
     BoundExceeded(#[from] BoundExceeded),
@@ -989,7 +1006,9 @@ fn decode_target(wire: RequestTargetWire) -> Result<ReplayTarget, ReplayRequestR
             ReplayRequestRefusal::FunctionOwnerWithoutFunction
         }
     })?;
-    let member = target.member();
+    let member = target
+        .member()
+        .map_err(|_| ReplayRequestRefusal::MissingReplayTarget)?;
     if member == TargetMember::Function {
         let Some(key) = occurrence_key else {
             return Err(ReplayRequestRefusal::MissingOccurrenceKey);
@@ -1036,6 +1055,7 @@ impl ReplayRequestRefusal {
             | Self::UnexpectedCertificate
             | Self::InvalidCertificateType
             | Self::UnexpectedModelGraphTarget { .. } => Code::InvalidRuntimeInput,
+            Self::IdentityContentConflict => Code::IdentityContentConflict,
             Self::InvocationIdentity { .. } | Self::ObservationIdentity { .. } => {
                 Code::InvalidRuntimeInput
             }
@@ -1060,6 +1080,7 @@ impl ReplayRequestRefusal {
             Self::IncompleteByteProvision { .. } => Some("missing-selection"),
             Self::InvocationIdentity { cause, .. } => Some(cause.as_str()),
             Self::ObservationIdentity { cause, .. } => Some(cause.as_str()),
+            Self::IdentityContentConflict => Some("invalid-value"),
             _ => None,
         }
     }
@@ -1085,6 +1106,7 @@ impl ReplayRequestRefusal {
             }
             Self::InvocationIdentity { pointer, .. } => Some(pointer),
             Self::ObservationIdentity { pointer, .. } => Some(pointer),
+            Self::IdentityContentConflict => Some("/replay/observation"),
             _ => None,
         }
     }
@@ -1190,10 +1212,10 @@ impl ReplayRequest {
         Self::decode_with(wire, limits, Provision::Sources)
     }
 
-    /// FR-850, FR-940: [`Self::decode`] for a replay over the package bytes
-    /// alone. The package is the replay's whole input, so no source the
-    /// package names needs an entry: the request's documents are admitted
-    /// and its source entries, if any, are never read.
+    /// FR-850, FR-940: [`Self::decode`] for a replay over checked package
+    /// bytes. The request's documents supply package inputs; source entries do
+    /// not resolve or compile package sources, but remain available for the
+    /// function-source observation admission selected by FR-197.
     pub fn decode_package_route(
         wire: ReplayRequestWire,
         limits: ReplayLimits,
@@ -1301,22 +1323,22 @@ impl ReplayRequest {
             let over = wire.replay_target.over.clone();
             let replay_target = decode_target(std::mem::take(&mut wire.replay_target))?;
             if matches!(wire.source, ReplaySource::Hybrid(_))
-                && (replay_target.member() != TargetMember::StateClause
+                && (replay_target.member() != Ok(TargetMember::StateClause)
                     || replay_target.occurrence_key().is_some()
                     || over.is_some())
             {
                 return Err(ReplayRequestRefusal::UnexpectedModelGraphTarget {
-                    member: Some(replay_target.member()),
+                    member: replay_target.member().ok(),
                 });
             }
-            if over.is_some() && replay_target.member() != TargetMember::StateClause {
+            if over.is_some() && replay_target.member() != Ok(TargetMember::StateClause) {
                 return Err(ReplayRequestRefusal::UnexpectedOverBinding);
             }
             (Some(replay_target), over)
         };
         let function_target = replay_target
             .as_ref()
-            .is_some_and(|target| target.member() == TargetMember::Function);
+            .is_some_and(|target| target.member() == Ok(TargetMember::Function));
         if function_target {
             let Some(observation) = wire.observation.as_ref() else {
                 return Err(ReplayRequestRefusal::ObservationIdentity {
@@ -1468,7 +1490,7 @@ impl ReplayRequest {
         let byte_provision = match provision {
             Provision::Sources => ByteProvision::admit(wire.byte_provision, wire.documents, named)?,
             Provision::Documents => {
-                ByteProvision::admit(Vec::new(), wire.documents, std::iter::empty())?
+                ByteProvision::admit(wire.byte_provision, wire.documents, std::iter::empty())?
             }
         };
 
@@ -1557,10 +1579,10 @@ impl ReplayRequest {
                 .collect(),
             byte_provision: self
                 .byte_provision
-                .bytes
+                .entries
                 .iter()
-                .map(|((authority, identity), bytes)| {
-                    (authority.clone(), identity.clone(), bytes.clone())
+                .map(|(authority, identity, bytes)| {
+                    (authority.clone(), identity.clone(), bytes.as_ref().clone())
                 })
                 .collect(),
         })
@@ -1597,10 +1619,10 @@ pub(crate) fn raw_package_descriptor(name: &str, sources: &[SourceRefWire]) -> R
 mod tests {
     use super::*;
     use crate::bounds::DEFAULT_INPUT_BYTES;
-    use crate::identity::QualifiedName;
     use crate::target::ReplayTargetMembers;
     use filament_exact::Identifier;
     use filament_semantic_value::provenance::OccurrenceKey as OccurrenceKeyForTest;
+    use fsl_foundation::QualifiedName;
     use ix_trace_rs::trace;
 
     fn scalar_limits(seed: u64) -> ScalarLimits {
@@ -1649,6 +1671,12 @@ mod tests {
 
     fn wire(stage_seed: u64) -> ReplayRequestWire {
         let source_bytes = source_bytes(0xAB, 64);
+        let invocation = crate::test_invocation_ref();
+        let observation = ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "request-test-observation".to_owned(),
+        };
+        let documents = crate::test_support::function_source_documents(&invocation, &observation);
         ReplayRequestWire {
             certificate: None,
             package: raw_package_descriptor(
@@ -1677,12 +1705,9 @@ mod tests {
                 .expect("a fixture key"),
                 value: crate::witness::WitnessValue::Integer(42),
             }]),
-            invocation: Some(crate::test_invocation_ref()),
-            observation: Some(ObservationIdentity {
-                authority: "test".to_owned(),
-                identity: "request-test-observation".to_owned(),
-            }),
-            source_invocation: Some(crate::test_invocation_ref()),
+            invocation: Some(invocation.clone()),
+            observation: Some(observation),
+            source_invocation: Some(invocation),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![("x".to_owned(), "1".to_owned())]),
@@ -1692,7 +1717,7 @@ mod tests {
             object_environment: None,
             declared_domains: Vec::new(),
             byte_provision: vec![("registry".to_owned(), "pkg-a".to_owned(), source_bytes)],
-            documents: vec![],
+            documents,
         }
     }
 
@@ -1811,6 +1836,7 @@ mod tests {
         non_function.replay_target = RequestTargetWire::frame_operation(frame_target());
         non_function.invocation = None;
         non_function.source_invocation = None;
+        non_function.observation = None;
         assert!(
             ReplayRequest::decode(non_function.clone(), crate::ReplayLimits::default()).is_ok()
         );
@@ -1820,6 +1846,7 @@ mod tests {
             RequestTargetWire::frame_operation(frame_target());
         non_function_product_invocation.source_invocation = None;
         non_function_product_invocation.invocation = Some(crate::test_invocation_ref());
+        non_function_product_invocation.observation = None;
         assert!(matches!(
             ReplayRequest::decode(
                 non_function_product_invocation,
@@ -2101,7 +2128,7 @@ mod tests {
             .push(br#"{"b": 1, "a": [true]}"#.to_vec());
         let admitted =
             ReplayRequest::decode(domain_package, crate::ReplayLimits::default()).unwrap();
-        assert_eq!(admitted.byte_provision().documents().count(), 1);
+        assert_eq!(admitted.byte_provision().package_documents().count(), 1);
 
         // Incomplete byte provision: omit the one entry.
         let mut incomplete = wire(1);
@@ -2354,11 +2381,11 @@ mod tests {
         assert_eq!(refusal.cause(), Some("unknown-member"));
     }
 
-    /// FR-331-AC-6: an observed temporal replay request carries the object
-    /// that binds the clause's `over` parameter through decode and re-encode.
-    #[trace("TC-841", "FR-331-AC-6")]
+    /// FR-620-AC-22 refuses observation identities on non-function targets;
+    /// FR-331-AC-6 round-trips a temporal clause's `over` binding without one.
+    #[trace("TC-841", "FR-331-AC-6", "FR-620-AC-22")]
     #[test]
-    fn an_observed_temporal_request_round_trips_its_over_binding() {
+    fn an_unobserved_temporal_request_round_trips_its_over_binding() {
         let binding = ReplayOverBinding {
             population: "Counters".to_owned(),
             key: "c1".to_owned(),
@@ -2367,6 +2394,17 @@ mod tests {
         wire.replay_target = RequestTargetWire::state_clause_over(clause_name(), binding.clone());
         wire.invocation = None;
         wire.source_invocation = None;
+        let refusal =
+            ReplayRequest::decode(wire.clone(), crate::ReplayLimits::default()).unwrap_err();
+        assert_eq!(
+            refusal,
+            ReplayRequestRefusal::ObservationIdentity {
+                pointer: "/replay/observation",
+                cause: InvocationIdentityCause::Unknown,
+            }
+        );
+
+        wire.observation = None;
         let request = ReplayRequest::decode(wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.over(), Some(&binding));
 
@@ -2437,9 +2475,10 @@ mod tests {
         ];
         for target in targets {
             let mut wire = wire(1);
-            if target.member() != TargetMember::Function {
+            if target.member() != Ok(TargetMember::Function) {
                 wire.invocation = None;
                 wire.source_invocation = None;
+                wire.observation = None;
             }
             wire.replay_target = target
                 .clone()
@@ -2505,12 +2544,14 @@ mod tests {
         request_wire.source = model_graph_source();
         request_wire.invocation = None;
         request_wire.source_invocation = None;
+        request_wire.observation = None;
         let request = ReplayRequest::decode(request_wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.replay_target(), None);
         assert!(matches!(request.source(), ReplaySource::ModelGraph(_)));
 
         let mut with_target = wire(1);
         with_target.source = model_graph_source();
+        with_target.observation = None;
         assert!(matches!(
             ReplayRequest::decode(with_target, crate::ReplayLimits::default()),
             Err(ReplayRequestRefusal::UnexpectedModelGraphTarget {
@@ -2522,6 +2563,7 @@ mod tests {
         ordinary_without_target.replay_target = RequestTargetWire::default();
         ordinary_without_target.invocation = None;
         ordinary_without_target.source_invocation = None;
+        ordinary_without_target.observation = None;
         assert_eq!(
             ReplayRequest::decode(ordinary_without_target, crate::ReplayLimits::default())
                 .unwrap_err(),
@@ -2789,6 +2831,7 @@ mod tests {
         request_wire.source = ReplaySource::ModelTrace;
         request_wire.invocation = None;
         request_wire.source_invocation = None;
+        request_wire.observation = None;
         request_wire.obligation_identity = identity.clone();
 
         assert!(

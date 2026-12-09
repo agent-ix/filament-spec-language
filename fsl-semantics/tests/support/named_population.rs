@@ -39,15 +39,15 @@ impl RewardEvaluator for PopulationFixtureRewardEvaluator {
 }
 
 /// The package's identity.
-pub const PACKAGE: &str = "test/counter";
+pub(crate) const PACKAGE: &str = "test/counter";
 
 /// `ix://test/counter/<suffix>`.
-pub fn ident(suffix: &str) -> String {
+pub(crate) fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
 }
 
 /// The declaration key of `suffix` in the package.
-pub fn key(suffix: &str) -> DeclarationKey {
+pub(crate) fn key(suffix: &str) -> DeclarationKey {
     DeclarationKey {
         package: PACKAGE.to_owned(),
         node: ident(suffix),
@@ -109,7 +109,7 @@ fn level() -> Json {
 
 /// The domain package, with the second population `archive` of `Counter`
 /// when `archive`.
-pub fn document(archive: bool) -> Vec<u8> {
+pub(crate) fn document(archive: bool) -> Vec<u8> {
     let field = {
         let identity = ident("Counter/v");
         json!({
@@ -185,7 +185,7 @@ pub fn document(archive: bool) -> Vec<u8> {
 /// A refusal: its catalog code and cause, the text of the unit at its
 /// region, and the check refusal when S3 made it.
 #[derive(Debug)]
-pub struct Refused {
+pub(crate) struct Refused {
     /// The catalog code.
     pub code: String,
     /// The catalog cause.
@@ -197,7 +197,7 @@ pub struct Refused {
 }
 
 /// The checked unit and the packages it was checked against.
-pub struct Checked {
+pub(crate) struct Checked {
     /// The checked graph.
     pub graph: CheckedGraph,
     /// The domain package, by declared identity.
@@ -206,12 +206,12 @@ pub struct Checked {
 
 /// The unit over the package (with `archive` when asked) holding
 /// `declarations`, checked, or its refusals each with its text.
-pub fn check(archive: bool, declarations: &str) -> Result<Checked, Vec<Refused>> {
+pub(crate) fn check(archive: bool, declarations: &str) -> Result<Checked, Vec<Refused>> {
     check_with_profiles(archive, "", declarations)
 }
 
 /// [`check`] with additional profile selections placed before the model.
-pub fn check_with_profiles(
+pub(crate) fn check_with_profiles(
     archive: bool,
     profiles: &str,
     declarations: &str,
@@ -229,7 +229,7 @@ pub fn check_with_profiles(
 /// [`check_with_profiles`] where the caller runs the semantic check, with this
 /// fixture's reward evaluator, over the assembled declarations (for a check
 /// that also keeps the original source-use owner).
-pub fn check_with_checker(
+pub(crate) fn check_with_checker(
     archive: bool,
     profiles: &str,
     declarations: &str,
@@ -285,7 +285,7 @@ pub fn check_with_checker(
         Ok(declarations) => declarations,
         Err(refusal) => {
             return Err(refusal
-                .errors
+                .errors()
                 .iter()
                 .map(|error| Refused {
                     code: error.cause.code().as_str().to_owned(),
@@ -321,12 +321,12 @@ pub fn check_with_checker(
 }
 
 /// [`check`], which must succeed.
-pub fn checked(archive: bool, declarations: &str) -> Checked {
+pub(crate) fn checked(archive: bool, declarations: &str) -> Checked {
     check(archive, declarations).unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
 }
 
 /// The one refusal of [`check`]: its catalog code, its cause and its text.
-pub fn refused(archive: bool, declarations: &str) -> (String, String, String) {
+pub(crate) fn refused(archive: bool, declarations: &str) -> (String, String, String) {
     let refusals = match check(archive, declarations) {
         Ok(_) => panic!("{declarations}: expected a refusal"),
         Err(refusals) => refusals,

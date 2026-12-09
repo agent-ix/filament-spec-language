@@ -1,15 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-059: keep shared fault and malformed helpers in the designated module.
+//! FR-059: keep primitive fault and malformed helpers in the designated module,
+//! and keep that module below every domain ([`direction`]).
+
+mod direction;
 
 use std::{
     collections::BTreeSet,
     fs,
+    ops::ControlFlow,
     path::{Path, PathBuf},
     process::Command,
 };
 
 use arch_lint::error::{Code, Error, Result};
-use syn::{punctuated::Punctuated, Attribute, Item, ItemFn, ItemMod, Meta, Token};
+use arch_lint::walk::{self, TokenLevels, UseLeafKind};
+use ix_trace_rs::implements;
+use proc_macro2::TokenTree;
+use syn::{Attribute, Item, ItemFn, ItemMod, Meta};
+
+/// The primitive fault types of FR-059.
+const PRIMITIVES: [&str; 2] = ["InternalFault", "FaultEnvelope"];
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Helper {
@@ -17,25 +27,12 @@ struct Helper {
     name: String,
     signature: String,
     line: usize,
+    /// Whether the return type names a primitive fault type.
+    returns_primitive: bool,
 }
 
 fn designated_module(module: &[String]) -> bool {
     module.last().is_some_and(|part| part == "fault")
-}
-
-fn cfg_implies_test(predicate: &Meta) -> bool {
-    match predicate {
-        Meta::Path(path) => path.is_ident("test"),
-        Meta::List(list) if list.path.is_ident("all") => list
-            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            .is_ok_and(|predicates| predicates.iter().any(cfg_implies_test)),
-        Meta::List(list) if list.path.is_ident("any") => list
-            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            .is_ok_and(|predicates| {
-                !predicates.is_empty() && predicates.iter().all(cfg_implies_test)
-            }),
-        _ => false,
-    }
 }
 
 fn is_test_only(attributes: &[Attribute]) -> bool {
@@ -44,35 +41,145 @@ fn is_test_only(attributes: &[Attribute]) -> bool {
             || (attribute.path().is_ident("cfg")
                 && attribute
                     .parse_args::<Meta>()
-                    .is_ok_and(|predicate| cfg_implies_test(&predicate)))
+                    .is_ok_and(|predicate| walk::cfg_implies(&predicate, walk::is_test_atom)))
     })
 }
 
 use quote::ToTokens;
 
-fn collect_items(items: &[Item], module: &mut Vec<String>, out: &mut Vec<Helper>) {
+/// Collects whether a token stream holds one of `names`.
+struct Mentions<'a> {
+    names: &'a BTreeSet<String>,
+}
+
+impl TokenLevels for Mentions<'_> {
+    type Mode = ();
+    type Stop = ();
+
+    fn visit(
+        &mut self,
+        trees: &[TokenTree],
+        from: usize,
+        (): &(),
+    ) -> ControlFlow<(), walk::Next<()>> {
+        for (index, tree) in trees.iter().enumerate().skip(from) {
+            match tree {
+                TokenTree::Ident(ident) if self.names.contains(&ident.to_string()) => {
+                    return ControlFlow::Break(());
+                }
+                TokenTree::Group(_) => {
+                    return ControlFlow::Continue(walk::Next::Descend {
+                        index,
+                        mode: (),
+                        resume: index + 1,
+                    });
+                }
+                _ => {}
+            }
+        }
+        ControlFlow::Continue(walk::Next::Done)
+    }
+
+    fn after(&mut self, _: &[TokenTree], _: usize, (): &()) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
+}
+
+fn mentions(node: &impl ToTokens, names: &BTreeSet<String>) -> bool {
+    walk::token_levels(node.to_token_stream(), (), &mut Mentions { names }).is_break()
+}
+
+/// The primitive fault names of one file: the types themselves, their `use`
+/// renames and the `type` aliases that name any of these.
+#[derive(Default)]
+struct Declared<'a> {
+    renames: Vec<(String, String)>,
+    aliases: Vec<&'a syn::ItemType>,
+}
+
+impl<'a> walk::ModuleItems<'a> for Declared<'a> {
+    fn item(&mut self, item: &'a Item) {
+        match item {
+            Item::Use(item) => {
+                for leaf in walk::use_leaves(&item.tree) {
+                    if let UseLeafKind::Rename(rename) = leaf.kind {
+                        self.renames
+                            .push((rename.ident.to_string(), rename.rename.to_string()));
+                    }
+                }
+            }
+            Item::Type(item) => self.aliases.push(item),
+            _ => {}
+        }
+    }
+
+    fn module(&mut self, _: &'a ItemMod) -> bool {
+        true
+    }
+
+    fn exit_module(&mut self, _: &'a ItemMod) {}
+}
+
+fn primitive_names(items: &[Item]) -> BTreeSet<String> {
+    let mut declared = Declared::default();
+    walk::module_items(items, &mut declared);
+    let mut names: BTreeSet<String> = PRIMITIVES.map(str::to_owned).into();
+    loop {
+        let before = names.len();
+        for (original, rename) in &declared.renames {
+            if names.contains(original) {
+                names.insert(rename.clone());
+            }
+        }
+        for alias in &declared.aliases {
+            if mentions(&alias.ty, &names) {
+                names.insert(alias.ident.to_string());
+            }
+        }
+        if names.len() == before {
+            return names;
+        }
+    }
+}
+
+fn collect_items(
+    items: &[Item],
+    primitives: &BTreeSet<String>,
+    module: &mut Vec<String>,
+    out: &mut Vec<Helper>,
+) {
     for item in items {
         match item {
             Item::Fn(function) if !is_test_only(&function.attrs) => {
-                collect_function(function, module, out);
+                collect_function(function, primitives, module, out);
             }
             Item::Mod(child) if !is_test_only(&child.attrs) => {
-                collect_module(child, module, out);
+                collect_module(child, primitives, module, out);
             }
             _ => {}
         }
     }
 }
 
-fn collect_module(item: &ItemMod, module: &mut Vec<String>, out: &mut Vec<Helper>) {
+fn collect_module(
+    item: &ItemMod,
+    primitives: &BTreeSet<String>,
+    module: &mut Vec<String>,
+    out: &mut Vec<Helper>,
+) {
     module.push(item.ident.to_string());
     if let Some((_, items)) = &item.content {
-        collect_items(items, module, out);
+        collect_items(items, primitives, module, out);
     }
     module.pop();
 }
 
-fn collect_function(function: &ItemFn, module: &[String], out: &mut Vec<Helper>) {
+fn collect_function(
+    function: &ItemFn,
+    primitives: &BTreeSet<String>,
+    module: &[String],
+    out: &mut Vec<Helper>,
+) {
     let name = function.sig.ident.to_string();
     if matches!(name.as_str(), "fault" | "malformed") {
         let start = function.sig.fn_token.span.start().line;
@@ -81,6 +188,10 @@ fn collect_function(function: &ItemFn, module: &[String], out: &mut Vec<Helper>)
             name,
             signature: function.sig.to_token_stream().to_string(),
             line: start,
+            returns_primitive: match &function.sig.output {
+                syn::ReturnType::Default => false,
+                syn::ReturnType::Type(_, ty) => mentions(ty, primitives),
+            },
         });
     }
 }
@@ -109,9 +220,19 @@ fn source_module(path: &Path) -> Vec<String> {
 }
 
 fn parse_helpers(source: &str, path: &Path) -> Result<Vec<Helper>> {
-    let parsed = syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?;
+    let parsed = match arch_lint::workspace::shared_syntax_path(path) {
+        Some(parsed) => parsed?,
+        None => std::sync::Arc::new(
+            syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?,
+        ),
+    };
     let mut result = Vec::new();
-    collect_items(&parsed.items, &mut source_module(path), &mut result);
+    collect_items(
+        &parsed.items,
+        &primitive_names(&parsed.items),
+        &mut source_module(path),
+        &mut result,
+    );
     Ok(result)
 }
 
@@ -134,7 +255,12 @@ fn collect_fault_modules(items: &[Item], module: &mut Vec<String>, out: &mut BTr
 }
 
 fn parse_fault_modules(source: &str, path: &Path) -> Result<BTreeSet<String>> {
-    let parsed = syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?;
+    let parsed = match arch_lint::workspace::shared_syntax_path(path) {
+        Some(parsed) => parsed?,
+        None => std::sync::Arc::new(
+            syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?,
+        ),
+    };
     let mut modules = BTreeSet::new();
     let mut module = source_module(path);
     if designated_module(&module) {
@@ -191,8 +317,11 @@ fn current_designated_modules(root: &Path, crate_name: &str) -> Result<BTreeSet<
         if !current_path.is_file() {
             continue;
         }
-        let current =
-            fs::read_to_string(&current_path).map_err(|error| Error::io(&current_path, error))?;
+        let current = match arch_lint::workspace::shared_text_path(&current_path) {
+            Some(current) => current?.to_string(),
+            None => fs::read_to_string(&current_path)
+                .map_err(|error| Error::io(&current_path, error))?,
+        };
         modules.extend(parse_fault_modules(&current, &path)?);
     }
     Ok(modules)
@@ -215,12 +344,20 @@ fn helper_module(crate_name: &str, helper: &Helper) -> Option<(String, String)> 
     Some((crate_name.to_owned(), helper.module.join("::")))
 }
 
+/// Whether a newly added helper breaks the one-primitive-builder rule: it
+/// returns a primitive fault from outside the designated module.
+#[implements("FR-059-AC-16")]
+fn is_local_primitive_helper(helper: &Helper) -> bool {
+    helper.returns_primitive && !designated_module(&helper.module)
+}
+
 fn has_one_designated_module(modules: &BTreeSet<String>) -> bool {
     modules.len() <= 1
 }
 
-/// Checks only Rust files changed from `base`, comparing new helper definitions
-/// with their prior module/name/signature identities.
+/// Compares the new helper definitions of the Rust files changed from `base`
+/// with their prior module/name/signature identities, then checks the
+/// direction of every fault module.
 pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
     let changed = git(root, &["diff", "--name-only", base, "--"])?;
     let mut findings = Vec::new();
@@ -231,8 +368,11 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
         if !current_path.is_file() {
             continue;
         }
-        let current =
-            fs::read_to_string(&current_path).map_err(|error| Error::io(&current_path, error))?;
+        let current = match arch_lint::workspace::shared_text_path(&current_path) {
+            Some(current) => current?.to_string(),
+            None => fs::read_to_string(&current_path)
+                .map_err(|error| Error::io(&current_path, error))?,
+        };
         let baseline = base_source(root, base, relative)?;
         let old = baseline
             .as_deref()
@@ -244,14 +384,14 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
                 let crate_name = relative.split('/').next().unwrap_or(relative);
                 if helper_module(crate_name, &helper).is_some() {
                     crates_with_new_helpers.insert(crate_name);
-                } else {
+                } else if is_local_primitive_helper(&helper) {
                     findings.push((relative.to_owned(), helper));
                 }
             }
         }
     }
     for crate_name in crates_with_new_helpers {
-        let modules = current_designated_modules(root, &crate_name)?;
+        let modules = current_designated_modules(root, crate_name)?;
         if !has_one_designated_module(&modules) {
             findings.push((
                 crate_name.to_owned(),
@@ -260,17 +400,29 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
                     name: "fault module".to_owned(),
                     signature: String::new(),
                     line: 0,
+                    returns_primitive: false,
                 },
             ));
         }
     }
 
-    let mut report = String::from("FR-059 fault-helper centralization check\n");
-    if findings.is_empty() {
-        report.push_str("  PASS (no new local free fault/malformed helpers)\n");
+    let direction = direction::scan_workspace(root)?;
+    let passed = findings.is_empty() && direction.violations.is_empty();
+
+    let mut report = String::from("FR-059 fault-helper and fault-module direction check\n");
+    report.push_str(&format!(
+        "  fault modules scanned: {}\n",
+        direction.modules.len()
+    ));
+    if passed {
+        report.push_str("  PASS\n");
         return Ok((report, true));
     }
-    report.push_str("  FAIL (new free helpers must live in the designated fault module)\n");
+    if !findings.is_empty() {
+        report.push_str(
+            "  FAIL (new primitive fault helpers belong in the designated fault module)\n",
+        );
+    }
     for (path, helper) in findings {
         report.push_str(&format!(
             "    {path}:{}: {} in module {}\n",
@@ -283,14 +435,23 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
             }
         ));
     }
+    if !direction.violations.is_empty() {
+        report.push_str("  FAIL (a fault module may not name anything above the primitives)\n");
+    }
+    for violation in direction.violations {
+        report.push_str(&format!(
+            "    {}:{}: {} {}\n",
+            violation.file, violation.line, violation.rule, violation.path
+        ));
+    }
     Ok((report, false))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        designated_module, has_one_designated_module, helper_module, is_new, parse_fault_modules,
-        parse_helpers,
+        designated_module, has_one_designated_module, helper_module, is_local_primitive_helper,
+        is_new, parse_fault_modules, parse_helpers,
     };
     use ix_trace_rs::trace;
     use std::path::Path;
@@ -304,7 +465,7 @@ mod tests {
             struct X;
             impl X { fn fault(&self) {} }
         "#;
-        let helpers = parse_helpers(source, Path::new("fixture.rs")).unwrap();
+        let helpers = parse_helpers(source, Path::new("fsl-example/src/fixture.rs")).unwrap();
         assert_eq!(helpers.len(), 1);
         assert!(designated_module(&helpers[0].module));
     }
@@ -419,7 +580,7 @@ mod tests {
                 #[cfg(any(test, feature = "diagnostics"))] fn malformed() {}
                 #[cfg(all(test, feature = "diagnostics"))] fn fault() {}
             "#,
-            Path::new("fixture.rs"),
+            Path::new("fsl-example/src/fixture.rs"),
         )
         .unwrap();
 
@@ -430,23 +591,57 @@ mod tests {
 
     #[test]
     #[trace("FR-059-AC-16")]
-    fn newly_added_local_free_helpers_are_reported() {
-        let helpers = parse_helpers(
-            "fn fault() {}\nmod nested { fn malformed() {} }",
-            Path::new("fixture.rs"),
-        )
-        .unwrap();
-        assert_eq!(helpers.len(), 2);
-        assert_eq!(helpers[0].name, "fault");
-        assert_eq!(helpers[1].name, "malformed");
-        assert!(!designated_module(&helpers[0].module));
+    fn newly_added_local_primitive_helpers_are_reported() {
+        for source in [
+            "fn fault() -> InternalFault { loop {} }",
+            "fn malformed() -> FaultEnvelope { loop {} }",
+            "fn fault() -> Option<Box<InternalFault>> { loop {} }",
+            "fn fault() -> Result<(), InternalFault> { loop {} }",
+            "fn fault() -> (u8, Vec<Arc<FaultEnvelope>>) { loop {} }",
+            "use sv::InternalFault as Identity;\nfn fault() -> Identity { loop {} }",
+            "type Stop = Option<InternalFault>;\ntype Outer = Stop;\nfn fault() -> Outer { loop {} }",
+            "mod nested { fn malformed() -> sv::catalog::InternalFault { loop {} } }",
+        ] {
+            let helpers = parse_helpers(source, Path::new("fsl-example/src/fixture.rs")).unwrap();
+            assert_eq!(helpers.len(), 1, "{source}");
+            assert!(is_local_primitive_helper(&helpers[0]), "{source}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn domain_typed_and_designated_helpers_pass() {
+        for (path, source) in [
+            (
+                "fsl-example/src/errors.rs",
+                "fn malformed(member: &str) -> IdentityFileRefusal { loop {} }",
+            ),
+            (
+                "fsl-example/src/errors.rs",
+                "fn fault(invariant: InternalFault) -> StageFailure<Cause> { loop {} }",
+            ),
+            ("fsl-example/src/errors.rs", "fn fault() {}"),
+            (
+                "fsl-example/src/fault.rs",
+                "fn fault() -> InternalFault { loop {} }",
+            ),
+        ] {
+            let helpers = parse_helpers(source, Path::new(path)).unwrap();
+            assert_eq!(helpers.len(), 1, "{source}");
+            assert!(!is_local_primitive_helper(&helpers[0]), "{source}");
+        }
     }
 
     #[test]
     #[trace("FR-059-AC-16")]
     fn unchanged_baseline_helper_does_not_count_as_new() {
-        let baseline = parse_helpers("fn fault() {}", Path::new("fixture.rs")).unwrap();
-        let current = parse_helpers("fn fault() { let _ = 1; }", Path::new("fixture.rs")).unwrap();
+        let baseline =
+            parse_helpers("fn fault() {}", Path::new("fsl-example/src/fixture.rs")).unwrap();
+        let current = parse_helpers(
+            "fn fault() { let _ = 1; }",
+            Path::new("fsl-example/src/fixture.rs"),
+        )
+        .unwrap();
         assert!(!is_new(&current[0], &baseline));
     }
 }

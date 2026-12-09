@@ -25,7 +25,7 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
      union Wrap { Plain, Boxed(Shape) }\n";
 
 fn context() -> AdmittedContext {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
             package_name: "fixture".to_owned(),
@@ -36,7 +36,7 @@ fn context() -> AdmittedContext {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the unit compiles")
     .into_parts()
     .1

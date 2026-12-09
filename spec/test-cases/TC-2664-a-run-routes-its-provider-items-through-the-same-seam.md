@@ -10,14 +10,14 @@ relationships:
 
 ## Description
 
-Verify that `fsl_command::run_with_providers` settles a run call's provider
+Verify that `fsl_command::run` settles a run call's provider
 items through `provider::settle_items`, with the request built as for
 analyze, and returns the run outcome with the provider verdict. Scope:
 FR-950-AC-5.
 
 ## Test Procedure
 
-1. Call `run_with_providers` over FR-950-AC-5's run request with the recording provider and `deadline_ms` 250.
+1. Call `run` over FR-950-AC-5's run request with the recording provider and `deadline_ms` 250.
 2. Call `fsl_command::command::run` over the same request with no providers.
 
 Test: `fsl-analyze/tests/it/provider_request_seam.rs`

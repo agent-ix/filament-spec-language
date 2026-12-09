@@ -3,7 +3,7 @@
 
 use filament_eval::{CallFailure, FamilyOutcome, UnsupportedCause};
 use filament_exact::{CancelCause, Incomplete, LimitKind, Outcome};
-use fsl_conformance::{run_case, CaseInput, CaseOutcome, OutcomeKind, Verb};
+use fsl_qualification::{run_case, CaseInput, CaseOutcome, OutcomeKind, Verb};
 use ix_trace_rs::trace;
 
 use crate::support::{case_of, diagnostic, outcome_of, written};

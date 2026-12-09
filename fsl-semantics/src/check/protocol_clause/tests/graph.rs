@@ -732,7 +732,7 @@ fn a_choice_owner_is_a_role_and_its_constant_guards_partition() {
             panic!("an exhaustiveness refusal, got {cause:?}");
         };
         assert_eq!(choice, "Pick");
-        assert_eq!(faults, &[failed]);
+        assert_eq!(faults.as_slice(), &[failed]);
         assert_eq!(found, &cases);
         assert_eq!(located(&text, &cause), "choice Pick by R");
     }
@@ -1325,7 +1325,7 @@ fn guards_partition_the_visible_facts() {
             panic!("an exhaustiveness refusal, got {cause:?}");
         };
         assert_eq!(choice, "Pick");
-        assert_eq!(found, &failed, "{yes} / {no}");
+        assert_eq!(found.as_slice(), &failed, "{yes} / {no}");
         assert_eq!(cases, &["yes".to_owned(), "no".to_owned()], "{yes} / {no}");
         assert_eq!(located(&text, &cause), "choice Pick by S");
     }

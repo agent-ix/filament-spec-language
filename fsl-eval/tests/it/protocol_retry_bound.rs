@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-520-AC-4 / TC-1315 row 5: compensation attempt bounds at the engine.
 
+mod native_key;
+mod recording_view;
+
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -253,12 +256,22 @@ fn fixture_for_template_with_event(
         _ => panic!("unknown fixture template {template}"),
     }
     if targeted_event {
-        source = source.replace("    commit Committed by Service", &format!(
-            "    event Targeted by Service for {template} as (signal: Boolean) {{ true }};\n    commit Committed by Service"
-        )).replace(
-            "finish Closed as (closed: Boolean) { true }",
-            "finish Closed as (closed: Boolean) { closed }",
-        );
+        source = source
+            .replace(
+                "    commit Committed by Service",
+                &format!(
+                    "    event Targeted by Service for {template} as (signal: Boolean) {{ true }};\n\
+                     parallel Fairness {{\n\
+                       branch left sequence Left {{ check LeftCheck using S {{ true }}; }}\n\
+                       branch right sequence Right {{ check RightCheck using S {{ true }}; }}\n\
+                     }} join all [left, right];\n\
+                     commit Committed by Service"
+                ),
+            )
+            .replace(
+                "finish Closed as (closed: Boolean) { true }",
+                "finish Closed as (closed: Boolean) { closed }",
+            );
     }
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -390,8 +403,11 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
 
     let fixture = fixture_for_template_with_event(2, None, "Refund", true);
     let source = system(&fixture);
-    let emission = fsl_package::emit_checked(&fixture.package, EmitLimits::fixture())
-        .expect("the checked protocol emits");
+    let emission = fsl_package::emit(
+        &fixture.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the checked protocol emits");
     let read = fsl_package::read_evaluation_emission(
         &fixture.package,
         &emission,
@@ -517,8 +533,11 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 
     let fixture = fixture_for_template_with_event(2, None, "Refund", true);
-    let emission = fsl_package::emit_checked(&fixture.package, EmitLimits::fixture())
-        .expect("the checked protocol emits");
+    let emission = fsl_package::emit(
+        &fixture.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the checked protocol emits");
     let read = fsl_package::read_evaluation_emission(
         &fixture.package,
         &emission,
@@ -596,7 +615,56 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     assert!(actual.contains(&authored));
     assert_eq!(actual.len(), scheduler.len() + 1);
     assert!(scheduler.iter().all(|member| actual.contains(member)));
-    let absent = filament_checked::construct::protocol_node_id(usize::MAX);
+
+    let checked = fixture.package.graph().protocol("Refunds").unwrap();
+    let controls = &checked.controls.controls;
+    let attempt = controls
+        .iter()
+        .find(|control| {
+            control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Attempt
+        })
+        .expect("checked attempt target")
+        .node;
+    let parallel = controls
+        .iter()
+        .find(|control| {
+            control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Parallel
+        })
+        .expect("checked parallel target")
+        .node;
+    let target_kind = filament_semantic_value::fairness::FairnessKind::Weak;
+    let target_granularity = filament_semantic_value::fairness::FairnessGranularity::Whole;
+    let valid_targets = [
+        CheckedProtocolTarget::AttemptNode {
+            node: filament_checked::model::protocol::ProtocolNodeId::new(attempt.0),
+        },
+        CheckedProtocolTarget::Branch {
+            parallel: filament_checked::model::protocol::ProtocolNodeId::new(parallel.0),
+            branch: "left".to_owned(),
+        },
+        CheckedProtocolTarget::CompensationTemplate { index: 0 },
+    ]
+    .into_iter()
+    .map(|target| {
+        filament_checked::construct::checked_protocol_fairness(
+            "Refunds".to_owned(),
+            target,
+            target_kind,
+            target_granularity,
+        )
+    })
+    .collect::<Vec<_>>();
+    assert_eq!(
+        package
+            .fairness_set_with_targets(&[], &valid_targets)
+            .unwrap(),
+        source
+            .fairness_set_with_targets(&[], &valid_targets)
+            .unwrap(),
+        "package route preserves typed target identities and authored properties"
+    );
+
+    let absent = filament_checked::model::protocol::ProtocolNodeId::new(usize::MAX);
     assert!(
         fixture
             .package
@@ -615,6 +683,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
             parallel: absent,
             branch: "left".to_owned(),
         },
+        CheckedProtocolTarget::CompensationTemplate { index: usize::MAX },
     ] {
         let authored = filament_checked::construct::checked_protocol_fairness(
             "Refunds".to_owned(),

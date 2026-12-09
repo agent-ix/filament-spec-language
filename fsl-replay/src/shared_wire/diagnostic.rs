@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use super::TransitionIdentity;
 use crate::outcome::WireLocus;
-use fsl_foundation::RequestIndex;
+use fsl_foundation::{Code, RequestIndex};
 
 pub use fsl_foundation::budget::{DiagnosticItemContext, DiagnosticReadContext};
 
@@ -255,14 +255,90 @@ fn registered_native_pair(code: &str, cause: &str) -> bool {
     .into_iter()
     .flatten()
     .any(|pair| pair.code() == code && pair.cause() == cause)
-        || crate::spine::kernel_diagnostic_pair(code, cause)
+        || kernel_diagnostic_pair(code, cause)
+}
+
+/// FR-096's kernel rows always carry a located record and these catalog
+/// fields. Family causes without a row have no fields; their optional
+/// location cannot be inferred from their code alone.
+#[ix_trace_rs::string_edge]
+fn kernel_fields(code: &str) -> Option<&'static [&'static str]> {
+    match code {
+        "cardinality_out_of_bound" => Some(&["collection", "bound", "count"]),
+        "foreign_reference" => Some(&["required", "supplied"]),
+        "inexact_decimal"
+        | "inexact_conversion"
+        | "decimal_out_of_domain"
+        | "division_out_of_domain"
+        | "modulo_out_of_domain"
+        | "text_length_out_of_domain"
+        | "integer_out_of_domain"
+        | "rational_out_of_domain"
+        | "ieee_rational_out_of_domain" => Some(&["expected"]),
+        "ieee_not_exact" => Some(&["expected", "flags"]),
+        "ieee_nan_payload_not_representable" => Some(&["expected", "actual"]),
+        _ => None,
+    }
+}
+
+#[ix_trace_rs::string_edge]
+fn kernel_causes(code: &str) -> Option<&'static [&'static str]> {
+    match code {
+        "cardinality_out_of_bound" => Some(&["above-maximum", "below-minimum"]),
+        "foreign_reference" => Some(&["foreign-universe"]),
+        "inexact_decimal" => Some(&["nonzero-discarded-digit"]),
+        "inexact_conversion" => Some(&["inexact-conversion"]),
+        "division_out_of_domain" => Some(&["quotient-outside-domain", "remainder-outside-domain"]),
+        "ieee_not_exact" => Some(&["rounding-required"]),
+        "ieee_nan_payload_not_representable" => Some(&["payload-exceeds-target"]),
+        "decimal_out_of_domain"
+        | "modulo_out_of_domain"
+        | "text_length_out_of_domain"
+        | "integer_out_of_domain"
+        | "rational_out_of_domain"
+        | "ieee_rational_out_of_domain" => Some(&["outside-domain"]),
+        _ => None,
+    }
+}
+
+/// Reuse the native kernel diagnostic owner's closed cause rows.
+#[implements("FSpec-FR-331-AC-80")]
+pub(crate) fn kernel_diagnostic_pair(code: &str, cause: &str) -> bool {
+    kernel_causes(code).is_some_and(|causes| causes.contains(&cause))
+}
+
+/// Required catalog-owned kernel payload names, shared by both native readers.
+#[implements("FSpec-FR-331-AC-80")]
+pub(crate) fn kernel_diagnostic_fields(code: &str) -> Option<&'static [&'static str]> {
+    kernel_fields(code)
+}
+
+/// Classify a request output-owner denial with its existing native catalog pair.
+///
+/// Callers retain the original failure separately when the diagnostic needs
+/// its work/output counters or requested amount.
+#[must_use]
+pub fn output_admission_catalog(
+    failure: &fsl_foundation::budget::OutputAdmissionFailure,
+) -> (Code, &'static str) {
+    match failure {
+        fsl_foundation::budget::OutputAdmissionFailure::Work { .. } => {
+            (Code::ResourceExhausted, "insufficient-next-charge")
+        }
+        fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => {
+            (Code::StageLimitExceeded, "output-bytes-exceeded")
+        }
+    }
 }
 
 /// A producer stream shared by the native model record and terminal projection.
 /// Empty completion and fixed-data stops need no heap envelope, including when
 /// retained_bytes is zero. Nonempty evidence uses a reservation made before work.
 #[derive(Debug)]
-pub struct RecordedDiagnosticStream(Storage);
+pub struct RecordedDiagnosticStream {
+    storage: Storage,
+    recording_observation_reserved: bool,
+}
 
 #[derive(Debug)]
 #[allow(
@@ -279,6 +355,7 @@ enum Storage {
 #[derive(Debug)]
 pub struct DiagnosticStreamReservation {
     _private: (),
+    recording_observation: bool,
 }
 
 impl DiagnosticStreamReservation {
@@ -303,17 +380,61 @@ impl DiagnosticStreamReservation {
     #[implements("FR-226-AC-13")]
     pub fn new(owner: &DiagnosticBudget) -> Result<Self, BudgetStop> {
         owner.retain(Self::retained_bytes())?;
-        Ok(Self { _private: () })
+        Ok(Self {
+            _private: (),
+            recording_observation: false,
+        })
+    }
+
+    /// Reserve the ordinary shared stream plus one additional Arc handle for
+    /// the original recording observation, from the same diagnostic owner.
+    #[implements("FR-226-AC-13", "FR-621-AC-36", "FR-621-AC-42")]
+    pub fn new_for_recording_observation(owner: &DiagnosticBudget) -> Result<Self, BudgetStop> {
+        let observation_handle =
+            u64::try_from(std::mem::size_of::<Arc<NativeStream>>()).unwrap_or(u64::MAX);
+        owner.retain(Self::retained_bytes().saturating_add(observation_handle))?;
+        Ok(Self {
+            _private: (),
+            recording_observation: true,
+        })
+    }
+
+    /// Whether this reservation covers the extra recording observation handle.
+    #[implements("FR-621-AC-36", "FR-621-AC-42")]
+    pub fn is_for_recording_observation(&self) -> bool {
+        self.recording_observation
     }
 
     /// Move an original completed or stopped stream into the admitted envelope.
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79")]
     pub fn finish(self, stream: NativeStream) -> RecordedDiagnosticStream {
-        RecordedDiagnosticStream(Storage::Shared(Arc::new(stream)))
+        RecordedDiagnosticStream {
+            storage: Storage::Shared(Arc::new(stream)),
+            recording_observation_reserved: self.recording_observation,
+        }
     }
 }
 
 impl RecordedDiagnosticStream {
+    /// Share this stream when its pre-work reservation funded the observation.
+    /// Inline storage is never promoted here; it has no funded shared owner.
+    #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
+    pub(crate) fn share_for_recording_observation(&mut self) -> Option<Self> {
+        if !self.recording_observation_reserved {
+            return None;
+        }
+
+        if let Storage::Shared(stream) = &self.storage {
+            let shared = Arc::clone(stream);
+            self.recording_observation_reserved = false;
+            return Some(Self {
+                storage: Storage::Shared(shared),
+                recording_observation_reserved: false,
+            });
+        }
+        None
+    }
+
     /// Retain an empty completion or a fixed-data empty stop without allocation.
     ///
     /// # Errors
@@ -331,7 +452,10 @@ impl RecordedDiagnosticStream {
             } => warnings.is_empty() && cause.is_fixed_storage(),
         };
         if admissible {
-            Ok(Self(Storage::Inline(stream)))
+            Ok(Self {
+                storage: Storage::Inline(stream),
+                recording_observation_reserved: false,
+            })
         } else {
             Err(stream)
         }
@@ -340,7 +464,7 @@ impl RecordedDiagnosticStream {
     /// The original stream, with its native transition identities and typed stop.
     #[implements("FSpec-FR-331-AC-80")]
     pub fn native(&self) -> &NativeStream {
-        match &self.0 {
+        match &self.storage {
             Storage::Inline(stream) => stream,
             Storage::Shared(stream) => stream,
         }
@@ -359,7 +483,7 @@ impl RecordedDiagnosticStream {
                         cause: cause.into(),
                     });
                 }
-                if crate::spine::kernel_diagnostic_fields(code).is_some_and(|fields| {
+                if kernel_diagnostic_fields(code).is_some_and(|fields| {
                     fields
                         .iter()
                         .any(|name| !diagnostic.catalog_detail_is_text(name))
@@ -479,7 +603,10 @@ impl<'de> Deserialize<'de> for RecordedDiagnosticStream {
             },
         };
         // Reading is admitted by its input owner; it cannot mint producer usage.
-        let stream = Self(Storage::Shared(Arc::new(stream)));
+        let stream = Self {
+            storage: Storage::Shared(Arc::new(stream)),
+            recording_observation_reserved: false,
+        };
         stream
             .validate_catalog()
             .map_err(serde::de::Error::custom)?;

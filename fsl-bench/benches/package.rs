@@ -3,7 +3,7 @@
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
 use fsl_bench::{package, widen};
-use fsl_package::{emit_package, read_evaluation_emission, EmitLimits, SourceWitnessSupplier};
+use fsl_package::{emit, read_evaluation_emission, EmitLimits, SourceWitnessSupplier};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use std::hint::black_box;
@@ -31,10 +31,10 @@ fn package_axes(criterion: &mut Criterion) {
         emit_group.bench_function(BenchmarkId::from_parameter(count), |b| {
             b.iter(|| {
                 let checked_package = fixture.checked.package();
-                black_box(emit_package(
+                black_box(emit(
                     checked_package,
-                    |location| checked_package.graph().region(location),
-                    EmitLimits::new(1 << 32),
+                    &fsl_package::EmitRequest::new(EmitLimits::new(1 << 32))
+                        .regions(&|location| checked_package.graph().region(location)),
                 ))
             });
         });
@@ -82,12 +82,36 @@ fn package_axes(criterion: &mut Criterion) {
         replay_group.sample_size(10);
         replay_group.measurement_time(Duration::from_secs(4));
         replay_group.throughput(Throughput::Elements(widen(count)));
-        let result = fsl_replay::replay(request.clone(), &fixture.packages, limits);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: request.accounting_limits.work_units,
+                output_bytes: u64::MAX,
+            },
+        );
+        let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+            request.clone(),
+            &fixture.packages,
+            limits,
+            &mut output_owner,
+        ));
         assert!(result.is_ok(), "replay probe request succeeds: {result:?}");
         replay_group.bench_function(BenchmarkId::from_parameter(count), |b| {
             b.iter_batched(
                 || request.clone(),
-                |request| black_box(fsl_replay::replay(request, &fixture.packages, limits)),
+                |request| {
+                    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+                        fsl_foundation::budget::OutputAdmissionLimits {
+                            work_units: request.accounting_limits.work_units,
+                            output_bytes: u64::MAX,
+                        },
+                    );
+                    black_box(fsl_replay::replay(fsl_replay::ReplayJob::new(
+                        request,
+                        &fixture.packages,
+                        limits,
+                        &mut output_owner,
+                    )))
+                },
                 BatchSize::SmallInput,
             );
         });

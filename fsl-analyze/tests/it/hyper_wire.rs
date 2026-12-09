@@ -4,8 +4,8 @@
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::finite_hyper_request::{canonical_state, OBS_RUN_NAME};
 use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
+use crate::finite_hyper_request::{canonical_state, OBS_RUN_NAME};
 use crate::hyper_world::{
     non_interference, opaque, request_files_over_starts, Vault, EQUAL_INPUTS, STARTS,
 };

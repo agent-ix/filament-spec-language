@@ -65,8 +65,8 @@ fn original_effective_identity_reaches_native_requests() {
     }
     let native_entry = json!([{"format": "native-model-unit/1", "source": source("model.fsl")}]);
     let path = compile_request(directory.path(), &[], "program.fsl", native_entry, &[]);
-    let native =
-        command::compile_outcome(&path).expect("source inheritance and redefinition compile");
+    let native = command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .expect("source inheritance and redefinition compile");
     let model_source = fsl_cst::diagnostic::read_source(
         SourceIdentity::new("agent-ix", "test:model.fsl"),
         "model.fsl",
@@ -90,12 +90,16 @@ fn original_effective_identity_reaches_native_requests() {
         document_entry.clone(),
         &[],
     );
-    let document = command::compile_outcome(&path).expect("same-origin document compiles");
+    let document = command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .expect("same-origin document compiles");
     assert_eq!(native.package_bytes(), document.package_bytes());
 
     let run_path = directory.path().join("run.json");
-    let native_run = command::run(&run_path, &crate::negotiation::Fr290)
-        .expect("the authored correspondence example executes");
+    let native_run = command::run(&fsl_command::command::RunRequest::new(
+        &run_path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("the authored correspondence example executes");
     assert_eq!(native_run.exit_code, 0, "{:?}", native_run.value);
     let expected = json!({"kind": "boolean", "value": true});
     assert_eq!(
@@ -105,7 +109,11 @@ fn original_effective_identity_reaches_native_requests() {
     let mut request: Value = serde_json::from_slice(&std::fs::read(&run_path).unwrap()).unwrap();
     request["request"]["models"] = document_entry;
     std::fs::write(&run_path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let document_run = command::run(&run_path, &crate::negotiation::Fr290).unwrap();
+    let document_run = command::run(&fsl_command::command::RunRequest::new(
+        &run_path,
+        &crate::negotiation::Fr290,
+    ))
+    .unwrap();
     assert_eq!(document_run.exit_code, 0);
     assert_eq!(
         document_run.value.as_value()["disposition"]["outcome"]["value"],
@@ -126,7 +134,11 @@ fn original_effective_identity_reaches_native_requests() {
     request["request"]["models"] =
         json!([{"format": "native-model-unit/1", "source": source("model.fsl")}]);
     std::fs::write(&run_path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let violated = command::run(&run_path, &crate::negotiation::Fr290).unwrap();
+    let violated = command::run(&fsl_command::command::RunRequest::new(
+        &run_path,
+        &crate::negotiation::Fr290,
+    ))
+    .unwrap();
     assert_eq!(violated.exit_code, 10);
     assert_eq!(
         violated.value.as_value()["disposition"]["outcome"]["value"],
@@ -141,8 +153,11 @@ fn original_effective_identity_reaches_native_requests() {
         object Leaf extends Mid, Other {}
         population leaves: Leaf;";
     std::fs::write(directory.path().join("model.fsl"), conflict).unwrap();
-    let refused = command::run(&run_path, &crate::negotiation::Fr290)
-        .expect("a clause refusal is a completed report");
+    let refused = command::run(&fsl_command::command::RunRequest::new(
+        &run_path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("a clause refusal is a completed report");
     assert_eq!(refused.exit_code, 20, "{:?}", refused.value);
     assert!(refused.value.as_value()["disposition"]["outcome"]["value"].is_null());
     let path = compile_request(
@@ -152,7 +167,7 @@ fn original_effective_identity_reaches_native_requests() {
         json!([{"format": "native-model-unit/1", "source": source("model.fsl")}]),
         &[],
     );
-    let error = command::compile_outcome(&path)
+    let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
         .err()
         .expect("sibling redefiners expose no executable view");
     let outcome: Value = serde_json::from_slice(
@@ -226,8 +241,8 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
     ] {
         let directory = tempfile::tempdir().unwrap();
         let path = systems_request(directory.path(), &model, SYSTEMS_PROTOCOL);
-        let from_source =
-            command::compile_outcome(&path).expect("source model and protocol compile");
+        let from_source = command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .expect("source model and protocol compile");
         let model_source = fsl_cst::diagnostic::read_source(
             SourceIdentity::new("agent-ix", "test:plant.fsl"),
             "plant.fsl",
@@ -320,8 +335,8 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
             json!([{"format":"semantic-ir/2.0.0", "source":source("plant.json")}]),
             &[],
         );
-        let from_document =
-            command::compile_outcome(&path).expect("Semantic IR model and protocol compile");
+        let from_document = command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .expect("Semantic IR model and protocol compile");
         assert_eq!(from_source.package_bytes(), from_document.package_bytes());
         let checked: Value = serde_json::from_slice(from_source.package_bytes()).unwrap();
         let nodes = checked["semantic_graph"]["nodes"].as_array().unwrap();
@@ -479,7 +494,7 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
             SourceIdentity::new("agent-ix", "test:plant.fsl"),
             "plant.fsl",
             model.as_bytes(),
-            cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .unwrap();
         let errors = fsl_model_intake::compile_model_unit_with_causes(
@@ -539,7 +554,7 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
                 SourceIdentity::new("agent-ix", "test:plant.fsl"),
                 "plant.fsl",
                 model.as_bytes(),
-                cst::Limits::default(),
+                fsl_cst::Limits::default(),
             )
             .unwrap();
             let errors = fsl_model_intake::compile_model_unit_with_causes(
@@ -588,7 +603,7 @@ fn systems_source_refuses_reversed_channel_and_non_port_roles() {
     let directory = tempfile::tempdir().unwrap();
     for (protocol, located) in variants {
         let path = systems_request(directory.path(), SYSTEMS_MODEL, &protocol);
-        let error = command::compile_outcome(&path)
+        let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
             .err()
             .expect("invalid channel binding refuses");
         let artifact = error.artifact_value().unwrap();
@@ -642,7 +657,7 @@ fn systems_source_preserves_independent_connection_admission_causes() {
         ),
     ] {
         let path = systems_request(directory.path(), &model, SYSTEMS_PROTOCOL);
-        let error = command::compile_outcome(&path)
+        let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
             .err()
             .expect("connection admission refuses");
         let artifact = error.artifact_value().unwrap();
@@ -832,7 +847,8 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         unit_entry.clone(),
         &[],
     );
-    let from_unit = command::compile_outcome(&path).expect("the model unit route compiles");
+    let from_unit = command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .expect("the model unit route compiles");
     let model_source = fsl_cst::diagnostic::read_source(
         SourceIdentity::new("agent-ix", "test:shop.fsl"),
         "shop.fsl",
@@ -857,7 +873,8 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         document_entry.clone(),
         &[],
     );
-    let from_document = command::compile_outcome(&path).expect("the document route compiles");
+    let from_document = command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .expect("the document route compiles");
     assert_eq!(from_unit.package_bytes(), from_document.package_bytes());
 
     let unit_run = run_request(
@@ -869,11 +886,17 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         "program.fsl",
         unit_entry,
     );
-    let from_unit = command::run(&unit_run, &crate::negotiation::Fr290)
-        .expect("the native model-unit run completes");
+    let from_unit = command::run(&fsl_command::command::RunRequest::new(
+        &unit_run,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("the native model-unit run completes");
     let document_run = run_request(directory.path(), &[], "program.fsl", document_entry.clone());
-    let from_document = command::run(&document_run, &crate::negotiation::Fr290)
-        .expect("the semantic document run completes");
+    let from_document = command::run(&fsl_command::command::RunRequest::new(
+        &document_run,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("the semantic document run completes");
     assert_eq!(
         from_unit.value.as_value()["outcome"],
         from_document.value.as_value()["outcome"]
@@ -887,7 +910,7 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         ghost_entry,
         &[],
     );
-    let ghost_error = command::compile_outcome(&path)
+    let ghost_error = command::compile(&fsl_command::command::CompileRequest::new(&path))
         .err()
         .expect("Ghost refuses");
     let ghost = refusal(&ghost_error);
@@ -910,7 +933,9 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
 
     let program_entry = json!([{"format": "native-model-unit/1", "source": source("program.fsl")}]);
     let path = compile_request(directory.path(), &[], "program.fsl", program_entry, &[]);
-    let not_a_unit_error = command::compile_outcome(&path).err().expect("no domain");
+    let not_a_unit_error = command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .err()
+        .expect("no domain");
     let not_a_unit = refusal(&not_a_unit_error);
     assert_eq!(not_a_unit["code"], "invalid_model_binding", "{not_a_unit}");
     assert!(
@@ -941,7 +966,7 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         wrong_format,
         &[],
     );
-    let malformed_error = command::compile_outcome(&path)
+    let malformed_error = command::compile(&fsl_command::command::CompileRequest::new(&path))
         .err()
         .expect("a model unit is not a semantic-ir document");
     let malformed = refusal(&malformed_error);
@@ -1106,9 +1131,12 @@ fn package_run_request_honors_model_format_without_content_sniffing() {
             "native-run/1",
             request,
         );
-        let error = command::prepare_run(&path, command::RunLimits::default())
-            .err()
-            .expect("the selected format must be enforced");
+        let error = command::prepare_run(&fsl_command::command::RunRequest {
+            limits: command::RunLimits::default(),
+            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        })
+        .err()
+        .expect("the selected format must be enforced");
         assert_selected_model_format_refusal(&error, Operation::Execute, &file, reason);
     }
 }
@@ -1174,13 +1202,14 @@ fn a_compile_request_over_a_model_unit_writes_its_document() {
         Value::Null,
         &[("output", output)],
     );
-    let outcome = command::compile_outcome(&path).expect("the model unit compiles");
+    let outcome = command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .expect("the model unit compiles");
     let parsed = cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "test:shop.fsl"),
         "shop.fsl",
         SHOP.as_bytes(),
-        cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the model unit parses");
     let expected = compile_model_unit(&parsed, ModelNormalizationLimits::default())
@@ -1224,7 +1253,11 @@ fn a_compile_request_over_a_model_unit_writes_its_document() {
             Value::Null,
             &[(member, value), ("output", json!({"package": output_path}))],
         );
-        let refused = refusal(&command::compile_outcome(&path).err().expect("refuses"));
+        let refused = refusal(
+            &command::compile(&fsl_command::command::CompileRequest::new(&path))
+                .err()
+                .expect("refuses"),
+        );
         assert_eq!(refused["code"], "invalid-request", "{member}: {refused}");
         assert!(refused.to_string().contains(member), "{refused}");
         assert!(!directory.path().join(output_path).exists());
@@ -1293,7 +1326,10 @@ fn graph_clause_holds(directory: &Path, name: &str, key: &str) -> bool {
         "program": {"source": source("program.fsl")}}});
     let path = directory.join("graph-run.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let (exit, value) = match command::run(&path, &crate::negotiation::Fr290) {
+    let (exit, value) = match command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    )) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     };

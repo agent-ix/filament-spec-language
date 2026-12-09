@@ -86,7 +86,7 @@ pub(super) struct PublicationKey {
 }
 
 impl PublicationKey {
-    pub fn new(subject: Subject, occurrence: Occurrence) -> Self {
+    pub(super) fn new(subject: Subject, occurrence: Occurrence) -> Self {
         Self {
             subject,
             occurrence,
@@ -94,12 +94,12 @@ impl PublicationKey {
     }
 
     #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
-    pub fn compare(
+    pub(super) fn compare(
         &self,
-        instance: Option<&str>,
+        instance: Option<&fsl_foundation::WorkflowInstanceKey>,
         role_instance: Option<&RecordingRoleInstance>,
         other: &Self,
-        other_instance: Option<&str>,
+        other_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
         other_role_instance: Option<&RecordingRoleInstance>,
     ) -> Ordering {
         let anchors = match (self.subject.anchor(), other.subject.anchor()) {
@@ -136,6 +136,12 @@ mod tests {
     #[trace("FR-990-AC-13", "FR-990-AC-14")]
     #[test]
     fn publication_keys_compare_owner_subjects_instances_and_real_occurrences() {
+        let workflow_a =
+            fsl_foundation::WorkflowInstanceKey::try_new("test".into(), vec![1]).unwrap();
+        let workflow_b =
+            fsl_foundation::WorkflowInstanceKey::try_new("test".into(), vec![2]).unwrap();
+        let workflow_z =
+            fsl_foundation::WorkflowInstanceKey::try_new("test".into(), vec![255]).unwrap();
         let node = subject("a");
         let key = |occurrence| PublicationKey::new(Subject::Constraint(node.clone()), occurrence);
         assert_eq!(
@@ -170,10 +176,10 @@ mod tests {
         );
         assert_eq!(
             key(Occurrence::Observed(10)).compare(
-                Some("a"),
+                Some(&workflow_a),
                 None,
                 &key(Occurrence::Observed(2)),
-                Some("b"),
+                Some(&workflow_b),
                 None
             ),
             Ordering::Less
@@ -183,12 +189,12 @@ mod tests {
         let later =
             PublicationKey::new(Subject::Enabledness(subject("b")), Occurrence::Observed(0));
         assert_eq!(
-            earlier.compare(Some("z"), None, &later, Some("a"), None),
+            earlier.compare(Some(&workflow_z), None, &later, Some(&workflow_a), None),
             Ordering::Less
         );
         let closure = PublicationKey::new(Subject::Closure, Occurrence::Static);
         assert_eq!(
-            later.compare(Some("z"), None, &closure, None, None),
+            later.compare(Some(&workflow_z), None, &closure, None, None),
             Ordering::Less
         );
         let mut case = node.clone();

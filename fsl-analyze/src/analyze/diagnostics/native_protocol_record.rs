@@ -23,7 +23,7 @@ pub type NativeProtocolRecord = (
     AnalyzeRecord<TerminalRecord<OwnedDiagnosticStream<DiagnosticWhere>>>,
     Option<Result<OutcomeItem, OutcomeItemError>>,
     Option<RecordedDiagnosticStream>,
-    Option<DiagnosticStreamReservation>,
+    Option<Result<DiagnosticStreamReservation, fsl_foundation::budget::BudgetStop>>,
 );
 
 /// The same native record after its cause codec succeeds. Endpoints and stop
@@ -39,7 +39,7 @@ pub type NativeCauseProtocolRecord = (
     >,
     Option<Result<OutcomeItem, OutcomeItemError>>,
     Option<RecordedDiagnosticStream>,
-    Option<DiagnosticStreamReservation>,
+    Option<Result<DiagnosticStreamReservation, fsl_foundation::budget::BudgetStop>>,
 );
 
 /// The same record after its original inline/shared output owner accepts it.
@@ -48,7 +48,7 @@ pub type RecordedProtocolRecord = (
     AnalyzeRecord<TerminalRecord>,
     Option<Result<OutcomeItem, OutcomeItemError>>,
     Option<RecordedDiagnosticStream>,
-    Option<DiagnosticStreamReservation>,
+    Option<Result<DiagnosticStreamReservation, fsl_foundation::budget::BudgetStop>>,
 );
 
 /// Consume only the original diagnostic field through its preserving codec.
@@ -120,15 +120,29 @@ pub fn try_record_native_protocol_record(
         return Err(original);
     }
     let (record, outcome, previous, mut output) = original;
+    if output.as_ref().is_some_and(Result::is_err) {
+        // Early producer exits can skip `prepare_output`; retain its exact
+        // denial in this original tuple for the outer failure path.
+        return Err((record, outcome, previous, output));
+    }
     let mut record = match record.try_map_terminal(|terminal| {
         terminal.try_map_load_buffering_diagnostics(|original| {
             let Some(original) = original else {
                 return Ok(None);
             };
+            if output.as_ref().is_some_and(|reservation| {
+                matches!(reservation, Ok(reserved) if reserved.is_for_recording_observation())
+            }) {
+                let Some(Ok(reserved)) = output.take() else {
+                    unreachable!("marked reservation was checked before consumption")
+                };
+                return Ok(Some(reserved.finish(original)));
+            }
             match RecordedDiagnosticStream::from_inline(original) {
                 Ok(inline) => Ok(Some(inline)),
                 Err(original) => match output.take() {
-                    Some(reserved) => Ok(Some(reserved.finish(original))),
+                    Some(Ok(reserved)) => Ok(Some(reserved.finish(original))),
+                    Some(Err(_)) => unreachable!("reservation denial returned above"),
                     None => Err((Some(original), ())),
                 },
             }
@@ -161,6 +175,12 @@ pub(in crate::analyze) fn consume_protocol_system<M: MemoryModel>(
 ) -> NativeProtocolRecord {
     let session = system.model().native_protocol_session_policy();
     let outcome = record.outcome_item_using(system.model().source_package(), output_owner);
+    let mut observation_reservation =
+        (record.recording_identity.is_some() && applicable).then(|| {
+            DiagnosticStreamReservation::new_for_recording_observation(
+                diagnostics.diagnostic_budget(),
+            )
+        });
     consume_prepared_record(record, outcome, || {
         if applicable {
             let (stream, output) = diagnostics.produce_with_output(
@@ -168,8 +188,12 @@ pub(in crate::analyze) fn consume_protocol_system<M: MemoryModel>(
                 identity,
                 session,
                 &mut DiagnosticWhere::from_native_parts,
-                &mut DiagnosticStreamReservation::new,
+                &mut |owner| match observation_reservation.take() {
+                    Some(reservation) => reservation,
+                    None => DiagnosticStreamReservation::new(owner),
+                },
             );
+            let output = output.map(Ok).or_else(|| observation_reservation.take());
             (Some(stream), output)
         } else {
             drop(system);
@@ -192,6 +216,12 @@ pub(in crate::analyze) fn consume_protocol_preparation(
 ) -> NativeProtocolRecord {
     let session = preparation.model().native_protocol_session_policy();
     let outcome = record.outcome_item_using(preparation.model().source_package(), output_owner);
+    let mut observation_reservation =
+        (record.recording_identity.is_some() && applicable).then(|| {
+            DiagnosticStreamReservation::new_for_recording_observation(
+                diagnostics.diagnostic_budget(),
+            )
+        });
     consume_prepared_record(record, outcome, || {
         if applicable {
             let (stream, output) = diagnostics.produce_preparation_with_output(
@@ -200,8 +230,12 @@ pub(in crate::analyze) fn consume_protocol_preparation(
                 identity,
                 session,
                 DiagnosticWhere::from_native_parts,
-                DiagnosticStreamReservation::new,
+                |owner| match observation_reservation.take() {
+                    Some(reservation) => reservation,
+                    None => DiagnosticStreamReservation::new(owner),
+                },
             );
+            let output = output.map(Ok).or_else(|| observation_reservation.take());
             (Some(stream), output)
         } else {
             drop(preparation);
@@ -223,12 +257,13 @@ pub(in crate::analyze) fn consume_model_prepared_protocol(
 ) -> NativeProtocolRecord {
     let session = model.native_protocol_session_policy();
     let outcome = record.outcome_item_using(model.source_package(), output_owner);
+    let observation_reservation = (record.recording_identity.is_some() && applicable).then(|| {
+        DiagnosticStreamReservation::new_for_recording_observation(diagnostics.diagnostic_budget())
+    });
     consume_prepared_record(record, outcome, || {
         if applicable {
-            (
-                Some(diagnostics.produce_unprepared_model_context(model, identity, session)),
-                None,
-            )
+            let stream = diagnostics.produce_unprepared_model_context(model, identity, session);
+            (Some(stream), observation_reservation)
         } else {
             drop(model);
             (None, None)
@@ -248,11 +283,12 @@ pub(in crate::analyze) fn consume_unprepared_protocol(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let outcome = record.outcome_item_using(None, output_owner);
+    let observation_reservation = (record.recording_identity.is_some() && applicable).then(|| {
+        DiagnosticStreamReservation::new_for_recording_observation(diagnostics.diagnostic_budget())
+    });
     consume_prepared_record(record, outcome, || {
-        (
-            applicable.then(|| diagnostics.produce_unavailable_context(identity, session)),
-            None,
-        )
+        let stream = applicable.then(|| diagnostics.produce_unavailable_context(identity, session));
+        (stream, observation_reservation)
     })
 }
 
@@ -265,7 +301,7 @@ fn consume_prepared_record(
     outcome: Option<Result<OutcomeItem, OutcomeItemError>>,
     produce: impl FnOnce() -> (
         Option<OwnedDiagnosticStream<DiagnosticWhere>>,
-        Option<DiagnosticStreamReservation>,
+        Option<Result<DiagnosticStreamReservation, fsl_foundation::budget::BudgetStop>>,
     ),
 ) -> NativeProtocolRecord {
     let mut previous = None;

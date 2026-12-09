@@ -113,12 +113,12 @@ fn paid_delay_class_cannot_reset_spent_work_storage_or_cancellation() {
         let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
         let result = delay_class_with_admission(&system, claim, &mut admission);
         match (case, result) {
-            (
-                0,
-                Err(super::super::ProductRefusal::PredicateRefused(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                )),
-            ) => assert_eq!(error.limit_kind, LimitKind::WorkUnits),
+            (0, Err(super::super::ProductRefusal::PredicateRefused(outcome))) => {
+                let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
+                    panic!("the original work limit outcome is retained")
+                };
+                assert_eq!(error.limit_kind, LimitKind::WorkUnits)
+            }
             (
                 1,
                 Err(super::super::ProductRefusal::Stopped(ProductStop::Limit {

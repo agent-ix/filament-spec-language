@@ -90,6 +90,14 @@ result; the exit code is FR-285's for its category.
   FR-098 refuses is reported with FR-098's refusal, and a replay that runs
   is reported with FR-072's result. None of them is reported as a format
   error.
+- For a function-target `Witness` or `Input`, the command SHALL select the
+  invocation document and pre-snapshot document from loaded `byte_provision`
+  rows by the request's independent invocation and observation identities,
+  pass those documents to FR-071, and retain each row as byte provision. The
+  command SHALL NOT infer either identity from the source, package, object
+  environment or function target. A missing selected row leaves that document absent for
+  FR-071's typed `SourceUnavailable` refusal. Other source or target kinds
+  receive no source documents.
 - The analyze reader does not read a `native-replay/1` file; it is refused as
   FR-1047 refuses a format an entry does not read.
 - If a row of the replay's FSpec FR-323 `results` document cannot be
@@ -112,6 +120,7 @@ result; the exit code is FR-285's for its category.
 | FR-862-AC-6 | Through `command::run`, TC-3242's replay request carrying the checked package with exactly 1,000 enum declarations settles `reproduced-without-witness` to the same value as in-process `fsl_replay::replay`, exit 0; an envelope exceeding `replay.input_bytes` returns `StageFailure::Limit`/`stage_limit_exceeded` naming `replay.input_bytes`. | Test (TC-3242) |
 | FR-862-AC-7 | Through `command::run`, TC-3242's replay request carrying the checked inheritance package and the checked operation-redefinition package settles each `reproduced-without-witness` to the same value as in-process `fsl_replay::replay`, exit 0. An envelope over `replay.input_bytes` returns its reader's `StageFailure::Limit`/`stage_limit_exceeded` result, not FR-862-AC-4's structural invalid-request. | Test (TC-3242) |
 | FR-862-AC-8 | Through `command::run`, TC-3242's replay request carrying the 100,000-value checked collection settles `reproduced-without-witness` to the same value as in-process `fsl_replay::replay`, exit 0; an envelope exceeding `replay.input_bytes` returns `StageFailure::Limit`/`stage_limit_exceeded` naming `replay.input_bytes`. Canonical identity-key byte limits remain governed by `identity.input_bytes` only when an identity is encoded (FR-259-AC-6/7). | Test (TC-3242) |
+| FR-862-AC-9 | Through `command::run`, each `byte_provision` row is read under the existing file and byte ceilings and retained as a source entry. For a function-target `Witness` or `Input` replay, rows keyed by the caller-selected invocation and observation identities are also supplied as FR-071 documents: the invocation document must match all four invocation labels and name the selected observation as its `pre` snapshot. A missing top-level `observation` member is refused by this request reader as `invalid-request` at `/observation`; with a valid observation selection, missing selected document rows or malformed/conflicting documents retain FR-071's `SourceUnavailable` or invalid-input refusal before recompilation or evaluation. Non-function and `ClaimFree` requests receive no source documents. | Test (TC-2443) |
 
 ## Dependencies
 

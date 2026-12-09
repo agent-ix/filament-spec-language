@@ -1,0 +1,1778 @@
+{
+  "format": "filament.checked-handoff.equality/1",
+  "applications": [
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 39
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 39
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 472,
+            "end": 496
+          }
+        ]
+      },
+      "node_key": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 39
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "location": {
+        "node": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 39
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "occurrence": {
+          "role": "expression",
+          "ordinal": 0
+        }
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 41
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 41
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 355,
+            "end": 379
+          }
+        ]
+      },
+      "node_key": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 41
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "location": {
+        "node": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 41
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "occurrence": {
+          "role": "expression",
+          "ordinal": 0
+        }
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 21
+          },
+          {
+            "node": 10
+          },
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 21
+            },
+            {
+              "node": 10
+            },
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 833,
+            "end": 842
+          }
+        ]
+      },
+      "node_key": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 21
+          },
+          {
+            "node": 10
+          },
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "location": {
+        "node": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 21
+            },
+            {
+              "node": 10
+            },
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "occurrence": {
+          "role": "expression",
+          "ordinal": 0
+        }
+      }
+    }
+  ],
+  "facts": [
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 39
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 39
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 39
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 472,
+            "end": 496
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "integer"
+      },
+      "fact": {
+        "kind": "operand_type",
+        "position": 0,
+        "role": "source"
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 39
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 39
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 39
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 472,
+            "end": 496
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "integer"
+      },
+      "fact": {
+        "kind": "operand_type",
+        "position": 1,
+        "role": "source"
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 39
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 39
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 39
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 472,
+            "end": 496
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "integer"
+      },
+      "fact": {
+        "kind": "text_plan_type",
+        "position": 0,
+        "role": "source"
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 39
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 39
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 39
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 472,
+            "end": 496
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "integer"
+      },
+      "fact": {
+        "kind": "text_plan_type",
+        "position": 1,
+        "role": "source"
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 41
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 41
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 41
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 355,
+            "end": 379
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "integer"
+      },
+      "fact": {
+        "kind": "operand_type",
+        "position": 0,
+        "role": "source"
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 41
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 41
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 41
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 355,
+            "end": 379
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "integer"
+      },
+      "fact": {
+        "kind": "operand_type",
+        "position": 1,
+        "role": "source"
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 41
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 41
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 41
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 355,
+            "end": 379
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "integer"
+      },
+      "fact": {
+        "kind": "text_plan_type",
+        "position": 0,
+        "role": "source"
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 41
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 41
+          },
+          {
+            "node": 1
+          },
+          "1",
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 41
+            },
+            {
+              "node": 1
+            },
+            "1",
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 355,
+            "end": 379
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "scalar_type",
+          "integer"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "integer"
+      },
+      "fact": {
+        "kind": "text_plan_type",
+        "position": 1,
+        "role": "source"
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 21
+          },
+          {
+            "node": 10
+          },
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 21
+          },
+          {
+            "node": 10
+          },
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 21
+            },
+            {
+              "node": 10
+            },
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 833,
+            "end": 842
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "bounded_domain",
+          "integer_range",
+          "min",
+          {
+            "node": 1
+          },
+          "0",
+          "max",
+          "1"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "bounded_domain",
+          "integer_range",
+          "min",
+          {
+            "node": 1
+          },
+          "0",
+          "max",
+          "1"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "int",
+        "lower": "0",
+        "upper": "1"
+      },
+      "fact": {
+        "kind": "operand_type",
+        "position": 0,
+        "role": "source"
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 21
+          },
+          {
+            "node": 10
+          },
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 21
+          },
+          {
+            "node": 10
+          },
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 21
+            },
+            {
+              "node": 10
+            },
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 833,
+            "end": 842
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "bounded_domain",
+          "integer_range",
+          "min",
+          {
+            "node": 1
+          },
+          "0",
+          "max",
+          "1"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "bounded_domain",
+          "integer_range",
+          "min",
+          {
+            "node": 1
+          },
+          "0",
+          "max",
+          "1"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "int",
+        "lower": "0",
+        "upper": "1"
+      },
+      "fact": {
+        "kind": "operand_type",
+        "position": 1,
+        "role": "source"
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 21
+          },
+          {
+            "node": 10
+          },
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 21
+          },
+          {
+            "node": 10
+          },
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 21
+            },
+            {
+              "node": 10
+            },
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 833,
+            "end": 842
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "bounded_domain",
+          "integer_range",
+          "min",
+          {
+            "node": 1
+          },
+          "0",
+          "max",
+          "1"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "bounded_domain",
+          "integer_range",
+          "min",
+          {
+            "node": 1
+          },
+          "0",
+          "max",
+          "1"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "int",
+        "lower": "0",
+        "upper": "1"
+      },
+      "fact": {
+        "kind": "text_plan_type",
+        "position": 0,
+        "role": "source"
+      }
+    },
+    {
+      "application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 21
+          },
+          {
+            "node": 10
+          },
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "checked_application": {
+        "package": "analyze-unit",
+        "path": [
+          "expression",
+          "binary",
+          {
+            "node": 21
+          },
+          {
+            "node": 10
+          },
+          "filament.op.integer.eq",
+          "binary",
+          {
+            "node": 0
+          },
+          {
+            "node": 0
+          }
+        ],
+        "ordinal": 0
+      },
+      "occurrence": {
+        "role": "expression",
+        "ordinal": 0
+      },
+      "source_map_entry": {
+        "node_id": {
+          "package": "analyze-unit",
+          "path": [
+            "expression",
+            "binary",
+            {
+              "node": 21
+            },
+            {
+              "node": 10
+            },
+            "filament.op.integer.eq",
+            "binary",
+            {
+              "node": 0
+            },
+            {
+              "node": 0
+            }
+          ],
+          "ordinal": 0
+        },
+        "role": "expression",
+        "ordinal": 0,
+        "regions": [
+          {
+            "source": {
+              "authority": "test",
+              "identity": "analyze-unit"
+            },
+            "start": 833,
+            "end": 842
+          }
+        ]
+      },
+      "structural_key": {
+        "package": "analyze-unit",
+        "path": [
+          "bounded_domain",
+          "integer_range",
+          "min",
+          {
+            "node": 1
+          },
+          "0",
+          "max",
+          "1"
+        ],
+        "ordinal": 0
+      },
+      "structural_node": {
+        "package": "analyze-unit",
+        "path": [
+          "bounded_domain",
+          "integer_range",
+          "min",
+          {
+            "node": 1
+          },
+          "0",
+          "max",
+          "1"
+        ],
+        "ordinal": 0
+      },
+      "owner": null,
+      "value_type": {
+        "kind": "int",
+        "lower": "0",
+        "upper": "1"
+      },
+      "fact": {
+        "kind": "text_plan_type",
+        "position": 1,
+        "role": "source"
+      }
+    }
+  ],
+  "source_units": []
+}

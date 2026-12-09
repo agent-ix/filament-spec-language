@@ -80,6 +80,8 @@ pub enum Code {
     IoError,
     /// The closed command request is malformed.
     InvalidRequest,
+    /// A supplied result violates the existing result contract (FR-990).
+    InvalidResult,
     /// A command's selected identifier is invalid.
     InvalidIdentifier,
     /// A typed command result could not be serialized.
@@ -141,6 +143,8 @@ pub enum Code {
     InvalidModelBinding,
     /// Native runtime artifact structure or selected runtime data is invalid.
     InvalidRuntimeInput,
+    /// One selected source artifact identity is supplied with different bytes.
+    IdentityContentConflict,
     /// An invocation result or value is unavailable in the requested access form.
     WrongSnapshot,
     /// Native types, nominal identities or operator constraints disagree.
@@ -206,6 +210,7 @@ impl Code {
         match self {
             Self::IoError => "io-error",
             Self::InvalidRequest => "invalid-request",
+            Self::InvalidResult => "invalid_result",
             Self::InvalidIdentifier => "invalid-identifier",
             Self::OutputFailure => "output-failure",
             Self::UnsupportedProjection => "unsupported_projection",
@@ -234,6 +239,7 @@ impl Code {
             Self::ConflictingDeclaration => "conflicting_declaration",
             Self::InvalidModelBinding => "invalid_model_binding",
             Self::InvalidRuntimeInput => "invalid_runtime_input",
+            Self::IdentityContentConflict => "identity_content_conflict",
             Self::WrongSnapshot => "wrong_snapshot",
             Self::IllTyped => "ill_typed",
             Self::UndefinedExpression => "undefined_expression",
@@ -264,6 +270,7 @@ impl Code {
         &[
             Self::IoError,
             Self::InvalidRequest,
+            Self::InvalidResult,
             Self::InvalidIdentifier,
             Self::OutputFailure,
             Self::UnsupportedProjection,
@@ -292,6 +299,7 @@ impl Code {
             Self::ConflictingDeclaration,
             Self::InvalidModelBinding,
             Self::InvalidRuntimeInput,
+            Self::IdentityContentConflict,
             Self::WrongSnapshot,
             Self::IllTyped,
             Self::UndefinedExpression,
@@ -722,7 +730,7 @@ pub const RESERVATION_SIZE_OVERFLOW: CatalogCode =
 /// codes (`unsupported_construct`, `unknown_required_feature`,
 /// `unsupported_projection`) and the incomplete `resource_exhausted` that
 /// this table files under `Refusal`.
-const CATALOG_CATEGORIES: [(&str, Category); 52] = [
+const CATALOG_CATEGORIES: [(&str, Category); 53] = [
     ("invalid_syntax", Category::Refusal),
     ("unsupported_construct", Category::Refusal),
     ("unknown_language", Category::Refusal),
@@ -754,6 +762,7 @@ const CATALOG_CATEGORIES: [(&str, Category); 52] = [
     ("ieee_rational_out_of_domain", Category::Refusal),
     ("wrong_snapshot", Category::Refusal),
     ("invalid_runtime_input", Category::Refusal),
+    ("invalid_model_transition", Category::Refusal),
     ("unavailable_observation", Category::Incomplete),
     ("incomplete_population", Category::Incomplete),
     ("foreign_reference", Category::Refusal),
@@ -1291,5 +1300,19 @@ mod foundation_tests {
             CatalogCode::new("runtime_invariant", "established-invariant-broken")
         );
         assert_eq!(fault.category(), Category::InternalFailure);
+    }
+    #[test]
+    #[ix_trace_rs::trace("FR-404-AC-11", "FR-990-AC-17")]
+    fn invalid_result_is_represented_with_its_existing_catalog_spelling() {
+        assert_eq!(Code::from_code("invalid_result"), Some(Code::InvalidResult));
+        assert_eq!(Code::InvalidResult.as_str(), "invalid_result");
+        assert_eq!(Code::InvalidResult.category(), Category::Refusal);
+        assert_eq!(
+            Code::all()
+                .iter()
+                .filter(|code| **code == Code::InvalidResult)
+                .count(),
+            1
+        );
     }
 }

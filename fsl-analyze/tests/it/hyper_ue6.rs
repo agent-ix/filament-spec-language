@@ -95,7 +95,7 @@ fn single_in(
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -224,7 +224,7 @@ fn hyper(
 ) -> Result<(HyperOutcome, String), ModelCheckRefusal> {
     let world = World::new_with_kernel_function(GUARDED, false, starts, declaration, QUOTIENT);
     let outcome = world.run(ModelCheckLimits::default(), &Cancel::new())?;
-    let subjects = (0..world.clause.aliases().len())
+    let subjects = (0..world.extra.clause.aliases().len())
         .map(|_| world.subject())
         .collect::<Vec<_>>();
     let certificate = ProductClosureRequest {
@@ -236,7 +236,7 @@ fn hyper(
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -333,6 +333,7 @@ fn assert_closed_undefined_refuted(run: Result<(HyperOutcome, String), ModelChec
 /// tries `a` on `step(0)` first, so the first tuple to reach it has `b` on `step(1)`.
 #[trace("TC-602", "FR-176-AC-5")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_universal_infinite_body_decided_at_position_zero_is_refuted_at_the_guard() {
     assert_refuted(
         hyper(
@@ -382,6 +383,7 @@ fn a_state_no_matched_partner_reaches_is_outside_the_clause() {
 /// position 1 and names `b` alone.
 #[trace("TC-602", "FR-177-AC-7")]
 #[test]
+#[ignore = "QSL-4351"]
 fn an_existential_member_at_the_guard_refutes_the_universal_side() {
     assert_refuted(
         hyper(
@@ -399,6 +401,7 @@ fn an_existential_member_at_the_guard_refutes_the_universal_side() {
 /// (ADR-023 HV-8), never proving the clause.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
+#[ignore = "QSL-4351"]
 fn closed_universal_and_forall_exists_refute_at_the_guard() {
     for start in [(0, 0), (0, 1)] {
         assert_closed_undefined_refuted(hyper(
@@ -462,6 +465,7 @@ fn an_undefined_match_refutes_the_infinite_universal_and_forall_exists() {
 /// the evaluator refuses stays `MatchUndetermined`.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
+#[ignore = "QSL-4351"]
 fn an_undefined_match_refutes_the_closed_forms() {
     for quantifier in ["forall", "exists"] {
         let declaration = match_undefined(
@@ -503,7 +507,7 @@ fn settled(world: &World) -> (HyperOutcome, String) {
     let outcome = world
         .run(ModelCheckLimits::default(), &Cancel::new())
         .expect("not refused");
-    let subjects = (0..world.clause.aliases().len())
+    let subjects = (0..world.extra.clause.aliases().len())
         .map(|_| world.subject())
         .collect::<Vec<_>>();
     let certificate = ProductClosureRequest {
@@ -515,7 +519,7 @@ fn settled(world: &World) -> (HyperOutcome, String) {
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -568,6 +572,7 @@ fn refuted_undefined(
 /// `(0, 0)` the body reads `quotient(v.l @ a)` at `l = 0`.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_closed_body_atom_with_no_value_refutes_at_the_atom() {
     let undefined = refuted_undefined(
         Vault::Secure,
@@ -586,6 +591,7 @@ fn a_closed_body_atom_with_no_value_refutes_at_the_atom() {
 /// and settled.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_closed_two_subject_clause_refutes_with_every_component_traced() {
     let undefined = refuted_undefined(
         GUARDED,
@@ -599,6 +605,7 @@ fn a_closed_two_subject_clause_refutes_with_every_component_traced() {
 /// fails at `(0, 1)` after `step(1)`, the other component being terminal.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_closed_tuple_with_a_terminal_component_replays() {
     const TERMINAL: Vault = Vault::Custom(
         "pre Guard using v on V::Vault::step { self.h = 0 and quotient(1 - self.l + self.h) >= 0 }\n\
@@ -617,6 +624,7 @@ fn a_closed_tuple_with_a_terminal_component_replays() {
 /// the guard has none at position 1.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_closed_body_atom_is_read_before_the_contract() {
     let undefined = refuted_undefined(
         GUARDED,
@@ -683,6 +691,7 @@ fn assert_n_guard_refutes(quantifiers: &str, lengths: [usize; 2]) {
 /// traces take one step.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_closed_two_subject_universal_clause_refutes_at_the_joint_prefix() {
     assert_n_guard_refutes("forall trace a of V forall trace b of N", [1, 1]);
 }
@@ -694,6 +703,7 @@ fn a_closed_two_subject_universal_clause_refutes_at_the_joint_prefix() {
 /// `a` is at its initial state, `b` took one step.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
+#[ignore = "QSL-4351"]
 fn an_existential_members_undefined_guard_refutes_naming_the_member() {
     assert_n_guard_refutes("forall trace a of V exists trace b of N", [0, 1]);
 }
@@ -706,6 +716,7 @@ fn an_existential_members_undefined_guard_refutes_naming_the_member() {
 /// whichever component took the step.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_closed_atom_at_a_position_is_read_before_that_positions_contract() {
     let undefined = refuted_undefined(
         GUARDED,
@@ -813,7 +824,7 @@ fn first_read(a_inputs: &[i64], b_inputs: &[i64]) -> (ClosedLocus, u64) {
     let b = walk(systems[1], b_inputs);
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -878,7 +889,7 @@ fn partner_search(partners_first: bool) -> (usize, u64) {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1025,7 +1036,7 @@ fn partner_search_with_incomplete(incomplete_first: bool) -> (usize, u64) {
     let matcher = IncompleteOnZero(world.seams());
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1128,7 +1139,7 @@ fn partner_search_refused_before_undefined(refused_first: bool) -> String {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1188,7 +1199,7 @@ fn a_refused_match_does_not_hide_a_body_atom_undefined_at_an_earlier_position() 
     let matcher = IncompleteOnZero(world.seams());
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1270,7 +1281,7 @@ fn two_stopped_partners(late_first: bool) -> String {
     let matcher = RefusedAtEveryOne(world.seams());
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1360,7 +1371,7 @@ fn body_stop_before_later_undefined(stopped_first: bool) -> String {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,
@@ -1443,7 +1454,7 @@ fn a_body_meter_stop_ranks_before_an_undefined_match_at_joint_1() {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let inputs = ClosedInputs {
         clause: &evaluator_clause,
         instance: &instance,

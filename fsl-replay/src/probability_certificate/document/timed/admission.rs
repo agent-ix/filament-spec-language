@@ -737,7 +737,7 @@ fn time_lock_reachable(
 /// and the time-lock search's limit, cancellation or reading failure.
 #[implements("FR-921-AC-5")]
 #[cfg(feature = "test-support")]
-pub fn timed_certificate_route(
+pub(crate) fn timed_certificate_route(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,

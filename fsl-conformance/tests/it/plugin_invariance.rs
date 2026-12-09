@@ -9,10 +9,10 @@ use fsl_analyze::analyze::{analyze_items, AnalyzeRefusal, Engine, Engines};
 use fsl_analyze::provider::{
     provider_item, ExternalProvider, ProviderAnswer, ProviderRequest, ProviderVerdict,
 };
-use fsl_conformance::{lifecycle_matrix, run_case_with, MatrixCell};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
+use fsl_qualification::{lifecycle_matrix, run_case_with, MatrixCell};
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{Certification, ProofBasis, TerminalValue};
 use fsl_route::{
@@ -32,13 +32,20 @@ const LINKED: &str = "fsl.test-linked";
 struct Standin;
 
 impl ExternalProvider for Standin {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
-        (0..request.items().len())
-            .map(|index| {
-                ProviderAnswer::new(RequestIndex::new(index), ProviderVerdict::Proved)
-                    .expect("a valid request index produces a provider answer")
-            })
-            .collect()
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        Ok({
+            (0..request.items().len())
+                .map(|index| {
+                    ProviderAnswer::new(RequestIndex::new(index), ProviderVerdict::Proved)
+                        .expect("a valid request index produces a provider answer")
+                })
+                .collect()
+        })
     }
 }
 
@@ -239,9 +246,7 @@ fn configuration_3_runs_an_item_on_the_plugin_provider() {
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .unwrap_or_else(|refusal: AnalyzeRefusal| {
-        panic!("plugin analysis was refused: {refusal:?}")
-    });
+    .unwrap_or_else(|refusal: AnalyzeRefusal| panic!("plugin analysis was refused: {refusal:?}"));
     let terminal = records[0].terminal().expect("a terminal record");
     assert_eq!(terminal.backend().map(BackendId::as_str), Some(PLUGIN));
     assert!(matches!(

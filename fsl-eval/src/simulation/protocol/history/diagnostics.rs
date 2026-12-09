@@ -48,6 +48,13 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             published_point_nodes: RefCell::new(Vec::new()),
         }
     }
+
+    /// Borrow the actual request-wide diagnostic owner for a typed output
+    /// reservation prepared before this producer starts its frontier.
+    #[implements("FR-226-AC-13")]
+    pub fn diagnostic_budget(&self) -> &'owner DiagnosticBudget {
+        self.owner
+    }
     /// Use this request's SAME arena to project the original native family.
     /// A projection failure returns both original owners, never a replacement
     /// semantic cause or a fresh allowance.
@@ -438,8 +445,11 @@ pub(super) fn prepare_package_points<'a>(
                 original,
             ))
         })?;
-    let mut points = crate::value::PreparedDiagnosticPoints::package(world, owner)
-        .map_err(super::native::Stop::Frame)?;
+    let mut points = crate::value::PreparedDiagnosticPoints::prepare(
+        crate::value::PreparedDiagnosticPointOwner::Package(world),
+        owner,
+    )
+    .map_err(super::native::Stop::Frame)?;
     super::driver::work(owner, 1)?;
     let mut slots = prepared.0.iter();
     loop {
@@ -1103,14 +1113,16 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         visit_program_rows(owner, || keys.compensations.values(), &mut |node| {
             self.node(node, producers)
         })?;
-        visit_program_rows::<_, _, super::native::Stop>(
-            owner,
-            || keys.binders.iter(),
-            &mut |binder: &fsl_semantics::check::CheckedProtocolBinderKey| {
-                self.node(&binder.node, producers)?;
-                self.node(&binder.semantic_type, producers)
-            },
-        )?;
+        super::driver::work(owner, 1)?;
+        let mut binders = keys.binders.iter();
+        loop {
+            super::driver::work(owner, 1)?;
+            let Some(binder) = binders.next() else {
+                break;
+            };
+            self.node(&binder.node, producers)?;
+            self.node(&binder.semantic_type, producers)?;
+        }
         super::driver::work(owner, 1)?;
         let mut expressions = keys.expressions.iter();
         loop {
@@ -1118,14 +1130,16 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
             let Some(expression) = expressions.next() else {
                 return Ok(());
             };
-            visit_program_rows::<_, _, super::native::Stop>(
-                owner,
-                || expression.binders.iter(),
-                &mut |binder: &fsl_semantics::check::CheckedProtocolBinderKey| {
-                    self.node(&binder.node, producers)?;
-                    self.node(&binder.semantic_type, producers)
-                },
-            )?;
+            super::driver::work(owner, 1)?;
+            let mut binders = expression.binders.iter();
+            loop {
+                super::driver::work(owner, 1)?;
+                let Some(binder) = binders.next() else {
+                    break;
+                };
+                self.node(&binder.node, producers)?;
+                self.node(&binder.semantic_type, producers)?;
+            }
         }
     }
 

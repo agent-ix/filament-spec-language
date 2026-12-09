@@ -20,6 +20,21 @@ use crate::{
     ProductClosureRequest, ProofBasis, SettlementBasis, TerminalValue, UndefinedLocus,
 };
 
+/// A settlement refusal, keeping producer-owned instance retention outside
+/// the checker refusal type.
+#[derive(Debug, thiserror::Error)]
+pub enum ExistentialSettlementRefusal {
+    /// A refusal from the checked product certificate or its reconstruction.
+    #[error(transparent)]
+    Product(#[from] ProductClosureRefusal),
+    /// The supplied instance binding does not match its checked parameters.
+    #[error("hyper certificate input does not admit: HP-5-instance")]
+    InvalidInstance {
+        /// The untouched producer result, including its certificate and counts.
+        instance: ExistentialInstanceOutcome,
+    },
+}
+
 /// A single-existential settlement and the evidence that its replay reproduced.
 pub struct ExistentialRecord {
     /// The FR-169 terminal record.
@@ -59,7 +74,7 @@ pub fn settle_existential(
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-) -> Result<ExistentialRecord, ProductClosureRefusal> {
+) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
     settle_existential_from(request, instance, method, output_owner, cancel)
 }
 
@@ -75,7 +90,7 @@ pub fn settle_package_existential(
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-) -> Result<ExistentialRecord, ProductClosureRefusal> {
+) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
     settle_existential_from(request, instance, method, output_owner, cancel)
 }
 
@@ -137,7 +152,7 @@ fn settle_existential_from(
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-) -> Result<ExistentialRecord, ProductClosureRefusal> {
+) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
     let clause = original.hyper_clause()?;
     let request = ExistentialRequest {
         original,
@@ -162,10 +177,10 @@ fn bind_instance(
         ExistentialInstanceOutcome,
         Vec<fsl_eval::model_subject::ModelInstance>,
     ),
-    ProductClosureRefusal,
+    ExistentialSettlementRefusal,
 > {
     if parameters.len() != instance.instance.len() {
-        return Err(ProductClosureRefusal::InvalidExistentialInstance { instance });
+        return Err(ExistentialSettlementRefusal::InvalidInstance { instance });
     }
     let over = parameters
         .iter()
@@ -185,9 +200,9 @@ fn bind_instance(
     match over {
         Ok(over) => Ok((instance, over)),
         Err(ProductClosureRefusal::Input("HP-5-instance")) => {
-            Err(ProductClosureRefusal::InvalidExistentialInstance { instance })
+            Err(ExistentialSettlementRefusal::InvalidInstance { instance })
         }
-        Err(refusal) => Err(refusal),
+        Err(refusal) => Err(refusal.into()),
     }
 }
 
@@ -198,12 +213,12 @@ fn settle_existential_read(
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-) -> Result<ExistentialRecord, ProductClosureRefusal> {
+) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
     let clause = request.clause()?;
     let owned = request.original.model_subjects();
     let subjects = owned.as_slice();
     let [subject] = subjects else {
-        return Err(ProductClosureRefusal::Input("HP-5-subject"));
+        return Err(ProductClosureRefusal::Input("HP-5-subject").into());
     };
     let alias = clause
         .aliases()
@@ -232,7 +247,9 @@ fn settle_existential_read(
             ExistentialOutcome::ClosedWitnessed { .. } | ExistentialOutcome::Trapped { .. }
         )
     {
-        return settle_closed(request, &system, over, instance, method, cancel);
+        return Ok(settle_closed(
+            request, &system, over, instance, method, cancel,
+        )?);
     }
     let mut evidence = None;
     let mut undefined = None;
@@ -286,7 +303,7 @@ fn settle_existential_read(
                 .as_ref()
                 .ok_or(ProductClosureRefusal::Input("HP-5-certificate"))?;
             if proof.instance != binding {
-                return Err(ProductClosureRefusal::Input("HP-5-certificate-instance"));
+                return Err(ProductClosureRefusal::Input("HP-5-certificate-instance").into());
             }
             let row = match request.check_certificate(proof, &method.limits, cancel)? {
                 ProductClosureCheck::Accepted => replay(
@@ -322,7 +339,8 @@ fn settle_existential_read(
                             return Err(ProductClosureRefusal::OutputAdmission {
                                 rejection: crate::CertificateRejection { rule, at },
                                 failure,
-                            });
+                            }
+                            .into());
                         }
                     };
                     Row::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
@@ -381,7 +399,7 @@ fn settle_existential_read(
             fingerprint_key_inputs,
         }),
         ExistentialOutcome::ClosedWitnessed { .. } => {
-            return Err(ProductClosureRefusal::Input("HP-5-closed-witness"));
+            return Err(ProductClosureRefusal::Input("HP-5-closed-witness").into());
         }
         ExistentialOutcome::Trapped { stem } => replay(
             GraphEvidence::Trap {
@@ -632,7 +650,7 @@ fn settle_closed(
                             )
                         }
                         Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
-                            return Err(refusal)
+                            return Err(refusal.into())
                         }
                         Err(_) => Row::stopped_run(IncompleteCause::ResourceExhausted, None),
                         _ => Row::failed(),
@@ -651,13 +669,13 @@ fn settle_closed(
                         }
                         Ok(true) => Row::failed(),
                         Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
-                            return Err(refusal)
+                            return Err(refusal.into())
                         }
                         Err(_) => Row::stopped_run(IncompleteCause::ResourceExhausted, None),
                     }
                 }
                 // `settle_existential` diverts only the two closed outcomes here.
-                _ => return Err(ProductClosureRefusal::Input("HP-5-closed-outcome")),
+                _ => return Err(ProductClosureRefusal::Input("HP-5-closed-outcome").into()),
             }
         }
     };
@@ -734,8 +752,7 @@ mod source_refusal_tests {
         let witnesses = lassos.as_ptr();
         let refusal = bind_instance(instance, &[], |_| panic!("arity refusal precedes lookup"))
             .expect_err("a nonempty binding cannot match an empty parameter scope");
-        assert_eq!(refusal.allocation_requested(), None);
-        let ProductClosureRefusal::InvalidExistentialInstance { instance } = refusal else {
+        let ExistentialSettlementRefusal::InvalidInstance { instance } = refusal else {
             panic!("the exact source must accompany its typed invalid binding refusal")
         };
         assert_eq!(instance.instance.as_ptr(), binding);

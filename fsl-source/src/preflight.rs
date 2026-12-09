@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-030: distinguish input ceilings, profile skew and foreign Quire context.
 
-use super::{Limits, Selection, SemanticContext, Source, CONTRACT_VERSION};
+use super::{SemanticContext, Source, SourceReadLimits, SourceSelection, CONTRACT_VERSION};
 use fsl_foundation::Code;
 
 /// Failure before invoking Quire, with a typed discriminator and actual context.
@@ -76,8 +76,8 @@ impl PreflightFailure {
 pub(super) fn check(
     original: &Source,
     context: &SemanticContext,
-    selection: &Selection,
-    limits: Limits,
+    selection: &SourceSelection,
+    limits: SourceReadLimits,
 ) -> Result<(), Box<PreflightFailure>> {
     let actual = original.text().len();
     let maximum = limits.source_bytes;

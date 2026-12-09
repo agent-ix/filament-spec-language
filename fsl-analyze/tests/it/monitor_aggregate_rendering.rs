@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-283: aggregate names come from actual caller regions or checked components.
 
+use crate::shared_world::ModelDocuments;
 use filament_exact::{Cancel, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
@@ -22,7 +23,7 @@ use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{document, Documents, UNLIMITED};
+use crate::counter::{document, UNLIMITED};
 
 const PATH: &str = "aggregate-rendering.native";
 const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
@@ -49,7 +50,7 @@ fn unit_text(profile: &str, model: &str, body: &str) -> String {
     )
 }
 
-fn compile(documents: &Documents, text: &str, clock: ClockConfiguration) -> Compiled {
+fn compile(documents: &ModelDocuments, text: &str, clock: ClockConfiguration) -> Compiled {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
@@ -87,19 +88,22 @@ fn compile(documents: &Documents, text: &str, clock: ClockConfiguration) -> Comp
         declaration.span(),
         clock,
     )];
-    let unit = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        "fixture".to_owned(),
-        &StateClauseExecutionPoints::new(),
-        spine::SourceInputs {
+    let unit = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&StateClauseExecutionPoints::new()),
+        },
+        fsl_replay::spine::UnitCheckOptions {
             temporal_selections: &selections,
             check_mode: Some(CheckMode::Kernel),
-            ..spine::SourceInputs::default()
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
         },
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
     )
     .expect("the actual source checks")
     .into_value();
@@ -108,7 +112,7 @@ fn compile(documents: &Documents, text: &str, clock: ClockConfiguration) -> Comp
     Compiled { unit, sources }
 }
 
-fn event(documents: &Documents, body: &str) -> Compiled {
+fn event(documents: &ModelDocuments, body: &str) -> Compiled {
     compile(
         documents,
         &unit_text(EVENT, "test/counter", body),
@@ -217,7 +221,7 @@ fn assert_rendered_uses(compiled: &Compiled, uses: &[(usize, spine::RenderedClau
 }
 
 fn monitor_samples(
-    documents: &Documents,
+    documents: &ModelDocuments,
     compiled: &Compiled,
     sources: &[Source],
 ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
@@ -302,7 +306,7 @@ fn assert_shortage(
 #[trace("TC-1295", "FR-283-AC-19")]
 #[test]
 fn unique_and_identical_shared_aggregates_keep_exact_caller_text_and_shortage() {
-    let documents = Documents::new(document(false));
+    let documents = ModelDocuments::new(document(false));
     let atom = "count over past[0,9] min_count 2 >= 1";
     for (body, uses) in [(atom.to_owned(), 1), (format!("({atom}) and ({atom})"), 2)] {
         let compiled = event(&documents, &body);
@@ -317,7 +321,7 @@ fn unique_and_identical_shared_aggregates_keep_exact_caller_text_and_shortage() 
 #[trace("TC-1295", "FR-283-AC-19")]
 #[test]
 fn shared_aggregate_names_keep_each_authored_use_without_changing_the_result() {
-    let documents = Documents::new(document(false));
+    let documents = ModelDocuments::new(document(false));
     for atom in [
         "count over past[0, 9] min_count 2 >= 1",
         "sum of e.v over past[0, 9] min_count 2 <= 15",
@@ -349,7 +353,7 @@ fn shared_aggregate_names_keep_each_authored_use_without_changing_the_result() {
 #[trace("TC-1295", "FR-283-AC-19")]
 #[test]
 fn omitted_min_count_and_reformatted_filter_share_identity_but_keep_authored_names() {
-    let documents = Documents::new(document(false));
+    let documents = ModelDocuments::new(document(false));
     let first = "count where holds(e.v > 1) over past[0,9] >= 1";
     let second = "count where holds( e.v>1 ) over past[ 0 , 9 ] min_count 1 >= 1";
     for body in [
@@ -387,8 +391,8 @@ const DURATION_FIRST: &str = "count where holds(e.v > 1) over past[0 Config::s, 
 const DURATION_SECOND: &str =
     "count where holds( e.v>1 ) over past[ 0 Config::ms , 3000 Config::ms ] min_count 1 >= 1";
 
-fn duration_case() -> (Documents, Compiled) {
-    let documents = Documents::new(config_units_document());
+fn duration_case() -> (ModelDocuments, Compiled) {
+    let documents = ModelDocuments::new(config_units_document());
     let compiled = compile(
         &documents,
         &unit_text(
@@ -441,7 +445,7 @@ fn equivalent_config_duration_bounds_share_identity_but_keep_authored_names() {
 #[trace("TC-1295", "FR-283-AC-19")]
 #[test]
 fn aggregate_names_never_replace_missing_or_invalid_selected_caller_sources() {
-    let documents = Documents::new(document(false));
+    let documents = ModelDocuments::new(document(false));
     let first = "count where holds(e.v > 1) over past[0,9] >= 1";
     let second = "count where holds( e.v>1 ) over past[ 0 , 9 ] min_count 1 >= 1";
     let compiled = event(&documents, &format!("({first}) and ({second})"));
@@ -547,6 +551,7 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
         }),
     };
     let report = spine::run_package_temporal(&spine::PackageTemporalRequest {
+        bounds: Default::default(),
         package: compiled.unit.package(),
         packages: &documents.packages,
         model_limits: ModelNormalizationLimits::default(),

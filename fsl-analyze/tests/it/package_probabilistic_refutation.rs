@@ -52,7 +52,7 @@ fn enum_fixture() -> (String, Vec<u8>) {
         fsl_foundation::SourceIdentity::new("test", "link/spec"),
         "spec.fspec",
         enum_source,
-        cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the enum model source parses");
     let compiled =
@@ -390,6 +390,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     );
     let settled = settle_run(
         AnalyzeRun {
+            source_observation: None,
             selections: &[],
             package: checked,
             binding,
@@ -783,8 +784,11 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     let witness = found.evidence();
     assert!(!witness.paths.is_empty());
     let simulation = world.subject().simulation;
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the same checked owner emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the same checked owner emits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted =
         fsl_package::admit_checked_package(emission.package().bytes(), simulation.packages, limits)

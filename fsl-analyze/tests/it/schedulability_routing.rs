@@ -3,6 +3,7 @@
 //! FR-290 kind `schedulability`, and FR-075's request writer routes it to EN-7,
 //! the backend for claims without a checked release-backed task product.
 
+use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::schedulability::manifest;
@@ -80,40 +81,27 @@ const CTL: &str = "language \"ix:native\" edition \"1-draft\";\n\
      response Twelve on Ctl.c <= 12 ms under fixed_priority;\n\
      response Eleven on Ctl.c <= 11 ms under fixed_priority;\n";
 
-/// The checked `Ctl` package, its empty model input and snapshots, and the
-/// provision of its one source.
-struct World {
-    package: fsl_package::CheckedPackage,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
-    snapshots: fsl_semantics::model::observation::DocumentProvision,
+/// What this file holds next to the shared world.
+pub(crate) struct RoutingExtra {
     provision: fsl_analyze::analyze::SourceProvision,
 }
 
+/// The checked `Ctl` package, its empty model input and snapshots, and the
+/// provision of its one source.
+pub(crate) type World = crate::shared_world::World<RoutingExtra>;
+
 fn checked_graph(source: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model documents");
-    let parsed = fsl_cst::parse(
-        &fsl_cst::ParserContext::new(),
-        fsl_foundation::SourceIdentity::new("agent-ix", "test:schedulability-routing"),
-        "ctl.native",
-        source.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 reads the unit");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = fsl_semantics::model::intake::admit_unit(
-        &unit.selections().models,
-        &packages,
-        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-    )
-    .expect("no model selection");
-    fsl_semantics::check::PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "fixture".to_owned(),
-        unit,
-        models,
+    shared_world::declarations(
+        source,
+        &UnitSource {
+            authority: "agent-ix",
+            identity: "test:schedulability-routing",
+            path: "ctl.native",
+        },
+        "fixture",
+        &ModelDocuments::without_models().packages,
+        OperationClauses::Unparsed,
         Vec::new(),
     )
     .expect("the unit assembles")
@@ -130,17 +118,14 @@ impl World {
     }
 
     fn from_source(source: &str) -> Self {
-        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-            .expect("no model documents");
         let graph = checked_graph(source).expect("the unit checks");
+        let provision =
+            fsl_analyze::analyze::SourceProvision::single(graph.source(), source.as_bytes());
         Self {
-            provision: fsl_analyze::analyze::SourceProvision::single(
-                graph.source(),
-                source.as_bytes(),
-            ),
             package: fsl_package::CheckedPackage::link(graph),
-            packages,
-            snapshots: fsl_semantics::model::observation::DocumentProvision::new(),
+            documents: ModelDocuments::without_models(),
+            initial: Vec::new(),
+            extra: RoutingExtra { provision },
         }
     }
 
@@ -165,7 +150,7 @@ impl World {
         name: &str,
     ) -> fsl_analyze::analyze::NegotiatedItem {
         use fsl_analyze::analyze::{ClaimItem, NegotiatedItem};
-        use fsl_route::routing::Disposition;
+        use fsl_route::routing::RouteDisposition;
         use fsl_route::{CandidateOutcome, NegotiationCause};
         let checked = self
             .package
@@ -203,7 +188,7 @@ impl World {
                     item.candidates = vec![candidate.clone()];
                     return NegotiatedItem {
                         item,
-                        disposition: Disposition::Supported(candidate),
+                        disposition: RouteDisposition::Supported(candidate),
                         diagnostic: None,
                     };
                 }
@@ -215,8 +200,10 @@ impl World {
             CandidateOutcome::UnknownBackend(id) => NegotiationCause::UnknownBackend(id.clone()),
         };
         let (disposition, diagnostic) = (
-            Disposition::Unsupported,
-            Some(fsl_analyze::analyze::Diagnostic::new(cause.code())),
+            RouteDisposition::Unsupported,
+            Some(fsl_analyze::analyze::DispositionDiagnostic::new(
+                cause.code(),
+            )),
         );
         NegotiatedItem {
             item,
@@ -236,12 +223,12 @@ impl World {
             &self.package,
             &AnalyzeRequest {
                 binding: SubjectBinding {
-                    packages: &self.packages,
-                    snapshots: &self.snapshots,
+                    packages: &self.documents.packages,
+                    snapshots: &self.documents.snapshots,
                     initial: Vec::new(),
                     universes: Vec::new(),
                 },
-                provision: self.provision.clone(),
+                provision: self.extra.provision.clone(),
                 items,
                 certification: Default::default(),
                 invocation: None,
@@ -374,7 +361,7 @@ fn registry_route_matches_direct_call() {
     for item in &items {
         assert_eq!(
             item.disposition,
-            fsl_route::routing::Disposition::Supported(fsl_route::Candidate::new(
+            fsl_route::routing::RouteDisposition::Supported(fsl_route::Candidate::new(
                 fsl_foundation::BackendId::new("en-7")
             ))
         );
@@ -489,7 +476,7 @@ fn without_en7_a_schedulability_claim_has_no_engine() {
     let unrouted = world.routed(&registry_of(&without), 0, "Twelve");
     assert_eq!(
         unrouted.disposition,
-        fsl_route::routing::Disposition::Unsupported
+        fsl_route::routing::RouteDisposition::Unsupported
     );
     let full = fsl_analyze::analyze::Engines::fsl().expect("the engines register");
     let routed = world.routed(&registry_of(&full), 1, "Twelve");
@@ -638,8 +625,11 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
         );
     }
 
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the checked claims emit");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked claims emit");
     let admitted = match filament_contract_model::CheckedPackageV2::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),

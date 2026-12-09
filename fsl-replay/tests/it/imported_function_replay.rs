@@ -16,6 +16,7 @@ use fsl_replay::{
     WitnessValue,
 };
 use ix_trace_rs::trace;
+use serde_json::json;
 use std::collections::BTreeMap;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -40,6 +41,22 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     result_units: u64::MAX,
     projection_bytes: u64::MAX,
 };
+
+const OBSERVATION_IDENTITY: &str = "ix://test/observation/imported-function-replay";
+
+fn source_documents() -> Vec<Vec<u8>> {
+    let invocation = fsl_replay::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: OBSERVATION_IDENTITY.to_owned(),
+    };
+    fsl_replay::test_support::function_source_documents(&invocation, &observation)
+}
 
 fn id(name: &str) -> Identifier {
     Identifier::new(name).expect("an identifier")
@@ -187,6 +204,10 @@ fn request(
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
         }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: OBSERVATION_IDENTITY.to_owned(),
+        }),
         source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -202,7 +223,7 @@ fn request(
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision,
-        documents: vec![],
+        documents: source_documents(),
     }
 }
 

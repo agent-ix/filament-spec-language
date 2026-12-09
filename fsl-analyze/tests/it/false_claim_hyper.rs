@@ -13,7 +13,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::hyper::{BodySense, HyperInputs, HyperProduct};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::{Limits, TransitionSystem};
+use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
 use fsl_replay::{
     check_product_closure, product_state_key, CertificateRule, Component, ComponentWitness,
     HyperOutcome, ModelCheckLimits, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
@@ -59,9 +59,9 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
     let seams = world.seams();
     let cancel = Cancel::new();
     let instance = instance();
-    let evaluator_clause = world.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause.evaluator_view();
     let mut product = HyperProduct::new(HyperInputs {
-        systems: vec![&system; world.clause.quantifiers().len()],
+        systems: vec![&system; world.extra.clause.quantifiers().len()],
         instance: &instance,
         body: evaluator_clause.formula(),
         profile: evaluator_clause.profile(),
@@ -79,7 +79,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
     product.start().expect("the initial states read");
     let explored = fsl_analyze::model_check::retain(
         &product,
-        Limits {
+        ExplorationLimits {
             max_states: usize::MAX,
             max_transitions: usize::MAX,
         },
@@ -128,7 +128,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.clause)
+            claim: (&world.extra.clause)
                 .assembled_occurrence()
                 .expect("authored claim occurrence")
                 .clone(),

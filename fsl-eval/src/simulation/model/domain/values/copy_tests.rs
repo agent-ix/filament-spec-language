@@ -19,7 +19,8 @@ use super::text_tests::{CopyAdmission, LIMITS};
 use super::Values;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use crate::simulation::EncodingRefusal;
-use crate::value::{CheckedPackageEvaluation, QualifiedName};
+use crate::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 
 pub(super) fn with_native_routes(use_value: impl FnMut(&str, Value)) {
     with_named_native_routes(&["wide", "small", "zero", "ratio", "authored"], use_value);

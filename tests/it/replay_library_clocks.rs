@@ -118,6 +118,20 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
         located.package_id.as_str(),
         emitted["name"].as_str().unwrap()
     );
+    let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: AUTHORITY.to_owned(),
+        identity: "test:replay-library-clocks/observation".to_owned(),
+    };
+    let documents = crate::support::replay_source_documents::function_source_documents(
+        &invocation,
+        &observation,
+    );
     ReplayRequestWire {
         certificate: None,
         package: canonical(package),
@@ -129,18 +143,9 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
         }],
         replay_target: RequestTargetWire::function(selected, located.site.declaration.clone()),
         source: ReplaySource::Input(Vec::new()),
-        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
-        source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
+        invocation: Some(invocation.clone()),
+        observation: Some(observation),
+        source_invocation: Some(invocation),
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "fr-640-ac-11".to_owned(),
         state_environment: StateEnvironment::default(),
@@ -161,7 +166,7 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
                 library_text().into_bytes(),
             ),
         ],
-        documents: Vec::new(),
+        documents,
     }
 }
 
@@ -174,11 +179,19 @@ fn clock_selection_cause(refusal: &CompileRefusal) -> Option<ClockSelectionCause
 }
 
 fn refused(package: &Value, program: &str, cause: ClockSelectionCause, pointer: &str) {
-    let refusal = replay(
-        request(package, program),
+    let wire = request(package, program);
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    let refusal = replay(fsl_replay::ReplayJob::new(
+        wire,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
-    )
+        &mut output_owner,
+    ))
     .expect_err("the recorded clocks do not serve the library");
     let (refusal, actual_pointer) = match refusal {
         ReplayRefusal::Recompile { refusal, pointer } => (refusal, pointer),
@@ -208,11 +221,19 @@ fn replay_recovers_a_library_only_clock_from_the_proving_package() {
         json!([{"clock_name": "lib-ms",
             "clock": {"kind": "timestamped_event", "timestamp_unit": "ms"}}])
     );
-    let result = replay(
-        request(&package, PROGRAM),
+    let wire = request(&package, PROGRAM);
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    let result = replay(fsl_replay::ReplayJob::new(
+        wire,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
-    )
+        &mut output_owner,
+    ))
     .expect("the library recompiles under the recorded clock");
     let ReplayResult::Input(input) = result else {
         panic!("an input replay");

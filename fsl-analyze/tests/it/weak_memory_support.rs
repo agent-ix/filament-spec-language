@@ -32,9 +32,9 @@ use fsl_eval::simulation::Location;
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    replay_protocol_trace, settle_protocol_check, ModelCheckItem, ModelCheckLimits,
-    ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult, ModelTraceSubject,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, TemporalCounterexample,
+    settle_protocol_check, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord,
+    ModelTraceReplayResult, ModelTraceSubject, ProtocolTraceSubject, ReplayLimits, ReplayRefusal,
+    TemporalCounterexample,
 };
 use fsl_route::model_request::ModelRequest;
 
@@ -141,14 +141,21 @@ impl Case {
                     .is_some_and(|native| native.is_complete()),
                 "the actual native frontier must Complete on these unchanged SIX fixtures"
             );
-            let native = fsl_analyze::analyze::try_project_native_protocol_record(original)
-                .unwrap_or_else(|_| panic!("actual native Complete cause phase"));
+            let (record, outcome, previous, reservation) = original;
+            let native = fsl_analyze::analyze::try_project_native_protocol_record((
+                record,
+                outcome,
+                previous,
+                reservation,
+            ))
+            .unwrap_or_else(|_| panic!("actual native Complete cause phase"));
             let (record, outcome, previous, _unused_reservation) =
                 fsl_analyze::analyze::try_record_native_protocol_record(native)
                     .unwrap_or_else(|_| panic!("same original inline/reserved output owner"));
             assert!(previous.is_none());
             assert!(matches!(outcome, Some(Ok(_))));
-            let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
+            let fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) = record.settlement
+            else {
                 panic!("these same supported SIX fixtures settle actual terminals");
             };
             terminal
@@ -203,7 +210,7 @@ impl Case {
         >,
         Option<Result<fsl_replay::OutcomeItem, fsl_replay::OutcomeItemError>>,
         Option<fsl_replay::RecordedDiagnosticStream>,
-        Option<fsl_replay::DiagnosticStreamReservation>,
+        Option<Result<fsl_replay::DiagnosticStreamReservation, fsl_foundation::budget::BudgetStop>>,
     ) {
         let engine = fsl_analyze::analyze::Engine::model_check().expect("actual EN-1 registry");
         fsl_analyze::analyze::settle_protocol_item_retaining_native(

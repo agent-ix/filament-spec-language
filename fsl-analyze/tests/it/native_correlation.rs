@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! SC Send/Receive/Attempt correlation over one object and immutable relationship extents.
 
+use crate::shared_world::ModelDocuments;
 use std::collections::BTreeMap;
 
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLimits};
@@ -12,7 +13,6 @@ use fsl_eval::simulation::protocol::{
     ProtocolTransition, ResolvedMemory, Sc, StepKind,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
-use fsl_model_intake::package_input;
 use fsl_package::{
     AnalysisView, BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits,
 };
@@ -21,13 +21,13 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
-use crate::fill::{self, Documents, Reached, PACKAGE};
+use crate::fill::{self, Reached, PACKAGE};
 
 struct Fixture {
     model: Vec<u8>,
     body: String,
     checked: CheckedPackage,
-    documents: Documents,
+    documents: ModelDocuments,
     initial: DocumentRef,
 }
 
@@ -149,7 +149,8 @@ impl Fixture {
         let bytes = serde_json::to_vec(&snapshot).expect("snapshot bytes");
         let initial = fsl_semantics::model::observation::document_reference(&bytes)
             .expect("snapshot identity");
-        let documents = Documents {
+        let documents = ModelDocuments {
+            document: model.clone(),
             packages: fsl_model_intake::package_input([model.as_slice()]).expect("model admits"),
             snapshots: BTreeMap::from([(initial.clone(), bytes)]),
         };
@@ -177,8 +178,11 @@ impl Fixture {
         carrier: bool,
         inspect: impl FnOnce(&ProtocolSubject<'_>, &ProtocolSubject<'_>),
     ) {
-        let emission =
-            fsl_package::emit_checked(&self.checked, EmitLimits::fixture()).expect("emission");
+        let emission = fsl_package::emit(
+            &self.checked,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emission");
         let mut evidence = emission.evidence().clone();
         evidence
             .insert_domain_package_document(PACKAGE, self.model.as_slice())
@@ -957,8 +961,11 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
         .expect("empty legacy group");
         assert!(has_step(&fill::reachable(&system), StepKind::Receive));
     });
-    let emission =
-        fsl_package::emit_checked(&correlated.checked, EmitLimits::fixture()).expect("emission");
+    let emission = fsl_package::emit(
+        &correlated.checked,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emission");
     let mut evidence = emission.evidence().clone();
     evidence
         .insert_domain_package_document(PACKAGE, correlated.model.as_slice())
@@ -1125,8 +1132,11 @@ fn replay_both(
         None,
         ReplayLimits::default(),
     ));
-    let emission =
-        fsl_package::emit_checked(&fixture.checked, EmitLimits::fixture()).expect("emission");
+    let emission = fsl_package::emit(
+        &fixture.checked,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emission");
     let admitted = crate::protocol_projection::admitted(&fixture.checked, PACKAGE, &fixture.model);
     let identities = emission
         .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())

@@ -32,7 +32,7 @@ fn hp2_and_hp3_product_spill_preserves_results() {
         &IDLE,
         &non_interference("match { a.step.Vault::step.i = b.step.Vault::step.i }"),
     );
-    assert_eq!(hp2.clause.form(), Some(&HyperForm::Universal));
+    assert_eq!(hp2.extra.clause.form(), Some(&HyperForm::Universal));
     let exact = hp2
         .run_with_search_options(None, None)
         .expect("HP-2 in memory");
@@ -42,7 +42,10 @@ fn hp2_and_hp3_product_spill_preserves_results() {
     assert_hyper_outcomes(&spilled, &exact);
 
     let hp3 = World::new(Vault::Secure, false, &STARTS, &opaque(""));
-    assert_eq!(hp3.clause.form(), Some(&HyperForm::ForallExistsSafety));
+    assert_eq!(
+        hp3.extra.clause.form(),
+        Some(&HyperForm::ForallExistsSafety)
+    );
     let exact = hp3
         .run_with_search_options(None, None)
         .expect("HP-3 in memory");
@@ -58,7 +61,7 @@ fn hp2_and_hp3_product_spill_preserves_results() {
 #[test]
 fn hp6_projected_product_spill_preserves_exact_and_fingerprint_results() {
     let hp6 = World::busy(Vault::Busy, &IDLE, &aligned(&[]));
-    assert_eq!(hp6.clause.form(), Some(&HyperForm::ProjectionAligned));
+    assert_eq!(hp6.extra.clause.form(), Some(&HyperForm::ProjectionAligned));
     for selected in [None, Some(fingerprint())] {
         let exact = hp6
             .run_with_search_options(selected, None)
@@ -78,7 +81,7 @@ fn hp5_product_closure_spill_preserves_no_witness_result() {
     let hp5_text = "hyper Possible using inf over behaviours (v: V::Vault) \
                     exists trace b of V { eventually holds(v.l @ b != v.l @ b) }";
     let hp5 = World::new(Vault::Secure, false, &STARTS, hp5_text);
-    assert_eq!(hp5.clause.form(), Some(&HyperForm::SingleExistential));
+    assert_eq!(hp5.extra.clause.form(), Some(&HyperForm::SingleExistential));
     let no_sampling = ModelCheckLimits {
         witness_samples: 0,
         ..ModelCheckLimits::default()
@@ -146,6 +149,25 @@ fn assert_hyper_outcomes(actual: &fsl_replay::HyperOutcome, expected: &fsl_repla
             },
         ) => {
             assert_eq!(certificates, expected);
+            assert_eq!(stats, expected_stats);
+        }
+        (
+            HyperOutcome::HoldsReduced {
+                certificates,
+                scope,
+                reductions,
+                stats,
+            },
+            HyperOutcome::HoldsReduced {
+                certificates: expected_certificates,
+                scope: expected_scope,
+                reductions: expected_reductions,
+                stats: expected_stats,
+            },
+        ) => {
+            assert_eq!(certificates, expected_certificates);
+            assert_eq!(scope, expected_scope);
+            assert_eq!(reductions, expected_reductions);
             assert_eq!(stats, expected_stats);
         }
         (

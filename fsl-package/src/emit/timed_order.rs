@@ -19,7 +19,6 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
-use std::str::FromStr;
 
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedTerm,
@@ -669,13 +668,9 @@ fn literal_token(kind: LiteralKind, value: &filament_contract_model::CheckedJson
     }
 }
 
+#[implements("FSpec-FR-322-AC-265")]
 fn parse_rational(spelled: &str) -> Option<Rational> {
-    let (numerator, denominator) = spelled.split_once('/').unwrap_or((spelled, "1"));
-    Rational::new(
-        Integer::from_str(numerator).ok()?,
-        Integer::from_str(denominator).ok()?,
-    )
-    .ok()
+    fsl_foundation::scalar_wire::rational(spelled)
 }
 
 fn rational(term: &CheckedTerm) -> Result<Rational, OrderFault> {

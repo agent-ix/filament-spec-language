@@ -733,8 +733,11 @@ fn secure_det_emission_keeps_original_consuming_source_regions() {
     );
     let source =
         crate::hyper_world::unit_text(None, crate::hyper_world::Vault::Secure, false, declaration);
-    let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-        .expect("the secure-det package emits");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the secure-det package emits");
     let wire: Value = serde_json::from_slice(emission.package().bytes()).expect("emission JSON");
     let rows = wire["checked_term_data"]["use_locations"]
         .as_array()

@@ -41,7 +41,10 @@ fn grant() -> DiagnosticGrant {
 struct NativeRefusal(Option<bool>);
 impl CatalogCoded for NativeRefusal {
     fn catalog_code(&self) -> CatalogCode {
-        crate::diagnostic::ALLOCATION_FAILED
+        // The projection test deliberately exercises optional payload fields;
+        // allocation-failed requires `requested` under FR-990 and is not an
+        // admissible pair for the empty-field controls below.
+        CatalogCode::new("invalid_package", "invalid-package")
     }
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         panic!("the controlled consumer must not enter the allocating legacy getter")
@@ -98,8 +101,8 @@ fn controlled_native_fields_move_into_shared_wire_without_legacy_projection() {
         );
         let wire = serde_json::to_value(&projected).unwrap();
         assert_eq!(wire["type"], "refused");
-        assert_eq!(wire["diagnostic"]["code"], "resource_exhausted");
-        assert_eq!(wire["diagnostic"]["cause"], "allocation-failed");
+        assert_eq!(wire["diagnostic"]["code"], "invalid_package");
+        assert_eq!(wire["diagnostic"]["cause"], "invalid-package");
         if shape == Some(true) {
             assert_eq!(wire["diagnostic"]["detail"], json!({"requested":"17"}));
         } else {

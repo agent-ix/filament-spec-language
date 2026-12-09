@@ -50,14 +50,20 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        let mut seen = self.0.lock().expect("the record lock");
-        seen.calls += 1;
-        seen.complete.push(complete(request));
-        crate::provider_test_support::answers(
-            request,
-            vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
-        )
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            let mut seen = self.0.lock().expect("the record lock");
+            seen.calls += 1;
+            seen.complete.push(complete(request));
+            crate::provider_test_support::answers(
+                request,
+                vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
+            )
+        })
     }
 }
 
@@ -132,27 +138,34 @@ impl fsl_analyze::provider::ExternalProvider for AccountedProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        request
-            .items()
-            .iter()
-            .map(|item| {
-                let core = fsl_replay::outcome::accounting::ItemAccounting::read_provider(json!({
-                    "request_index": item.index().get(), "settled_by":"result",
-                    "limits":{"max_cases":7},
-                    "tool":{"name":"accounting-provider","version":"2",
-                        "target":"native-test-target","solver":"test-solver",
-                        "bounds":{"max_solver_steps":7},"options":{"mode":"exact"}}
-                }))
-                .expect("typed provider-owned metadata");
-                fsl_analyze::provider::ProviderAnswer::new(
-                    item.index(),
-                    fsl_analyze::provider::ProviderVerdict::Proved,
-                )
-                .expect("the actual local request index")
-                .with_accounting(core)
-            })
-            .collect()
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            request
+                .items()
+                .iter()
+                .map(|item| {
+                    let core =
+                        fsl_replay::outcome::accounting::ItemAccounting::read_provider(json!({
+                            "request_index": item.index().get(), "settled_by":"result",
+                            "limits":{"max_cases":7},
+                            "tool":{"name":"accounting-provider","version":"2",
+                                "target":"native-test-target","solver":"test-solver",
+                                "bounds":{"max_solver_steps":7},"options":{"mode":"exact"}}
+                        }))
+                        .expect("typed provider-owned metadata");
+                    fsl_analyze::provider::ProviderAnswer::new(
+                        item.index(),
+                        fsl_analyze::provider::ProviderVerdict::Proved,
+                    )
+                    .expect("the actual local request index")
+                    .with_accounting(core)
+                })
+                .collect()
+        })
     }
 }
 

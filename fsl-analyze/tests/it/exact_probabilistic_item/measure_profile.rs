@@ -798,9 +798,9 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
         .find(|row| row["state"] == initial["state"])
         .unwrap();
     assert_eq!(initial["value"], json!({"numerator":"1","denominator":"1"}));
-    let emitted = fsl_package::emit_checked(
+    let emitted = fsl_package::emit(
         &world.package,
-        fsl_replay::spine::SpineLimits::default().package.emit(),
+        &fsl_package::EmitRequest::new(fsl_replay::spine::SpineLimits::default().package.emit()),
     )
     .unwrap();
     let simulation = world.subject().simulation;
@@ -808,6 +808,7 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
     documents.extend(simulation.snapshots.values().cloned());
     let provision = fsl_replay::ByteProvision::admit(
         world
+            .extra
             .provision
             .entries()
             .map(|(authority, identity, bytes)| {
@@ -988,10 +989,11 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
     );
     let run = settle_run(
         AnalyzeRun {
+            source_observation: None,
             selections: &[],
             package: &world.package,
             binding,
-            provision: world.provision.clone(),
+            provision: world.extra.provision.clone(),
             items,
             engines: &engines,
             limits,
@@ -1021,10 +1023,13 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
     // The result holds the certificate document in the document-held form
     // (FSpec FR-322) with the owning model; read back through the package
     // graph it is the engine's document, whose own identity names no model.
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the package emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package emits");
     let graph =
-        fsl_semantics::check::wire_id::WireGraph::of_package_bytes(emission.package().bytes())
+        fsl_semantics::check::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
             .expect("the emitted package has a graph");
     let mut resolved = graph
         .structural_value(&carrier["document"])

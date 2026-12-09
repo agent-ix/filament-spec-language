@@ -458,9 +458,9 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     assert!(
-        String::from_utf8_lossy(&world.unit).contains("q(2 - self.phase) >= 0"),
+        String::from_utf8_lossy(&world.extra.unit).contains("q(2 - self.phase) >= 0"),
         "the checked fixture carries the undefined guard: {}",
-        String::from_utf8_lossy(&world.unit)
+        String::from_utf8_lossy(&world.extra.unit)
     );
     let system = world.system();
     let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
@@ -1032,9 +1032,15 @@ fn settle_over_base_with(
             _ => None,
         })
         .expect("the unit declares one population");
-    let mut snapshot: Value =
-        serde_json::from_slice(world.snapshots.values().next().expect("one snapshot"))
-            .expect("snapshot JSON");
+    let mut snapshot: Value = serde_json::from_slice(
+        world
+            .documents
+            .snapshots
+            .values()
+            .next()
+            .expect("one snapshot"),
+    )
+    .expect("snapshot JSON");
     snapshot["populations"]
         .as_array_mut()
         .expect("snapshot populations")
@@ -1078,10 +1084,11 @@ fn settle_over_base_with(
     );
     analyze_document(
         AnalyzeRun {
+            source_observation: None,
             selections: if stated { &selections } else { &[] },
             package: &world.package,
             binding,
-            provision: SourceProvision::single(&source, &world.unit),
+            provision: SourceProvision::single(&source, &world.extra.unit),
             items,
             engines: &engines,
             limits,
@@ -2377,7 +2384,7 @@ impl NativeFr852Facts {
         Self {
             was_terminal: matches!(
                 &record.settlement,
-                fsl_analyze::analyze::Settlement::Terminal(_)
+                fsl_analyze::analyze::AnalysisSettlement::Terminal(_)
             ),
             backend_is_en1: backend.is_some_and(|backend| backend.as_str() == "en-1"),
             backend_is_en6: backend.is_some_and(|backend| backend.as_str() == "en-6"),
@@ -2446,7 +2453,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
             && selections[0]["claim"] == "UndefinedTarget"
             && selections[0]["options"]["method"] == "digital-clocks"
     });
-    let mut snapshots = world.snapshots.clone();
+    let mut snapshots = world.documents.snapshots.clone();
     if phase_two_initial {
         let snapshot = snapshots
             .values_mut()
@@ -2465,7 +2472,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
         universes: request.universes,
     };
     let source_ref = package.graph().source();
-    let provision = SourceProvision::single(source_ref, &world.unit);
+    let provision = SourceProvision::single(source_ref, &world.extra.unit);
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
     let engines = Engines::fsl().expect("the layer-A engines register");
@@ -2536,7 +2543,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
             let outcome = if let Some(graph) = record.state_graph.take() {
                 let request_index = record.request_index;
                 let mut terminal = match record.settlement {
-                    fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal,
+                    fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) => terminal,
                     other => panic!("the graph item is terminal: {other:?}"),
                 };
                 let backend = terminal
@@ -2982,3 +2989,59 @@ fn fr852_gap_digital_clocks_declines_with_invalid_input_for_all_sources() {
         );
     }
 }
+
+/// A terminal reading that exhausts the evaluation meter returns no graph,
+/// naming the stop, and never a graph that reads the state as defined.
+#[trace("TC-2412", "FR-852-AC-35")]
+#[test]
+fn a_stopped_terminal_reading_refuses_the_graph() {
+    use filament_exact::{Cancel, ScalarLimits};
+    use fsl_analyze::zone_check::{explore_timed_state_graph, ZoneCheckLimits, ZoneCheckRefusal};
+    use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
+
+    // Every conjunct is true, so the whole predicate is read at each
+    // terminal state, at far more work than any guard or invariant.
+    let costly = vec!["self.phase >= 0"; 64].join(" and ");
+    let terminal = format!("\nterminal Done using v on M when {{ {costly} }};\n");
+    let explore = |declarations: &str, work_units| {
+        let source = unit(false) + declarations;
+        let body = source
+            .split_once("model M = \"test/timed\";\n")
+            .map(|(_, body)| body)
+            .expect("the timed fixture has a model declaration");
+        let world = crate::timed_world::world(
+            &crate::zone_search::rpc_document(),
+            crate::zone_search::TIMED,
+            body,
+        );
+        let system = ModelSystem::new(ModelSimulationRequest {
+            meter: ScalarLimits {
+                work_units,
+                ..crate::timed_world::METER
+            },
+            ..world.request()
+        })
+        .expect("the system admits");
+        let timed = TimedSystem::new(&system, "M").expect("timed subject");
+        explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
+            .map(|graph| graph.nodes.len())
+            .map_err(Box::new)
+    };
+    assert!(explore(&terminal, crate::timed_world::METER.work_units).is_ok());
+    // The budget covers the subject without the declaration, so the stop
+    // below is the terminal reading's.
+    assert!(explore("", COSTLY_TERMINAL_BUDGET).is_ok());
+    let refused = explore(&terminal, COSTLY_TERMINAL_BUDGET);
+    let Some(ZoneCheckRefusal::NativeConstruction(stop)) = refused.as_ref().err().map(Box::as_ref)
+    else {
+        panic!("the stopped reading refuses the exploration: {refused:?}");
+    };
+    assert_eq!(
+        stop.cause.to_string(),
+        "resource_exhausted/insufficient-next-charge"
+    );
+}
+
+/// Work units that cover every step of the subject above but not its terminal
+/// predicate.
+const COSTLY_TERMINAL_BUDGET: u64 = 100;

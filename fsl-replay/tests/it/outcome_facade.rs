@@ -182,18 +182,20 @@ mod determinism {
             default_accounting(spine::DEFAULT_WORK_UNITS),
             Default::default(),
         );
-        let mut result = spine::run(
-            SourceIdentity::new("agent-ix", "test:determinism"),
-            "fixture".to_owned(),
-            "program.native",
-            text.as_bytes(),
+        let mut result = spine::run(fsl_replay::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "test:determinism"),
+                package_name: "fixture".to_owned(),
+                path: "program.native",
+                bytes: text.as_bytes(),
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &Default::default(),
             &Cancel::new(),
-        );
+        ));
         OutcomeDocument::from_run(&mut result, None)
             .expect("non-semantic run outcome serializes")
             .to_bytes()
@@ -286,18 +288,20 @@ mod determinism {
             default_accounting(spine::DEFAULT_WORK_UNITS),
             Default::default(),
         );
-        match spine::run(
-            SourceIdentity::new("agent-ix", "test:determinism"),
-            "fixture".to_owned(),
-            "program.native",
-            text.as_bytes(),
+        match spine::run(fsl_replay::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "test:determinism"),
+                package_name: "fixture".to_owned(),
+                path: "program.native",
+                bytes: text.as_bytes(),
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &Default::default(),
             &Cancel::new(),
-        ) {
+        )) {
             Ok(CallOutcome::Completed(value)) => Some(value),
             _ => None,
         }

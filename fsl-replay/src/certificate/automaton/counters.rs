@@ -33,12 +33,23 @@ use crate::certificate::automaton::error::AutomatonError;
 /// An `eventually`-style obligation's window closed with its operand false.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 #[error("an obligation's window closed with its operand false")]
-pub struct Expired;
+pub(super) struct Expired;
 
 /// An `always`-style obligation's operand was false inside its window.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 #[error("an operand was false inside an obligation's window")]
-pub struct Violated;
+pub(super) struct Violated;
+
+/// One input to a checker counted future-counter step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct CountedStep {
+    /// Whether an obligation opens at this position.
+    pub opens: bool,
+    /// Whether the counter's operand holds at this position.
+    pub operand_holds: bool,
+    /// Whether this position advances the counter's window.
+    pub counted: bool,
+}
 
 /// `eventually[0,b]` and `until[0,b]` over an operand with no interval
 /// operator: the earliest open deadline. An obligation opened at position
@@ -52,7 +63,7 @@ pub struct Violated;
 /// window outlives that position and the obligation is lost only on the
 /// counted step past it.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct DeadlineCounter {
+pub(super) struct DeadlineCounter {
     bound: u64,
     /// The counted steps after the current position that may still
     /// discharge the earliest open obligation; `None` when none is open.
@@ -61,24 +72,24 @@ pub struct DeadlineCounter {
 
 impl DeadlineCounter {
     /// A counter with nothing open, for upper bound `bound`.
-    pub const fn new(bound: u64) -> Self {
+    pub(super) const fn new(bound: u64) -> Self {
         Self { bound, slack: None }
     }
 
     /// Whether an obligation is open.
-    pub const fn is_pending(self) -> bool {
+    pub(super) const fn is_pending(self) -> bool {
         self.slack.is_some()
     }
 
     /// The counted steps after the current position that may still
     /// discharge the earliest open obligation; 0 when none is open.
-    pub fn remaining(self) -> u64 {
+    pub(super) fn remaining(self) -> u64 {
         self.slack.unwrap_or(0)
     }
 
     /// The number of values the counter takes when every step counts:
     /// `b + 1`.
-    pub fn value_count(self) -> u128 {
+    pub(super) fn value_count(self) -> u128 {
         u128::from(self.bound) + 1
     }
 
@@ -88,8 +99,12 @@ impl DeadlineCounter {
     ///
     /// [`Expired`] when an open obligation's window closes at this position
     /// with the operand false.
-    pub fn step(self, opens: bool, operand_holds: bool) -> Result<Self, Expired> {
-        let next = self.step_counted(opens, operand_holds, true)?;
+    pub(super) fn step(self, opens: bool, operand_holds: bool) -> Result<Self, Expired> {
+        let next = self.step_counted(CountedStep {
+            opens,
+            operand_holds,
+            counted: true,
+        })?;
         if next.slack == Some(0) {
             Err(Expired)
         } else {
@@ -103,12 +118,12 @@ impl DeadlineCounter {
     ///
     /// [`Expired`] when a counted step passes the window of an open
     /// obligation.
-    pub fn step_counted(
-        self,
-        opens: bool,
-        operand_holds: bool,
-        counted: bool,
-    ) -> Result<Self, Expired> {
+    pub(super) fn step_counted(self, step: CountedStep) -> Result<Self, Expired> {
+        let CountedStep {
+            opens,
+            operand_holds,
+            counted,
+        } = step;
         if counted && self.slack == Some(0) {
             return Err(Expired);
         }
@@ -147,7 +162,7 @@ impl DeadlineCounter {
 /// (ADR-027 PB-3) as staying at the distance of the position before it, so
 /// the operand is still required there.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ExtentCounter {
+pub(super) struct ExtentCounter {
     bound: u64,
     /// The counted steps after the current position that still need the
     /// operand; `None` when none does.
@@ -156,30 +171,30 @@ pub struct ExtentCounter {
 
 impl ExtentCounter {
     /// A counter with nothing required, for upper bound `bound`.
-    pub const fn new(bound: u64) -> Self {
+    pub(super) const fn new(bound: u64) -> Self {
         Self { bound, slack: None }
     }
 
     /// Whether some later position still needs the operand.
-    pub const fn is_pending(self) -> bool {
+    pub(super) const fn is_pending(self) -> bool {
         self.slack.is_some()
     }
 
     /// The counted steps after the current position that still need the
     /// operand; 0 when none does.
-    pub fn remaining(self) -> u64 {
+    pub(super) fn remaining(self) -> u64 {
         self.slack.unwrap_or(0)
     }
 
     /// The number of values the counter takes when every step counts:
     /// `b + 1`.
-    pub fn value_count(self) -> u128 {
+    pub(super) fn value_count(self) -> u128 {
         u128::from(self.bound) + 1
     }
 
     /// Whether an obligation opened here or open already needs the operand
     /// at the position after a step that `counted` or not.
-    pub const fn requires(self, opens: bool, counted: bool) -> bool {
+    pub(super) const fn requires(self, opens: bool, counted: bool) -> bool {
         opens
             || match self.slack {
                 None => false,
@@ -193,8 +208,12 @@ impl ExtentCounter {
     ///
     /// [`Violated`] when the operand is false at a position an open
     /// obligation requires.
-    pub fn step(self, opens: bool, operand_holds: bool) -> Result<Self, Violated> {
-        let next = self.step_counted(opens, operand_holds, true)?;
+    pub(super) fn step(self, opens: bool, operand_holds: bool) -> Result<Self, Violated> {
+        let next = self.step_counted(CountedStep {
+            opens,
+            operand_holds,
+            counted: true,
+        })?;
         Ok(if next.slack == Some(0) {
             Self {
                 slack: None,
@@ -211,12 +230,12 @@ impl ExtentCounter {
     ///
     /// [`Violated`] when the operand is false at a position an open
     /// obligation requires.
-    pub fn step_counted(
-        self,
-        opens: bool,
-        operand_holds: bool,
-        counted: bool,
-    ) -> Result<Self, Violated> {
+    pub(super) fn step_counted(self, step: CountedStep) -> Result<Self, Violated> {
+        let CountedStep {
+            opens,
+            operand_holds,
+            counted,
+        } = step;
         if self.requires(opens, counted) && !operand_holds {
             return Err(Violated);
         }
@@ -237,7 +256,7 @@ impl ExtentCounter {
 /// `historically` and `triggered`): the positions since the operand last
 /// held, saturating past `b`.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct PastAgeCounter {
+pub(super) struct PastAgeCounter {
     bound: u64,
     /// Positions since the operand last held; `None` when it never has or
     /// that is more than `bound` positions ago.
@@ -247,30 +266,30 @@ pub struct PastAgeCounter {
 impl PastAgeCounter {
     /// A counter for which the operand has never held, for upper bound
     /// `bound`: the operand reads false before position 0 (ADR-018 IV-2).
-    pub const fn new(bound: u64) -> Self {
+    pub(super) const fn new(bound: u64) -> Self {
         Self { bound, age: None }
     }
 
     /// Whether the operand held within the last `b` positions, the current
     /// one included.
-    pub const fn within_bound(self) -> bool {
+    pub(super) const fn within_bound(self) -> bool {
         self.age.is_some()
     }
 
     /// Positions since the operand last held, when that is at most `b`.
-    pub const fn age(self) -> Option<u64> {
+    pub(super) const fn age(self) -> Option<u64> {
         self.age
     }
 
     /// The number of values the counter takes: `b + 2`, the ages `0..=b` and
     /// the saturated one. The count is exact for `b = u64::MAX`.
-    pub fn value_count(self) -> u128 {
+    pub(super) fn value_count(self) -> u128 {
         u128::from(self.bound) + 2
     }
 
     /// The counter after one position.
     #[must_use]
-    pub fn step(self, operand_holds: bool) -> Self {
+    pub(super) fn step(self, operand_holds: bool) -> Self {
         self.step_counted(operand_holds, true)
     }
 
@@ -279,7 +298,7 @@ impl PastAgeCounter {
     /// the age grows by the counted distance of the step, which is nothing
     /// for a step that does not count.
     #[must_use]
-    pub fn step_counted(self, operand_holds: bool, counted: bool) -> Self {
+    pub(super) fn step_counted(self, operand_holds: bool, counted: bool) -> Self {
         let age = if operand_holds {
             Some(0)
         } else if counted {
@@ -296,14 +315,14 @@ impl PastAgeCounter {
 /// The shift of an `[a,*]` occurrence: the positions to wait before the
 /// unbounded operator's own states begin.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ShiftCounter {
+pub(super) struct ShiftCounter {
     shift: u64,
     remaining: u64,
 }
 
 impl ShiftCounter {
     /// A counter opened at the current position, for lower bound `shift`.
-    pub const fn new(shift: u64) -> Self {
+    pub(super) const fn new(shift: u64) -> Self {
         Self {
             shift,
             remaining: shift,
@@ -312,18 +331,18 @@ impl ShiftCounter {
 
     /// Whether the current position is the first of the unbounded operator:
     /// `shift` positions have passed since the counter was opened.
-    pub const fn is_open(self) -> bool {
+    pub(super) const fn is_open(self) -> bool {
         self.remaining == 0
     }
 
     /// The number of values the counter takes: `a + 1`.
-    pub fn value_count(self) -> u128 {
+    pub(super) fn value_count(self) -> u128 {
         u128::from(self.shift) + 1
     }
 
     /// The counter one position later.
     #[must_use]
-    pub const fn advance(self) -> Self {
+    pub(super) const fn advance(self) -> Self {
         Self {
             remaining: self.remaining.saturating_sub(1),
             ..self
@@ -337,7 +356,7 @@ impl ShiftCounter {
 /// `[i + a, i + b]`. A window that contains another is dropped, because
 /// discharging the inner window discharges it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventuallyWindows {
+pub(super) struct EventuallyWindows {
     lower: u64,
     upper: u64,
     /// Open windows as inclusive offsets from the current position.
@@ -350,7 +369,7 @@ impl EventuallyWindows {
     /// # Errors
     ///
     /// [`AutomatonError::InvertedInterval`] when `lower > upper`.
-    pub fn new(lower: u64, upper: u64) -> Result<Self, AutomatonError> {
+    pub(super) fn new(lower: u64, upper: u64) -> Result<Self, AutomatonError> {
         if lower > upper {
             return Err(AutomatonError::InvertedInterval { lower, upper });
         }
@@ -362,13 +381,13 @@ impl EventuallyWindows {
     }
 
     /// Whether an obligation is open.
-    pub fn is_pending(&self) -> bool {
+    pub(super) fn is_pending(&self) -> bool {
         !self.windows.is_empty()
     }
 
     /// The open windows as inclusive offsets from the position after the one
     /// last read.
-    pub fn windows(&self) -> &BTreeSet<(u64, u64)> {
+    pub(super) fn windows(&self) -> &BTreeSet<(u64, u64)> {
         &self.windows
     }
 
@@ -378,7 +397,7 @@ impl EventuallyWindows {
     ///
     /// [`Expired`] when an open window closes at this position with the
     /// operand false.
-    pub fn step(&self, opens: bool, operand_holds: bool) -> Result<Self, Expired> {
+    pub(super) fn step(&self, opens: bool, operand_holds: bool) -> Result<Self, Expired> {
         let mut windows = self.windows.clone();
         if opens {
             windows.insert((self.lower, self.upper));
@@ -417,7 +436,7 @@ fn without_enclosing(windows: &BTreeSet<(u64, u64)>) -> BTreeSet<(u64, u64)> {
 /// in ascending order. An obligation opened at position `i` requires the
 /// operand at every position in `[i + a, i + b]`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AlwaysOffsets {
+pub(super) struct AlwaysOffsets {
     lower: u64,
     upper: u64,
     required: Vec<(u64, u64)>,
@@ -429,7 +448,7 @@ impl AlwaysOffsets {
     /// # Errors
     ///
     /// [`AutomatonError::InvertedInterval`] when `lower > upper`.
-    pub fn new(lower: u64, upper: u64) -> Result<Self, AutomatonError> {
+    pub(super) fn new(lower: u64, upper: u64) -> Result<Self, AutomatonError> {
         if lower > upper {
             return Err(AutomatonError::InvertedInterval { lower, upper });
         }
@@ -441,13 +460,13 @@ impl AlwaysOffsets {
     }
 
     /// Whether some later position still requires the operand.
-    pub fn is_pending(&self) -> bool {
+    pub(super) fn is_pending(&self) -> bool {
         !self.required.is_empty()
     }
 
     /// The required offsets as disjoint inclusive ranges in ascending order,
     /// from the position after the one last read.
-    pub fn required(&self) -> &[(u64, u64)] {
+    pub(super) fn required(&self) -> &[(u64, u64)] {
         &self.required
     }
 
@@ -456,7 +475,7 @@ impl AlwaysOffsets {
     /// # Errors
     ///
     /// [`Violated`] when the operand is false at a required position.
-    pub fn step(&self, opens: bool, operand_holds: bool) -> Result<Self, Violated> {
+    pub(super) fn step(&self, opens: bool, operand_holds: bool) -> Result<Self, Violated> {
         let mut ranges = self.required.clone();
         if opens {
             ranges.push((self.lower, self.upper));

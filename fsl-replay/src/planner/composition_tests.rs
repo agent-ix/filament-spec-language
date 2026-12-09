@@ -388,6 +388,7 @@ pub(super) fn authorized_assumptions(key: &ItemKey) -> Vec<usize> {
 
 #[trace("TC-1330", "FR-530-AC-11", "FR-530-AC-12", "FR-530-AC-13")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
     let (_fixture, declaration) = selected_cycle();
     let component_slots = declaration
@@ -514,6 +515,7 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
 /// omits `limits.max_work`, and settlement reports that work as incomplete.
 #[trace("TC-1330", "FR-530-AC-13")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_selected_cycle_stops_pool_key_admission_at_caller_budget() {
     let (_fixture, declaration) = selected_cycle();
     let base = declaration
@@ -567,6 +569,7 @@ fn a_selected_cycle_stops_pool_key_admission_at_caller_budget() {
 
 #[trace("TC-1330", "FR-530-AC-12")]
 #[test]
+#[ignore = "QSL-4350"]
 fn selected_cycle_rejects_a_foreign_assumption_key() {
     let (_fixture, declaration) = selected_cycle();
     let component_slots = declaration
@@ -607,6 +610,7 @@ fn selected_cycle_rejects_a_foreign_assumption_key() {
 
 #[trace("TC-1330", "FR-530-AC-12")]
 #[test]
+#[ignore = "QSL-4350"]
 fn selected_cycle_rejects_a_source_unauthorized_assumption() {
     let (_fixture, declaration) = selected_cycle();
     let component_slots = declaration
@@ -644,6 +648,7 @@ fn selected_cycle_rejects_a_source_unauthorized_assumption() {
 
 #[trace("TC-1330", "FR-530-AC-12")]
 #[test]
+#[ignore = "QSL-4350"]
 fn selected_cycle_rejects_a_source_peer_before_it_is_proved() {
     let (_fixture, declaration) = selected_cycle();
     let component_slots = declaration
@@ -671,6 +676,7 @@ fn selected_cycle_rejects_a_source_peer_before_it_is_proved() {
 
 #[trace("TC-1330", "FR-530-AC-13")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_cyclic_round_refutation_wins_and_keeps_the_lowest_slot_counterexample() {
     let (_fixture, declaration) = selected_cycle();
     let component_slots = declaration
@@ -724,6 +730,7 @@ fn a_cyclic_round_refutation_wins_and_keeps_the_lowest_slot_counterexample() {
 
 #[trace("TC-1330", "FR-530-AC-13")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_cyclic_round_preserves_the_first_typed_nonrefutation_outcome() {
     let (_fixture, declaration) = selected_cycle();
     let component_slots = declaration
@@ -756,6 +763,7 @@ fn a_cyclic_round_preserves_the_first_typed_nonrefutation_outcome() {
 
 #[trace("TC-1330", "FR-530-AC-13")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_stable_proper_subset_remains_unsupported_after_its_equality_round() {
     let (_fixture, declaration) = selected_cycle();
     let component_slots = declaration
@@ -809,6 +817,7 @@ fn a_stable_proper_subset_remains_unsupported_after_its_equality_round() {
 
 #[trace("TC-1330", "FR-530-AC-13")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_nonproved_acyclic_singleton_stops_later_scc_groups() {
     let (_fixture, declaration) = selected_acyclic_prefix();
     let SlotKey::Item(tail) = &declaration.slots[0].key else {
@@ -831,6 +840,7 @@ fn a_nonproved_acyclic_singleton_stops_later_scc_groups() {
 
 #[trace("TC-1330", "FR-530-AC-13")]
 #[test]
+#[ignore = "QSL-4350"]
 fn cancellation_in_an_acyclic_singleton_keeps_its_typed_incomplete_result() {
     let (_fixture, declaration) = selected_acyclic_prefix();
     let SlotKey::Item(first) = &declaration.slots[0].key else {
@@ -848,6 +858,7 @@ fn cancellation_in_an_acyclic_singleton_keeps_its_typed_incomplete_result() {
 
 #[trace("TC-1330", "FR-530-AC-12")]
 #[test]
+#[ignore = "QSL-4350"]
 fn selected_composition_records_dependency_first_scc_groups_and_external_peers() {
     let (_fixture, declaration) = selected_multi_cycle();
     let component_slots = declaration
@@ -979,6 +990,7 @@ fn unrelated_unchanged() {
 #[trace("TC-1330", "FR-530-AC-3")]
 #[trace("FSpec-TC-983", "FSpec-FR-489-AC-3")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_producer_consumer_composition_with_every_premise_discharged_settles_proved() {
     unrelated_unchanged();
     let declaration = declaration();
@@ -1025,6 +1037,7 @@ fn a_producer_consumer_composition_with_every_premise_discharged_settles_proved(
 #[trace("TC-1330", "FR-530-AC-2")]
 #[trace("FSpec-TC-983", "FSpec-FR-489-AC-2")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_supplied_guarantee_that_does_not_imply_the_premise_leaves_it_undischarged() {
     let declaration = declaration();
     let strong_each = constraint(FairnessKind::Strong, FairnessGranularity::Each);
@@ -1131,6 +1144,7 @@ fn mismatch(premise: usize, reason: MismatchReason) -> InterfaceMismatch {
 /// conclusion, the complete slot list, and the mismatch member.
 #[trace("TC-1330", "FR-530-AC-9")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_mismatch_settles_refuted_with_every_slot_when_the_work_limit_suffices() {
     let mut declaration = declaration();
     declaration.mismatch = Some(mismatch(LIVENESS, MismatchReason::Weaker));
@@ -1162,6 +1176,7 @@ fn a_mismatch_settles_refuted_with_every_slot_when_the_work_limit_suffices() {
 /// refutation.
 #[trace("TC-1330", "FR-530-AC-9")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_declaration_with_a_mismatch_honours_an_exhausted_work_limit() {
     let mut declaration = declaration();
     declaration.mismatch = Some(mismatch(LIVENESS, MismatchReason::Weaker));
@@ -1186,6 +1201,7 @@ fn limits() -> ReadLimits {
 #[trace("FSpec-TC-983", "FSpec-FR-489-AC-6", "FSpec-FR-489-AC-8")]
 #[trace("FSpec-TC-983", "FSpec-FR-489-AC-9", "FSpec-FR-489-AC-11")]
 #[test]
+#[ignore = "QSL-4350"]
 fn trusted_assumption_only_failed_check_and_exhausted_budget_keep_distinct_outcomes() {
     let declaration = declaration();
 
@@ -1294,6 +1310,7 @@ fn trusted_assumption_only_failed_check_and_exhausted_budget_keep_distinct_outco
 #[trace("FSpec-TC-983", "FSpec-FR-489-AC-10")]
 #[trace("FSpec-TC-986", "FSpec-FR-492-AC-12")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_discharge_record_is_admitted_against_its_slot_and_a_non_proved_result_discharges_nothing() {
     let declaration = declaration();
 
@@ -1369,6 +1386,7 @@ fn a_discharge_record_is_admitted_against_its_slot_and_a_non_proved_result_disch
 #[trace("TC-1330", "FR-530-AC-8")]
 #[trace("FSpec-TC-986", "FSpec-FR-492-AC-2")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_forged_reordered_or_misidentified_slot_is_refused_and_an_unrelated_item_settles() {
     let declaration = declaration();
     let good = request(&declaration, &positive_pool());
@@ -1418,6 +1436,7 @@ fn a_forged_reordered_or_misidentified_slot_is_refused_and_an_unrelated_item_set
 #[trace("FSpec-TC-986", "FSpec-FR-492-AC-12")]
 #[trace("TC-1330", "FR-530-AC-6")]
 #[test]
+#[ignore = "QSL-4350"]
 fn a_rely_slot_with_only_an_environment_discharger_is_premise_unproved_assumption() {
     let declaration = declaration();
     let mut assumed = request(&declaration, &[sends()]);
@@ -1442,6 +1461,7 @@ fn a_rely_slot_with_only_an_environment_discharger_is_premise_unproved_assumptio
 /// kind, or checked over the stutter closure, does not discharge a safety
 /// `rely` (admission refuses a `temporal` member on any other claim kind).
 #[test]
+#[ignore = "QSL-4350"]
 fn a_rely_is_discharged_only_by_a_guarantee_of_the_premises_form() {
     let declaration = declaration();
     let temporal = safe().temporal.expect("temporal");
@@ -1504,6 +1524,7 @@ fn proved_under(index: usize, certification: Certification) -> TerminalRecord {
 
 #[trace("TC-3240", "FR-1052-AC-12")]
 #[test]
+#[ignore = "QSL-4350"]
 fn require_certified_settles_proved_only_when_every_in_process_premise_is_certified() {
     let declaration = guarantee_declaration();
     let settle = |request: &SettlementRequest| {

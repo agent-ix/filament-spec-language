@@ -709,7 +709,11 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
             .unwrap(),
     );
     let identity = LibraryName::new("fixture:callable").unwrap();
-    let emission = fsl_package::emit_checked(&library, fsl_package::EmitLimits::fixture()).unwrap();
+    let emission = fsl_package::emit(
+        &library,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .unwrap();
     let view = fsl_package::read_import_view(
         &library,
         &emission,
@@ -2704,7 +2708,8 @@ fn record_present_value_branch_has_a_local_count_and_zip_proof() {
     assert!(shared.contains(".filter(|slot|matches!(slot,RecordSlot::Present(_)))"));
     assert!(shared.contains(".count()"));
     assert!(shared.contains("slots.iter().zip(declared)"));
-    assert!(shared.contains("values.next().ok_or(\"record-present-value-missing\")"));
+    assert!(shared.contains("values.next().ok_or(CompositeFault::RecordPresentValueMissing)"));
+    assert!(shared.contains("RecordPresentValueMissing=>\"record-present-value-missing\""));
     let pop_many = source
         .split("fnpop_many_forwarded(")
         .nth(1)

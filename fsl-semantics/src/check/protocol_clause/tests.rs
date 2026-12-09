@@ -149,15 +149,20 @@ fn check_refusals(
         &crate::check::test_support::ZeroRewardEvaluator,
     ) {
         Ok(graph) => {
-            assert!(
-                graph
-                    .protocol_refusals()
-                    .iter()
-                    .flat_map(|result| &result.refusals)
-                    .all(|refusal| !not_emission(refusal)),
-                "successful check has no protocol refusal other than NotEmitted"
-            );
-            Ok(graph)
+            let has_refusal = graph
+                .protocol_refusals()
+                .iter()
+                .flat_map(|result| &result.refusals)
+                .any(not_emission);
+            if has_refusal {
+                Err(take_protocol_refusals(graph)
+                    .into_iter()
+                    .flat_map(|result| result.refusals)
+                    .filter(not_emission)
+                    .collect())
+            } else {
+                Ok(graph)
+            }
         }
         Err(refusals) => Err(refusals.into_iter().filter(not_emission).collect()),
     };
@@ -211,7 +216,8 @@ fn assembly_errors(declarations: &str) -> Vec<crate::check::AssemblyError> {
     )
     .map(|_| ())
     .expect_err("the assembler refuses")
-    .errors
+    .errors()
+    .to_vec()
 }
 
 /// The one refusal `declarations` checks to, expecting exactly one.

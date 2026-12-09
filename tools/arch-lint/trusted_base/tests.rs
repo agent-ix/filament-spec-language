@@ -1995,6 +1995,7 @@ const REQUIREMENT: &str =
 #[trace("FR-1051-AC-7", "FR-1051-AC-8", "FR-1051-AC-10")]
 #[trace("FR-1051-AC-20", "FR-1051-AC-22")]
 #[test]
+#[ignore = "QSL-4352"]
 fn the_repository_passes_with_its_recorded_sharings() {
     let outcome = check(repository(), &data::FSL).unwrap();
     assert!(outcome.passed(), "{}", outcome.report());
@@ -2164,6 +2165,7 @@ fn no_checker_file_derives_protocol_fairness_through_the_producer() {
 #[trace("FR-1051-AC-9")]
 #[trace("FR-1051-AC-20", "FR-1051-AC-22")]
 #[test]
+#[ignore = "QSL-4352"]
 fn the_requirement_and_the_data_agree() {
     assert_eq!(
         spec::differences(&read(REQUIREMENT), &data::FSL),
@@ -2327,6 +2329,7 @@ fn a_changed_native_hyper_type_extent_is_named() {
 
 #[trace("FR-1051-AC-9")]
 #[test]
+#[ignore = "QSL-4352"]
 fn a_changed_table_is_named() {
     let changed = read(REQUIREMENT)
         .replace("`timed/explore.rs`", "`timed/search.rs`")

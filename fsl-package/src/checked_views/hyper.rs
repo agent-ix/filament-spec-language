@@ -22,7 +22,6 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 
 use super::{FormulaOperation, FORMULA_VISITS};
-use crate::bare::fault::malformed_hyper as malformed;
 use crate::protocol_view::{group_member, reference, text};
 use crate::{BareClauseRefusal, BarePackage};
 
@@ -777,4 +776,14 @@ impl BarePackage<'_> {
         }
         Ok((ids, reads))
     }
+}
+
+/// Builds the typed refusal for a missing hyper-clause identity.
+fn malformed(
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> crate::BareClauseRefusal {
+    crate::BareSelectionFailure::from(
+        crate::protocol_selection::SlotSelectionFailure::MalformedNode(claim.node().clone()),
+    )
+    .into()
 }

@@ -687,7 +687,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
             delay: None,
         }];
         match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure) {
-            Err(fsl_replay::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
+            Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
                 assert_eq!(pointer, format!("{}/transition/type", site.pointer()));
             }
             other => panic!("the product rejects the typed alphabet at its field: {other:?}"),
@@ -727,7 +727,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         closure_stutters: Vec::new(),
     };
     match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &model_alphabet) {
-        Err(fsl_replay::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
+        Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
             assert_eq!(pointer, "/prefix/0/transition/type");
         }
         other => panic!("the product rejects the model alphabet at its field: {other:?}"),
@@ -1393,7 +1393,7 @@ fn refusal_pointer(
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         counterexample,
     ) {
-        Err(fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
+        Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
             pointer,
             supplied,
             recomputed,
@@ -1650,14 +1650,14 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
         crate::model_settle_support::request(
             &world.package,
             &[],
-            &world.document,
-            world.snapshots.iter(),
-            &world.unit,
+            &world.documents.document,
+            world.documents.snapshots.iter(),
+            &world.extra.unit,
         ),
         &fsl_replay::ModelTraceSubject {
             timed: Some(fsl_replay::TimedReplay {
                 model: "M".to_owned(),
-                exploration: fsl_eval::simulation::Limits::default(),
+                exploration: fsl_eval::simulation::ExplorationLimits::default(),
                 max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
                 digital: false,
             }),
@@ -1742,7 +1742,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
         let subject = fsl_replay::ModelTraceSubject {
             timed: timed.then(|| fsl_replay::TimedReplay {
                 model: "M".to_owned(),
-                exploration: fsl_eval::simulation::Limits::default(),
+                exploration: fsl_eval::simulation::ExplorationLimits::default(),
                 max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
                 digital: false,
             }),
@@ -1755,9 +1755,9 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
             crate::model_settle_support::request(
                 &world.package,
                 &[],
-                &world.document,
-                world.snapshots.iter(),
-                &world.unit,
+                &world.documents.document,
+                world.documents.snapshots.iter(),
+                &world.extra.unit,
             )
         };
         let source = crate::model_intake_support::replay_model_trace(

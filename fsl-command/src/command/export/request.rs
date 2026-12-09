@@ -71,7 +71,7 @@ pub(super) enum Floor {
 
 /// The three export limits, each as the request or the caller gave it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct Limits {
+pub(super) struct ExportRequestLimits {
     pub(super) output_bytes: Option<u64>,
     pub(super) nodes: Option<u64>,
     pub(super) work_units: Option<u64>,
@@ -92,7 +92,7 @@ pub(super) struct EffectiveLimits {
     pub(super) work_units: u64,
 }
 
-impl Limits {
+impl ExportRequestLimits {
     pub(super) fn effective(self) -> EffectiveLimits {
         EffectiveLimits {
             output_bytes: self.output_bytes.unwrap_or(DEFAULT_OUTPUT_BYTES),
@@ -111,7 +111,7 @@ pub(super) struct Request {
     /// The requested observer (FSpec FR-817); this build runs none.
     pub(super) observer: Option<String>,
     pub(super) initial: Option<String>,
-    pub(super) limits: Limits,
+    pub(super) limits: ExportRequestLimits,
     pub(super) output: Option<String>,
     /// The protocol subjects named for clauses whose activation requires them.
     pub(super) protocols: Vec<ProtocolSelection>,
@@ -388,8 +388,11 @@ fn output_file(record: &Map<String, Value>) -> Result<String> {
 
 /// The `limits` member by FR-255 setting name, merged with the caller's.
 /// A setting present in both refuses naming `limits` and the setting.
-fn limits(object: &Map<String, Value>, given: &fsl_replay::spine::ExportLimits) -> Result<Limits> {
-    let mut limits = Limits::default();
+fn limits(
+    object: &Map<String, Value>,
+    given: &fsl_replay::spine::ExportLimits,
+) -> Result<ExportRequestLimits> {
+    let mut limits = ExportRequestLimits::default();
     let entries = match object.get("limits") {
         None | Some(Value::Null) => None,
         Some(Value::Object(entries)) => Some(entries),
@@ -493,10 +496,7 @@ mod tests {
         let error = read(&member, &Default::default()).expect_err("closed protocol binding");
         assert_eq!(error.code(), fsl_foundation::Code::InvalidRequest);
         let output = super::super::super::output::error(
-            &super::super::super::RunError {
-                cause: error,
-                sources: crate::Sources::default(),
-            },
+            &super::super::super::RunError::new(error, crate::Sources::default()),
             false,
         )
         .expect("serialize request failure");

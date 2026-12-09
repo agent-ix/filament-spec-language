@@ -21,13 +21,13 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
 use fsl_package::{AnalysisView, CheckedPackage};
+use fsl_replay::outcome::ProtocolWire;
 use fsl_replay::shared_wire::{StateLocus, WireDefectKind};
 use fsl_replay::{
     evaluate_protocol_trace, settle_protocol_check, undefined_finding, CounterexampleKind,
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelStep,
-    ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, ProtocolWire, QualifiedName,
-    ReplayTargetMembers, RequestTargetWire, TemporalCounterexample, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+    ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, QualifiedName, ReplayTargetMembers,
+    RequestTargetWire, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{CheckedProtocol, TemporalClauseNode};
 use ix_trace_rs::implements;
@@ -325,7 +325,7 @@ pub(crate) enum ReplayFault {
     Broken,
     /// The protocol has a symbolic capacity, and a supplied trace's subject
     /// binds no capacity: requires-bound (FSpec FR-785).
-    UnboundCapacity,
+    UnboundCapacity(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
     /// An admitting population of the protocol's `over` input has no
     /// universe: requires-bound, before any instance is listed (FR-125-AC-13).
     RequiresBound,
@@ -352,12 +352,15 @@ impl ReplayFault {
     /// The fault of an `over` instancing that was not simulated: the refusals
     /// FR-125-AC-13 names keep their own codes, as `instance_stop` maps them
     /// for every other route; a stopped classification is a broken invariant.
-    #[implements("FR-125-AC-13")]
+    #[implements("FR-125-AC-13", "FSpec-FR-785-AC-2")]
     fn instancing(error: fsl_eval::simulation::NotSimulated) -> Self {
         use fsl_eval::simulation::NotSimulated;
         match error {
+            NotSimulated::RequiresBound(bound) if !bound.capacities.is_empty() => {
+                Self::UnboundCapacity(bound.capacities)
+            }
             NotSimulated::RequiresBound(_) => Self::RequiresBound,
-            NotSimulated::UnboundCapacity(_) => Self::UnboundCapacity,
+            NotSimulated::UnboundCapacity(capacities) => Self::UnboundCapacity(capacities),
             NotSimulated::ConflictingIdentity(conflict) => Self::ConflictingIdentity(conflict),
             _ => Self::Broken,
         }
@@ -749,7 +752,7 @@ impl<'a> ReplaySubject<'a, '_> {
         // subject built here.
         let capacities = Capacities::admit(self.protocol, &[]).map_err(|_| ReplayFault::Broken)?;
         if !capacities.unbound().is_empty() {
-            return Err(ReplayFault::UnboundCapacity);
+            return Err(ReplayFault::UnboundCapacity(capacities.unbound().to_vec()));
         }
         let memory =
             ResolvedMemory::resolve(self.protocol, &[]).map_err(|_| ReplayFault::Broken)?;
@@ -1017,6 +1020,7 @@ struct Run<'a, 'b> {
     protocol: &'a CheckedProtocol,
     subject: &'b ReplaySubject<'a, 'b>,
     invocation: Option<&'b filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<&'b fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl Run<'_, '_> {
@@ -1097,21 +1101,23 @@ impl Run<'_, '_> {
                 }
             }
             None => {
-                let anchor = self
-                    .package
-                    .graph()
-                    .protocol_node_keys(&self.protocol.name)
-                    .and_then(|keys| keys.clause.clone())
+                let root = self
+                    .subject
+                    .input
+                    .model_selections
+                    .iter()
+                    .find(|selection| selection.identity == over.population.package)
+                    .and_then(|selection| fsl_semantics::check::model_root_key(selection).ok())
                     .ok_or(ReplayFault::Broken)?;
                 let target = derived_target().ok_or(ReplayFault::Broken)?;
                 let occurrence = OccurrenceKey::new(
-                    anchor.clone(),
-                    filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
+                    root,
+                    filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
                 );
                 ReplayShape {
                     target: RequestTargetWire::function(target.clone(), occurrence.clone()),
                     members: ReplayTargetMembers::function(target),
-                    node: anchor,
+                    node: occurrence.node().clone(),
                     occurrence,
                     transcript: TRANSCRIPT,
                 }
@@ -1126,6 +1132,7 @@ impl Run<'_, '_> {
             subject: trace_subject,
             backend: BACKEND_ID,
             invocation: self.invocation,
+            source_observation: self.source_observation,
         };
         let outcome = ModelCheckOutcome::Violated {
             counterexample: Box::new(counterexample),
@@ -1173,6 +1180,7 @@ impl Run<'_, '_> {
 }
 
 /// The engine report of a fault of the replay.
+#[implements("FSpec-FR-785-AC-2")]
 fn report_fault(error: ReplayFault) -> EngineReport {
     match error {
         ReplayFault::PackageUse(failure) => EngineReport::Refused(Refusal::ReferenceOutput(
@@ -1193,9 +1201,10 @@ fn report_fault(error: ReplayFault) -> EngineReport {
         ReplayFault::Stopped(stop) => {
             EngineReport::Refused(crate::analyze::items::native_construction(stop))
         }
-        ReplayFault::UnboundCapacity | ReplayFault::RequiresBound => {
-            EngineReport::Refused(Refusal::RequiresBound)
+        ReplayFault::UnboundCapacity(capacities) => {
+            EngineReport::Refused(Refusal::UnboundProtocolCapacities(capacities))
         }
+        ReplayFault::RequiresBound => EngineReport::Refused(Refusal::RequiresBound),
         ReplayFault::ConflictingIdentity(conflict) => {
             EngineReport::Refused(crate::analyze::items::conflicting_identity(&conflict))
         }
@@ -1272,6 +1281,7 @@ fn declined(cause: &'static str, position: Option<usize>, path: Option<String>) 
 /// protocol `protocol` of `package` (FR-636). A trace document with a wire
 /// defect is declined before any step replays (FSpec FR-433-AC-8).
 #[implements("FSpec-FR-520-AC-11")]
+#[implements("FR-620-AC-22")]
 pub(crate) fn finite_replay_item<'a>(
     index: RequestIndex,
     analysis: &crate::analyze::RunInput<'a>,
@@ -1283,6 +1293,7 @@ pub(crate) fn finite_replay_item<'a>(
 ) -> AnalyzeItem<'a> {
     let (package, input) = (analysis.package, &analysis.model);
     let invocation = analysis.invocation.clone();
+    let source_observation = analysis.source_observation.clone();
     let input = input.clone();
     let diagnostics =
         trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, &protocol.name, &[]);
@@ -1318,6 +1329,7 @@ pub(crate) fn finite_replay_item<'a>(
                 protocol,
                 subject: &subject,
                 invocation: invocation.as_ref(),
+                source_observation: source_observation.as_ref(),
             };
             Ok(match subject.replay(&trace) {
                 Ok(ReplayVerdict::Replayed(steps)) => finite_report(FiniteReplayReport::Replayed(
@@ -1394,6 +1406,8 @@ pub(crate) struct PackageFiniteReplay<'a> {
     pub(crate) supply: fsl_replay::HandoffSupply<'a>,
     /// Explicit caller identity copied to a derived function-target replay.
     pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// Caller-selected source observation for a derived function-target replay.
+    pub(crate) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'a> PackageFiniteReplay<'a> {
@@ -1460,7 +1474,7 @@ impl<'a> PackageFiniteReplay<'a> {
             .collect()
     }
 
-    #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-850-AC-2")]
+    #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-941-AC-8", "FR-850-AC-2")]
     fn refute(
         &self,
         subject: ProtocolSubject<'a>,
@@ -1469,7 +1483,9 @@ impl<'a> PackageFiniteReplay<'a> {
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &filament_exact::Cancel,
     ) -> Result<RefutedClaim, RefutationRefusal> {
-        use crate::analyze::{read_package, request_and_envelope, WireParts};
+        use crate::analyze::{
+            read_package, request_and_envelope, request_and_envelope_model_subject, WireParts,
+        };
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
         let clause = match required {
@@ -1534,6 +1550,25 @@ impl<'a> PackageFiniteReplay<'a> {
                 )
             }
         };
+        let model_subject_occurrence = if required.is_none() {
+            self.simulation()
+                .input
+                .model_selections
+                .iter()
+                .find(|selection| selection.identity == subject.over.population.package)
+                .and_then(|selection| fsl_semantics::check::model_root_key(selection).ok())
+                .map(|root| {
+                    OccurrenceKey::new(
+                        root,
+                        filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
+                    )
+                })
+        } else {
+            None
+        };
+        if required.is_none() && model_subject_occurrence.is_none() {
+            return Err(ReplayFault::Broken.into());
+        }
         let item = match clause {
             Some(clause) => ModelCheckItem::Clause { clause, letters },
             None => ModelCheckItem::DeadlockFreedom,
@@ -1578,29 +1613,46 @@ impl<'a> PackageFiniteReplay<'a> {
             cancel,
             |payload, output_owner| {
                 allocation.capture((|| {
-                    let (wire, envelope) = request_and_envelope(
-                        WireParts {
-                            package: read_package(self.bytes, &self.limits)?,
-                            dependencies: Vec::new(),
-                            binding: &self.binding,
-                            limits: &self.limits,
-                            byte_provision: Vec::new(),
-                            backend: BACKEND_ID,
-                            invocation: self.invocation.as_ref(),
-                        },
-                        shape,
-                        payload,
-                        output_owner,
-                    )?;
-                    fsl_replay::replay_protocol_trace_from_package(
-                        wire,
-                        self.binding.packages,
-                        self.supply,
-                        &trace,
-                        &envelope,
-                        crate::analyze::replay_budget(model.input()),
-                        self.limits.replay,
-                    )
+                    let parts = WireParts {
+                        package: read_package(self.bytes, &self.limits)?,
+                        dependencies: Vec::new(),
+                        binding: &self.binding,
+                        limits: &self.limits,
+                        byte_provision: Vec::new(),
+                        backend: BACKEND_ID,
+                        invocation: self.invocation.as_ref(),
+                        source_observation: self.source_observation.as_ref(),
+                    };
+                    if let Some(occurrence) = &model_subject_occurrence {
+                        let (wire, target, envelope) = request_and_envelope_model_subject(
+                            parts,
+                            occurrence,
+                            payload,
+                            output_owner,
+                        )?;
+                        fsl_replay::replay_protocol_trace_from_model_subject_package(
+                            wire,
+                            self.binding.packages,
+                            target,
+                            self.supply,
+                            &trace,
+                            &envelope,
+                            crate::analyze::replay_budget(model.input()),
+                            self.limits.replay,
+                        )
+                    } else {
+                        let (wire, envelope) =
+                            request_and_envelope(parts, shape, payload, output_owner)?;
+                        fsl_replay::replay_protocol_trace_from_package(
+                            wire,
+                            self.binding.packages,
+                            self.supply,
+                            &trace,
+                            &envelope,
+                            crate::analyze::replay_budget(model.input()),
+                            self.limits.replay,
+                        )
+                    }
                 })())
             },
         );
@@ -1675,7 +1727,9 @@ pub(crate) fn package_finite_replay_item<'a>(
                 Err(_) => return Ok(report_fault(ReplayFault::Protocol)),
             };
             if !capacities.unbound().is_empty() {
-                return Ok(report_fault(ReplayFault::UnboundCapacity));
+                return Ok(report_fault(ReplayFault::UnboundCapacity(
+                    capacities.unbound().to_vec(),
+                )));
             }
             let memory = match ResolvedMemory::resolve_package(&form, &[]) {
                 Ok(memory) => memory,

@@ -35,7 +35,18 @@ fn replay(
     let packages =
         fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
             .expect("the replay fixture's model documents admit");
-    fsl_replay::replay(wire, &packages, limits)
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
+        wire,
+        &packages,
+        limits,
+        &mut output_owner,
+    ))
 }
 
 /// FR-447's `Braking` without `t`; `claims` follow the declaration.
@@ -444,7 +455,7 @@ fn hybrid_replay_request_for(
     counterexample: fsl_replay::HybridCounterexample,
 ) -> fsl_replay::ReplayRequestWire {
     let source = SourceIdentity::new("agent-ix", "hybrid-replay");
-    let compiled = fsl_replay::compile_package(
+    let compiled = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: source.clone(),
             package_name: "hybrid-package".to_owned(),
@@ -455,7 +466,7 @@ fn hybrid_replay_request_for(
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
-    )
+    ))
     .expect("the hybrid unit compiles");
     fsl_replay::ReplayRequestWire {
         certificate: None,
@@ -1283,13 +1294,12 @@ synthesis Reach using p grammar Tank domain Lengths
         false,
         Arc::new(AtomicBool::new(false)),
     );
-    let result = fsl_command::command::run_with_providers(
-        &request,
-        &crate::analyze_cli_support::Fr290,
-        vec![engine],
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        providers: vec![engine],
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(&request, &crate::analyze_cli_support::Fr290)
+    })
     .expect("the hybrid plan runs through its registered provider");
     let outcome: Value =
         serde_json::from_str(&result.value.to_string()).expect("the native-run result is JSON");
@@ -1340,13 +1350,12 @@ synthesis Reach using p grammar Tank domain Lengths
         true,
         Arc::new(AtomicBool::new(false)),
     );
-    let error = fsl_command::command::run_with_providers(
-        &request,
-        &crate::analyze_cli_support::Fr290,
-        vec![malformed_engine],
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest {
+        providers: vec![malformed_engine],
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(&request, &crate::analyze_cli_support::Fr290)
+    })
     .expect_err("a malformed provider trace bound is refused before certificate validation");
     assert!(matches!(
         error.cause,
@@ -1364,13 +1373,12 @@ synthesis Reach using p grammar Tank domain Lengths
     grid_request["request"]["synthesis"]["dwell_grid"] =
         json!({"type": "rational", "numerator": "3", "denominator": "1"});
     let grid_request = workspace.write("grid-request.json", grid_request.to_string().as_bytes());
-    let coarse_grid_result = fsl_command::command::run_with_providers(
-        &grid_request,
-        &crate::analyze_cli_support::Fr290,
-        vec![Engine::hybrid_reference().expect("the reference provider registers")],
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let coarse_grid_result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        providers: vec![Engine::hybrid_reference().expect("the reference provider registers")],
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(&grid_request, &crate::analyze_cli_support::Fr290)
+    })
     .expect("a missed exact dwell grid is an incomplete plan outcome");
     let coarse_grid_outcome: Value = serde_json::from_str(&coarse_grid_result.value.to_string())
         .expect("the coarse-grid result is JSON");
@@ -1387,13 +1395,12 @@ synthesis Reach using p grammar Tank domain Lengths
         recording_hybrid_engine(Arc::new(Mutex::new(None)), false, Arc::clone(&cancel_seen));
     let caller_cancel = filament_exact::Cancel::new();
     caller_cancel.cancel(filament_exact::CancelCause::Requested);
-    let cancelled_result = fsl_command::command::run_with_providers(
-        &request,
-        &crate::analyze_cli_support::Fr290,
-        vec![cancelled_engine],
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &caller_cancel,
-    )
+    let cancelled_result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        providers: vec![cancelled_engine],
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&caller_cancel),
+        ..fsl_command::command::RunRequest::new(&request, &crate::analyze_cli_support::Fr290)
+    })
     .expect("caller cancellation becomes an incomplete plan outcome");
     let cancelled_outcome: Value = serde_json::from_str(&cancelled_result.value.to_string())
         .expect("the cancelled plan outcome is JSON");
@@ -1444,13 +1451,12 @@ synthesis Reach using p grammar Tank domain Lengths
         false,
         Arc::new(AtomicBool::new(false)),
     );
-    let result = fsl_command::command::run_with_providers(
-        &request,
-        &crate::analyze_cli_support::Fr290,
-        vec![engine],
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        providers: vec![engine],
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(&request, &crate::analyze_cli_support::Fr290)
+    })
     .expect("the hybrid plan runs through its registered provider");
     let outcome: Value =
         serde_json::from_str(&result.value.to_string()).expect("the native-run result is JSON");
@@ -1501,13 +1507,12 @@ synthesis Reach using p grammar Decay domain Lengths
         .as_bytes(),
     );
 
-    let result = fsl_command::command::run_with_providers(
-        &request,
-        &crate::analyze_cli_support::Fr290,
-        vec![Engine::hybrid_reference().expect("the reference provider registers")],
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        providers: vec![Engine::hybrid_reference().expect("the reference provider registers")],
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(&request, &crate::analyze_cli_support::Fr290)
+    })
     .expect("the nonlinear hybrid plan is evaluated by the reference provider");
     let outcome: Value =
         serde_json::from_str(&result.value.to_string()).expect("the result is JSON");
@@ -1558,13 +1563,12 @@ synthesis Reach using p grammar Tank domain Lengths
         false,
         Arc::new(AtomicBool::new(false)),
     );
-    let result = fsl_command::command::run_with_providers(
-        &request,
-        &crate::analyze_cli_support::Fr290,
-        vec![engine],
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        providers: vec![engine],
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(&request, &crate::analyze_cli_support::Fr290)
+    })
     .expect("the empty hybrid plan runs through its registered provider");
     let outcome: Value =
         serde_json::from_str(&result.value.to_string()).expect("the native-run result is JSON");
@@ -1625,13 +1629,15 @@ synthesis Reach using p grammar Tank domain Lengths
     };
 
     let infeasible_request = write_request("h12-infeasible", "Reach.final.h >= 12", true);
-    let infeasible = fsl_command::command::run_with_providers(
-        &infeasible_request,
-        &crate::analyze_cli_support::Fr290,
-        vec![Engine::hybrid_reference().expect("the reference provider registers")],
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let infeasible = fsl_command::command::run(&fsl_command::command::RunRequest {
+        providers: vec![Engine::hybrid_reference().expect("the reference provider registers")],
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(
+            &infeasible_request,
+            &crate::analyze_cli_support::Fr290,
+        )
+    })
     .expect("the h >= 12 plan is evaluated");
     let infeasible_outcome: Value =
         serde_json::from_str(&infeasible.value.to_string()).expect("the result is JSON");
@@ -1648,9 +1654,11 @@ synthesis Reach using p grammar Tank domain Lengths
 
     let unsupported_request =
         write_request("no-provider", "Reach.final.mode = Tank::Mode::Drain", true);
-    let unsupported =
-        fsl_command::command::run(&unsupported_request, &crate::analyze_cli_support::Fr290)
-            .expect("missing hybrid provider produces the specified unsupported result");
+    let unsupported = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &unsupported_request,
+        &crate::analyze_cli_support::Fr290,
+    ))
+    .expect("missing hybrid provider produces the specified unsupported result");
     let unsupported_outcome: Value =
         serde_json::from_str(&unsupported.value.to_string()).expect("the result is JSON");
     assert_eq!(unsupported.exit_code, 21, "{unsupported_outcome}");
@@ -1665,13 +1673,15 @@ synthesis Reach using p grammar Tank domain Lengths
         "Reach.final.mode = Tank::Mode::Drain",
         false,
     );
-    let refusal = fsl_command::command::run_with_providers(
-        &missing_grid_request,
-        &crate::analyze_cli_support::Fr290,
-        vec![Engine::hybrid_reference().expect("the reference provider registers")],
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let refusal = fsl_command::command::run(&fsl_command::command::RunRequest {
+        providers: vec![Engine::hybrid_reference().expect("the reference provider registers")],
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(
+            &missing_grid_request,
+            &crate::analyze_cli_support::Fr290,
+        )
+    })
     .expect_err("missing dwell_grid is refused before provider execution");
     assert!(matches!(
         refusal.cause,

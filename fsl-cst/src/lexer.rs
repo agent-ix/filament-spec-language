@@ -17,6 +17,8 @@ use logos::Logos;
 /// under are recorded on its [`crate::ParsedSource::effective_limits`].
 /// Equality compares the requested capacities, so a resource-only
 /// configuration change remains visible in retained build provenance.
+///
+/// filament:canonical
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Limits {
     /// Inclusive input-content ceiling. Defaults to 1 MiB.

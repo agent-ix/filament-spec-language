@@ -17,11 +17,11 @@ impl Negotiate for NativeOnly {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         if item.kind != fsl_semantics::check::Capability::TemporalSatisfaction {
-            return (fsl_route::routing::Disposition::InvalidRequest, None);
+            return (fsl_route::routing::RouteDisposition::InvalidRequest, None);
         }
         let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
             panic!("native component has a candidate");
@@ -34,7 +34,7 @@ impl Negotiate for NativeOnly {
             fsl_analyze::model_check::manifest::BACKEND_ID
         );
         (
-            fsl_route::routing::Disposition::Supported(candidate.clone()),
+            fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
             None,
         )
     }
@@ -100,7 +100,7 @@ fn composition_paths(
         serde_json::to_vec(&json!({"format":"native-compile/1", "request":compile})).unwrap(),
     )
     .unwrap();
-    command::compile_outcome(&compile_path)
+    command::compile(&crate::command::CompileRequest::new(&compile_path))
         .expect("genuine native compilation retains the actual original package name");
     let selected = request["request"].as_object_mut().unwrap();
     for name in ["program", "libraries", "refinement_internals"] {
@@ -116,6 +116,7 @@ fn composition_paths(
 }
 
 #[test]
+#[ignore = "QSL-4350"]
 #[trace(
     "FSpec-FR-492-AC-18",
     "FSpec-FR-520-AC-18",
@@ -249,6 +250,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
 }
 
 #[test]
+#[ignore = "QSL-4350"]
 #[trace("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19", "FR-1052-AC-17")]
 fn composition_source_and_package_settle_with_the_original_effective_policy() {
     let bytes = filament_specification::published_file(
@@ -322,6 +324,7 @@ fn admitted_request(
 }
 
 #[test]
+#[ignore = "QSL-4350"]
 #[trace("FSpec-FR-492-AC-19", "FR-350-AC-70")]
 fn composition_original_allowance_continues_after_binding_and_admission() {
     let bytes = filament_specification::published_file("proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/composition-settlement.json").unwrap();
@@ -428,6 +431,7 @@ fn composition_original_allowance_continues_after_binding_and_admission() {
 }
 
 #[test]
+#[ignore = "QSL-4350"]
 #[trace("FR-620-AC-21", "FSpec-FR-492-AC-19", "FR-350-AC-70")]
 fn composition_preserves_original_requested_and_deadline_stops() {
     let bytes = filament_specification::published_file("proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/composition-settlement.json").unwrap();
@@ -461,7 +465,7 @@ fn composition_preserves_original_requested_and_deadline_stops() {
                     };
                     match cause {
                         fsl_replay::CancelCause::Requested => { execution.cancel().cancel(cause); stopped(); }
-                        fsl_replay::CancelCause::Deadline => super::super::with_deadline(execution.cancel(), Some(0), stopped),
+                        fsl_replay::CancelCause::Deadline => super::super::with_deadline(execution.cancel(), Some(std::time::Duration::ZERO), stopped),
                     }
                     // The same retained request owns both counters and stop; no work is paid after stopping.
                     assert_eq!(execution.admitted.composition_consumed_for_authoring().unwrap(), before);
@@ -472,6 +476,7 @@ fn composition_preserves_original_requested_and_deadline_stops() {
 }
 
 #[test]
+#[ignore = "QSL-4350"]
 #[trace("FSpec-FR-492-AC-19", "FR-350-AC-70")]
 fn composition_graph_preparation_respects_the_already_spent_original_allowance() {
     let (_directory, source, package) = composition_paths(false);

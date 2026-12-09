@@ -18,6 +18,7 @@ mod project;
 mod realize;
 pub mod recording;
 mod recording_input;
+pub mod recording_workflow_bindings;
 mod step_view;
 mod subject;
 

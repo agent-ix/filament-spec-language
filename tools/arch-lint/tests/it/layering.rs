@@ -54,6 +54,68 @@ fn fixture() -> tempfile::TempDir {
     dir
 }
 
+fn module_fixture() -> tempfile::TempDir {
+    let dir = fixture();
+    write(
+        dir.path(),
+        "spec/architecture/layering.toml",
+        &format!(
+            "{POLICY}\n[[module_rules]]\nname = \"semantics\"\nplan = \"spec/architecture/semantics-module-direction.toml\"\nupward = 0\nsideways = 0\n"
+        ),
+    );
+    write(
+        dir.path(),
+        "spec/architecture/semantics-module-direction.toml",
+        "source = \"fsl-semantics/src\"\n\
+         [[crates]]\nname = \"model\"\nrank = 1\npaths = [\"model\"]\n\
+         [[crates]]\nname = \"check\"\nrank = 2\npaths = [\"check\"]\n",
+    );
+    write(
+        dir.path(),
+        "fsl-semantics/src/lib.rs",
+        "pub mod model;\npub mod check;\npub use model::Node;\n",
+    );
+    write(
+        dir.path(),
+        "fsl-semantics/src/model.rs",
+        "pub struct Node;\n",
+    );
+    write(
+        dir.path(),
+        "fsl-semantics/src/check/mod.rs",
+        "pub mod deep;\n",
+    );
+    write(
+        dir.path(),
+        "fsl-semantics/src/check/deep.rs",
+        "use super::super::Node;\npub fn run(_: Node) {}\n",
+    );
+    dir
+}
+
+#[trace("QSL-4408", "FR-059-AC-20")]
+#[test]
+fn module_direction_rejects_a_new_reference_to_a_sideways_layer() {
+    let dir = module_fixture();
+    let plan = dir
+        .path()
+        .join("spec/architecture/semantics-module-direction.toml");
+    let text = fs::read_to_string(&plan)
+        .unwrap()
+        .replace("rank = 2", "rank = 1");
+    fs::write(plan, text).unwrap();
+    write(
+        dir.path(),
+        "fsl-semantics/src/model.rs",
+        "pub struct Node;\npub fn call() { crate::check::deep::run(crate::Node); }\n",
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "FAIL semantics sideways: 2 above ratchet 0",
+    );
+}
+
 fn edge(root: &Path, from: &str, table: &str, target: &str, declaration: &str) {
     let path = root.join(format!("{from}/Cargo.toml"));
     let manifest = fs::read_to_string(&path).unwrap();
@@ -80,6 +142,33 @@ fn assert_result(output: Output, code: i32, message: &str) {
     );
     assert_eq!(output.status.code(), Some(code), "{text}");
     assert!(text.contains(message), "expected {message:?}: {text}");
+}
+
+#[trace("QSL-4408", "FR-059-AC-20")]
+#[test]
+fn module_direction_accepts_references_toward_lower_layers() {
+    let dir = module_fixture();
+    assert_result(
+        run(dir.path()),
+        0,
+        "module direction semantics: upward 0; sideways 0",
+    );
+}
+
+#[trace("QSL-4408", "FR-059-AC-20")]
+#[test]
+fn module_direction_rejects_a_new_reference_toward_a_higher_layer() {
+    let dir = module_fixture();
+    write(
+        dir.path(),
+        "fsl-semantics/src/model.rs",
+        "pub struct Node;\npub fn call_check() { crate::check::deep::run(crate::model::Node); }\n",
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "FAIL semantics upward: 1 above ratchet 0",
+    );
 }
 
 #[trace("FR-059-AC-12")]
@@ -130,6 +219,44 @@ fn dev_only_edges_cannot_be_used_as_normal_or_build_dependencies() {
             "{ path = \"../upper\" }",
         );
         assert_result(run(dir.path()), code, message);
+    }
+}
+
+#[trace("FR-059-AC-15")]
+#[test]
+fn checker_cannot_import_the_producer_scc_kernel() {
+    for (table, dependency_kind) in [("dependencies", "normal"), ("dev-dependencies", "dev")] {
+        let dir = fixture();
+        write(
+            dir.path(),
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fsl-replay\", \"fsl-analyze\"]\nresolver = \"2\"\n",
+        );
+        for name in ["fsl-replay", "fsl-analyze"] {
+            write(
+                dir.path(),
+                &format!("{name}/Cargo.toml"),
+                &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+            );
+            write(dir.path(), &format!("{name}/src/lib.rs"), "");
+        }
+        let policy = POLICY
+            .replace("lower", "fsl-replay")
+            .replace("upper", "fsl-analyze")
+            .replace("dev = [\"fsl-analyze\"]", "dev = []");
+        write(dir.path(), "spec/architecture/layering.toml", &policy);
+        edge(
+            dir.path(),
+            "fsl-replay",
+            table,
+            "fsl-analyze",
+            "{ path = \"../fsl-analyze\" }",
+        );
+        assert_result(
+            run(dir.path()),
+            1,
+            &format!("fsl-replay -> fsl-analyze: forbidden {dependency_kind} dependency"),
+        );
     }
 }
 

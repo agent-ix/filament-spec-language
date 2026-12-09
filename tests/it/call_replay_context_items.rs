@@ -33,6 +33,14 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[test]
 fn a_members_item_bounds_build_a_request_that_replays() {
     let invocation = invocation_ref("q-call");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "call-replay-context-items".to_owned(),
+    };
+    let source_documents = crate::support::replay_source_documents::function_source_documents(
+        &invocation,
+        &observation,
+    );
     let call = Call {
         clocks: Default::default(),
         wire_arguments: Vec::new(),
@@ -48,20 +56,24 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let result = run_with_replay_context(
-        SourceIdentity::new("a", "u"),
-        "fixture".to_owned(),
-        "unit.native",
-        SOURCE.as_bytes(),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        CallerLimits::default(),
-        invocation.clone(),
-        invocation.clone(),
-        &call,
-        &ObjectEnvironment::default(),
-        &Cancel::new(),
-    )
+    let result = run_with_replay_context(fsl_replay::ReplayContextRun {
+        unit: fsl_replay::CompileUnit {
+            source: SourceIdentity::new("a", "u"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: SOURCE.as_bytes(),
+        },
+        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+        dependencies: &DependencyInput::default(),
+        limits: CallerLimits::default(),
+        source_invocation: invocation.clone(),
+        invocation: invocation.clone(),
+        observation,
+        source_documents,
+        call: &call,
+        objects: &ObjectEnvironment::default(),
+        cancel: &Cancel::new(),
+    })
     .expect("the call runs");
 
     let parsed = fsl_cst::parse(

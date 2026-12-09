@@ -28,7 +28,7 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[test]
 fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
     let limits: StageLimits = [(Setting::S1InputBytes, 1 << 20)].into_iter().collect();
-    let admitted = compile_admitted(
+    let admitted = compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
             package_name: "fixture".to_owned(),
@@ -39,7 +39,7 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
         &DependencyInput::default(),
         limits,
         ReplayLimits::default(),
-    )
+    ))
     .expect("the unit admits");
 
     let context = admitted.context();
@@ -72,11 +72,13 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
         .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        spine_limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            spine_limits,
+            &cancel,
+        ),
     )
     .expect("checks")
     .into_value();

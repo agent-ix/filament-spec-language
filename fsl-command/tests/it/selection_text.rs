@@ -126,7 +126,7 @@ fn the_unimported_library_producer_text_holds_its_hint() {
         Some(imported("test/other", "big")),
         json!({}),
     );
-    let Err(error) = command::compile_outcome(&path) else {
+    let Err(error) = command::compile(&fsl_command::command::CompileRequest::new(&path)) else {
         panic!("the call_site selection of an unimported library is refused");
     };
     let document = error.outcome_document(Operation::Package);
@@ -208,15 +208,15 @@ fn the_source_producer_text_holds_its_hint() {
 #[trace("TC-3199", "FR-865-AC-23", "FR-865-AC-24", "FR-286-AC-40")]
 fn the_package_reference_producer_text_holds_its_hint() {
     for cause in [None, Some("missing-selection".to_owned())] {
-        let error = RunError {
-            cause: RunCause::AnalyzePackage {
+        let error = RunError::new(
+            RunCause::AnalyzePackage {
                 code: Code::MissingImport,
                 cause,
                 pointer: Some("/semantic_graph/nodes/0".to_owned()),
                 message: "missing import test/counter".to_owned(),
             },
-            sources: fsl_command::Sources::default(),
-        };
+            fsl_command::Sources::default(),
+        );
         assert_kind(
             "package-reference",
             PACKAGE,
@@ -230,15 +230,15 @@ fn the_package_reference_producer_text_holds_its_hint() {
 #[test]
 #[trace("TC-3210")]
 fn a_call_site_fault_is_an_internal_failure_at_stage_i1() {
-    let error = RunError {
-        cause: RunCause::CallSite(Box::new(fsl_replay::CallSiteRefusal::Fault(
+    let error = RunError::new(
+        RunCause::CallSite(Box::new(fsl_replay::CallSiteRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
                 "call-site",
                 "package-name-is-a-library-name",
             ),
         ))),
-        sources: fsl_command::Sources::default(),
-    };
+        fsl_command::Sources::default(),
+    );
     assert_eq!(error.category(), Category::InternalFailure);
     assert_eq!(error.category().exit_code(), 30);
     let wire: Value = serde_json::from_slice(

@@ -178,6 +178,105 @@ mod native_limit_tests {
     }
 }
 
+#[cfg(test)]
+mod retained_authority_tests {
+    use super::AdmittedAnalyze;
+    use filament_contract_model::{
+        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    };
+    use filament_exact::{Cancel, CancelCause};
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_replay::CertificationPolicy;
+    use fsl_route::Registry;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    #[trace("FR-620-AC-18", "FR-620-AC-21", "FSpec-FR-492-AC-19")]
+    fn decomposition_keeps_original_spent_unpaid_ledger_and_identity_limits() {
+        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
+            let registry = Registry::new();
+            let mut budget = NativeJoinBudget::new(10, 10);
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "retained_original_operation",
+            };
+            budget.accounted_charge(kind, 7, locus).unwrap();
+            let denied = budget.accounted_charge(kind, 4, locus).unwrap_err();
+            let original = Arc::new(Mutex::new(budget));
+            let identity_limits = IdentityLimits { input_bytes: 237 };
+            let admitted = AdmittedAnalyze::<()>::new(
+                &registry,
+                None,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                BTreeMap::new(),
+                BTreeMap::new(),
+                Some((original.clone(), identity_limits)),
+                Some(Cancel::new()),
+                None,
+                None,
+                CertificationPolicy::AdmitAny,
+                Box::new(|| Err(())),
+            );
+            let (selection, _) = admitted.map_settlement(|result| result).into_parts();
+            let (retained, limits) = selection.reference_budget.as_ref().unwrap();
+            assert!(Arc::ptr_eq(retained, &original));
+            assert_eq!(*limits, identity_limits);
+            let ledger = retained.lock().unwrap();
+            assert_eq!(ledger.work_limit(), 10);
+            assert_eq!(ledger.storage_limit(), 10);
+            assert_eq!(ledger.first_unpaid(), Some(denied));
+            assert_eq!(ledger.first_unpaid_locus(), Some(locus));
+            let spent = match kind {
+                NativeJoinChargeKind::Work => ledger.consumed().work,
+                NativeJoinChargeKind::Storage => ledger.consumed().storage,
+            };
+            assert_eq!(spent, 7);
+        }
+    }
+
+    #[test]
+    #[trace("FR-620-AC-18", "FR-620-AC-21", "FSpec-FR-492-AC-19")]
+    fn decomposition_retains_original_cancel_and_one_shot_continuation() {
+        let registry = Registry::new();
+        let cancel = Cancel::new();
+        let calls = std::cell::Cell::new(0);
+        let admitted = AdmittedAnalyze::<()>::new(
+            &registry,
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            None,
+            Some(cancel.clone()),
+            None,
+            None,
+            CertificationPolicy::RequireCertified,
+            Box::new(|| {
+                calls.set(calls.get() + 1);
+                Err(())
+            }),
+        );
+        let (selection, execute) = admitted.map_settlement(|result| result).into_parts();
+        assert_eq!(calls.get(), 0);
+        cancel.cancel(CancelCause::Requested);
+        let retained = selection.cancel.as_ref().unwrap();
+        assert!(retained.poll());
+        assert_eq!(retained.cause(), Some(CancelCause::Requested));
+        assert!(matches!(
+            selection.certification,
+            CertificationPolicy::RequireCertified
+        ));
+        assert!(execute().is_err());
+        assert_eq!(calls.get(), 1);
+    }
+}
+
 /// The original admitted registry and the request items selected for execution.
 pub struct AnalyzeSelection<'a> {
     registry: &'a Registry,
@@ -187,9 +286,192 @@ pub struct AnalyzeSelection<'a> {
     claim_names: Vec<String>,
     routes: BTreeMap<RequestIndex, super::super::ItemRoute>,
     required: BTreeMap<RequestIndex, bool>,
+    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
+    cancel: Option<filament_exact::Cancel>,
+    source_owner: Option<&'a fsl_package::CheckedPackage>,
+    admitted_owner: Option<&'a fsl_package::BarePackage<'a>>,
+    certification: fsl_replay::CertificationPolicy,
 }
 
 impl<'a> AnalyzeSelection<'a> {
+    /// Admit recording read resources on the original privately retained controls.
+    /// This grants no native evidence or result provenance.
+    #[implements("FR-621-AC-42", "FR-895-AC-57")]
+    pub fn admit_recording_read(
+        &self,
+        kind: filament_contract_model::NativeJoinChargeKind,
+        amount: u128,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<(), fsl_replay::NativeProtocolPrefixRefusal> {
+        let original = self
+            .reference_budget
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
+        let cancel = self
+            .cancel
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
+        fsl_replay::protocol_analysis::admit_recording_read_charge(
+            original, cancel, kind, amount, locus,
+        )
+    }
+
+    /// Materialize an already-owned immutable result view under the SAME controls.
+    /// Result provenance remains with the private command completion, not JSON.
+    #[implements("FR-621-AC-42", "FR-895-AC-58")]
+    pub fn clone_recording_read_json(
+        &self,
+        value: &serde_json::Value,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<serde_json::Value, fsl_replay::NativeProtocolPrefixRefusal> {
+        let original = self
+            .reference_budget
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
+        let cancel = self
+            .cancel
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
+        fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+    }
+
+    /// Materialize candidate bytes once using only this original resource owner.
+    /// The supplied original JSON is privately bound by command, never evidence.
+    #[implements("FR-621-AC-34", "FR-621-AC-35")]
+    pub fn materialize_recording_read_json(
+        &self,
+        bytes: &[u8],
+        max_bytes: u64,
+        original_json: &serde_json::Value,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<serde_json::Value, fsl_replay::NativeProtocolPrefixRefusal> {
+        let original = self
+            .reference_budget
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
+        let cancel = self
+            .cancel
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
+        let ordinary_item = |position: usize| {
+            let request_position = original_json
+                .get("items")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|items| items.get(position))
+                .and_then(|item| item.get("request_index"))
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok());
+            request_position
+                .and_then(|index| self.requests.get(index))
+                .is_some_and(|request| request.get("recording").is_none())
+        };
+        fsl_replay::materialize_recording_read_json_with_ordinary_items(
+            original,
+            cancel,
+            bytes,
+            max_bytes,
+            original_json,
+            &ordinary_item,
+            locus,
+        )
+    }
+
+    /// Reserve failure representation through this session's privately retained
+    /// original controls. The request indices and backends are actual selections;
+    /// this helper grants no evidence or result authority.
+    #[implements("FR-621-AC-42")]
+    pub fn prepare_recording_failure_storage(
+        &self,
+        indices: &[RequestIndex],
+        pointer_capacity: usize,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<fsl_replay::outcome::RecordingFailureStorage, fsl_replay::NativeProtocolPrefixRefusal>
+    {
+        let original = self
+            .reference_budget
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
+        let cancel = self
+            .cancel
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
+        fsl_replay::outcome::RecordingFailureStorage::prepare_read(
+            original,
+            cancel,
+            indices,
+            pointer_capacity,
+            locus,
+            |index| {
+                self.selected
+                    .iter()
+                    .find(|(selected, _)| *selected == index)
+                    .map(|(_, backend)| backend.as_str())
+            },
+        )
+    }
+
+    /// Extend the original pre-funded failure owner before candidate admission.
+    #[implements("FR-621-AC-42")]
+    pub fn prepare_recording_failure_detail(
+        &self,
+        storage: &mut fsl_replay::outcome::RecordingFailureStorage,
+        capacity: usize,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<(), fsl_replay::NativeProtocolPrefixRefusal> {
+        let original = self
+            .reference_budget
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
+        let cancel = self
+            .cancel
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
+        storage.prepare_entry_detail(original, cancel, capacity, locus)
+    }
+
+    /// Copy only the existing native terminal's funded observation form.
+    #[implements("FR-621-AC-36", "FR-621-AC-42")]
+    pub fn clone_recording_terminal_observation(
+        &self,
+        record: &mut fsl_replay::TerminalRecord,
+        prepared: fsl_replay::outcome::RecordingObservationStorage,
+    ) -> Result<fsl_replay::TerminalRecord, fsl_replay::NativeProtocolPrefixRefusal> {
+        record.clone_recording_observation(prepared)
+    }
+
+    /// Prepare the selected native terminal's actual observation storage before execution.
+    #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
+    pub fn prepare_recording_terminal_observation(
+        &self,
+        index: RequestIndex,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<
+        fsl_replay::outcome::RecordingObservationStorage,
+        fsl_replay::NativeProtocolPrefixRefusal,
+    > {
+        let original = self
+            .reference_budget
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
+        let cancel = self
+            .cancel
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
+        let backend = self
+            .selected
+            .iter()
+            .find(|(selected, _)| *selected == index)
+            .map(|(_, backend)| backend.as_str());
+        fsl_replay::outcome::RecordingObservationStorage::prepare(original, cancel, backend, locus)
+    }
+
+    /// Original immutable text ceiling, never a replacement or mutable ledger.
+    pub fn recording_read_byte_ceiling(&self) -> Option<u64> {
+        self.reference_budget
+            .as_ref()
+            .map(|(_, limits)| limits.input_bytes)
+    }
+
     /// The same registry that resolved the operation's items.
     #[implements("FR-620-AC-19")]
     pub fn registry(&self) -> &'a Registry {
@@ -254,11 +536,6 @@ impl<'a> AnalyzeSelection<'a> {
 /// A caller's callback can return any type, including its own operational error.
 pub struct AdmittedAnalyze<'a, E> {
     selection: AnalyzeSelection<'a>,
-    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
-    cancel: Option<filament_exact::Cancel>,
-    source_owner: Option<&'a fsl_package::CheckedPackage>,
-    admitted_owner: Option<&'a fsl_package::BarePackage<'a>>,
-    certification: fsl_replay::CertificationPolicy,
     execute: Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>,
 }
 
@@ -270,6 +547,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     ) -> CompositionSettlementRefusal {
         let refusal = CompositionSettlementRefusal::Request(error);
         match self
+            .selection
             .reference_budget
             .as_ref()
             .and_then(|(budget, _)| budget.lock().ok())
@@ -290,10 +568,12 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         CompositionSettlementRefusal,
     > {
         let original = self
+            .selection
             .reference_budget
             .as_ref()
             .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?;
         let cancel = self
+            .selection
             .cancel
             .as_ref()
             .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?;
@@ -319,6 +599,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         package: &fsl_package::CheckedPackage,
     ) -> Result<fsl_replay::planner::DependencyGraphs, CompositionSettlementRefusal> {
         if !self
+            .selection
             .source_owner
             .is_some_and(|owner| std::ptr::eq(owner, package))
         {
@@ -355,6 +636,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         artifacts: &[fsl_package::DependencyArtifact],
     ) -> Result<fsl_replay::planner::DependencyGraphs, CompositionSettlementRefusal> {
         if !self
+            .selection
             .admitted_owner
             .is_some_and(|owner| std::ptr::eq(owner, package))
         {
@@ -447,7 +729,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             budget,
         )?;
         request
-            .settle_bound(budget, self.certification)
+            .settle_bound(budget, self.selection.certification)
             .map_err(|error| match error {
                 fsl_replay::planner::SettleRefusal::Contextual(error) => {
                     self.context_refusal(error)
@@ -490,6 +772,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         dependencies: &fsl_replay::planner::DependencyGraphs,
     ) -> Result<fsl_replay::planner::PlannerDeclaration, CompositionSettlementRefusal> {
         if !self
+            .selection
             .source_owner
             .is_some_and(|original| std::ptr::eq(original, package))
         {
@@ -497,6 +780,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         }
         let node = self.composition_node(request_index)?;
         let (original, identity_limits) = self
+            .selection
             .reference_budget
             .as_ref()
             .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?;
@@ -512,7 +796,8 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                     dependencies,
                     &mut native,
                     *identity_limits,
-                    self.cancel
+                    self.selection
+                        .cancel
                         .as_ref()
                         .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?,
                 )
@@ -549,7 +834,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             budget,
         )?;
         request
-            .settle_bound(budget, self.certification)
+            .settle_bound(budget, self.selection.certification)
             .map_err(|error| match error {
                 fsl_replay::planner::SettleRefusal::Contextual(error) => {
                     self.context_refusal(error)
@@ -592,6 +877,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         dependencies: &fsl_replay::planner::DependencyGraphs,
     ) -> Result<fsl_replay::planner::PlannerDeclaration, CompositionSettlementRefusal> {
         if !self
+            .selection
             .admitted_owner
             .is_some_and(|original| std::ptr::eq(original, package))
         {
@@ -599,6 +885,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         }
         let node = self.composition_node(request_index)?;
         let (original, identity_limits) = self
+            .selection
             .reference_budget
             .as_ref()
             .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?;
@@ -621,7 +908,8 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                     dependencies,
                     &mut native,
                     *identity_limits,
-                    self.cancel
+                    self.selection
+                        .cancel
                         .as_ref()
                         .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?,
                 )
@@ -639,6 +927,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         &self,
     ) -> Result<filament_contract_model::NativeJoinCharge, CompositionSettlementRefusal> {
         let original = self
+            .selection
             .reference_budget
             .as_ref()
             .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?;
@@ -737,11 +1026,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         execute: Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>,
     ) -> Self {
         Self {
-            reference_budget,
-            cancel,
-            source_owner,
-            admitted_owner,
-            certification,
             selection: AnalyzeSelection {
                 registry,
                 emission,
@@ -750,6 +1034,11 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 claim_names,
                 routes,
                 required,
+                reference_budget,
+                cancel,
+                source_owner,
+                admitted_owner,
+                certification,
             },
             execute,
         }
@@ -819,11 +1108,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     {
         AdmittedAnalyze {
             selection: self.selection,
-            reference_budget: self.reference_budget,
-            cancel: self.cancel,
-            source_owner: self.source_owner,
-            admitted_owner: self.admitted_owner,
-            certification: self.certification,
             execute: Box::new(move || finish((self.execute)())),
         }
     }

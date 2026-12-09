@@ -262,7 +262,7 @@ impl From<BindRefusal> for Halt {
     }
 }
 
-use crate::fault::call_run as fault;
+use super::call::call_run as fault;
 
 /// Bind `call`'s named values to the operands of `occurrence` (FR-367).
 ///

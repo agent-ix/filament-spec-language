@@ -43,7 +43,7 @@ use serde_json::{json, Value as Json};
 
 use crate::monitor::{
     record_of, refused, request_failure, DecidingReading, Failure, MonitorClause, MonitorLimits,
-    MonitorRecord, MonitorRefusal, MonitorUsage, Runs, SettleTrigger, Settlement,
+    MonitorRecord, MonitorRefusal, MonitorSettlement, MonitorUsage, Runs, SettleTrigger,
 };
 
 /// The format member of a checkpoint.
@@ -187,7 +187,7 @@ pub struct MonitorObservation<'a> {
 #[derive(Clone, Debug)]
 pub enum ClauseStatus {
     /// The result is final and never changes.
-    Settled(MonitorRecord, Settlement),
+    Settled(MonitorRecord, MonitorSettlement),
     /// The result may still change with later observations.
     Pending(MonitorRecord),
 }
@@ -206,7 +206,7 @@ impl ClauseStatus {
     }
 
     /// How the clause settled, for a settled status.
-    pub fn settlement(&self) -> Option<&Settlement> {
+    pub fn settlement(&self) -> Option<&MonitorSettlement> {
         match self {
             Self::Settled(_, settlement) => Some(settlement),
             Self::Pending(_) => None,
@@ -245,7 +245,7 @@ impl MonitorState {
 struct Slot<'a> {
     record: MonitorRecord,
     /// How the clause settled, once it has.
-    settlement: Option<Settlement>,
+    settlement: Option<MonitorSettlement>,
     /// The carried evaluation of an unsettled clause; dropped when it settles.
     state: Option<ClauseState<'a>>,
     /// The state at the call that decided a settled clause, which the
@@ -265,7 +265,7 @@ struct Slot<'a> {
 /// session unchanged).
 struct Prior<'a> {
     record: MonitorRecord,
-    settlement: Option<Settlement>,
+    settlement: Option<MonitorSettlement>,
     limited: Option<&'static str>,
     usage: MonitorUsage,
     /// The mark of an unsettled clause's state before the call.
@@ -292,7 +292,7 @@ pub struct MonitorSession<'a> {
     assertion: Option<ProgressAssertion>,
     slots: Vec<Slot<'a>>,
     /// The accepted `step` and `assert_*` calls so far; a refused or cancelled
-    /// call does not count (FR-643 "Settlement").
+    /// call does not count (FR-643 "MonitorSettlement").
     calls: u64,
 }
 
@@ -337,7 +337,7 @@ fn meter_limit_report(incomplete: filament_exact::Incomplete) -> ClauseRunReport
     }
 }
 
-/// The reading `report` is, as a settlement records it (FR-643 "Settlement"):
+/// The reading `report` is, as a settlement records it (FR-643 "MonitorSettlement"):
 /// the finite-window basis when the report has one, else the report's own;
 /// `horizon` is the seen horizon; the position is the failing activation of a
 /// violation, else the first position of the decision support.
@@ -352,12 +352,7 @@ fn reading_of(report: &ClauseRunReport, horizon: u64) -> DecidingReading {
             TemporalVerdict::Violated { at } | TemporalVerdict::Undefined { at, .. },
         ) => Some(*at),
         ClauseDisposition::Temporal(TemporalVerdict::SharedWindowUndefined(window)) => {
-            match &window.verdict {
-                fsl_eval::temporal::WindowVerdict::Undefined(undefined) => {
-                    Some(undefined.at.index())
-                }
-                _ => None,
-            }
+            window.undefined_position()
         }
         _ => report
             .finite_window
@@ -368,9 +363,9 @@ fn reading_of(report: &ClauseRunReport, horizon: u64) -> DecidingReading {
                 }
                 fsl_replay::spine::FiniteWindowReportView::Shared(window) => window
                     .evaluation
-                    .support
-                    .iter()
-                    .map(|support| support.position.index())
+                    .support_positions()
+                    .into_iter()
+                    .map(|(position, _)| position)
                     .min(),
             }),
     };
@@ -1271,7 +1266,7 @@ impl<'a> MonitorSession<'a> {
                     }
                     slot.progress = Some(progress);
                 }
-                slot.settlement = Some(Settlement {
+                slot.settlement = Some(MonitorSettlement {
                     step,
                     trigger,
                     reading,
@@ -1446,7 +1441,7 @@ impl<'a> MonitorSession<'a> {
             .slots
             .iter()
             .map(|slot| {
-                slot.settlement.clone().unwrap_or(Settlement {
+                slot.settlement.clone().unwrap_or(MonitorSettlement {
                     step: seen,
                     trigger: SettleTrigger::Finish,
                     reading: None,
@@ -1500,7 +1495,7 @@ impl<'a> MonitorSession<'a> {
                 &slot.record.clause,
                 report,
             )?);
-            settlements.push(Settlement {
+            settlements.push(MonitorSettlement {
                 step,
                 trigger: SettleTrigger::Cancelled(cause),
                 reading: None,
@@ -1805,7 +1800,7 @@ impl<'a> MonitorSession<'a> {
                     )?;
                     slot.limited = Some(METER_LIMIT);
                     slot.state = None;
-                    slot.settlement = Some(Settlement {
+                    slot.settlement = Some(MonitorSettlement {
                         step: step.ok_or_else(state_mismatch)?,
                         trigger: SettleTrigger::Limit,
                         reading: None,
@@ -1831,7 +1826,7 @@ impl<'a> MonitorSession<'a> {
                     )?;
                     slot.limited = Some(setting);
                     slot.state = None;
-                    slot.settlement = Some(Settlement {
+                    slot.settlement = Some(MonitorSettlement {
                         step: step.ok_or_else(state_mismatch)?,
                         trigger: SettleTrigger::Limit,
                         reading: None,
@@ -1871,7 +1866,7 @@ impl<'a> MonitorSession<'a> {
                     )?;
                     slot.decided_state = Some(bytes.as_bytes().to_vec());
                     slot.state = None;
-                    slot.settlement = Some(Settlement {
+                    slot.settlement = Some(MonitorSettlement {
                         step: step.ok_or_else(state_mismatch)?,
                         trigger: SettleTrigger::Decided,
                         reading: Some(reading),

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Test-only temporary view of the published FSpec corpus.
+
+use tempfile::TempDir;
+
+/// Create a temporary directory whose path is already canonical.
+pub(crate) fn tempdir() -> TempDir {
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .expect("canonical temp dir");
+    tempfile::tempdir_in(base).expect("temporary directory is available")
+}
+
+/// Materialize published files into scratch for qualification unit tests.
+pub(crate) fn published_files_dir(prefix: &str) -> TempDir {
+    let directory = tempfile::tempdir().expect("a temporary FSpec view is available");
+    for (path, bytes) in filament_specification::published_files(prefix) {
+        let target = directory.path().join(path);
+        std::fs::create_dir_all(target.parent().expect("published file has a parent"))
+            .expect("temporary FSpec directories are writable");
+        std::fs::write(target, bytes).expect("temporary FSpec files are writable");
+    }
+    directory
+}

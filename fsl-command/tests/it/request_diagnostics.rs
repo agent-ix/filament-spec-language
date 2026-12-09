@@ -30,11 +30,19 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
     let options = fsl_analyze::provider::ProviderOptions::default();
     let cancel = filament_exact::Cancel::new();
     let error = match entry {
-        Entry::RunReader => command::prepare_run(path, RunLimits::default()).err(),
+        Entry::RunReader => command::prepare_run(&fsl_command::command::RunRequest {
+            limits: RunLimits::default(),
+            ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+        })
+        .err(),
         Entry::ClauseReader => command::read_clause_run_request(path).err(),
-        Entry::Run => {
-            command::run_with_providers(path, &Fr290, Vec::new(), &options, &cancel).err()
-        }
+        Entry::Run => command::run(&fsl_command::command::RunRequest {
+            providers: Vec::new(),
+            options,
+            cancel: Some(&cancel),
+            ..fsl_command::command::RunRequest::new(path, &Fr290)
+        })
+        .err(),
         Entry::Monitor => command::monitor(
             path,
             std::iter::empty(),
@@ -52,9 +60,11 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
             &cancel,
         )
         .err(),
-        Entry::Compile => {
-            command::compile_outcome_with_overrides(path, &RequestOverrides::default()).err()
-        }
+        Entry::Compile => command::compile(&fsl_command::command::CompileRequest {
+            overrides: RequestOverrides::default(),
+            ..fsl_command::command::CompileRequest::new(path)
+        })
+        .err(),
         Entry::Analyze => command::analyze_with_providers_and_limits(
             path,
             RunLimits::default(),
@@ -65,12 +75,12 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
             &cancel,
         )
         .err(),
-        Entry::Export(selection) => command::export_with_limits_and_overrides(
-            path,
-            selection,
-            RunLimits::default(),
-            &RequestOverrides::default(),
-        )
+        Entry::Export(selection) => command::run(&fsl_command::command::RunRequest {
+            export: Some(selection),
+            limits: RunLimits::default(),
+            overrides: RequestOverrides::default(),
+            ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+        })
         .err(),
     }?;
     Some((error.value().unwrap(), error.category().exit_code()))
@@ -548,20 +558,21 @@ fn a_repeat_inside_a_member_subtree_keeps_the_missing_list() {
 fn a_repeat_in_a_plain_json_run_member_is_refused_as_a_repeat() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("request.json");
-    std::fs::write(
-        &path,
-        r#"{"format":"native-run/1","request":{"items":{"a":1,"a":2}}}"#,
-    )
-    .unwrap();
-    for entry in [Entry::Run, Entry::Export(ExportSelection::Ordinary)] {
-        let (value, exit) = call(entry, &path).expect("refused");
-        assert_eq!(exit, 20, "{value}");
-        assert_eq!(value["code"], "invalid-request", "{value}");
-        assert_eq!(
-            value["message"],
-            "invalid clause request member request: duplicate object key a at byte 51",
-            "{value}"
-        );
+    // The repeated name is decoded, however its second spelling escapes it.
+    for repeated in [r#""a""#, r#""\u0061""#] {
+        let text =
+            format!(r#"{{"format":"native-run/1","request":{{"items":{{"a":1,{repeated}:2}}}}}}"#);
+        std::fs::write(&path, text).unwrap();
+        for entry in [Entry::Run, Entry::Export(ExportSelection::Ordinary)] {
+            let (value, exit) = call(entry, &path).expect("refused");
+            assert_eq!(exit, 20, "{value}");
+            assert_eq!(value["code"], "invalid-request", "{value}");
+            assert_eq!(
+                value["message"],
+                "invalid clause request member request: duplicate object key a at byte 51",
+                "{value}"
+            );
+        }
     }
 }
 
@@ -589,7 +600,7 @@ fn example_inputs() -> Vec<(&'static str, Option<ExportSelection>, Entry)> {
 /// FR-1047-AC-7: every example is read back by its entry, and each member of
 /// it is required.
 #[test]
-#[trace("TC-3170", "FR-1047-AC-7", "FR-071-AC-33")]
+#[trace("TC-3170", "FR-1047-AC-7", "FR-071-AC-33", "FR-862-AC-9")]
 fn every_request_example_is_read_back_and_each_member_is_required() {
     for (format, selection, entry) in example_inputs() {
         let text = command::request_example(format, selection).unwrap();
@@ -649,6 +660,16 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
             ("native-replay/1", _) => {
                 // Over an empty directory the request's own byte provision
                 // is read while decoding: the missing file is refused.
+                std::fs::write(
+                    directory.path().join("source-invocation.json"),
+                    include_bytes!("../fixtures/cli-contract/source-invocation.json"),
+                )
+                .unwrap();
+                std::fs::write(
+                    directory.path().join("source-pre.json"),
+                    include_bytes!("../fixtures/cli-contract/source-pre.json"),
+                )
+                .unwrap();
                 let (value, exit) = call(entry, &path).expect("entry.fsl is missing");
                 assert_eq!(exit, 20, "{value}");
                 assert_eq!(value["stage"], "request", "{value}");
@@ -678,12 +699,12 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                         .all(|name| std::env::var_os(name).is_none()),
                     "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
                 );
-                let result = command::export_with_limits_and_overrides(
-                    &path,
-                    ExportSelection::Evidence,
-                    RunLimits::default(),
-                    &RequestOverrides::default(),
-                )
+                let result = command::run(&fsl_command::command::RunRequest {
+                    export: Some(ExportSelection::Evidence),
+                    limits: RunLimits::default(),
+                    overrides: RequestOverrides::default(),
+                    ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+                })
                 .expect("the evidence example is accepted");
                 // FR-1022 (QSL-4108): bound, then the absent tool settles the
                 // typed `tool-unavailable` result naming the example's package.
@@ -716,11 +737,23 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
         for (name, _) in document["request"].as_object().unwrap() {
             let mut reduced = document.clone();
             reduced["request"].as_object_mut().unwrap().remove(name);
-            let (value, exit) = if format == "native-replay/1" && name == "invocation" {
+            let (value, exit) = if format == "native-replay/1"
+                && matches!(name.as_str(), "invocation" | "observation")
+            {
                 // The request reads its byte provision before it checks the
                 // invocation, so the provided file exists.
                 let directory = tempfile::tempdir().unwrap();
                 std::fs::write(directory.path().join("entry.fsl"), "").unwrap();
+                std::fs::write(
+                    directory.path().join("source-invocation.json"),
+                    include_bytes!("../fixtures/cli-contract/source-invocation.json"),
+                )
+                .unwrap();
+                std::fs::write(
+                    directory.path().join("source-pre.json"),
+                    include_bytes!("../fixtures/cli-contract/source-pre.json"),
+                )
+                .unwrap();
                 let path = directory.path().join("request.json");
                 std::fs::write(&path, reduced.to_string()).unwrap();
                 call(entry, &path).expect("the request is refused")
@@ -734,11 +767,25 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                 assert_eq!(value["stage"], "request", "{value}");
                 assert_eq!(value["code"], "invalid_runtime_input", "{value}");
                 assert_eq!(value["cause"], "missing-member", "{value}");
+                let pointer = if name == "invocation" {
+                    "/replay/invocation"
+                } else {
+                    "/observation"
+                };
+                assert!(
+                    value["message"].as_str().unwrap().contains(pointer),
+                    "{value}"
+                );
+                continue;
+            }
+            if format == "native-replay/1" && name == "observation" {
+                assert_eq!(value["stage"], "request", "{value}");
+                assert_eq!(value["code"], "invalid-request", "{value}");
                 assert!(
                     value["message"]
                         .as_str()
                         .unwrap()
-                        .contains("/replay/invocation"),
+                        .contains("missing member at \"/observation\""),
                     "{value}"
                 );
                 continue;
@@ -838,13 +885,12 @@ fn refusal_diagnostic(document: &Value) -> Value {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("request.json");
     std::fs::write(&path, document.to_string()).unwrap();
-    let Err(error) = command::run_with_providers(
-        &path,
-        &Fr290,
-        Vec::new(),
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    ) else {
+    let Err(error) = command::run(&fsl_command::command::RunRequest {
+        providers: Vec::new(),
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(&path, &Fr290)
+    }) else {
         panic!("the request is refused");
     };
     let serialized: Value = serde_json::to_value(error.outcome_document(Operation::Execute))
@@ -1016,9 +1062,12 @@ fn size_and_decode_refusals_precede_the_no_run_member_refusal() {
             request_bytes: text.len() - 1,
             ..RunLimits::default()
         };
-        let error = command::prepare_run(&path, limits)
-            .err()
-            .expect("the request is one byte over");
+        let error = command::prepare_run(&fsl_command::command::RunRequest {
+            limits,
+            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        })
+        .err()
+        .expect("the request is one byte over");
         let value = error.value().unwrap();
         assert_not_no_run_member(&value);
         assert_eq!(error.category().exit_code(), 22, "{value}");
@@ -1041,14 +1090,14 @@ fn size_and_decode_refusals_precede_the_no_run_member_refusal() {
             json!({"c": {"kind": "event_position", "sequence_authority": "a"}}).to_string(),
         )
         .unwrap();
-        let error = command::prepare_run_with_overrides(
-            &path,
-            RunLimits::default(),
-            &RequestOverrides {
+        let error = command::prepare_run(&fsl_command::command::RunRequest {
+            limits: RunLimits::default(),
+            overrides: RequestOverrides {
                 clocks: Some(&supplied),
                 ..RequestOverrides::default()
             },
-        )
+            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        })
         .err()
         .expect("clocks are given twice");
         let value = error.value().unwrap();

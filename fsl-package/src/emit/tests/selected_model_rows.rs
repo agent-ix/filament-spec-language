@@ -244,13 +244,24 @@ fn emit_with_bounded_rational_tuple_and_union() -> (CheckedPackage, Emission, Ve
         "construct": {"identity": "none", "shape": "enumeration", "members": {"variants": "required"},
             "meaning": meaning::VARIANT_TYPE},
     });
-    let document = crate::emit::tests::wire_bytes(&fixture::domain_document(
+    let tree = fixture::domain_document(
         vec![ratio_type, tuple, variant],
         vec![value_type_construct, tuple_construct, union_construct],
-    ))
-    .expect("the bounded Rational tuple and union document serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()])
-        .expect("the bounded Rational model document is admitted");
+    );
+    let document = crate::emit::tests::wire_bytes(&tree)
+        .expect("the bounded Rational tuple and union document serializes");
+    // FCD's published scalar vocabulary does not include Rational, while the
+    // FSL-neutral intake model still carries exact bounded Rational records.
+    // Exercise that admitted neutral representation directly so these tests
+    // can keep asserting the emitter's exact rational-range rows.
+    let mut packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    packages
+        .insert(
+            fixture::PACKAGE.to_owned(),
+            fsl_semantics::model::intake::ModelPackageDocument::from_value(tree),
+            u64::try_from(document.len()).expect("document length fits u64"),
+        )
+        .expect("the selected model identity is unique");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\

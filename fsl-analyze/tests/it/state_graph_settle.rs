@@ -32,10 +32,10 @@ use fsl_replay::{
     CertificateRule, Certification, ClauseIdentity, ClauseRootRefusal, DisagreementCause,
     Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement, GraphWitness,
     HyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits,
-    ModelPath, OpenCause, ProofBasis, ReachedLimit, ResultLabel, RunEnd, SettlementBasis,
-    StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod,
-    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue, Truth, Verdict,
-    WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    ModelPath, OpenCause, ProofBasis, ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd,
+    SettlementBasis, StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome,
+    StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue,
+    Truth, WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -176,7 +176,7 @@ impl std::ops::DerefMut for CertificateOverride<'_, '_> {
 struct OutcomeOverride<'a, 's> {
     source: &'a mut OwnedInstance<'s>,
     original: Option<StateGraphOutcome>,
-    boundary_states: u64,
+    original_boundary_states: u64,
 }
 
 fn with_outcome<'a, 's>(
@@ -188,7 +188,7 @@ fn with_outcome<'a, 's>(
     OutcomeOverride {
         source,
         original: Some(original),
-        boundary_states,
+        original_boundary_states: boundary_states,
     }
 }
 
@@ -217,7 +217,7 @@ impl Drop for OutcomeOverride<'_, '_> {
             .original
             .take()
             .expect("the authentic outcome is retained");
-        self.source.boundary_states = self.boundary_states;
+        self.source.boundary_states = self.original_boundary_states;
     }
 }
 
@@ -704,10 +704,12 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     }
 
     assert!(matches!(
-        fsl_package::emit_checked_with_temporal_selections(
+        fsl_package::emit(
             &world.package,
-            &[],
-            EmitLimits::fixture(),
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(&[]),
+                ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+            }
         ),
         Err(fsl_package::EmitRefusal::MissingTemporalClockSelection { .. })
     ));
@@ -756,17 +758,21 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     .expect("explicit selections permit complete hyper identity read-back");
     // Identity lookup has not supplied the absent clock rows to strict emission.
     assert!(matches!(
-        fsl_package::emit_checked_with_temporal_selections(
+        fsl_package::emit(
             &world.package,
-            &[],
-            EmitLimits::fixture(),
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(&[]),
+                ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+            }
         ),
         Err(fsl_package::EmitRefusal::MissingTemporalClockSelection { .. })
     ));
-    fsl_package::emit_checked_with_temporal_selections(
+    fsl_package::emit(
         &world.package,
-        &selections,
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .expect("the explicit temporal and hyper trace rows permit strict emission");
 }
@@ -800,8 +806,14 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
         selections.push(selection);
     }
     let emit = EmitLimits::fixture();
-    let emission = fsl_package::emit_checked_with_temporal_selections(package, &selections, emit)
-        .expect("the package emits");
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(emit)
+        },
+    )
+    .expect("the package emits");
     let read = fsl_package::read_evaluation_emission(
         package,
         &emission,
@@ -2248,8 +2260,8 @@ fn a_disagreeing_or_stopped_replay_never_settles_decisively() {
         &mut graph_output_owner,
     );
     let disagrees = DisagreementCause::Verdicts {
-        proved: Verdict::from_category(Category::Success),
-        replayed: Verdict::from_category(Category::Violation),
+        proved: ReplayResultVerdict::from_category(Category::Success),
+        replayed: ReplayResultVerdict::from_category(Category::Violation),
     };
     let mut replays = 0;
     let record = settle_with(
@@ -2271,8 +2283,14 @@ fn a_disagreeing_or_stopped_replay_never_settles_decisively() {
     else {
         panic!("the original replay verdict disagreement must remain typed");
     };
-    assert_eq!(*proved, Verdict::from_category(Category::Success));
-    assert_eq!(*replayed, Verdict::from_category(Category::Violation));
+    assert_eq!(
+        *proved,
+        ReplayResultVerdict::from_category(Category::Success)
+    );
+    assert_eq!(
+        *replayed,
+        ReplayResultVerdict::from_category(Category::Violation)
+    );
     assert_eq!(record.label, ResultLabel::Inconclusive);
 
     let reached = ReachedLimit {
@@ -3114,10 +3132,14 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         &mut graph_output_owner,
     );
     let mut instance = OwnedInstance::in_slot(&mut result.items[0], 0);
-    let size = fsl_package::emit_checked_with_temporal_selections(
+    let size = fsl_package::emit(
         &world.package,
-        &crate::fill::tcb_01_event_position_selection(&world.package),
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&crate::fill::tcb_01_event_position_selection(
+                &world.package,
+            )),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .expect("the package emits")
     .package()

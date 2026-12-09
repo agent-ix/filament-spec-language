@@ -61,7 +61,7 @@ fn wire(key: NodeKey) -> NodeKey {
 }
 
 fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: unit_identity(),
             package_name: "fixture".to_owned(),
@@ -72,7 +72,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
         dependencies,
         limits(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the unit compiles")
 }
 
@@ -111,11 +111,13 @@ fn with_spine_package<T>(text: &str, read: impl FnOnce(&fsl_package::CheckedPack
         .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("checks")
     .into_value();
@@ -311,10 +313,14 @@ fn emitted_union_rows_carry_the_admitted_composites_sealed_members_and_payloads(
     let text = format!("{HEADER}{UNIT}");
     let admitted = admit(&text, &DependencyInput::default());
     let rows = with_spine_package(&text, |package| {
-        fsl_package::emit_checked_for_fixture(package, fsl_package::EmitLimits::fixture())
-            .expect("the package emits")
-            .selected_source_union_rows()
-            .to_vec()
+        fsl_package::emit(
+            package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+                .through_original_operation(),
+        )
+        .expect("the package emits")
+        .selected_source_union_rows()
+        .to_vec()
     });
     let unions: Vec<_> = admitted
         .context()
@@ -446,7 +452,7 @@ fn union_members_are_the_producers_minted_variants_in_declared_order() {
 #[test]
 fn a_dependencys_composite_is_foreign() {
     let points = library("test/points", "points", POINTS);
-    let alone = compile_admitted(
+    let alone = compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: points.source.clone(),
             package_name: points.identity.clone(),
@@ -457,7 +463,7 @@ fn a_dependencys_composite_is_foreign() {
         &DependencyInput::default(),
         limits(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the library compiles");
     let found = |name: &str| {
         wire(

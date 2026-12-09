@@ -11,10 +11,11 @@ use fsl_replay::spine::SpineStage;
 use fsl_replay::{
     call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, DisagreementCause, Identifier,
     QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequest, ReplayRequestWire,
-    ReplaySource, RequestClocks, RequestTargetWire, SourceIdentity, StateEnvironment, Verdict,
-    WitnessValue,
+    ReplayResultVerdict, ReplaySource, RequestClocks, RequestTargetWire, SourceIdentity,
+    StateEnvironment, WitnessValue,
 };
 use ix_trace_rs::trace;
+use serde_json::json;
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
@@ -62,6 +63,22 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     projection_bytes: u64::MAX,
 };
 
+const OBSERVATION_IDENTITY: &str = "ix://test/observation/tc-921-replay-accounting-limit";
+
+fn source_documents() -> Vec<Vec<u8>> {
+    let invocation = fsl_replay::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: OBSERVATION_IDENTITY.to_owned(),
+    };
+    fsl_replay::test_support::function_source_documents(&invocation, &observation)
+}
+
 fn request(source_text: &str, function: &str, argument: i64) -> ReplayRequestWire {
     request_with_value(
         source_text,
@@ -101,6 +118,10 @@ fn request_with_value(source_text: &str, function: &str, value: WitnessValue) ->
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
         }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: OBSERVATION_IDENTITY.to_owned(),
+        }),
         source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -120,7 +141,7 @@ fn request_with_value(source_text: &str, function: &str, value: WitnessValue) ->
             "test:tc-921".to_owned(),
             source_text.as_bytes().to_vec(),
         )],
-        documents: vec![],
+        documents: source_documents(),
     }
 }
 
@@ -139,8 +160,14 @@ fn accounting_work_limit_stops_execution_and_s3_limit_stays_a_stage_refusal() {
     let Some(DisagreementCause::NoValue { proved, replayed }) = result.disagreement() else {
         panic!("accounting exhaustion preserves its no-value disagreement");
     };
-    assert_eq!(*proved, Verdict::from_category(Category::Violation));
-    assert_eq!(*replayed, Verdict::from_category(Category::Incomplete));
+    assert_eq!(
+        *proved,
+        ReplayResultVerdict::from_category(Category::Violation)
+    );
+    assert_eq!(
+        *replayed,
+        ReplayResultVerdict::from_category(Category::Incomplete)
+    );
     let fsl_replay::ReplayResult::Input(input) = &result else {
         panic!("accounting exhaustion returns an input arm, got {result:?}");
     };

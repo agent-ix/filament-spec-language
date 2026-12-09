@@ -274,7 +274,11 @@ pub(crate) fn handoff_package(
     package: &CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Handoff {
-    let emission = fsl_package::emit_checked(package, EmitLimits::fixture()).expect("emits");
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emits");
     let bytes = emission.package().bytes().to_vec();
     let admitted = fsl_package::admit_checked_package(&bytes, packages, V2ReadLimits::fixture())
         .expect("the strict reader admits the bytes");
@@ -442,7 +446,7 @@ fn package_state_graph_value(
         .expect("the package analysis retains its state-graph record")
         .record;
     let value = match record.settlement {
-        fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal.into_value(),
+        fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) => terminal.into_value(),
         other => panic!("the package claim has a terminal outcome: {other:?}"),
     };
     (value, package_run, state_graph_record)
@@ -719,7 +723,10 @@ fn terminal_state_graph_settlements_match_strict_package_claim_route() {
                     matches!(source, fsl_replay::StateGraphOutcome::Witnessed { .. }),
                     "{name}: {source:?}"
                 );
-                assert!(matches!(package, fsl_replay::TerminalValue::Proved { .. }));
+                assert!(matches!(
+                    package.native_value(),
+                    fsl_replay::TerminalValue::Proved { .. }
+                ));
             }
             "all-undefined" => {
                 assert!(
@@ -932,7 +939,11 @@ fn bare_terminal_keys(
     package: &CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> fsl_semantics::check::TerminalKeys {
-    let emission = fsl_package::emit_checked(package, EmitLimits::fixture()).expect("emits");
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         packages,
@@ -1026,7 +1037,8 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
         "the run's input keys its declarations as the graph does"
     );
 
-    let emission = fsl_package::emit_checked(&both, EmitLimits::fixture()).expect("emits");
+    let emission = fsl_package::emit(&both, &fsl_package::EmitRequest::new(EmitLimits::fixture()))
+        .expect("emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &packages,
@@ -1750,6 +1762,7 @@ fn settled_items(world: &Two, items: Option<serde_json::Value>) -> Vec<serde_jso
     );
     settle_run(
         AnalyzeRun {
+            source_observation: None,
             selections: &[],
             package: &world.package,
             binding,

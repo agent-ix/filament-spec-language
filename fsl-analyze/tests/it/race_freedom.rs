@@ -5,6 +5,8 @@
 //! `data` then the `flag`, and the reader loads `flag` and loads `data` only
 //! in the case of a `choice` where the flag load read 1.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use std::collections::{BTreeSet, VecDeque};
 
 use fsl_analyze::analyze::{
@@ -724,10 +726,8 @@ fn a_store_after_the_send_races_with_the_receivers_load() {
 /// criterion; it backs a refusal no AC names.
 #[test]
 fn the_race_freedom_item_over_a_model_subject_is_refused() {
-    use crate::counter::{
-        package_with_clauses, subject as model_subject, Documents, CONTRACT, UNLIMITED,
-    };
-    let documents = Documents::new(crate::counter::document(false));
+    use crate::counter::{package_with_clauses, subject as model_subject, CONTRACT, UNLIMITED};
+    let documents = ModelDocuments::new(crate::counter::document(false));
     let (package, _) = package_with_clauses(&documents.document, CONTRACT, &[]);
     let mut documents = documents;
     let start = documents.start("s0", &[("c", 0)]);
@@ -1616,10 +1616,13 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
     let anchor = OccurrenceKey::declaration(node.clone());
     let package = case.checked();
     let selections = tcb_01_event_position_selection(package);
-    let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
+    let emission = fsl_package::emit(
         package,
-        &selections,
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        }
+        .through_original_operation(),
     )
     .expect("the package emits with its selected TCB-01 clock");
     assert!(emission.source_map().regions(&anchor).is_some());

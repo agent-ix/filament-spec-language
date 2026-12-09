@@ -155,7 +155,8 @@ fn try_compile(
     }
     let path = directory.join("compile.json");
     std::fs::write(&path, request.to_string()).unwrap();
-    crate::command::compile(&path)
+    crate::command::compile(&crate::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
 }
 
 fn compile(directory: &Path, unit: &str, extra: Value) {
@@ -700,10 +701,10 @@ impl fsl_analyze::analyze::document::Negotiate for NoProvider {
         _item: &fsl_analyze::analyze::ClaimItem,
         _candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
-        (fsl_route::routing::Disposition::Unsupported, None)
+        (fsl_route::routing::RouteDisposition::Unsupported, None)
     }
 }
 
@@ -1125,8 +1126,9 @@ fn no_function_filter_by_single_segment_name_remains_outside_the_shared_definiti
     ] {
         scan(&root.join(member).join("src"), &needle, &mut found);
     }
-    // `protocol_view.rs` selects a protocol clause, not a pure function.
-    found.retain(|path| !path.ends_with("fsl-package/src/protocol_view.rs"));
+    // Protocol-view preparation selects a protocol clause by its protocol
+    // name, not a pure function by its single-segment name.
+    found.retain(|path| !path.ends_with("fsl-package/src/protocol_view/preparation.rs"));
     // `FunctionSelector::Name` is the call routes' exact single-segment
     // lookup (FR-940 keeps the call route by declared name); a request claim
     // selects through `value_function` and never reaches it.

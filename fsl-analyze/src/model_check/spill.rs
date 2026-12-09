@@ -161,23 +161,18 @@ impl SeenSet {
 
     #[implements("FR-126-AC-34")]
     fn spill(&mut self, scratch: &mut Option<Scratch>) -> Result<(), SpillStorageError> {
-        if scratch.is_none() {
-            *scratch = Some(Scratch::create("seen-set")?);
-        }
-        let mut keys = scratch
-            .as_ref()
-            .expect("scratch is created above")
-            .create_segment("seen-set", 0)?;
+        let scratch = match scratch {
+            Some(scratch) => scratch,
+            empty => empty.insert(Scratch::create("seen-set")?),
+        };
+        let mut keys = scratch.create_segment("seen-set", 0)?;
         let slots = INITIAL_SEEN_SLOTS.max(
             u64::try_from(self.memory.len())
                 .unwrap_or(u64::MAX)
                 .saturating_mul(2)
                 .next_power_of_two(),
         );
-        let mut index = scratch
-            .as_ref()
-            .expect("scratch is created above")
-            .create_segment("seen-set", 1)?;
+        let mut index = scratch.create_segment("seen-set", 1)?;
         prepare_seen_index(&mut index, slots, 1)?;
         let entries = u64::try_from(self.memory.len()).unwrap_or(u64::MAX);
         for (identity, value) in self.memory.drain() {
@@ -423,13 +418,11 @@ impl Frontier {
     /// handles before appending the crossing item.
     #[implements("FR-126-AC-34")]
     fn spill(&mut self, scratch: &mut Option<Scratch>) -> Result<(), SpillStorageError> {
-        if scratch.is_none() {
-            *scratch = Some(Scratch::create("frontier")?);
-        }
-        let mut segment = scratch
-            .as_ref()
-            .expect("scratch is created above")
-            .create_segment("frontier", 0)?;
+        let scratch = match scratch {
+            Some(scratch) => scratch,
+            empty => empty.insert(Scratch::create("frontier")?),
+        };
+        let mut segment = scratch.create_segment("frontier", 0)?;
         for handle in self.memory.drain(..) {
             inject("frontier", "write", Some(0))?;
             let handle = u64::try_from(handle).map_err(|_| SpillStorageError {

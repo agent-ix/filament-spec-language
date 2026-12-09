@@ -44,11 +44,13 @@ fn check(units: &[&str]) -> Result<spine::CheckedUnit, Box<CompileRefusal>> {
     .into_value();
     Ok(spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(refusal)?
     .into_value())
@@ -255,11 +257,13 @@ fn alias_only_unit_resolves_in_another_unit_and_refuses_alone() {
         .into_value();
         spine::check_units(
             &admitted,
-            "fixture".to_owned(),
-            &models,
-            &dependencies,
-            limits,
-            &Cancel::new(),
+            fsl_replay::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &dependencies,
+                limits,
+                &Cancel::new(),
+            ),
         )
         .expect("the alias resolves in the other unit, in either order");
     }

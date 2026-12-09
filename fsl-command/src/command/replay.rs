@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use fsl_foundation::serde_object::Object;
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use super::limits::CommandLimits;
@@ -61,13 +62,13 @@ pub fn replay_with_limits(
     caller
         .require(super::limits::LimitedOperation::Replay)
         .map_err(|mismatch| {
-            Box::new(RunError {
-                cause: RunCause::ClauseRequest {
+            Box::new(RunError::new(
+                RunCause::ClauseRequest {
                     member: "limits".to_owned(),
                     reason: mismatch.to_string(),
                 },
-                sources: crate::Sources::default(),
-            })
+                crate::Sources::default(),
+            ))
         })?;
     super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
         if let Some(format) = request_format(bytes) {
@@ -104,6 +105,13 @@ fn request_format(bytes: &[u8]) -> Option<String> {
 
 /// Read the `native-replay/1` request `bytes`, whose byte provision files
 /// resolve against `directory` under `dependent_bytes`, and replay it.
+#[implements(
+    "FR-862-AC-2",
+    "FR-862-AC-5",
+    "FR-862-AC-6",
+    "FR-862-AC-7",
+    "FR-862-AC-8"
+)]
 pub(super) fn run_bytes(
     directory: &Path,
     request_path: Option<&str>,
@@ -137,19 +145,20 @@ pub(super) fn run_bytes(
     )?;
     caller.apply_to_replay(&mut request.stage_limits, &mut request.accounting_limits);
     let work_units = request.accounting_limits.work_units;
-    let result = fsl_replay::replay(
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units,
+            output_bytes: caller.emit_output_bytes(),
+        },
+    );
+    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
         request,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits,
-    );
+        &mut output_owner,
+    ));
     match result {
         Ok(mut result) => {
-            let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-                fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units,
-                    output_bytes: caller.emit_output_bytes(),
-                },
-            );
             let row = result
                 .to_function_json(Some(&mut output_owner))
                 .map_err(|error| RunCause::ReplayOutput {
@@ -160,8 +169,19 @@ pub(super) fn run_bytes(
                 })?;
             let row: Value = serde_json::from_str(&row).map_err(RunCause::Output)?;
             let outcome = fsl_replay::OutcomeDocument::from_replay_with_row(&result, row.clone());
+            // FR-862 treats a reproduced counterexample as a successful
+            // replay command; the row keeps its violation category.
+            let exit_code = match &result {
+                fsl_replay::ReplayResult::Input(arm)
+                    if arm.settlement()
+                        == fsl_replay::InputSettlement::ReproducedWithoutWitness =>
+                {
+                    0
+                }
+                _ => outcome.category().exit_code(),
+            };
             Ok(RunResult {
-                exit_code: outcome.category().exit_code(),
+                exit_code,
                 value: NativeResult::replay_document(json!({ "results": [row] })),
                 outcome: Some(outcome),
                 requirements: None,

@@ -845,7 +845,7 @@ impl Plan<'_> {
         let mut sequential = match self.request.method {
             StatisticalMethod::Sprt => Some(
                 Sprt::new(claim.bound(), iota, &self.alpha, &self.beta)
-                    .map_err(crate::fault::statistical_identity)?,
+                    .map_err(StatisticalRefusal::Internal)?,
             ),
             StatisticalMethod::Okamoto
             | StatisticalMethod::ClopperPearson
@@ -855,11 +855,11 @@ impl Plan<'_> {
         let count = match self.request.method {
             StatisticalMethod::ClopperPearson => Some(
                 clopper_pearson_sample_count(&self.alpha, &self.beta, iota)
-                    .map_err(crate::fault::statistical_identity)?,
+                    .map_err(StatisticalRefusal::Internal)?,
             ),
             StatisticalMethod::Okamoto | StatisticalMethod::Regenerative { .. } => Some(
                 okamoto_sample_count(&self.alpha, &self.beta, iota)
-                    .map_err(crate::fault::statistical_identity)?,
+                    .map_err(StatisticalRefusal::Internal)?,
             ),
             StatisticalMethod::Sprt => None,
         };
@@ -887,7 +887,7 @@ impl Plan<'_> {
             if fixed == Some(tally.counted) {
                 let estimate = tally
                     .estimate()
-                    .ok_or(crate::fault::statistical_identity(EMPTY_FIXED_SAMPLE))?;
+                    .ok_or(StatisticalRefusal::Internal(EMPTY_FIXED_SAMPLE))?;
                 let (decision, interval) = match self.request.method {
                     StatisticalMethod::ClopperPearson => (
                         clopper_pearson_decision(
@@ -898,7 +898,7 @@ impl Plan<'_> {
                             &self.beta,
                             &mut self.clause_meter,
                         )
-                        .map_err(crate::fault::statistical_identity)?,
+                        .map_err(StatisticalRefusal::Internal)?,
                         Some(
                             clopper_pearson_interval(
                                 tally.held,
@@ -907,7 +907,7 @@ impl Plan<'_> {
                                 &self.beta,
                                 &mut self.clause_meter,
                             )
-                            .map_err(crate::fault::statistical_identity)?,
+                            .map_err(StatisticalRefusal::Internal)?,
                         ),
                     ),
                     StatisticalMethod::Okamoto | StatisticalMethod::Regenerative { .. } => {
@@ -916,7 +916,7 @@ impl Plan<'_> {
                         (decision, Some(interval))
                     }
                     StatisticalMethod::Sprt => {
-                        return Err(crate::fault::statistical_identity(InternalFault::new(
+                        return Err(StatisticalRefusal::Internal(InternalFault::new(
                             "statistical",
                             "sprt-has-no-fixed-sample-count",
                         )));
@@ -946,7 +946,7 @@ impl Plan<'_> {
                     .min(sampler.sample_batch_width())
                     .min(usize::try_from(remaining).unwrap_or(usize::MAX));
                 if batch_len == 0 {
-                    return Err(crate::fault::statistical_identity(InternalFault::new(
+                    return Err(StatisticalRefusal::Internal(InternalFault::new(
                         "statistical",
                         "sampler-declared-zero-sample-batch-width",
                     )));
@@ -974,7 +974,7 @@ impl Plan<'_> {
                     self.cancel,
                     &mut |sample_trace, drawn| {
                         if traces.get(expected_index) != Some(&sample_trace) {
-                            failure = Some(crate::fault::statistical_identity(InternalFault::new(
+                            failure = Some(StatisticalRefusal::Internal(InternalFault::new(
                                 "statistical",
                                 "worker-batch-omitted-or-reordered-a-trace",
                             )));
@@ -1015,7 +1015,7 @@ impl Plan<'_> {
                     && tally.draws < limits.max_draws
                     && cancelled(self.cancel).is_none()
                 {
-                    return Err(crate::fault::statistical_identity(InternalFault::new(
+                    return Err(StatisticalRefusal::Internal(InternalFault::new(
                         "statistical",
                         "worker-batch-omitted-a-trace",
                     )));
@@ -1118,7 +1118,7 @@ impl Plan<'_> {
             }
             let Some(interval) = run
                 .interval_within(claim.timed, &regeneration.z_upper, iota)
-                .map_err(crate::fault::statistical_identity)?
+                .map_err(StatisticalRefusal::Internal)?
             else {
                 continue;
             };
@@ -1153,7 +1153,7 @@ impl Plan<'_> {
         let iota = claim.confidence().indifference();
         let limits = self.request.limits;
         let count = okamoto_sample_count(&self.alpha, &self.beta, iota)
-            .map_err(crate::fault::statistical_identity)?;
+            .map_err(StatisticalRefusal::Internal)?;
         for limit in [StatisticalLimit::MaxSamples, StatisticalLimit::MaxDraws] {
             let value = limits.value(limit);
             if count > Integer::from(value) {
@@ -1166,7 +1166,7 @@ impl Plan<'_> {
         }
         let required = count
             .to_u64()
-            .ok_or(crate::fault::statistical_identity(EMPTY_FIXED_SAMPLE))?;
+            .ok_or(StatisticalRefusal::Internal(EMPTY_FIXED_SAMPLE))?;
         let stride = u64::from(self.tests);
         // The probe behaviour at trace index `test` is not counted: the test
         // entered this mode because it terminated, so it is not an
@@ -1224,7 +1224,7 @@ impl Plan<'_> {
                         if run.counted(true).count() >= regeneration.min_cycles {
                             break run
                                 .estimate(true)
-                                .ok_or(crate::fault::statistical_identity(EMPTY_FIXED_SAMPLE))?;
+                                .ok_or(StatisticalRefusal::Internal(EMPTY_FIXED_SAMPLE))?;
                         }
                     }
                 }
@@ -1236,7 +1236,7 @@ impl Plan<'_> {
             tally.counted = behaviours;
         }
         let estimate = quotient(&sum, &Rational::from_integer(Integer::from(required)))
-            .map_err(crate::fault::statistical_identity)?;
+            .map_err(StatisticalRefusal::Internal)?;
         let (decision, interval) = interval_decision(claim.bound(), &estimate, iota);
         Ok(TestEnd::Decided(Decided {
             decision,
@@ -1446,8 +1446,8 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
         request,
         cancel,
         tests,
-        alpha: quotient(confidence.alpha(), &m).map_err(crate::fault::statistical_identity)?,
-        beta: quotient(confidence.beta(), &m).map_err(crate::fault::statistical_identity)?,
+        alpha: quotient(confidence.alpha(), &m).map_err(StatisticalRefusal::Internal)?,
+        beta: quotient(confidence.beta(), &m).map_err(StatisticalRefusal::Internal)?,
         clause_meter,
     };
     let regenerative = match request.method {
@@ -1457,7 +1457,7 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
                     QuantileFailure::BeyondPrecision => {
                         StatisticalRefusal::ConfidenceBeyondPrecision
                     }
-                    QuantileFailure::Fault(inner) => crate::fault::statistical_identity(inner),
+                    QuantileFailure::Fault(inner) => StatisticalRefusal::Internal(inner),
                 }
             })?;
             Some(Regeneration {
@@ -1551,4 +1551,9 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
             witnesses_found,
         },
     )))
+}
+
+/// Builds a statistical-stage fault from its stable invariant name.
+pub(crate) fn internal_refusal(invariant: &'static str) -> StatisticalRefusal {
+    StatisticalRefusal::Internal(InternalFault::new("statistical", invariant))
 }

@@ -205,7 +205,10 @@ fn evidence(world: &World, claim: &str) -> ProbabilisticCounterexample {
         .expect("the declared analysis output allowance admits this request")
     };
     let record = records.first().unwrap();
-    assert!(matches!(record.terminal().unwrap().value(), TerminalValue::Refuted));
+    assert!(matches!(
+        record.terminal().unwrap().value(),
+        TerminalValue::Refuted
+    ));
     assert!(record.exact_probabilistic.is_none());
     record
         .probabilistic_counterexample
@@ -864,7 +867,10 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
         .expect("the declared analysis output allowance admits this request")
     }
     .remove(0);
-    assert!(matches!(record.terminal().unwrap().value(), TerminalValue::Refuted));
+    assert!(matches!(
+        record.terminal().unwrap().value(),
+        TerminalValue::Refuted
+    ));
     let witness = record
         .probabilistic_counterexample
         .as_ref()

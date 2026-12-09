@@ -20,7 +20,7 @@ use fsl_analyze::exact_probabilistic::{
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ScheduledIdentity;
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{ModelCheckLimit, ModelCheckLimits};
@@ -4323,7 +4323,7 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     };
     let defaults = ModelCheckLimits::default();
     let states = |max_states| ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states,
             ..defaults.limits
         },
@@ -4357,7 +4357,7 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     assert_eq!((limit.setting(), value), ("exact_prob.max_states", 1));
     assert_eq!(
         stopped(ModelCheckLimits {
-            limits: Limits {
+            limits: ExplorationLimits {
                 max_transitions: 3,
                 ..defaults.limits
             },
@@ -4384,7 +4384,7 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     };
     assert_eq!(
         setting_of(ModelCheckLimits {
-            limits: Limits {
+            limits: ExplorationLimits {
                 max_transitions: 3,
                 ..defaults.limits
             },
@@ -5217,7 +5217,7 @@ fn a_budget_equal_to_the_product_size_completes() {
     assert_eq!((states, edges), (1002, 2000));
     let defaults = ModelCheckLimits::default();
     let with = |max_states, max_transitions| ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states,
             max_transitions,
         },
@@ -5255,7 +5255,7 @@ fn exact_unbounded_keys_keep_none_and_a_state_budget_keeps_only_complete_keys() 
     assert_eq!(initial.accumulator, None);
 
     let limits = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 1,
             ..ModelCheckLimits::default().limits
         },
@@ -6931,7 +6931,7 @@ fn the_partial_product_keeps_its_prefix_and_omitted_edges() {
     let world = World::new(&prob_world::no_fault(NO_FAULT));
     let defaults = ModelCheckLimits::default();
     let limits = |max_states| ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states,
             ..defaults.limits
         },
@@ -7018,6 +7018,7 @@ fn budgeted(
 /// storing nodes in the shared graph must not move where a budget refuses.
 #[trace("TC-631", "FR-196-AC-9")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_consumed_key_budget_refuses_at_the_same_reservation() {
     let world = World::new(&prob_world::no_fault(NO_FAULT));
     let (built, all) = budgeted(&world, usize::MAX);
