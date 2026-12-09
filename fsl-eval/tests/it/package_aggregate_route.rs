@@ -72,10 +72,11 @@ fn with_routes<R>(
     let selection = graph
         .temporal_clauses()
         .iter()
-        .map(|clause| {
+        .zip(graph.temporal_clause_facts())
+        .map(|(_, facts)| {
             TemporalClockSelection::new(
                 graph.source().clone(),
-                clause.clause().span(),
+                facts.span(),
                 ClockConfiguration::EventPosition {
                     sequence_authority: "order-events".into(),
                 },

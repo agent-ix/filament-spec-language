@@ -491,7 +491,7 @@ fn check(case: &Case) -> Result<Checked, String> {
             CheckingLimits::default(),
         )
         .map_err(|refusal| format!("{refusal:?}"))?;
-    let node_type = expression.value_type().clone();
+    let node_type = expression.term().body().root().value_type().clone();
     Ok(Checked {
         package: CheckedPackage::link(graph),
         expression,

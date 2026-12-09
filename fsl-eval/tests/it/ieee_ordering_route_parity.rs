@@ -847,8 +847,8 @@ fn a_source_models_clause_function_is_named_alike_on_both_routes() {
     let mut source_names = Vec::new();
     let mut index = 0;
     while let Some(state) = graph.function_state(index) {
-        if state.name.ends_with("/Order/measure.precondition") {
-            source_names.push(state.name.to_owned());
+        if state.name().ends_with("/Order/measure.precondition") {
+            source_names.push(state.name().to_owned());
         }
         index += 1;
     }
@@ -942,8 +942,8 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         .state_clause("sqrtPre")
         .expect("the authored operation precondition is checked");
     let reference = ObjectReference::new(
-        UniverseId::new(source_clause.identity()),
-        source_clause.context(),
+        UniverseId::new(source_clause.identity().clone()),
+        source_clause.context().clone(),
         ObjectId::new("size-instance").expect("non-empty object identity"),
     );
     let source_operation = source_clause
@@ -952,8 +952,8 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     let source_anchor = package
         .graph()
         .operation_anchor_of(
-            source_operation.declaring.clone(),
-            source_operation.declaration.name(),
+            source_operation.declaring().clone(),
+            source_operation.declaration().name(),
         )
         .expect("the checked size operation has an anchor");
     let source_objects = ObjectEnvironment::new(
@@ -1297,13 +1297,13 @@ fn probe_a_source_field_read_on_both_routes() {
     let anchor = package
         .graph()
         .operation_anchor_of(
-            source_operation.declaring.clone(),
-            source_operation.declaration.name(),
+            source_operation.declaring().clone(),
+            source_operation.declaration().name(),
         )
         .expect("the checked source operation has an anchor");
     let reference = filament_exact::ObjectReference::new(
-        filament_exact::UniverseId::new(source_clause.identity()),
-        source_clause.context(),
+        filament_exact::UniverseId::new(source_clause.identity().clone()),
+        source_clause.context().clone(),
         filament_exact::ObjectId::new("qsl-3404-instance")
             .expect("the source-object instance identity is non-empty"),
     );

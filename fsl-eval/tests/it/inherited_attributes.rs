@@ -133,7 +133,7 @@ fn read(
     object: &ObjectReference,
 ) -> Integer {
     let checked = check(package, static_type, field).unwrap();
-    assert_eq!(*checked.value_type(), ValueType::Integer);
+    assert_eq!(*checked.term().body().root().value_type(), ValueType::Integer);
     let evaluation: Evaluation = package
         .evaluate(
             &checked,
@@ -151,7 +151,7 @@ fn read(
 fn refused_at_check(package: &CheckedPackage, static_type: &str, field: &str) -> CheckCause {
     match check(package, static_type, field) {
         Err(refusal) => *refusal.cause,
-        Ok(checked) => panic!("expected a check refusal, got {:?}", checked.value_type()),
+        Ok(checked) => panic!("expected a check refusal, got {:?}", checked.term().body().root().value_type()),
     }
 }
 

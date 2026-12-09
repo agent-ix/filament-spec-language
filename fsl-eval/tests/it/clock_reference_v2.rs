@@ -723,12 +723,12 @@ fn assert_producer_clause(
         .state_clause("Stored")
         .expect("checked invariant");
     let facts = ClauseFacts {
-        identity: clause.identity(),
+        identity: clause.identity().clone(),
         kind: clause.kind(),
-        context: clause.context(),
+        context: clause.context().clone(),
         operation: None,
         operations: package.graph().scope().operations().clone(),
-        named_populations: clause.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(clause),
     };
     for name in ["c1", "c2"] {
         let observations = admit_observations(

@@ -580,7 +580,7 @@ fn clause() -> filament_checked::model::temporal::CheckedTemporalClause {
     .expect("the unit assembles");
     let mut checked = check_clauses(&package);
     match checked.pop() {
-        Some(Ok(clause)) if checked.is_empty() => clause.evaluator_view(),
+        Some(Ok((clause, _))) if checked.is_empty() => clause,
         other => panic!("one checked clause, not {other:?}"),
     }
 }

@@ -509,7 +509,7 @@ fn a_finite_window_run_never_reads_an_aggregate_atom_as_a_valuation() {
     let refused = evaluate_finite_window(
         &timestamped(
             "always[0,2] (count over past[0 ms, 1 ms] min_count 5 >= 1)",
-            |clause| ClauseFacts::of_checked(&clause.evaluator_view()),
+            |clause| ClauseFacts::of_checked(&clause),
         ),
         &trace,
         &mut Never,

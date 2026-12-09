@@ -39,6 +39,7 @@ pub(crate) struct Fixture {
     pub(crate) text: String,
     pub(crate) clause: filament_checked::model::temporal::CheckedTemporalClause,
     pub(crate) source_clause: CheckedTemporalClause,
+    pub(crate) facts: fsl_semantics::source::TemporalClauseFacts,
 }
 
 pub(crate) fn fixture(profile: &str, over: &str, activation: &str, body: &str) -> Fixture {
@@ -93,17 +94,18 @@ pub(crate) fn try_fixture_within(
     )
     .expect("the unit assembles");
     let mut checked = check_clauses(&package);
-    let clause = match checked.pop() {
-        Some(Ok(clause)) if checked.is_empty() => clause,
+    let (clause, facts) = match checked.pop() {
+        Some(Ok((clause, facts))) if checked.is_empty() => (clause, facts),
         Some(Err(StageFailure::Limit(reached))) => return Err(reached),
         Some(Err(StageFailure::Refused(refusal))) => panic!("{body}: refused: {refusal:?}"),
         other => panic!("{body}: one checked clause, not {other:?}"),
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause.clone();
     Ok(Fixture {
         text,
         clause: evaluator_clause,
         source_clause: clause,
+        facts,
     })
 }
 
@@ -151,15 +153,16 @@ fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
     )
     .expect("the unit assembles");
     let mut checked = check_clauses(&package);
-    let clause = match checked.pop() {
-        Some(Ok(clause)) if checked.is_empty() => clause,
+    let (clause, facts) = match checked.pop() {
+        Some(Ok((clause, facts))) if checked.is_empty() => (clause, facts),
         other => panic!("{body}: one checked clause, not {other:?}"),
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause.clone();
     Fixture {
         text,
         clause: evaluator_clause,
         source_clause: clause,
+        facts,
     }
 }
 
@@ -295,7 +298,7 @@ impl TemporalLetters for Letters<'_> {
         if self.refused.contains(&position.index()) {
             return Err(LetterStop::Refused);
         }
-        let Some(FormulaNode::Holds { span }) = self
+        let Some(FormulaNode::Holds) = self
             .fixture
             .source_clause
             .formula()
@@ -304,6 +307,11 @@ impl TemporalLetters for Letters<'_> {
         else {
             panic!("the letter reads only holds atoms");
         };
+        let span = self
+            .fixture
+            .facts
+            .atom_span(atom.index())
+            .expect("a holds atom has its source span");
         let text = &self.fixture.text[span.start..span.end];
         if let Some((_, _, forced)) = self
             .forced
