@@ -112,7 +112,7 @@ pub(super) fn subject_item<'a>(
             let outcome =
                 schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
             let miss = miss_wire(&name, &unit, &subject, &outcome);
-            let (value, outcome) = match settle_analyzed(&subject, outcome, output_owner) {
+            let (value, outcome) = match settle_analyzed(&subject, outcome, output_owner, cancel) {
                 Ok(pair) => pair,
                 Err((original, failure)) => {
                     return Err(super::AnalyzeRefusal::ClosedFormRetention {
@@ -137,11 +137,15 @@ pub(super) fn subject_item<'a>(
     )
 }
 
-#[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3")]
-fn settle_analyzed(
+/// FR-248's verdict map over EN-7's outcome: an owned stop is retained under
+/// the output owner (FSpec-FR-331-AC-87), and every claimed verdict settles
+/// only after the checker's independent recomputation agrees.
+#[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3", "FSpec-FR-331-AC-87")]
+pub(super) fn settle_analyzed(
     subject: &ScheduleSubject,
     outcome: fsl_replay::ClosedFormOutcome,
     owner: &mut fsl_foundation::budget::OutputAdmission,
+    cancel: &filament_exact::Cancel,
 ) -> Result<
     (TerminalValue, fsl_replay::ClosedFormOutcome),
     (
@@ -149,19 +153,14 @@ fn settle_analyzed(
         fsl_foundation::budget::OutputAdmissionFailure,
     ),
 > {
+    use filament_semantic_value::catalog::Category;
     use fsl_replay::{Certification, InconclusiveCause, ProofBasis};
 
     match outcome {
         fsl_replay::ClosedFormOutcome::Stopped(cause) => {
             match TerminalValue::Incomplete(cause).try_split_for_retention(owner) {
-                Ok((terminal, TerminalValue::Incomplete(original))) => {
-                    Ok((terminal, fsl_replay::ClosedFormOutcome::Stopped(original)))
-                }
-                Ok(_) => unreachable!("incomplete retention preserves the terminal variant"),
-                Err((TerminalValue::Incomplete(original), failure)) => {
-                    Err((fsl_replay::ClosedFormOutcome::Stopped(original), failure))
-                }
-                Err(_) => unreachable!("incomplete retention preserves the terminal variant"),
+                Ok((terminal, original)) => Ok((terminal, stopped_outcome(original))),
+                Err((original, failure)) => Err((stopped_outcome(original), failure)),
             }
         }
         fsl_replay::ClosedFormOutcome::StoppedShared(cause) => Ok((
@@ -169,21 +168,83 @@ fn settle_analyzed(
             fsl_replay::ClosedFormOutcome::StoppedShared(cause),
         )),
         outcome @ fsl_replay::ClosedFormOutcome::Schedulable(_) => Ok((
-            TerminalValue::Proved {
-                basis: ProofBasis::ClosedForm {
-                    analysis: subject.analysis(),
+            checked_claim(
+                subject,
+                &outcome,
+                Category::Success,
+                TerminalValue::Proved {
+                    basis: ProofBasis::ClosedForm {
+                        analysis: subject.analysis(),
+                    },
+                    certification: Certification::Certified,
                 },
-                certification: Certification::Certified,
-            },
+                cancel,
+            ),
             outcome,
         )),
-        outcome @ fsl_replay::ClosedFormOutcome::Miss(_) => Ok((TerminalValue::Refuted, outcome)),
+        outcome @ fsl_replay::ClosedFormOutcome::Miss(_) => Ok((
+            checked_claim(
+                subject,
+                &outcome,
+                Category::Violation,
+                TerminalValue::Refuted,
+                cancel,
+            ),
+            outcome,
+        )),
         outcome @ fsl_replay::ClosedFormOutcome::SufficientTestFailed(_) => Ok((
-            TerminalValue::Inconclusive(InconclusiveCause::SufficientTestFailed),
+            checked_claim(
+                subject,
+                &outcome,
+                Category::Inconclusive,
+                TerminalValue::Inconclusive(InconclusiveCause::SufficientTestFailed),
+                cancel,
+            ),
             outcome,
         )),
     }
 }
+
+/// The stop outcome of an incomplete terminal the retention split returned.
+#[implements("FSpec-FR-331-AC-87")]
+fn stopped_outcome(value: TerminalValue) -> fsl_replay::ClosedFormOutcome {
+    match value {
+        TerminalValue::Incomplete(cause) => fsl_replay::ClosedFormOutcome::Stopped(cause),
+        TerminalValue::IncompleteShared(cause) => {
+            fsl_replay::ClosedFormOutcome::StoppedShared(cause)
+        }
+        _ => unreachable!("the canonical splitter preserves an incomplete source's storage forms"),
+    }
+}
+
+/// The claimed verdict, kept only when the checker's recomputation agrees.
+#[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3")]
+fn checked_claim(
+    subject: &ScheduleSubject,
+    outcome: &fsl_replay::ClosedFormOutcome,
+    claimed: filament_semantic_value::catalog::Category,
+    agreed: TerminalValue,
+    cancel: &filament_exact::Cancel,
+) -> TerminalValue {
+    use filament_semantic_value::catalog::Category;
+    use fsl_replay::{ClosedFormCheck, DisagreementCause, IncompleteCause, InconclusiveCause};
+
+    match fsl_replay::recompute(subject, outcome, cancel) {
+        ClosedFormCheck::Agrees => agreed,
+        ClosedFormCheck::Cancelled(source) => {
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source })
+        }
+        ClosedFormCheck::Disagrees(_) => TerminalValue::Inconclusive(
+            InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
+                proved: fsl_replay::ReplayResultVerdict::from_category(claimed),
+                replayed: fsl_replay::ReplayResultVerdict::from_category(Category::Inconclusive),
+            }),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests;
 
 fn item<'a>(
     request_index: RequestIndex,

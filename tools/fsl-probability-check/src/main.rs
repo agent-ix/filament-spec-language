@@ -850,6 +850,16 @@ mod tests {
 
     #[test]
     #[trace("FR-056-AC-13")]
+    fn checker_package_input_refuses_a_model_unit_source_as_malformed() {
+        let source = include_bytes!("../tests/fixtures/link.native");
+        assert!(
+            checker_package_input([source.as_slice()]).is_err(),
+            "a model-unit source is not a neutral package document"
+        );
+    }
+
+    #[test]
+    #[trace("FR-056-AC-13")]
     fn neutral_package_reader_preserves_numeric_and_fsl_semantic_refusals() {
         let inexact = serde_json::json!({
             "package": {"identity": "test/link", "count": 9007199254740993_u64}
