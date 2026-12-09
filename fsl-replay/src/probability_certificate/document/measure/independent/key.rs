@@ -182,7 +182,7 @@ impl Encode for Encoding<'_, '_, '_> {
     #[implements("FR-196-AC-6", "FR-196-AC-7")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         let key = self.source;
-        validate(key).map_err(|cause| Error::Serialize(cause.to_string().into()))?;
+        validate(key).map_err(|cause| Error::Serialize(cause.to_string()))?;
         writer.begin_array()?;
         writer.string("filament.probability-product-key/v1")?;
         match key.binding {

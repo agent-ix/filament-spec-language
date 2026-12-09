@@ -74,21 +74,29 @@ pub fn cfg_implies(predicate: &syn::Meta, atom: impl Fn(&syn::Meta) -> bool) -> 
         }
     };
     enum Task {
-        Read(syn::Meta),
+        Read(Box<syn::Meta>),
         Join(bool, usize),
     }
-    let mut tasks = vec![Task::Read(predicate.clone())];
+    let read = |meta: syn::Meta| Task::Read(Box::new(meta));
+    let mut tasks = vec![read(predicate.clone())];
     let mut values = Vec::new();
     while let Some(task) = tasks.pop() {
         match task {
-            Task::Read(syn::Meta::List(list)) if junction(&list).is_some() => {
+            Task::Read(meta) => {
+                let syn::Meta::List(list) = &*meta else {
+                    values.push(atom(&meta));
+                    continue;
+                };
+                let Some(all) = junction(list) else {
+                    values.push(atom(&meta));
+                    continue;
+                };
                 let members = list
                     .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
                     .unwrap_or_default();
-                tasks.push(Task::Join(junction(&list) == Some(true), members.len()));
-                tasks.extend(members.into_iter().map(Task::Read));
+                tasks.push(Task::Join(all, members.len()));
+                tasks.extend(members.into_iter().map(read));
             }
-            Task::Read(meta) => values.push(atom(&meta)),
             Task::Join(all, count) => {
                 let members = values.split_off(values.len().saturating_sub(count));
                 values.push(if all {

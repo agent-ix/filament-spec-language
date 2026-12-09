@@ -250,7 +250,13 @@ pub enum WindowAtomStop {
     Instance,
     /// The letters reached no truth value.
     #[error("{0:?}")]
-    Letter(crate::model_subject::AtomStop),
+    Letter(Box<crate::model_subject::AtomStop>),
+}
+
+impl From<crate::model_subject::AtomStop> for WindowAtomStop {
+    fn from(stop: crate::model_subject::AtomStop) -> Self {
+        Self::Letter(Box::new(stop))
+    }
 }
 
 /// The reading of atom `atom` for the instance of index `instance` at the

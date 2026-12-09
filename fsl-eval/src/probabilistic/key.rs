@@ -152,7 +152,7 @@ impl MeasureProductKey<'_, '_> {
 impl Encode for MeasureProductKey<'_, '_> {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.validate()
-            .map_err(|cause| Error::Serialize(cause.to_string().into()))?;
+            .map_err(|cause| Error::Serialize(cause.to_string()))?;
         writer.begin_array()?;
         writer.string("filament.probability-product-key/v1")?;
         match self.binding {
