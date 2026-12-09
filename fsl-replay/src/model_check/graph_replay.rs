@@ -40,7 +40,7 @@ use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
 };
 use crate::request::{ReplayRequest, ReplayRequestWire};
-use crate::result::{DisagreementCause, Verdict};
+use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::witness::ReplaySource;
 use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
@@ -74,24 +74,6 @@ pub fn replay_model_graph_with_temporal_selections(
         temporal_clock_selections,
         replay_limits,
         &Cancel::new(),
-    )
-}
-
-/// [`replay_model_graph`] with the caller's cancellation handle.
-pub fn replay_model_graph_with_cancel(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
-    replay_limits: ReplayLimits,
-    cancel: &Cancel,
-) -> Result<crate::result::ReplayResult, ReplayRefusal> {
-    replay_model_graph_with_cancel_and_temporal_selections(
-        wire,
-        packages,
-        subject,
-        &[],
-        replay_limits,
-        cancel,
     )
 }
 
@@ -1826,8 +1808,8 @@ fn explore_closure(
 
 pub(super) fn inconclusive(proved: Category, replayed: Category) -> GraphReplaySettlement {
     GraphReplaySettlement::Inconclusive(DisagreementCause::Verdicts {
-        proved: Verdict::from_category(proved),
-        replayed: Verdict::from_category(replayed),
+        proved: ReplayResultVerdict::from_category(proved),
+        replayed: ReplayResultVerdict::from_category(replayed),
     })
 }
 

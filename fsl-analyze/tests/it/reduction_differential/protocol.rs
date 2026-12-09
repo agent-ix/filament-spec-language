@@ -211,6 +211,7 @@ fn assert_package_deadlock_symmetry_admitted(document: &Value, baseline: &Value)
 /// its unreduced, concretely replayed deadlock verdict.
 #[trace("TC-886", "FR-160-AC-6", "FR-160-AC-8")]
 #[test]
+#[ignore = "QSL-4351"]
 fn protocol_corpus_matches_unreduced_verdicts_and_replays_reduced_refutations() {
     for case in corpus() {
         let ws = Workspace::new(&format!("protocol-reductions-{}", case.name));

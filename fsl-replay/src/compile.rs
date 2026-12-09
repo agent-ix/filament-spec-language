@@ -19,6 +19,7 @@ use crate::spine::{self, DependencyInput};
 /// The one source unit a compile reads: its source identity, the package
 /// manifest's top-level name its nodes are keyed under (it has no default),
 /// the path it is displayed as, and its bytes.
+#[derive(Clone)]
 pub struct CompileUnit<'a> {
     /// The unit's source identity.
     pub source: SourceIdentity,
@@ -54,266 +55,100 @@ impl CompiledPackage {
     }
 }
 
-/// Compile `bytes`, displayed as `path` and labelled `source`, with
-/// `packages` -- each a domain package document, keyed by its own
-/// package identity as [`crate::call_site`] and `replay` key theirs -- as
-/// I1's package input and `dependencies` as the dependency input, through the spine's parse, select, check and emit
-/// stages that [`crate::replay`](fn@crate::replay) recompiles through, and return the emitted
-/// package.
+/// What one compile reads: the source unit, I1's package input, the
+/// dependency input, the caller's selections and the limits.
 ///
-/// `package_name` is the package manifest's top-level name, the library
-/// name the unit's nodes are keyed under; it has no default.
+/// `packages` holds each domain package document keyed by its own package
+/// identity, as [`crate::call_site`] and [`crate::replay`](fn@crate::replay)
+/// key theirs.
 ///
 /// `limits` are read as a replay request's stage limits are: each setting
 /// at its entry or its published default, with the default reader limit
 /// bounding the source bytes. `replay_limits` carries `replay.input_bytes`
-/// as [`crate::replay`](fn@crate::replay)'s does, so a caller can raise it.
-/// The refusals are the replay recompile's: [`ReplayRefusal::Recompile`]
-/// with the stage's catalog code for a source that does not compile,
+/// as a replay's does, so a caller can raise it.
+pub struct CompileRequest<'a> {
+    /// The source unit.
+    pub unit: CompileUnit<'a>,
+    /// The domain packages a unit's `model` selections name.
+    pub packages: &'a ModelPackageInput,
+    /// The supplied libraries.
+    pub dependencies: &'a DependencyInput,
+    /// Accepted state-clause execution points keyed by exact authored state
+    /// clause name (FR-104-AC-15), so the emitted clauses carry them. A point
+    /// for no authored clause, or one the clause kind does not accept, is the
+    /// checker's refusal and no package is emitted. `None` supplies none.
+    pub execution_points: Option<&'a spine::StateClauseExecutionPoints>,
+    /// Explicit per-declaration temporal clock selections.
+    pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    /// The exact owner-admitted `div`/`rem` law, admitted by
+    /// [`crate::admit_integer_division`], retained by checking and emitted on
+    /// this unit's division applications. It does not substitute a law for
+    /// separately owned imported libraries, and never changes `mod`'s
+    /// Euclidean semantics. A demanded law that is absent is the checker's
+    /// typed missing-selection refusal.
+    pub integer_division: Option<&'a filament_checked::integer_division::AdmittedIntegerDivision>,
+    /// The stage limits.
+    pub limits: StageLimits,
+    /// The replay limits.
+    pub replay_limits: ReplayLimits,
+}
+
+impl<'a> CompileRequest<'a> {
+    /// A compile with no execution points, clock selections or division law.
+    pub fn new(
+        unit: CompileUnit<'a>,
+        packages: &'a ModelPackageInput,
+        dependencies: &'a DependencyInput,
+        limits: StageLimits,
+        replay_limits: ReplayLimits,
+    ) -> Self {
+        Self {
+            unit,
+            packages,
+            dependencies,
+            execution_points: None,
+            temporal_selections: &[],
+            integer_division: None,
+            limits,
+            replay_limits,
+        }
+    }
+}
+
+/// Compile the request's unit through the spine's parse, select, check and
+/// emit stages that [`crate::replay`](fn@crate::replay) recompiles through,
+/// and return the emitted package.
+///
+/// # Errors
+///
+/// The replay recompile's: [`ReplayRefusal::Recompile`] with the stage's
+/// catalog code for a source that does not compile,
 /// [`ReplayRefusal::DependencyInput`] for a library that shares the unit's
 /// owner, and [`ReplayRefusal::LimitAboveReader`] for an S1 limit above the
 /// reader limit.
-pub fn compile_package(
-    unit: CompileUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<CompiledPackage, ReplayRefusal> {
-    compile_package_with_temporal_selections_and_execution_points(
-        unit.source,
-        unit.package_name,
-        unit.path,
-        unit.bytes,
-        packages,
-        dependencies,
-        &spine::StateClauseExecutionPoints::new(),
-        &[],
-        limits,
-        replay_limits,
-    )
-}
-
-/// Compile through the public facade with the exact owner-admitted `div`/`rem` law.
-///
-/// The selection is admitted by [`crate::admit_integer_division`], retained by
-/// checking and emitted on this unit's division applications. It does not
-/// substitute a law for separately owned imported libraries, and never changes
-/// `mod`'s Euclidean semantics. Omitting a demanded law through [`compile_package`]
-/// retains the checker's typed missing-selection refusal.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "compile inputs plus the admitted division law"
-)]
-pub fn compile_package_with_integer_division(
-    unit: CompileUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    integer_division: &filament_checked::integer_division::AdmittedIntegerDivision,
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<CompiledPackage, ReplayRefusal> {
-    let compiled = recompile_with_integer_division(
-        unit,
-        packages,
-        dependencies,
-        &spine::StateClauseExecutionPoints::new(),
-        &[],
-        Some(*integer_division),
-        limits,
-        replay_limits,
-    )?;
-    Ok(CompiledPackage::new(compiled.emitted))
-}
-
-/// Compile with explicit per-declaration temporal clock selections.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "compile inputs plus temporal selections"
-)]
-pub fn compile_package_with_temporal_selections(
-    unit: CompileUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<CompiledPackage, ReplayRefusal> {
-    compile_package_with_temporal_selections_and_execution_points(
-        unit.source,
-        unit.package_name,
-        unit.path,
-        unit.bytes,
-        packages,
-        dependencies,
-        &spine::StateClauseExecutionPoints::new(),
-        temporal_selections,
-        limits,
-        replay_limits,
-    )
-}
-
-/// [`compile_package`] with accepted state-clause execution points keyed by
-/// exact authored state clause name (FR-104-AC-15), checked through
-/// `spine::check_with_execution_points`, so the emitted clauses carry them.
-/// A point for no authored clause, or one the clause kind does not accept,
-/// is the checker's refusal and no package is emitted.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "compile_package's arguments plus the accepted points"
-)]
-pub fn compile_package_with_execution_points(
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    execution_points: &spine::StateClauseExecutionPoints,
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<CompiledPackage, ReplayRefusal> {
-    compile_package_with_temporal_selections_and_execution_points(
-        source,
-        package_name,
-        path,
-        bytes,
-        packages,
-        dependencies,
-        execution_points,
-        &[],
-        limits,
-        replay_limits,
-    )
-}
-
-/// [`compile_package_with_execution_points`] with an explicit per-declaration
-/// temporal clock selection table.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "compile inputs plus temporal selections"
-)]
-pub fn compile_package_with_temporal_selections_and_execution_points(
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    execution_points: &spine::StateClauseExecutionPoints,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<CompiledPackage, ReplayRefusal> {
-    let compiled = recompile_unit_with_temporal_selections_and_execution_points(
-        source,
-        package_name,
-        path,
-        bytes,
-        packages,
-        dependencies,
-        execution_points,
-        temporal_selections,
-        limits,
-        replay_limits,
-    )?;
-    Ok(CompiledPackage::new(compiled.emitted))
+pub fn compile_package(request: CompileRequest<'_>) -> Result<CompiledPackage, ReplayRefusal> {
+    Ok(CompiledPackage::new(recompile_request(request)?.emitted))
 }
 
 /// The one compile [`compile_package`] and [`crate::compile_admitted`] both
-/// run: the spine over `bytes`, keeping the checked unit.
-pub(crate) fn recompile_unit(
-    unit: CompileUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<Recompiled, ReplayRefusal> {
-    recompile_unit_with_temporal_selections(
-        unit,
-        packages,
-        dependencies,
-        &[],
-        limits,
-        replay_limits,
-    )
-}
-
-pub(crate) fn recompile_unit_with_temporal_selections(
-    unit: CompileUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<Recompiled, ReplayRefusal> {
-    recompile_unit_with_temporal_selections_and_execution_points(
-        unit.source,
-        unit.package_name,
-        unit.path,
-        unit.bytes,
-        packages,
-        dependencies,
-        &spine::StateClauseExecutionPoints::new(),
-        temporal_selections,
-        limits,
-        replay_limits,
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "recompile_unit's arguments plus the accepted points"
-)]
-fn recompile_unit_with_temporal_selections_and_execution_points(
-    source: SourceIdentity,
-    package_name: String,
-    path: &str,
-    bytes: &[u8],
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    execution_points: &spine::StateClauseExecutionPoints,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<Recompiled, ReplayRefusal> {
-    recompile_with_integer_division(
-        CompileUnit {
-            source,
-            package_name,
-            path,
-            bytes,
-        },
+/// run: the spine over the unit's bytes, keeping the checked unit.
+pub(crate) fn recompile_request(request: CompileRequest<'_>) -> Result<Recompiled, ReplayRefusal> {
+    let CompileRequest {
+        unit:
+            CompileUnit {
+                source,
+                package_name,
+                path,
+                bytes,
+            },
         packages,
         dependencies,
         execution_points,
         temporal_selections,
-        None,
+        integer_division,
         limits,
         replay_limits,
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "compile inputs and owner-admitted selections"
-)]
-pub(crate) fn recompile_with_integer_division(
-    unit: CompileUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    execution_points: &spine::StateClauseExecutionPoints,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-    integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<Recompiled, ReplayRefusal> {
-    let CompileUnit {
-        source,
-        package_name,
-        path,
-        bytes,
-    } = unit;
+    } = request;
     let limits = request_limits(
         &limits,
         crate::limits::AccountingLimits::default().0,
@@ -323,6 +158,7 @@ pub(crate) fn recompile_with_integer_division(
         .check_unit_owner(&source)
         .map_err(ReplayRefusal::DependencyInput)?;
     let package = LibraryName::new(package_name).map_err(ReplayRefusal::InvalidPackageName)?;
+    let no_points = spine::StateClauseExecutionPoints::new();
     run_spine_with_temporal_selections_and_execution_points(
         SpineUnit {
             identity: &source,
@@ -332,9 +168,9 @@ pub(crate) fn recompile_with_integer_division(
         },
         packages,
         dependencies,
-        execution_points,
+        execution_points.unwrap_or(&no_points),
         temporal_selections,
-        integer_division,
+        integer_division.copied(),
         None,
         limits.spine,
     )

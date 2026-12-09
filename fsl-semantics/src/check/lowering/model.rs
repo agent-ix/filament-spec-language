@@ -26,7 +26,7 @@ use super::{
 use crate::check::assemble::DimensionEquivalence;
 use crate::check::family::OccurrenceRole;
 use crate::check::node_path;
-use crate::fault::semantic_key as fault;
+use crate::check::refusal::internal::semantic_key as fault;
 
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, ModelOwner,

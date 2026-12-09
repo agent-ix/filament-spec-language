@@ -57,7 +57,7 @@ fn assert_partial_mean_time_lower(source: &str, expected: i64, states: usize) ->
     limits.model.limits.max_states = states;
     let (requests, settlement) =
         requests_with_mode(source, &snapshot(), limits, &no_operation_domain(), false);
-    let fsl_analyze::analyze::Settlement::Terminal(mut record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(mut record) = settlement else {
         panic!("the MeanTime lower settles terminal: {settlement:?}");
     };
     assert!(
@@ -281,7 +281,7 @@ fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
         ExactProbLimits::default(),
         &no_operation_domain(),
     );
-    let fsl_analyze::analyze::Settlement::Terminal(record) = &settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("the finite lower must settle a refutation: {settlement:?}");
     };
     assert!(matches!(record.value(), fsl_replay::TerminalValue::Refuted));
@@ -484,7 +484,7 @@ fn native_mean_time_replay_requires_the_offered_original_continuation() {
         "the producer must reach the native replay seam"
     );
     assert!(requests.is_empty());
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the changed continuation reaches a replay verdict: {settlement:?}");
     };
     assert!(
@@ -540,7 +540,7 @@ fn a_finite_lower_equal_to_the_claim_threshold_acquires_no_replay_token() {
         "the producer must reach the native replay seam"
     );
     assert!(requests.is_empty());
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the changed lower reaches a replay verdict: {settlement:?}");
     };
     assert!(
@@ -604,7 +604,7 @@ fn a_delay_only_original_policy_is_rejected_without_a_replay_token() {
     );
     assert!(tampered.get(), "the producer reaches native policy replay");
     assert!(requests.is_empty());
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the original policy has an explicit replay rejection: {settlement:?}");
     };
     assert!(
@@ -634,7 +634,7 @@ fn a_strict_clock_target_cannot_use_the_closed_digital_lower_route() {
         requests.is_empty(),
         "a strict dense target has no closed digital proof"
     );
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the strict dense target has an explicit bounded verdict: {settlement:?}");
     };
     assert!(
@@ -663,7 +663,7 @@ fn an_invariant_keeps_the_independent_time_lock_admission_search() {
         requests.is_empty(),
         "the global empty-declaration fact does not apply to an invariant"
     );
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("admission retains its explicit state limit: {settlement:?}");
     };
     assert!(
@@ -695,7 +695,7 @@ fn an_urgency_keeps_the_time_lock_route_ineligible_for_the_finite_lower() {
         requests.is_empty(),
         "urgency is not an empty declaration set"
     );
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the lock route has an explicit refusal: {settlement:?}");
     };
     assert!(

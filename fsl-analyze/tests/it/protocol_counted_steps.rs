@@ -8,7 +8,9 @@
 //! atom through the state and each step's `counts` flag, and EN-1 checks the
 //! same claim forms on the product with the claim's counted monitor.
 
+use crate::fill::CellStarts as _;
 use crate::protocol_counted_support::tp3;
+use crate::shared_world::ModelDocuments;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -19,7 +21,7 @@ use fsl_analyze::model_check::{
     ProtocolCheckRequest,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ProtocolSubject};
-use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState};
+use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{
     CycleReads, EffectReads, PositionAnchor, ProtocolState, ProtocolSystem, ProtocolTransition, Sc,
     StepKind,
@@ -31,8 +33,7 @@ use fsl_eval::temporal::{
 };
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    check_protocol_closure, check_protocol_components,
-    replay_protocol_trace_with_temporal_selections, settle_protocol_check, CertificateLocus,
+    check_protocol_closure, check_protocol_components, settle_protocol_check, CertificateLocus,
     CertificateRejection, CertificateRule, Certification, ClauseIdentity, ClosureCertificate,
     IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ModelCheckRecord, ModelTraceSubject, ProductStateRef, ProofBasis, ProofCertificate,
@@ -46,7 +47,7 @@ use ix_trace_rs::trace;
 use crate::counter::UNLIMITED;
 use crate::fill::{
     attempt, contracts, document, fill_unit, instance, model_subject, package, protocol, reachable,
-    sc_system, subject, unit_text, universe, v, Documents, Reached,
+    sc_system, subject, unit_text, universe, v, Reached,
 };
 use crate::model_settle_support::{envelope_at, request};
 use crate::protocol_compensation::pay;
@@ -121,7 +122,7 @@ pub(crate) fn claim(formula: &str) -> String {
 /// `body` from one initial snapshot, `c.v = 0`, with its checked package.
 pub(crate) struct Case {
     pub(crate) body: String,
-    pub(crate) documents: Documents,
+    pub(crate) documents: ModelDocuments,
     pub(crate) initial: Vec<DocumentRef>,
     pub(crate) checked: CheckedPackage,
     pub(crate) temporal_clock_selections: Vec<fsl_package::TemporalClockSelection>,
@@ -129,7 +130,7 @@ pub(crate) struct Case {
 
 impl Case {
     pub(crate) fn new(body: &str) -> Self {
-        let mut documents = Documents::new();
+        let mut documents = crate::fill::documents();
         let initial = vec![documents.start("s0", &[("c", 0)])];
         let checked = package(body);
         let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&checked);
@@ -636,7 +637,7 @@ fn a_refuted_protocol_clause_carries_its_spelled_counterexample() {
 /// claim, `analyze` would refuse it `inapplicable-kind`.
 #[test]
 fn a_protocol_clause_item_is_settled_by_en1_not_refused() {
-    use fsl_analyze::analyze::{analyze_items, protocol_item, Engines, Settlement};
+    use fsl_analyze::analyze::{analyze_items, protocol_item, Engines};
     use fsl_foundation::RequestIndex;
 
     let case = repaired_fill("eventually[0,2] holds(k.v >= 2)");
@@ -658,7 +659,10 @@ fn a_protocol_clause_item_is_settled_by_en1_not_refused() {
     .expect("the explicit analysis request admits its output")
     .remove(0);
     assert!(
-        matches!(record.settlement, Settlement::Terminal(_)),
+        matches!(
+            record.settlement,
+            fsl_analyze::analyze::AnalysisSettlement::Terminal(_)
+        ),
         "{:?}",
         record.settlement
     );
@@ -3102,6 +3106,13 @@ fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
         assert_eq!(
             reads,
             fsl_semantics::source::ClauseStepReads {
+                protocols: std::collections::BTreeSet::from([case
+                    .checked
+                    .graph()
+                    .protocols()
+                    .iter()
+                    .position(|protocol| protocol.name == "Charge")
+                    .expect("the Charge protocol has a declaration index")]),
                 effect: std::collections::BTreeSet::from([paid]),
                 ..Default::default()
             },
@@ -3858,14 +3869,11 @@ fn identity_equality_decides_through_the_production_check() {
     );
 }
 
-/// FSpec FR-828-AC-6 (lazy half): a read of a protocol other than the checked
-/// subject's is never answered `none`. Both protocols are finite runs, so a
-/// read answered `none` closes the search and settles `Holds` (checked by
-/// mutating the evaluator to answer `none`); the check must not prove it.
-/// This is not the typed pre-run refusal that names the read, which main does
-/// not give yet.
+/// FSpec FR-828-AC-6: a read of a protocol other than the checked subject's is
+/// refused before the finite run can settle it as `Holds`, and names the read.
+#[trace("FSpec-FR-828-AC-6")]
 #[test]
-fn a_read_of_another_protocol_is_never_answered_none() {
+fn a_read_of_another_protocol_is_refused_before_exploration() {
     let finite = "sequence Main { attempt Pay by w on M::Cell::touch contracts [TouchPre] \
         as (p: Boolean) { true }; effect Paid of Main::Pay as (paid: M::Cell) { true }; }";
     let unit = contracts("self.v = 0")
@@ -3874,10 +3882,61 @@ fn a_read_of_another_protocol_is_never_answered_none() {
         + &claim("always holds(not present(filament::protocol::effect(Other::Paid)))")
             .replace("using tb over", "using t0 over");
     let case = Case::new(&unit);
-    let outcome = check_charge(&case);
+    let refusal = check_charge(&case).expect_err("the foreign effect read is invalid input");
+    let diagnostic = refusal.to_string();
     assert!(
-        !matches!(outcome, Ok(ModelCheckOutcome::Holds { .. })),
-        "{outcome:?}"
+        diagnostic.contains("invalid_runtime_input/invalid-value"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("effect"),
+        "the refusal names the effect read: {diagnostic}"
+    );
+}
+
+#[trace("FSpec-FR-828-AC-6")]
+#[test]
+fn a_model_subject_step_read_is_refused_before_exploration() {
+    let finite = "sequence Main { attempt Pay by w on M::Cell::touch contracts [TouchPre] \
+        as (p: Boolean) { true }; effect Paid of Main::Pay as (paid: M::Cell) { true }; }";
+    let unit = contracts("self.v = 0")
+        + &protocol("Charge", "", finite, "d")
+        + &claim("always holds(not present(filament::protocol::effect(Charge::Paid)))")
+            .replace("using tb over", "using t0 over");
+    let case = Case::new(&unit);
+    let subject = case.subject("Charge").model;
+    let system = ModelSystem::new(subject.simulation.clone()).expect("the model subject admits");
+    let letters = system
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the checked clause has model letters");
+    let refusal = check_model(
+        ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject,
+            item: ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            reductions: Default::default(),
+        },
+        &Cancel::new(),
+    )
+    .expect_err("step reads have no position on a model subject");
+    let diagnostic = refusal.to_string();
+    assert!(
+        diagnostic.contains("invalid_runtime_input/invalid-value"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("effect"),
+        "the refusal names the effect read: {diagnostic}"
     );
 }
 

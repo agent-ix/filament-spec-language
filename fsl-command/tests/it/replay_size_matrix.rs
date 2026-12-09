@@ -20,30 +20,17 @@ const INVOCATION_IDENTITY: &str = "ix://test/replay-size-matrix-invocation";
 const OBSERVATION_IDENTITY: &str = "ix://test/replay-size-matrix-observation";
 
 fn source_documents() -> Vec<Vec<u8>> {
-    let invocation = json!({
-        "format": "filament.state.invocation/v1",
-        "identity": {
-            "authority": "test", "identity": INVOCATION_IDENTITY,
-            "revision_namespace": "commits", "revision": "fixture"
-        },
-        "context": "ix://test/fixture/Context",
-        "operation": "run",
-        "self": {"population": "ix://test/fixture/items", "key": "item"},
-        "pre": {"identity": {"authority": "test", "identity": OBSERVATION_IDENTITY}},
-        "post": {"identity": {"authority": "test", "identity": "ix://test/replay-size-matrix-post"}},
-        "parameters": {}, "result": null, "created": [], "deleted": []
-    });
-    let snapshot = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": {"authority": "test", "identity": OBSERVATION_IDENTITY},
-        "observation": "pre",
-        "anchor": {"kind": "initialization", "name": "start"},
-        "populations": []
-    });
-    vec![
-        serde_json::to_vec(&invocation).expect("the invocation fixture serializes"),
-        serde_json::to_vec(&snapshot).expect("the pre-snapshot fixture serializes"),
-    ]
+    let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: INVOCATION_IDENTITY.to_owned(),
+        revision_namespace: "commits".to_owned(),
+        revision: "fixture".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: OBSERVATION_IDENTITY.to_owned(),
+    };
+    fsl_replay::test_support::function_source_documents(&invocation, &observation)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -167,11 +154,13 @@ fn package_bytes(
     let check_started = Instant::now();
     let checked = spine::check(
         &parsed,
-        "qsl-3570".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "qsl-3570".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &Cancel::new(),
+        ),
     )
     .expect("the replay source checks")
     .into_value();
@@ -409,12 +398,12 @@ fn assert_command_replay(wire: ReplayRequestWire) {
             output_bytes: wire.accounting_limits.projection_bytes,
         },
     );
-    let in_process = fsl_replay::replay(
+    let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(
         wire.clone(),
         &packages,
         ReplayLimits::default().with_input_bytes(WIDE),
         &mut output_owner,
-    )
+    ))
     .expect("in-process replay completes");
     let expected: Value = serde_json::from_str(
         &in_process

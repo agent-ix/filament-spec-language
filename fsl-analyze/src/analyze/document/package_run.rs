@@ -60,6 +60,7 @@ use operation_contract::PackageOperationContractInput;
 mod operation_contract;
 #[cfg(feature = "test-support")]
 pub use operation_contract::simulation_extents;
+pub use operation_contract::OperationContractFact;
 mod probability;
 mod schedule;
 
@@ -207,8 +208,6 @@ pub enum PendingFamily {
     /// name it does not carry ([`fsl_package::AnalysisView::unnamed_claims`]):
     /// the name may be that claim's, so it is not settled `unknown-claim`.
     UnnamedClaim,
-    /// A composition request whose runtime route is not yet available.
-    Composition,
     /// Owning composition execution requires the missing native before-work
     /// permission hook in the type-environment builder.
     CompositionOwningWorkPermission,
@@ -243,7 +242,6 @@ impl PendingFamily {
             Self::ValueShape => "value-validity-shape",
             Self::OperationContractRequirementRecord => "operation-contract-requirement-record",
             Self::UnnamedClaim => "unnamed-claim",
-            Self::Composition => "composition",
             Self::CompositionOwningWorkPermission => "composition-owning-work-permission",
             Self::ClauseFact(fact) => fact,
             Self::ModelForm(_) => "model-form",
@@ -589,6 +587,7 @@ pub fn with_admitted_package_prove<R>(
 
 #[implements("FR-620-AC-17", "FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
+#[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-1044-AC-16")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 #[implements("FR-620-AC-22")]
@@ -641,36 +640,6 @@ fn with_package_settlement<R>(
     } else {
         resolve_names(package, items)?
     };
-    let needs_invocation = named.iter().any(|named| {
-        matches!(named, Named::ProtocolFreedom { .. })
-            || matches!(named, Named::SuppliedProtocol { selection, .. } if selection.kind.as_deref() == Some("finite-replay"))
-    });
-    if needs_invocation
-        && invocation
-            .as_ref()
-            .is_none_or(|reference| !reference.is_named())
-    {
-        return Err(AnalyzeDocumentError::Refused(if invocation.is_some() {
-            super::super::AnalyzeRefusal::InvocationInvalid
-        } else {
-            super::super::AnalyzeRefusal::InvocationRequired
-        })
-        .into());
-    }
-    if needs_invocation
-        && source_observation.as_ref().is_none_or(|reference| {
-            reference.authority.trim().is_empty() || reference.identity.trim().is_empty()
-        })
-    {
-        return Err(
-            AnalyzeDocumentError::Refused(if source_observation.is_some() {
-                super::super::AnalyzeRefusal::SourceObservationInvalid
-            } else {
-                super::super::AnalyzeRefusal::SourceObservationRequired
-            })
-            .into(),
-        );
-    }
     // FR-1044: admit each selected composition's facts before constructing
     // owning worlds, so their native work and world work share this ledger.
     let mut facts: BTreeMap<RequestIndex, super::composition_item::CompositionFacts> =
@@ -1166,28 +1135,6 @@ fn with_package_settlement<R>(
     } = compositions;
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
-    let model_input = input.as_ref().map(PackageModelInput::input);
-    // As the source route, before any item runs; the package route's one
-    // model input says whether its claims read a timed model.
-    let timed = model_input
-        .as_ref()
-        .is_some_and(|model| !model.time_sources.is_empty());
-    limits
-        .engines
-        .admit_items(items, &resolved, |_| timed)
-        .map_err(AnalyzeDocumentError::Refused)?;
-    let admit = |item: &mut ClaimItem| match &model_input {
-        Some(model) => super::admit_reductions(model, &binding, &limits, item),
-        None => Ok(()),
-    };
-    // As the source route's owning model: a clause's `over` object type's
-    // package, else the package's one model selection.
-    let owner = |claim: &OccurrenceKey| {
-        owners
-            .get(claim)
-            .cloned()
-            .unwrap_or_else(|| sole_model(package))
-    };
     let family = |kind: ItemKind, claim: &OccurrenceKey| match kind {
         ItemKind::Formula if composition_claims.contains(claim) => {
             Some(DeclarationFamily::Protocol)
@@ -1210,6 +1157,73 @@ fn with_package_settlement<R>(
         .then_some(DeclarationFamily::TemporalTrace),
         other => crate::claim_family::kind_family(other),
     };
+    let model_input = input.as_ref().map(PackageModelInput::input);
+    let needs_invocation = model_input.as_ref().is_some_and(|model| {
+        resolved.iter().any(|item| match item {
+            ResolvedItem::Claim(claim) => {
+                let item_kind = match claim.item.form.as_ref() {
+                    Some(ItemForm::Temporal(temporal)) => temporal.item_kind,
+                    _ => ItemKind::Formula,
+                };
+                super::super::claim_requires_function_invocation(
+                    model,
+                    &binding,
+                    &claim.item,
+                    family(item_kind, &claim.item.claim),
+                )
+            }
+            ResolvedItem::Simulation(_)
+            | ResolvedItem::Composition(_)
+            | ResolvedItem::Settled { .. } => false,
+        })
+    });
+    if needs_invocation
+        && invocation
+            .as_ref()
+            .is_none_or(|reference| !reference.is_named())
+    {
+        return Err(AnalyzeDocumentError::Refused(if invocation.is_some() {
+            super::super::AnalyzeRefusal::InvocationInvalid
+        } else {
+            super::super::AnalyzeRefusal::InvocationRequired
+        })
+        .into());
+    }
+    if needs_invocation
+        && source_observation.as_ref().is_none_or(|reference| {
+            reference.authority.trim().is_empty() || reference.identity.trim().is_empty()
+        })
+    {
+        return Err(
+            AnalyzeDocumentError::Refused(if source_observation.is_some() {
+                super::super::AnalyzeRefusal::SourceObservationInvalid
+            } else {
+                super::super::AnalyzeRefusal::SourceObservationRequired
+            })
+            .into(),
+        );
+    }
+    // As the source route, before any item runs; the package route's one
+    // model input says whether its claims read a timed model.
+    let timed = model_input
+        .as_ref()
+        .is_some_and(|model| !model.time_sources.is_empty());
+    limits
+        .engines
+        .admit_items(items, &resolved, |_| timed)
+        .map_err(AnalyzeDocumentError::Refused)?;
+    let admit = |item: &mut ClaimItem| match &model_input {
+        Some(model) => super::admit_reductions(model, &binding, &limits, item),
+        None => Ok(()),
+    };
+    // As the source route's owning model: a clause's `over` object type's
+    // package, else the package's one model selection.
+    let owner = |claim: &OccurrenceKey| {
+        owners
+            .get(claim)
+            .cloned()
+            .unwrap_or_else(|| sole_model(package))
+    };
     let Negotiation {
         components: _,
         gates,
@@ -1224,7 +1238,10 @@ fn with_package_settlement<R>(
         &ItemReads {
             admit: &admit,
             extent: &|item| {
-                if matches!(routes.get(&item.request_index), Some(Route::OperationContract(_))) {
+                if matches!(
+                    routes.get(&item.request_index),
+                    Some(Route::OperationContract(_))
+                ) {
                     return Ok(None);
                 }
                 let owner = if package.package().name() == item.claim.node().package() {
@@ -1318,7 +1335,7 @@ fn with_package_settlement<R>(
                     })
             };
             let admitted = negotiated.iter().any(provider_decides).then(|| {
-                std::sync::Arc::new(crate::provider::AdmittedPackage {
+                std::sync::Arc::new(crate::provider::AdmittedProviderPackage {
                     name: input.package().package().name().to_owned(),
                     bytes: package_bytes.to_vec(),
                     dependencies: supply
@@ -1422,7 +1439,10 @@ fn with_package_settlement<R>(
             })
             .collect();
         let diagnostic_items = if limits.diagnostics.is_some() {
-            records.iter().map(super::super::AnalyzeRecord::diagnostic_context).collect()
+            records
+                .iter()
+                .map(super::super::AnalyzeRecord::diagnostic_context)
+                .collect()
         } else {
             Vec::new()
         };
@@ -1909,7 +1929,7 @@ fn resolve_names<'s>(
             }
             if let Some(row) = clauses.iter().find(|row| row.name.as_ref() == name) {
                 if derived {
-                    return Err(pending(PendingFamily::Derived));
+                    return Ok(Named::Settled(unknown_claim(index, name)));
                 }
                 if composition_kind {
                     return Ok(inapplicable(DeclarationFamily::TemporalTrace));
@@ -2583,9 +2603,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         let mut form = temporal_settings(&temporal);
         if let Err(member) = subject.bind_abstract_protocol(&mut form) {
-            return Ok(Resolution::Settled(super::invalid_member(
-                index, name, member,
-            )));
+            let refused = super::invalid_member(index, name, member.path());
+            return Ok(Resolution::Settled(refused));
         }
         form.pending_reductions.clone_from(&selection.reductions);
         let own_subject = self.own_subject(index, selection)?;
@@ -3728,7 +3747,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     request_index: Some(index),
                     family: PendingFamily::OperationContractRequirementRecord,
                     node: Some(declaration.clone()),
-                    note: Some(fact.to_owned()),
+                    note: Some(fact.fact().to_owned()),
                 })
             })?;
             let extent = operation_contract.extent().ok_or_else(fault)?;
@@ -4410,7 +4429,7 @@ struct WorkInputs<'w, 'a> {
     engines: &'w Engines,
     /// The admitted bytes a provider's request carries, held when a provider
     /// decides an item.
-    admitted: Option<std::sync::Arc<crate::provider::AdmittedPackage>>,
+    admitted: Option<std::sync::Arc<crate::provider::AdmittedProviderPackage>>,
     input: &'a PackageModelInput<'a>,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
@@ -4652,9 +4671,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     protocol,
                     protocol_key,
                 }),
-            )
-                if item.kind == Capability::TemporalSatisfaction =>
-            {
+            ) if item.kind == Capability::TemporalSatisfaction => {
                 super::super::clause_item::package_protocol_freedom_item(
                     self.input,
                     self.package_bytes,
@@ -4864,7 +4881,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             Some(ItemForm::FiniteHyper(_) | ItemForm::Hybrid(_) | ItemForm::Composition(_))
             | None => None,
         };
-        if let (Some(expected), fsl_route::routing::Disposition::Supported(candidate)) =
+        if let (Some(expected), fsl_route::routing::RouteDisposition::Supported(candidate)) =
             (expected, &negotiated.disposition)
         {
             if candidate.id().as_str() != expected {

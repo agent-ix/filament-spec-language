@@ -23,7 +23,6 @@ use std::ops::ControlFlow;
 
 use super::check::SourceScope;
 use super::refusal::{CheckCause, SemanticCheckRefusal};
-use crate::fault::{malformed_type_form as malformed, type_form as fault};
 use filament_exact::{
     BoundedQuantityType, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType,
     DecimalType, EffectiveId, FloatType, IeeeWidth, IllTypedCause, Integer, IntegerInterval,
@@ -297,7 +296,7 @@ pub enum TypeFormFault {
 
 /// A [`TypeFormFault`] and the span of the type form it concerns.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TypeFormError {
+pub(crate) struct TypeFormError {
     /// Why the form did not resolve.
     pub fault: TypeFormFault,
     /// The span of the form (or nested argument form) it concerns.
@@ -1117,6 +1116,19 @@ pub(crate) fn resolve_type_form(
     location: &Location,
 ) -> Result<ValueType, SemanticCheckRefusal> {
     resolve_form(names, form).map_err(|error| error.into_refusal(location))
+}
+
+/// Attaches a typed fault to its source type form.
+fn fault(form: &TypeForm, fault: TypeFormFault) -> TypeFormError {
+    TypeFormError {
+        fault,
+        span: form.span,
+    }
+}
+
+/// Builds the malformed type-form fault.
+fn malformed(form: &TypeForm) -> TypeFormError {
+    fault(form, TypeFormFault::Malformed)
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]

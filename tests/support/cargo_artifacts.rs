@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 /// Every directory of the profile this test was built under that holds
 /// compiled dependencies: `deps/`, and each `build/<package>/<hash>/out/` of
 /// Cargo's per-unit build-directory layout.
-pub fn dependency_dirs() -> Vec<PathBuf> {
+pub(crate) fn dependency_dirs() -> Vec<PathBuf> {
     let exe = std::env::current_exe().expect("test executable path");
     let profile = exe
         .ancestors()
@@ -43,7 +43,7 @@ fn read_dirs(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The most recently built `lib<crate_name>-*.rlib` among `dirs`.
-pub fn newest_rlib(dirs: &[PathBuf], crate_name: &str) -> PathBuf {
+pub(crate) fn newest_rlib(dirs: &[PathBuf], crate_name: &str) -> PathBuf {
     let prefix = format!("lib{crate_name}-");
     dirs.iter()
         .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten())
@@ -63,7 +63,7 @@ pub fn newest_rlib(dirs: &[PathBuf], crate_name: &str) -> PathBuf {
 }
 
 /// `rustc`'s `-L dependency=<dir>` arguments for every directory of `dirs`.
-pub fn search_arguments(dirs: &[PathBuf]) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn search_arguments(dirs: &[PathBuf]) -> impl Iterator<Item = String> + '_ {
     dirs.iter()
         .flat_map(|dir| ["-L".to_owned(), format!("dependency={}", dir.display())])
 }

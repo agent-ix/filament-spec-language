@@ -9,23 +9,24 @@ description = "FR-564, FR-565 (ADR-029 CB-4): the lifecycle conformance matrix t
 
 [features]
 default = []
-# Test-only reference substitution for the FR-563 parity gate.
-test-support = []
+# Preserve the test-only reference substitution for existing fixture tests.
+test-support = ["fsl-qualification/test-support"]
 
-# The matrix runs FSL's lifecycle operations (`fsl-replay`'s spine, `fsl-analyze`'s
-# `analyze`, `monitor` and provider entry), so it depends on the layers those
-# name and on nothing else; the driver depends on this crate, never the reverse.
+# The test package exercises the product API directly. Its catalog data and
+# fixture ownership remain here, while executable qualification lives in
+# `fsl-qualification`.
 [dependencies]
-fsl-analyze = { path = "../fsl-analyze" }
+[dev-dependencies]
+fsl-analyze = { path = "../fsl-analyze", features = ["test-support"] }
 fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-route = { path = "../fsl-route" }
-fsl-package = { path = "../fsl-package" }
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-replay = { path = "../fsl-replay" }
-fsl-semantics = { path = "../fsl-semantics" }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 filament-checked = { workspace = true }
 filament-contract-model = { workspace = true }
-filament-observation = { workspace = true }
+filament-observation = { workspace = true, features = ["test-support"] }
 filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
@@ -36,21 +37,14 @@ filament-specification = { workspace = true }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 filament-canonical = { workspace = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
-
 fsl-model-intake = { path = "../fsl-model-intake" }
-[dev-dependencies]
-filament-observation = { workspace = true, features = ["test-support"] }
 fsl-conformance = { path = ".", features = ["test-support"] }
-serde = { version = "1.0.228", features = ["derive"] }
+fsl-qualification = { path = "../fsl-qualification", features = ["test-support"] }
 filament-verification-contracts = { git = "https://github.com/agent-ix/filament-verification-contracts", rev = "e8167ac733a57bc01c90592b8afa41ceed8ca210" }
 fsl-command = { path = "../fsl-command" }
-serde_json = "1.0.151"
 tempfile = "3.27.0"
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
-fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
-fsl-package = { path = "../fsl-package", features = ["test-support"] }
-fsl-analyze = { path = "../fsl-analyze", features = ["test-support"] }
 
 [[test]]
 name = "it"

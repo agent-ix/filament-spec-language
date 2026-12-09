@@ -152,7 +152,7 @@ fn refute_symbolic(
     if timed.carries_clocks() {
         // The checked quotient has a fixed live clock set and constant
         // resets; it does not establish clock-collection carry dynamics.
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
@@ -291,13 +291,13 @@ pub(super) fn run(
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::Quantile { q, threshold, .. } = &claim.form else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     // The closed comparison uses the transform's minimum and the strict
     // comparison its maximum; route admission is established separately.
     let at_least = matches!(threshold, Bound::AtLeast(_));
     if !claim.fairness.is_empty() {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let simulation = request.subject.simulation.clone();
     let Some(source_probabilistic) = simulation.input.source_probabilistic else {
@@ -340,7 +340,7 @@ pub(super) fn run(
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
     };
     if timed.carries_clocks() {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let route = crate::exact_probabilistic::timed_route(&system, &timed, claim, &limits, cancel);
     match route {
@@ -375,7 +375,7 @@ pub(super) fn run(
             Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) => {
                 settled(ExactProbBuildIssue::RegionNotBuilt(cause), subject)
             }
-            _ => not_yet(),
+            _ => not_yet(NOT_YET),
         };
     }
     let certificate_scale = match crate::exact_probabilistic::timed_certificate_scale(
@@ -423,8 +423,8 @@ pub(super) fn run(
     accounting::built(accounting, &built);
     let product = match built {
         ProbBuild::Built(product) => product,
-        ProbBuild::Partial { .. } => return not_yet(),
-        ProbBuild::ActivationFrontier { .. } => return not_yet(),
+        ProbBuild::Partial { .. } => return not_yet(NOT_YET),
+        ProbBuild::ActivationFrontier { .. } => return not_yet(NOT_YET),
         ProbBuild::Undefined(path) => {
             return undefined::run(
                 simulation,

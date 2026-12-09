@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Paired source/package controls for the clause-fact inventory.
 
+use crate::fill::CellStarts as _;
 use fsl_package::AnalysisView;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -357,7 +358,7 @@ fn clause_fact_inventory_probability_clock_predicate_source_boundary() {
         &ws,
         &crate::timed_world::unit_text(crate::timed_world::PACKAGE, profiles, &declarations),
         &document,
-        &world.snapshots.into_values().collect::<Vec<_>>(),
+        &world.documents.snapshots.into_values().collect::<Vec<_>>(),
         json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}),
     );
     let source = analyze(&path);
@@ -447,7 +448,10 @@ fn run_pair_over(
                 .to_string()
                 .as_bytes(),
         );
-        match fsl_command::command::run(&path, &crate::analyze_cli_support::Fr290) {
+        match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            &path,
+            &crate::analyze_cli_support::Fr290,
+        )) {
             Ok(result) => Run {
                 exit: i32::from(result.exit_code),
                 stdout: result.value.to_string().into_bytes(),
@@ -1184,7 +1188,7 @@ fn protocol_fairness_targets_preserve_source_package_analysis_without_sources() 
              {{ {fairness} eventually holds(k.v >= 1) }}\n"
             );
         let unit = crate::fill::unit_text_with(profiles, &body);
-        let mut documents = crate::fill::Documents::new();
+        let mut documents = crate::fill::documents();
         documents.start("s0", &[("c", 0)]);
         let snapshots = documents
             .snapshots

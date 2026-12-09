@@ -32,13 +32,13 @@ use super::memory::{Access, GatedStep, MemoryModel, Written};
 use super::program::{Expression, Rest, Template};
 use super::steps::Gathered;
 use super::{
-    undetermined, Bound, Compensating, Disposition, Instance, ProtocolRefusal, ProtocolState,
-    ProtocolSystem, Registered, Registration, Status, Thread,
+    undetermined, Bound, Compensating, Instance, ProtocolRefusal, ProtocolState, ProtocolSystem,
+    ProtocolThreadDisposition, Registered, Registration, Status, Thread,
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::encode::{reference_enc, value_enc};
 use crate::simulation::model::{
-    verdict, FirstApplication, ModelFinding, ModelSimState, OperationRef, Verdict,
+    verdict, ClauseEvaluationVerdict, FirstApplication, ModelFinding, ModelSimState, OperationRef,
 };
 
 /// The record-dependent phases of the original FO-1 fold, AFTER commit
@@ -174,13 +174,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             return Ok(Decided::Value(value.clone()));
         }
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
-            Verdict::Undecided(outcome) => {
+            ClauseEvaluationVerdict::Undecided(outcome) => {
                 if let Some(stop) = outcome.allocation_stop() {
                     return Err(stop);
                 }
                 Ok(Decided::Undecided(Box::new(undetermined(owner, outcome))))
             }
-            Verdict::True | Verdict::False => Err(super::broken()),
+            ClauseEvaluationVerdict::True | ClauseEvaluationVerdict::False => Err(super::broken()),
         }
     }
 
@@ -387,7 +387,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 thread.clone(),
                 Thread {
                     rest: Rest::Compensate(index),
-                    disposition: Disposition::Running,
+                    disposition: ProtocolThreadDisposition::Running,
                     owner: None,
                     pending_access: None,
                 },

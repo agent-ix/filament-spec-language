@@ -125,7 +125,7 @@ pub struct ModelItem<'a> {
 }
 
 /// The replay of an EN-1 counterexample (FR-128).
-pub type CounterexampleReplayFn<'a> = dyn FnOnce(
+pub(crate) type CounterexampleReplayFn<'a> = dyn FnOnce(
         &TemporalCounterexample,
         &Cancel,
         &mut OutputAdmission,
@@ -371,7 +371,7 @@ fn settle_model_item_inner(
 
 /// An EN-1 item over a protocol subject (FR-215): the run, the certificate
 /// request that re-admits its subject for the protocol closure checker, and the replay of a counterexample
-/// (FR-217), which in production is `replay_protocol_trace` over the same
+/// (FR-217), which in production is `replay_protocol_trace_with_temporal_selections` over the same
 /// source.
 pub struct ProtocolItem<'a> {
     /// The EN-1 run over the protocol subject.
@@ -1387,12 +1387,12 @@ fn derived_limit(limits: &DerivedLimits, limit: DerivedLimit, default: u64) -> u
 
 /// EN-1's explored-graph limits under a derived item's caller settings:
 /// `max_states` and `max_transitions`, each over EN-1's default when unset.
-fn derived_graph_limits(limits: &DerivedLimits) -> fsl_eval::simulation::Limits {
+fn derived_graph_limits(limits: &DerivedLimits) -> fsl_eval::simulation::ExplorationLimits {
     let defaults = ModelCheckLimits::default().limits;
     let widen = |value: usize| u64::try_from(value).unwrap_or(u64::MAX);
     let narrow = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
     let limit = |limit, default| narrow(derived_limit(limits, limit, widen(default)));
-    fsl_eval::simulation::Limits {
+    fsl_eval::simulation::ExplorationLimits {
         max_states: limit(DerivedLimit::MaxStates, defaults.max_states),
         max_transitions: limit(DerivedLimit::MaxTransitions, defaults.max_transitions),
     }
@@ -2033,7 +2033,7 @@ fn symmetry() -> Refusal {
 /// `unsupported_projection`, `failed` for every other one.
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[implements("FR-286-AC-43")]
-pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
+pub(crate) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
     match refusal {
         ModelCheckRefusal::AtomRefused(outcome @ ClauseOutcome::Allocation { .. }) => {
             native_evaluation(outcome)
@@ -2148,6 +2148,9 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         }
         ModelCheckRefusal::Symmetry(_) => symmetry(),
         ModelCheckRefusal::UnknownConstraint { .. } => Refusal::Failed(INVALID_VALUE),
+        ModelCheckRefusal::StepReadUnavailable { read } => {
+            named_decline(INVALID_VALUE, "step_read", read)
+        }
         ModelCheckRefusal::Fault(ref fault) => Refusal::Failed(fault.catalog_code()),
         ModelCheckRefusal::FamilyIncomplete(cause) => {
             Refusal::Incomplete(fsl_replay::IncompleteCause::FamilySemanticIncomplete(cause))
@@ -2182,7 +2185,6 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         // clause over an `ra` `parallel`.
         ModelCheckRefusal::ProtocolRefinement
         | ModelCheckRefusal::FormNotDecided { form: Some(_) }
-        | ModelCheckRefusal::WeakLiveness
         | ModelCheckRefusal::ProtocolAbstractSide
         | ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
             form: Some(fsl_semantics::check::HyperForm::Other { .. }),
@@ -2341,7 +2343,7 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
         ProtocolSystemsRefusal::Package(PendingPackageForm::Operations(refusal)) => {
             Refusal::Failed(
                 refusal
-                    .errors
+                    .errors()
                     .first()
                     .map(|error| error.cause.catalog_code())
                     .unwrap_or(BROKEN),
@@ -2585,6 +2587,7 @@ mod tests {
             | Refusal::DeclinedWithAdmissionDiagnostic(_, _, code, _, _)
             | Refusal::DeclinedWithOutcomeDiagnostic(_, _, code, _)
             | Refusal::Unsupported(code)
+            | Refusal::InvalidRequest(code)
             | Refusal::UnsupportedWithDetail(code, _)
             | Refusal::FailedWithDetail(code, _)
             | Refusal::Failed(code) => Some(code.to_string()),
@@ -2817,7 +2820,6 @@ mod tests {
         // The forms the spec defines and EN-1 does not build stay unbuilt.
         for unbuilt in [
             ModelCheckRefusal::ProtocolRefinement,
-            ModelCheckRefusal::WeakLiveness,
             ModelCheckRefusal::ProtocolAbstractSide,
             ModelCheckRefusal::FormNotDecided {
                 form: Some(filament_semantic_value::fairness::PropertyForm::Liveness),

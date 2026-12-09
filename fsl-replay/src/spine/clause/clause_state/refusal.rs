@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! [`ClauseRefusal`] and the carried state's internal fault.
+
+use filament_exact::CancelCause;
+use filament_semantic_value::catalog::InternalFault;
+
+use crate::spine::clause::{NativeConstructionFailure, ProgressRefusal};
+
+/// Why a carried clause state refused a call; the state is unchanged.
+#[derive(Debug)]
+pub enum ClauseRefusal {
+    /// The original physical allocation failure; no partially advanced state is retained.
+    NativeConstruction(NativeConstructionFailure),
+    /// The caller cancelled the call.
+    Cancelled(CancelCause),
+    /// The progress the call asserts contradicts the retained progress
+    /// (FR-502).
+    Contradiction(Box<ProgressRefusal>),
+    /// A state document that is not this clause's closed
+    /// `filament.clause-state/1`.
+    StateMismatch,
+    /// An invariant of the state broke.
+    Fault(InternalFault),
+}
+
+/// Builds a clause-state internal fault.
+pub(super) fn fault(invariant: &'static str) -> ClauseRefusal {
+    ClauseRefusal::Fault(crate::fault::identity("clause-state", invariant))
+}

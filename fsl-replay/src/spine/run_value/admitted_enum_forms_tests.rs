@@ -20,9 +20,10 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
         crate::spine::SpineLimits::default(),
     )
     .expect("the actual source checks");
-    let emission = fsl_package::emit_checked_for_fixture(
+    let emission = fsl_package::emit(
         &compiled.package,
-        fsl_package::EmitLimits::new(16_777_216),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(16_777_216))
+            .through_original_operation(),
     )
     .unwrap();
     let wire: Json = serde_json::from_slice(emission.package().bytes()).unwrap();

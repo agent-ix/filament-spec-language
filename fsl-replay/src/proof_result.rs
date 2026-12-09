@@ -23,16 +23,13 @@ use crate::scalar::ScalarAgreement;
 use crate::statistical::{Decision, StatisticalVerdict};
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::Std001Code;
-use filament_exact::NodeKey;
-use filament_exact::{CancelCause, Integer, ObjectReference, Rational};
+use filament_exact::{CancelCause, Integer, NodeKey, ObjectReference, Rational};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use fsl_eval::simulation::{Permutation, SymmetryClass};
 use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::BackendId;
-use fsl_foundation::ReductionKind;
-use fsl_foundation::RequestIndex;
+use fsl_foundation::{BackendId, ReductionKind, RequestIndex};
 use fsl_semantics::check::HyperUnsupported;
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -49,31 +46,33 @@ pub(crate) use basis_wire::serialize_bounded_solver;
 mod graph_retention_tests;
 mod plugin;
 mod plugin_read;
+mod plugin_refusal;
 mod plugin_replay;
 mod read_proof_cap;
 #[cfg(test)]
 mod refusal_value_tests;
 mod retention;
-pub use read_proof_cap::RetainedProofView;
+pub(crate) use read_proof_cap::RetainedProofView;
 pub(crate) use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
-mod warning_retention;
+pub(crate) mod warning_retention;
+pub(crate) use warning_retention::RecordWarning;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
 pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
     RecordedWarning, RecordedWarningView, SmtCrossCheckTool,
 };
-pub use plugin::{
-    read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
-    ValueFault,
-};
+pub use plugin::read_plugin_cause_kind;
 pub(crate) use plugin_read::{child, first_undefined, name_order};
 pub use plugin_read::{
     read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
     read_plugin_basis, read_plugin_certification, read_plugin_hybrid_counterexample,
     read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
     read_plugin_inconclusive_cause_over,
+};
+pub use plugin_refusal::{
+    FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal, ValueFault,
 };
 pub use plugin_replay::{PluginReplayContext, PluginReplayRefusal};
 pub use tool_failure::ToolFailure;
@@ -4793,8 +4792,8 @@ mod tests {
         use std::sync::Arc;
 
         let parity = || DisagreementCause::Witness {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
             given: None,
             derived: None,
             failure: crate::WitnessFailure::Separation {
@@ -5173,7 +5172,7 @@ mod tests {
 
     use super::*;
     use crate::bounds::DEFAULT_INPUT_BYTES;
-    use crate::result::Verdict;
+    use crate::result::ReplayResultVerdict;
     use crate::scalar::{ScalarClaim, ScalarOutcome};
     use crate::witness::{CanonicalAssignment, WitnessValue};
     use filament_contract_model::std001_code;
@@ -5534,8 +5533,8 @@ mod tests {
 
     fn parity_cause() -> DisagreementCause {
         DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Success),
         }
     }
 
@@ -5723,8 +5722,8 @@ mod tests {
     fn replay_verdict_disagreement_reads_as_replay_parity() {
         use crate::result::{EvaluatedValue, WitnessArmResult, WitnessCheck, WitnessSettlement};
 
-        let proved = Verdict::from_category(Category::Violation);
-        let replayed = Verdict::from_category(Category::Success);
+        let proved = ReplayResultVerdict::from_category(Category::Violation);
+        let replayed = ReplayResultVerdict::from_category(Category::Success);
         let replay = WitnessArmResult::settle(
             proved,
             replayed,
@@ -6187,7 +6186,7 @@ mod tests {
             },
             trace_position: None,
         };
-        let violation = Verdict::from_category(Category::Violation);
+        let violation = ReplayResultVerdict::from_category(Category::Violation);
         let replay = ReplayResult::Witness(crate::WitnessArmResult::settle(
             violation,
             violation,
@@ -6296,7 +6295,7 @@ mod tests {
         }
 
         fn witness_source(record: crate::SeparatingWitnessRecord) -> BackendProviderSource {
-            let verdict = Verdict::from_category(Category::Violation);
+            let verdict = ReplayResultVerdict::from_category(Category::Violation);
             replay_source(ReplayResult::Witness(crate::WitnessArmResult::settle(
                 verdict,
                 verdict,
@@ -6377,8 +6376,8 @@ mod tests {
         check("retained ReplayResult", &bare, &base);
 
         let refusal_cause = || DisagreementCause::Witness {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
             given: None,
             derived: None,
             failure: crate::WitnessFailure::Separation {
@@ -6489,7 +6488,7 @@ mod tests {
         ));
 
         let disagreeing = |cause: &str, is_witness: bool| {
-            let verdict = Verdict::from_category(Category::Violation);
+            let verdict = ReplayResultVerdict::from_category(Category::Violation);
             let disagreement = crate::WitnessCheck::Disagrees {
                 given: None,
                 derived: None,
@@ -6581,9 +6580,9 @@ mod tests {
     #[trace("TC-516", "FR-121-AC-17")]
     #[test]
     fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
-        use crate::identity::QualifiedName;
         use filament_exact::Identifier;
         use filament_semantic_value::catalog::InternalFault;
+        use fsl_foundation::QualifiedName;
 
         let compile = CallSiteRefusal::Compile {
             code: Code::StaleDependency,
@@ -6685,8 +6684,8 @@ mod tests {
         use std::collections::BTreeMap;
 
         let cause = DisagreementCause::Witness {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
             given: None,
             derived: None,
             failure: WitnessFailure::Separation {

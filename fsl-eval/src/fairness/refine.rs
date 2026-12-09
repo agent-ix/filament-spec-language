@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use filament_exact::Cancel;
-use fsl_foundation::walk::drop_children;
+use filament_walk::drop_children;
 use ix_trace_rs::implements;
 
 use crate::fairness::constraint::{Constraint, Obligation, Strength};
@@ -231,8 +231,12 @@ impl Analysis {
         // A fair component holds no refinement, so the fair components in
         // entry order are those `fair_components` read off each refinement.
         Box::new(Self::steps(analyses).filter_map(|step| match step {
-            Step::Enter(analysis) if matches!(analysis.outcome, Outcome::Fair) => Some(analysis),
-            Step::Enter(_) | Step::Leave(_) => None,
+            FairnessRefinementStep::Enter(analysis)
+                if matches!(analysis.outcome, Outcome::Fair) =>
+            {
+                Some(analysis)
+            }
+            FairnessRefinementStep::Enter(_) | FairnessRefinementStep::Leave(_) => None,
         }))
     }
 
@@ -264,7 +268,7 @@ impl Clone for Analysis {
         // refinement on top of `done`.
         let mut done: Vec<Analysis> = Vec::new();
         for step in Self::steps(std::slice::from_ref(self)) {
-            if let Step::Leave(analysis) = step {
+            if let FairnessRefinementStep::Leave(analysis) = step {
                 let sub = done.split_off(done.len() - analysis.refinement().len());
                 done.push(Self {
                     vertices: analysis.vertices.clone(),
@@ -303,7 +307,10 @@ fn same_trees(left: &[Analysis], right: &[Analysis]) -> bool {
     loop {
         match (left.next(), right.next()) {
             (None, None) => return true,
-            (Some(Step::Enter(left)), Some(Step::Enter(right))) => {
+            (
+                Some(FairnessRefinementStep::Enter(left)),
+                Some(FairnessRefinementStep::Enter(right)),
+            ) => {
                 let same = left.vertices == right.vertices
                     && left.outcome.same_head(&right.outcome)
                     && left.removed == right.removed;
@@ -311,7 +318,7 @@ fn same_trees(left: &[Analysis], right: &[Analysis]) -> bool {
                     return false;
                 }
             }
-            (Some(Step::Leave(_)), Some(Step::Leave(_))) => {}
+            (Some(FairnessRefinementStep::Leave(_)), Some(FairnessRefinementStep::Leave(_))) => {}
             _ => return false,
         }
     }
@@ -319,7 +326,7 @@ fn same_trees(left: &[Analysis], right: &[Analysis]) -> bool {
 
 /// One step of [`Analysis::steps`].
 #[derive(Clone, Copy, Debug)]
-pub enum Step<'a> {
+pub enum FairnessRefinementStep<'a> {
     /// The walk reached this analysis; its refinement comes next.
     Enter(&'a Analysis),
     /// The walk finished this analysis and its refinement.
@@ -341,18 +348,18 @@ impl Steps<'_> {
 }
 
 impl<'a> Iterator for Steps<'a> {
-    type Item = Step<'a>;
+    type Item = FairnessRefinementStep<'a>;
 
-    fn next(&mut self) -> Option<Step<'a>> {
+    fn next(&mut self) -> Option<FairnessRefinementStep<'a>> {
         let (parent, rest) = self.open.last_mut()?;
         if let Some(analysis) = rest.next() {
             self.open
                 .push((Some(analysis), analysis.refinement().iter()));
-            return Some(Step::Enter(analysis));
+            return Some(FairnessRefinementStep::Enter(analysis));
         }
         let parent = *parent;
         self.open.pop();
-        parent.map(Step::Leave)
+        parent.map(FairnessRefinementStep::Leave)
     }
 }
 
@@ -516,7 +523,7 @@ impl Printer<'_, '_> {
         let mut steps = Analysis::steps(analyses);
         while let Some(step) = steps.next() {
             match step {
-                Step::Enter(analysis) => {
+                FairnessRefinementStep::Enter(analysis) => {
                     // The item's indent: three levels per refinement (the
                     // analysis, its outcome and the outcome's list).
                     let depth = steps.depth() - 1;
@@ -530,7 +537,7 @@ impl Printer<'_, '_> {
                     }
                     self.analysis_head(analysis, at)?;
                 }
-                Step::Leave(analysis) => {
+                FairnessRefinementStep::Leave(analysis) => {
                     let depth = steps.depth();
                     let at = indent + 3 * depth;
                     if open_refinement(&analysis.outcome).is_some() {

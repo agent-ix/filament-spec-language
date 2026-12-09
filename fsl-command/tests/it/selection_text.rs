@@ -126,7 +126,7 @@ fn the_unimported_library_producer_text_holds_its_hint() {
         Some(imported("test/other", "big")),
         json!({}),
     );
-    let Err(error) = command::compile_outcome(&path) else {
+    let Err(error) = command::compile(&fsl_command::command::CompileRequest::new(&path)) else {
         panic!("the call_site selection of an unimported library is refused");
     };
     let document = error.outcome_document(Operation::Package);

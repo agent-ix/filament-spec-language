@@ -55,11 +55,13 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
         .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
-        "package".to_owned(),
-        &selected,
-        &fsl_replay::spine::DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "package".to_owned(),
+            &selected,
+            &fsl_replay::spine::DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(|error| format!("source check: {error:?}"))?
     .into_value();
@@ -69,9 +71,9 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
     let emission = checked_package
         .source_emission_operation(&mut emission_owner)
         .and_then(|mut operation| {
-            operation.emit_package(
-                |location| checked_package.graph().region(location),
-                emit_limits,
+            operation.emit(
+                &fsl_package::EmitRequest::new(emit_limits)
+                    .regions(&|location| checked_package.graph().region(location)),
             )
         })
         .map_err(|error| format!("package emission: {error:?}"))?;
@@ -674,7 +676,12 @@ mod tests {
                     output_bytes: u64::MAX,
                 },
             );
-            let result = fsl_replay::replay(request, &fixture.packages, limits, &mut output_owner);
+            let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+                request,
+                &fixture.packages,
+                limits,
+                &mut output_owner,
+            ));
             assert!(
                 matches!(
                     &result,
@@ -729,11 +736,17 @@ mod tests {
         request
             .stage_limits
             .insert(fsl_foundation::Setting::I2WorkUnits.name().to_owned(), 0);
-        let result = fsl_replay::replay(
+        let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
             request,
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
-        );
+            &mut fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: u64::MAX,
+                    output_bytes: u64::MAX,
+                },
+            ),
+        ));
         assert!(matches!(
             result,
             Err(fsl_replay::ReplayRefusal::Request(

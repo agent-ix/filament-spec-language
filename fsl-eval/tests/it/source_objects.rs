@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::{CheckedPackage, SlotSelectionFailure, SourceOperationClause};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -343,7 +344,7 @@ impl Unit {
             models,
             Vec::new(),
         )
-        .unwrap_or_else(|refusal| panic!("the unit assembles: {:?}", refusal.errors));
+        .unwrap_or_else(|refusal| panic!("the unit assembles: {:?}", refusal.errors()));
         let pending = declarations
             .link_dispatch(ModelNormalizationLimits::default())
             .expect("dispatch links");

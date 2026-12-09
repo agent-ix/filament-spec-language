@@ -14,7 +14,7 @@ use fsl_analyze::analyze::{
     analyze_items, AnalyzeLimits, ClauseItemRefusal, ClauseLimits, ClauseSubject, DeadlineSupply,
     Engine, Engines, SourceProvision,
 };
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceSettlement,
@@ -88,7 +88,7 @@ pub(crate) fn subject(world: &World, limits: ClauseLimits) -> ClauseSubject<'_> 
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
-        &world.provision,
+        &world.extra.provision,
         &key,
         limits,
     )
@@ -136,7 +136,7 @@ fn subject_with_native_budget(world: &World, limits: ClauseLimits) -> ClauseSubj
         &input,
         world.binding(&["c"]),
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
-        &world.provision,
+        &world.extra.provision,
         &key,
         limits,
     )
@@ -321,12 +321,8 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
     // The item the document writes keeps the cause beside the counterexample:
     // `refuted`, never `undefined`, and FR-285 maps it to exit 10.
     let mut item_output = output_admission();
-    let item = fsl_analyze::analyze::analyze_item(
-        &mut terminals[0],
-        &found,
-        &mut item_output,
-    )
-    .expect("an item");
+    let item = fsl_analyze::analyze::analyze_item(&mut terminals[0], &found, &mut item_output)
+        .expect("an item");
     assert_eq!(item.category(), Category::Violation);
     assert_eq!(item.category().exit_code(), 10);
     let written = serde_json::to_value(&item).expect("an item is JSON");
@@ -402,8 +398,9 @@ fn an_unspelled_counterexample_fails_its_item_and_not_the_document() {
     assert!(found.is_empty());
     assert!(matches!(terminals[0].value(), TerminalValue::Failed));
     let mut document_output = output_admission();
-    let document = fsl_analyze::analyze::analyze_document(&mut terminals, &found, &mut document_output)
-        .expect("a failed item is an item");
+    let document =
+        fsl_analyze::analyze::analyze_document(&mut terminals, &found, &mut document_output)
+            .expect("a failed item is an item");
     let written = serde_json::to_value(&document).expect("a document is JSON");
     assert_eq!(written["items"][0]["result"], "failed");
     assert!(written["items"][0].get("counterexample").is_none());
@@ -417,9 +414,9 @@ fn the_same_clause_under_one_state_settles_incomplete_naming_the_state_budget() 
     let record = run(
         &world(),
         ClauseLimits {
-            limits: Limits {
+            limits: ExplorationLimits {
                 max_states: 1,
-                ..Limits::default()
+                ..ExplorationLimits::default()
             },
             ..ClauseLimits::default()
         },
@@ -440,7 +437,7 @@ fn refused(world: &World, key: &OccurrenceKey) -> ClauseItemRefusal {
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
-        &world.provision,
+        &world.extra.provision,
         key,
         ClauseLimits::default(),
     )
@@ -469,7 +466,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     let world = world();
-    let text = String::from_utf8(world.unit.clone()).expect("a text unit");
+    let text = String::from_utf8(world.extra.unit.clone()).expect("a text unit");
     let extra = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
                  profile v = \"filament.value.complete/v1\";\n\
@@ -497,7 +494,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     let units =
         admit_parsed_unit_list(units, &dependencies).expect("both headers and source labels admit");
     let packages =
-        fsl_model_intake::package_input([world.domain.document.as_slice()]).expect("admits");
+        fsl_model_intake::package_input([world.extra.domain.document.as_slice()]).expect("admits");
     let selected = select_units(
         &units,
         &packages,
@@ -509,11 +506,13 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     .into_value();
     let checked = check_units(
         &units,
-        "package".to_owned(),
-        &selected,
-        &dependencies,
-        SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "package".to_owned(),
+            &selected,
+            &dependencies,
+            SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("the qualified frontend checks both source units")
     .into_value();
@@ -678,8 +677,11 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         TerminalValue::Refuted
     ));
     let binding = world.binding(&["c"]);
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the package emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package emits");
     let bytes = emission.package().bytes().to_vec();
     let admitted =
         fsl_package::admit_checked_package(&bytes, binding.packages, V2ReadLimits::fixture())
@@ -768,8 +770,11 @@ fn over_package_route(
 ) {
     use fsl_package::{BarePackage, BareSupply, V2ReadLimits};
     let binding = world.binding(&["c"]);
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the package emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package emits");
     let bytes = emission.package().bytes().to_vec();
     let admitted =
         fsl_package::admit_checked_package(&bytes, binding.packages, V2ReadLimits::fixture())
@@ -983,7 +988,7 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
         limits,
-        &world.provision,
+        &world.extra.provision,
         &key,
         ClauseLimits::default(),
     )
@@ -1006,7 +1011,10 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
         .expect("the declared analysis output allowance admits this request")
     };
     let terminal = records[0].terminal().expect("a terminal record");
-    assert!(matches!(terminal.value(), TerminalValue::Failed), "{terminal:?}");
+    assert!(
+        matches!(terminal.value(), TerminalValue::Failed),
+        "{terminal:?}"
+    );
     assert_eq!(
         terminal
             .diagnostic()
@@ -1087,7 +1095,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
                 selections: &[],
                 package: &world.package,
                 binding: world.binding(&["c"]),
-                provision: world.provision.clone(),
+                provision: world.extra.provision.clone(),
                 items,
                 engines: &engines,
                 limits,
@@ -1210,9 +1218,10 @@ fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
     }
     let compile = json!({"format": "native-compile/1", "request": {
         "models": request["request"]["models"], "program": request["request"]["program"]}});
-    let compile = fsl_command::command::compile(
+    let compile = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
         &ws.write("compile-missing.json", compile.to_string().as_bytes()),
-    )
+    ))
+    .map(|outcome| outcome.package_bytes().to_vec())
     .expect_err("ordinary compile still requires the configured clock");
     assert_eq!(
         compile.value().expect("refusal")["details"]["cause"],
@@ -1332,7 +1341,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
         initial_state: 0,
         prefix: Vec::new(),
         over_binding: Some(fsl_eval::model_subject::ModelInstance {
-            population: world.domain.key(world.domain.population),
+            population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned(),
         }),
         fairness: node.clause().fairness().to_vec(),
@@ -1584,7 +1593,7 @@ fn replay_under_work(
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
         limits,
-        &world.provision,
+        &world.extra.provision,
         &key,
         ClauseLimits::default(),
     )
@@ -1768,8 +1777,10 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
     ] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        assert!(matches!(source.replay_with_fixture_output(payload, &cancel),
-            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+        assert!(
+            matches!(source.replay_with_fixture_output(payload, &cancel),
+            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
+        );
         assert_eq!(cancel.tripped(), Some(cause));
     }
     over_package_route(&world, |input, bytes, supply| {
@@ -1796,8 +1807,10 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
         ] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            assert!(matches!(package.replay_with_fixture_output(payload, &cancel),
-                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+            assert!(
+                matches!(package.replay_with_fixture_output(payload, &cancel),
+                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
+            );
             assert_eq!(cancel.tripped(), Some(cause));
         }
     });
@@ -1825,7 +1838,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
         source_limits,
-        &world.provision,
+        &world.extra.provision,
         &key,
         ClauseLimits::default(),
     )
@@ -1840,8 +1853,10 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
     ] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        assert!(matches!(source.replay_with_fixture_output(payload, &cancel),
-            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+        assert!(
+            matches!(source.replay_with_fixture_output(payload, &cancel),
+            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
+        );
         assert_eq!(cancel.tripped(), Some(cause));
     }
     over_package_route(&world, |input, bytes, supply| {
@@ -1872,8 +1887,10 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
         ] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            assert!(matches!(package.replay_with_fixture_output(payload, &cancel),
-                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+            assert!(
+                matches!(package.replay_with_fixture_output(payload, &cancel),
+                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
+            );
             assert_eq!(cancel.tripped(), Some(cause));
         }
     });

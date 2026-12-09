@@ -91,6 +91,17 @@ impl super::AnalyzeExecution<'_> {
     }
 }
 
+/// Why the selected package has no readable node graph.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum AnalyzeGraphError {
+    /// A source package did not emit completely.
+    #[error("no complete emission")]
+    NoEmission,
+    /// The package bytes hold no readable graph.
+    #[error(transparent)]
+    Graph(#[from] fsl_semantics::check::wire_id::WireGraphError),
+}
+
 /// Why an admitted operation could not supply bounded canonical meaning.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeMeaningError {
@@ -200,18 +211,20 @@ impl<'a> AnalyzeInputs<'a> {
     pub(super) fn wire_graph(
         &self,
         selected: &AnalyzeSelection<'_>,
-    ) -> Result<fsl_semantics::check::wire_id::WireGraph, String> {
+    ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeGraphError> {
         match &self.package {
             Package::Source(_) => {
                 let emission = selected
                     .source_emission()
-                    .ok_or_else(|| "no complete emission".to_owned())?;
-                fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
-                    emission.package().bytes(),
+                    .ok_or(AnalyzeGraphError::NoEmission)?;
+                Ok(
+                    fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
+                        emission.package().bytes(),
+                    )?,
                 )
             }
             Package::Admitted(_, bytes, _, _) => {
-                fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes)
+                Ok(fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)?)
             }
         }
     }

@@ -31,7 +31,7 @@ use fsl_analyze::analyze::{
 };
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_package::{CheckedPackage, EmitLimits, Import};
-use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
+use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::{Capability, PackageDeclarations};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -185,7 +185,7 @@ fn stack_safe_analysis_request_deep() {
                 },
                 form: Some(ItemForm::Hybrid(HybridItem::default())),
             },
-            disposition: Disposition::Supported(candidate),
+            disposition: RouteDisposition::Supported(candidate),
             diagnostic: None,
         };
         let mut engines = Engines::fsl().expect("the layer-A manifests register");

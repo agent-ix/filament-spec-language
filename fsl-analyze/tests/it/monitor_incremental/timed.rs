@@ -82,6 +82,7 @@ fn batch(
     )
     .unwrap();
     run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),
@@ -181,6 +182,7 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
     let sources = [source];
     let request = world.request();
     let (reference, snapshot) = world
+        .documents
         .snapshots
         .iter()
         .next()

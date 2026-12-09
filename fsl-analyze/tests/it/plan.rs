@@ -7,11 +7,13 @@ use std::collections::BTreeMap;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_analyze::analyze::document::Negotiate;
-use fsl_analyze::analyze::{AnalyzeLimits, ClaimItem, DeadlineSupply, Diagnostic, Engine, Engines};
+use fsl_analyze::analyze::{
+    AnalyzeLimits, ClaimItem, DeadlineSupply, DispositionDiagnostic, Engine, Engines,
+};
 use fsl_analyze::plan::{execute_plan, PlanInputs, PlanRefusal, PlanResult, PlanStatus};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::verification_plan::{VerificationPlan, VerificationPlanRefusal};
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, NegotiationOutcome};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -31,24 +33,25 @@ impl Negotiate for Recording {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (Disposition, Option<Diagnostic>) {
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         self.calls.borrow_mut().push(item.request_index.get());
         self.items.borrow_mut().push(item.clone());
         if self.refuse {
             return (
-                Disposition::Unsupported,
-                Some(Diagnostic::new(
+                RouteDisposition::Unsupported,
+                Some(DispositionDiagnostic::new(
                     NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 )),
             );
         }
         match candidates {
-            CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => {
-                (Disposition::Supported(set.candidates()[0].clone()), None)
-            }
+            CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
+                RouteDisposition::Supported(set.candidates()[0].clone()),
+                None,
+            ),
             _ => (
-                Disposition::Unsupported,
-                Some(Diagnostic::new(
+                RouteDisposition::Unsupported,
+                Some(DispositionDiagnostic::new(
                     NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 )),
             ),
@@ -92,7 +95,7 @@ fn inputs<'a>(world: &'a World, plan: &VerificationPlan) -> PlanInputs<'a> {
             .iter()
             .map(|step| (step.name.clone(), world.binding(&["c"])))
             .collect(),
-        provision: world.provision.clone(),
+        provision: world.extra.provision.clone(),
         seed: Some(7),
         max_trace_length: None,
         max_value_bits: None,
@@ -1080,7 +1083,7 @@ fn probability_methods_keep_their_evidence_and_only_statistical_consumes_seed() 
             .iter()
             .map(|node| (node.name.clone(), world.binding()))
             .collect(),
-        provision: world.provision.clone(),
+        provision: world.extra.provision.clone(),
         seed: Some(7),
         max_trace_length: None,
         max_value_bits: None,

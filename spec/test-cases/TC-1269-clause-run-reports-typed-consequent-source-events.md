@@ -26,7 +26,7 @@ native recording is additionally checked against FR-107-AC-21 to AC-23.
 2. Run a `forall`, an `exists` and a function-calling body.
 3. Run with a zero work budget; a `Function` selection; a temporal clause
    over a lasso that holds, one that is violated and a finite pending prefix.
-4. Use `run_clause_observed` with explicit observation byte/work limits for
+4. Use `run_clause` with explicit observation byte/work limits for
    forall/exists, map/filter comprehension, fold and seq; include duplicate
    elements, nested contexts, empty domains and quantifier early exits.
 5. Observe repeated/nested local calls, calls inside binders, imported calls

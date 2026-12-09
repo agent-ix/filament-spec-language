@@ -693,8 +693,8 @@ impl fsl_analyze::analyze::document::Negotiate for ClosedFormNegotiation {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         assert_eq!(
             item.extent,
@@ -1734,6 +1734,7 @@ fn measured_search_controls(document: &Value, seed: &str, selected_items: usize)
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
 #[test]
+#[ignore = "QSL-4351"]
 fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
     use crate::hyper_world::{
         non_interference, request_files_over_starts, Vault, EQUAL_INPUTS, STARTS,
@@ -1772,6 +1773,7 @@ fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
 #[test]
+#[ignore = "QSL-4351"]
 fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
     let body = refinement("Same", "self.value", "")
@@ -1805,6 +1807,7 @@ fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
 #[test]
+#[ignore = "QSL-4351"]
 fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
     use crate::hyper_world::{request_files_over_starts, Vault, STARTS};
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};

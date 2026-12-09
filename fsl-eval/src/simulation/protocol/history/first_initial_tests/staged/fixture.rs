@@ -162,12 +162,12 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         )
         .expect("strict native Bare supply");
     let bare = bare.with_call_model(&packages, ModelNormalizationLimits::default());
-    let input = crate::simulation::model::PackageModelInput::of_timed_trace(
+    let input = crate::simulation::model::PackageModelInput::of(
         &bare,
         &packages,
         ModelNormalizationLimits::default(),
     )
-    .expect("actual Bare model context");
+    .expect("actual Bare simulation model context");
     let mut request = request;
     request.input = input.input();
     assert!(request.source_package().is_none());

@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-991: replay evidence carried by a global-conformance result.
 
+mod pending_delivery;
 mod recording_payload;
+
+use pending_delivery::{
+    pending_finish_counterexample, replay_pending_finish, with_pending_finish, PendingFinish,
+};
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{
-    live_instance_bound, ProtocolRefusal, ProtocolSystem, ProtocolTransition, Ra, Sc, StepKind,
-    SubjectMemory, Tso,
+    live_instance_bound, ProtocolRefusal, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
@@ -66,12 +70,20 @@ fn empty_population_report(
     }))
 }
 
+/// Why recording bytes are not admitted as a payload.
+#[derive(Debug, thiserror::Error)]
+enum RecordingAdmissionError {
+    #[error("recording document admission: {0}")]
+    Read(#[from] filament_canonical::ReadError),
+    #[error("recording document must be an object")]
+    NotObject,
+}
+
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
-fn recording_payload(bytes: &[u8], max_input_bytes: u64) -> Result<&[u8], String> {
-    let document = filament_canonical::read(bytes, max_input_bytes)
-        .map_err(|error| format!("recording document admission: {error}"))?;
+fn recording_payload(bytes: &[u8], max_input_bytes: u64) -> Result<&[u8], RecordingAdmissionError> {
+    let document = filament_canonical::read(bytes, max_input_bytes)?;
     if !matches!(document.root().node(), filament_canonical::Node::Object(_)) {
-        return Err("recording document must be an object".to_owned());
+        return Err(RecordingAdmissionError::NotObject);
     }
     Ok(bytes)
 }
@@ -117,18 +129,28 @@ mod recording_payload_tests {
 /// Preserve the typed recording owner's ordinary input, assessment-bound or
 /// evaluator-fault classification. Retained lifecycle evidence is projected
 /// separately from its admitted assessment.
-#[implements("FR-531-AC-30", "FSpec-FR-737-AC-4", "FSpec-FR-737-AC-14")]
+#[implements(
+    "FR-531-AC-30",
+    "FR-990-AC-8",
+    "FR-990-AC-10",
+    "FSpec-FR-737-AC-4",
+    "FSpec-FR-737-AC-14"
+)]
 fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyze::Refusal {
     if refusal.is_recording_input() {
+        let detail = [("detail".to_owned(), serde_json::json!(refusal.to_string()))]
+            .into_iter()
+            .chain(
+                refusal
+                    .pointer()
+                    .map(|pointer| ("pointer".to_owned(), serde_json::json!(pointer))),
+            )
+            .collect();
         return crate::analyze::Refusal::declined_with_detail(
             fsl_replay::ProofRefusalCause::InvalidInput,
             fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
             refusal.code(),
-            refusal
-                .pointer()
-                .map(|pointer| ("pointer".to_owned(), serde_json::json!(pointer)))
-                .into_iter()
-                .collect(),
+            detail,
         );
     }
     if refusal.is_unavailable() {
@@ -367,7 +389,7 @@ fn recording_result(
                         fsl_replay::ProofRefusalCause::InvalidInput,
                         fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
                         CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                        [("detail".to_owned(), serde_json::json!(detail))]
+                        [("detail".to_owned(), serde_json::json!(detail.to_string()))]
                             .into_iter()
                             .collect(),
                     ),
@@ -683,7 +705,7 @@ type RecordingPrefixPublication = (
     clippy::too_many_arguments,
     reason = "The native entry consumes the actual original selected inputs without a context DTO."
 )]
-#[implements("FR-895-AC-56", "FR-621-AC-42")]
+#[implements("FR-895-AC-56", "FR-621-AC-42", "FR-990-AC-9")]
 fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
     index: fsl_foundation::RequestIndex,
     input: &super::recording_input::Input<'a, '_>,
@@ -1122,6 +1144,14 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         recording_native_stop_terminal(index, stopped, diagnostic_storage)
     } else if let Some(refusal) = facts.owner_refusal() {
         recording_owner_refusal_terminal(index, refusal, diagnostic_storage)
+    } else if assessment.global.label == "inconclusive" {
+        recording_complete_terminal(
+            index,
+            &assessment,
+            diagnostic_storage
+                .take_backend()
+                .expect("original backend was prepared"),
+        )
     } else {
         recording_incomplete_input_with_diagnostic(index, diagnostic_storage)
     };
@@ -2809,43 +2839,6 @@ fn internal_fault() -> crate::analyze::EngineReport {
     ))
 }
 
-fn pending_finish_counterexample(
-    subject: &ProtocolSubject<'_>,
-    limits: fsl_replay::ModelCheckLimits,
-    max_messages: Option<u64>,
-    max_live_instances: Option<u64>,
-    cancel: &Cancel,
-) -> Option<TemporalCounterexample<ProtocolTransition>> {
-    let live = live_instance_bound(max_live_instances);
-    let model = ModelSystem::new(subject.model.simulation.clone()).ok()?;
-    let message_bound =
-        max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
-    match SubjectMemory::of(&subject.memory, None, None) {
-        SubjectMemory::Sc => {
-            let system = conformance_system(model, subject, Sc)
-                .ok()?
-                .with_channel_message_bound(message_bound)
-                .with_max_live_instances(live);
-            pending_finish_in::<Sc>(&system, limits, cancel)
-        }
-        SubjectMemory::Tso(memory) => {
-            let system = conformance_system(model, subject, memory)
-                .ok()?
-                .with_channel_message_bound(message_bound)
-                .with_max_live_instances(live);
-            pending_finish_in::<Tso>(&system, limits, cancel)
-        }
-        SubjectMemory::Ra(memory) => {
-            let channel_bound = memory.max_messages();
-            let system = conformance_system(model, subject, memory)
-                .ok()?
-                .with_channel_message_bound(channel_bound)
-                .with_max_live_instances(live);
-            pending_finish_in::<Ra>(&system, limits, cancel)
-        }
-    }
-}
-
 #[implements("FR-896-AC-7")]
 fn conformance_system<'a, M: fsl_eval::simulation::protocol::MemoryModel>(
     model: ModelSystem<'a>,
@@ -2868,91 +2861,6 @@ fn conformance_system<'a, M: fsl_eval::simulation::protocol::MemoryModel>(
             protocol: subject.protocol.clone(),
         }),
     }
-}
-
-fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    limits: fsl_replay::ModelCheckLimits,
-    cancel: &Cancel,
-) -> Option<TemporalCounterexample<ProtocolTransition>> {
-    use std::collections::{BTreeSet, VecDeque};
-
-    struct Pending<M: fsl_eval::simulation::protocol::MemoryModel> {
-        initial_state: usize,
-        state: fsl_eval::simulation::protocol::ProtocolState<M>,
-        prefix: Vec<fsl_replay::ModelStep<ProtocolTransition>>,
-    }
-
-    let mut queue = VecDeque::new();
-    let mut seen = BTreeSet::new();
-    for (initial_state, state) in system.initial_iter().enumerate() {
-        let state = state.ok()?;
-        let (bytes, _) = system.state_key(&state).ok()?;
-        if seen.insert((initial_state, bytes)) {
-            queue.push_back(Pending {
-                initial_state,
-                state,
-                prefix: Vec::new(),
-            });
-        }
-    }
-    let mut expanded = 0_u64;
-    let mut transitions = 0_u64;
-    while let Some(Pending {
-        initial_state,
-        state,
-        prefix,
-    }) = queue.pop_front()
-    {
-        if cancel.cause().is_some() {
-            return None;
-        }
-        if expanded >= u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX) {
-            return None;
-        }
-        expanded += 1;
-        let (expansion, _) = system.successors_bounded(&state).ok()?;
-        if system.has_pending_exactly_once_delivery(&state)
-            && expansion
-                .successors
-                .iter()
-                .any(|(transition, _)| transition.kind() == StepKind::Finish)
-        {
-            return Some(TemporalCounterexample {
-                initial_state,
-                prefix,
-                over_binding: None,
-                fairness: Vec::new(),
-                kind: CounterexampleKind::Deadlock,
-                lasso: None,
-                blocked: Vec::new(),
-                refinement: None,
-                final_delay: None,
-                closure_stutters: Vec::new(),
-            });
-        }
-        for (transition, next) in expansion.successors {
-            if transitions >= u64::try_from(limits.limits.max_transitions).unwrap_or(u64::MAX) {
-                return None;
-            }
-            transitions += 1;
-            let (bytes, key) = system.state_key(&next).ok()?;
-            if seen.insert((initial_state, bytes)) {
-                let mut next_prefix = prefix.clone();
-                next_prefix.push(fsl_replay::ModelStep {
-                    transition,
-                    post_state: key,
-                    delay: None,
-                });
-                queue.push_back(Pending {
-                    initial_state,
-                    state: next,
-                    prefix: next_prefix,
-                });
-            }
-        }
-    }
-    None
 }
 
 #[implements("FR-896-AC-11", "FR-255-AC-49")]
@@ -3042,19 +2950,23 @@ fn every_behavior_result(
         Err(_) => return Ok(internal_fault()),
     };
     let run_stats = outcome.stats();
-    let pending_delivery = pending_finish_counterexample(
-        &scan_subject,
-        form.limits,
-        form.max_messages,
-        form.max_live_instances,
-        cancel,
-    );
-    let outcome = match pending_delivery {
-        Some(counterexample) => fsl_replay::ModelCheckOutcome::Violated {
-            counterexample: Box::new(counterexample),
-            stats: outcome.stats(),
-        },
-        None => outcome,
+    let exactly_once = protocol.channels.iter().any(|channel| {
+        channel.delivery == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
+    });
+    let pending_delivery = if exactly_once {
+        pending_finish_counterexample(
+            &scan_subject,
+            form.limits,
+            form.max_messages,
+            form.max_live_instances,
+            cancel,
+        )
+    } else {
+        Ok(PendingFinish::Absent)
+    };
+    let outcome = match with_pending_finish(outcome, pending_delivery) {
+        Ok(outcome) => outcome,
+        Err(refusal) => return Ok(crate::analyze::EngineReport::Refused(*refusal)),
     };
     let replay = |counterexample: &TemporalCounterexample<ProtocolTransition>,
                   _output_owner: &mut OutputAdmission| {
@@ -3074,12 +2986,10 @@ fn every_behavior_result(
                 hints: Vec::new(),
                 terminals: Default::default(),
             }),
-            Err(refusal) if refusal.bound.is_some() => Err(fsl_replay::ReplayRefusal::Request(
-                fsl_replay::ReplayRequestRefusal::BoundExceeded(
-                    *refusal
-                        .bound
-                        .expect("the replay refusal guard retains the bound"),
-                ),
+            Err(ConformanceReplayRefusal {
+                bound: Some(bound), ..
+            }) => Err(fsl_replay::ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::BoundExceeded(*bound),
             )),
             _ => {
                 let refusal = counterexample
@@ -3118,11 +3028,7 @@ fn every_behavior_result(
     // FR-896-AC-11: the closure check reads neither a requirement nor the
     // exactly-once-premise channel premise, so a proof over a protocol with
     // either is `uncertified`; FR-1052 then settles it by policy.
-    let unchecked_premise = !protocol.requirements.is_empty()
-        || protocol.channels.iter().any(|channel| {
-            channel.delivery
-                == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
-        });
+    let unchecked_premise = !protocol.requirements.is_empty() || exactly_once;
     if unchecked_premise {
         if matches!(&record.value, fsl_replay::TerminalValue::Shared(_))
             && matches!(
@@ -3476,45 +3382,6 @@ fn replay_byte_limit(
 ) -> Result<(), fsl_replay::BoundExceeded> {
     capture(false);
     fsl_replay::BoundExceeded::check(bytes, limits).inspect_err(|_| capture(true))
-}
-
-fn replay_pending_finish<M: fsl_eval::simulation::protocol::MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    counterexample: &TemporalCounterexample<ProtocolTransition>,
-) -> bool {
-    if !matches!(counterexample.kind, CounterexampleKind::Deadlock) {
-        return false;
-    }
-    let Ok(initial) = system.try_initial() else {
-        return false;
-    };
-    let Some(mut state) = initial.into_iter().nth(counterexample.initial_state) else {
-        return false;
-    };
-    for step in &counterexample.prefix {
-        let Ok(expansion) = system.successors(&state) else {
-            return false;
-        };
-        let Some((_, next)) = expansion.successors.into_iter().find(|(transition, next)| {
-            if transition != &step.transition {
-                return false;
-            }
-            system
-                .state_key(next)
-                .is_ok_and(|(_, key)| key == step.post_state)
-        }) else {
-            return false;
-        };
-        state = next;
-    }
-    let Ok(expansion) = system.successors(&state) else {
-        return false;
-    };
-    system.has_pending_exactly_once_delivery(&state)
-        && expansion
-            .successors
-            .iter()
-            .any(|(transition, _)| transition.kind() == StepKind::Finish)
 }
 
 #[implements("FR-990-AC-12", "FR-990-AC-14")]

@@ -1801,7 +1801,7 @@ fn a_unit_alias_or_sequence_types_each_position_and_refuses_a_ghost_unit() {
         )
         .expect_err("a ghost unit refuses");
         let mut named: Vec<(Code, String, String)> = refusal
-            .errors
+            .errors()
             .iter()
             .map(|error| {
                 let fsl_semantics::check::AssemblyCause::UnresolvedModelQuantityType {

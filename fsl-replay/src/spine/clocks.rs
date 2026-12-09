@@ -220,7 +220,7 @@ impl RequestClocks {
         let mut pending: Vec<&pkg::CheckedPackage> =
             package.dependencies().values().map(AsRef::as_ref).collect();
         while let Some(library) = pending.pop() {
-            for declaration in declarations(library) {
+            for declaration in declarations(library).map_err(canonical_identity_refusal)? {
                 if declaration.model.is_none()
                     && configured_kind(declaration.profile).is_some()
                     && self
@@ -286,7 +286,7 @@ impl RequestClocks {
         package: &pkg::CheckedPackage,
     ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
         let mut selections = Vec::new();
-        for declaration in declarations(package) {
+        for declaration in declarations(package).map_err(canonical_identity_refusal)? {
             if configured_kind(declaration.profile).is_none() {
                 continue;
             }
@@ -353,7 +353,7 @@ impl RequestClocks {
             ));
         }
         let mut selections = Vec::new();
-        for declaration in declarations(package) {
+        for declaration in declarations(package).map_err(canonical_identity_refusal)? {
             let Some(expected) = configured_kind(declaration.profile) else {
                 continue;
             };
@@ -492,7 +492,9 @@ fn emit_refusal(
 /// Every clock-bearing declaration of `package`'s own graph, in source
 /// order: its temporal clauses, hyper clauses, finite trace-set hyper
 /// clauses, protocol `await`s and `compensate` templates.
-fn declarations(package: &pkg::CheckedPackage) -> Vec<Declaration<'_>> {
+fn declarations(
+    package: &pkg::CheckedPackage,
+) -> Result<Vec<Declaration<'_>>, filament_canonical::Error> {
     let graph = package.graph();
     let mut declarations = Vec::new();
     for node in graph.temporal_clauses() {
@@ -510,7 +512,7 @@ fn declarations(package: &pkg::CheckedPackage) -> Vec<Declaration<'_>> {
             clock: clause.clock(),
             model: match &clause.over().1 {
                 ValueType::Reference(object) => {
-                    Some(vec![Some(subject_authority(object.original()))])
+                    Some(vec![Some(subject_authority(object.original())?)])
                 }
                 _ => None,
             },
@@ -537,21 +539,21 @@ fn declarations(package: &pkg::CheckedPackage) -> Vec<Declaration<'_>> {
         let traces = hyper
             .quantifiers()
             .iter()
-            .map(|quantifier| {
+            .map(|quantifier| -> Result<_, filament_canonical::Error> {
                 let mut types = hyper
                     .parameters()
                     .iter()
                     .filter(|parameter| parameter.alias == quantifier.alias)
                     .map(|parameter| subject_authority(parameter.object.original()))
-                    .collect::<Vec<_>>();
+                    .collect::<Result<Vec<_>, _>>()?;
                 types.sort();
                 types.dedup();
-                match types.as_slice() {
+                Ok(match types.as_slice() {
                     [only] => Some(only.clone()),
                     _ => None,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, filament_canonical::Error>>()?;
         declarations.push(Declaration {
             name: hyper.name(),
             profile: hyper.profile(),
@@ -618,7 +620,7 @@ fn declarations(package: &pkg::CheckedPackage) -> Vec<Declaration<'_>> {
     declarations.sort_by(|left, right| {
         (&left.source, left.span.start).cmp(&(&right.source, right.span.start))
     });
-    declarations
+    Ok(declarations)
 }
 
 /// A `clocks` member that is not a well-formed clock configuration.
@@ -701,11 +703,17 @@ fn configured_kind(profile: TemporalProfile) -> Option<&'static str> {
 
 /// The sequence authority of a temporal clause over the model object type
 /// `subject`: the type's declaration identity text.
-fn subject_authority(subject: &filament_exact::OriginalDeclarationKey) -> String {
+fn subject_authority(
+    subject: &filament_exact::OriginalDeclarationKey,
+) -> Result<String, filament_canonical::Error> {
     fsl_semantics::model::key::declaration_identity_text(&DeclarationKey {
         package: subject.package().to_owned(),
         node: subject.node().to_owned(),
     })
+}
+
+fn canonical_identity_refusal(error: filament_canonical::Error) -> Box<CompileRefusal> {
+    Box::new(CompileRefusal::CanonicalIdentity(error))
 }
 
 /// FR-640 "Behavior": the configuration a declaration over a model subject

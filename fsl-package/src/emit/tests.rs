@@ -93,6 +93,10 @@ fn node_id(key: impl std::borrow::Borrow<NodeKey>) -> CheckedNodeId {
 use crate::checked_v2::{read_v2, Read, V2ReadLimits};
 
 mod abstraction;
+use emission::{
+    emit_checked, emit_checked_with_limits, emit_checked_with_typed_graph, emit_package,
+    protocol_results,
+};
 mod admission_corpus;
 mod bare_world;
 mod body_location_walk;
@@ -111,6 +115,7 @@ mod decimal_constructors;
 mod deep_bodies;
 mod diamond_root_scale;
 mod dimension_base;
+mod emission;
 mod envelope_adoption;
 mod equality_budget;
 mod golden;
@@ -385,73 +390,6 @@ pub(crate) fn check_linked_prepared(
     Ok(CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"))
 }
 
-/// The entry with the fixture ceiling the caller must state. A package that
-/// carries its original prepared owner emits through that explicit operation.
-fn emit_checked(package: &CheckedPackage) -> Result<Emission, EmitRefusal> {
-    emit_checked_with_limits(package, ceiling())
-}
-
-fn emit_checked_with_typed_graph(
-    package: &CheckedPackage,
-) -> (
-    Emission,
-    (
-        Vec<filament_contract_model::CheckedSemanticNodeV2>,
-        Vec<filament_contract_model::CheckedSourceMapEntry>,
-    ),
-) {
-    let mut typed_graph = None;
-    let mut observer = |event: crate::test_support::EmitProbeEvent<'_>| {
-        if let crate::test_support::EmitProbeEvent::TypedGraph(nodes, map) = event {
-            typed_graph = Some((nodes.to_vec(), map.to_vec()));
-        }
-    };
-    let mut probe = crate::test_support::EmissionProbe::new(&mut observer);
-    let emission =
-        super::emit_checked_with_probe(package, ceiling(), &mut probe).expect("the package emits");
-    (
-        emission,
-        typed_graph.expect("the observer received the typed graph"),
-    )
-}
-
-/// The entry with an explicit ceiling for a measured large fixture.
-fn emit_checked_with_limits(
-    package: &CheckedPackage,
-    limits: crate::EmitLimits,
-) -> Result<Emission, EmitRefusal> {
-    if package.has_original_source_operation() {
-        package.original_source_operation()?.emit_checked(limits)
-    } else {
-        super::emit_checked(package, limits)
-    }
-}
-
-fn emit_checked_with_protocol_results(
-    package: &CheckedPackage,
-) -> Result<ProtocolEmission<'_>, EmitRefusal> {
-    if package.has_original_source_operation() {
-        let mut operation = package.original_source_operation()?;
-        let cancel = operation.cancel();
-        operation.emit_protocol_results(&[], &cancel, ceiling())
-    } else {
-        super::emit_checked_with_protocol_results(package, ceiling())
-    }
-}
-
-fn emit_package(
-    package: &CheckedPackage,
-    regions: impl Fn(&Location) -> Option<SourceRegion>,
-) -> Result<Emission, EmitRefusal> {
-    if package.has_original_source_operation() {
-        package
-            .original_source_operation()?
-            .emit_package(regions, ceiling())
-    } else {
-        super::emit_package(package, regions, ceiling())
-    }
-}
-
 /// `package` emitted with every occurrence placed at the whole of the unit it
 /// was checked from, so each declared node's regions name its owner's source.
 fn emit(package: &CheckedPackage) -> Emission {
@@ -562,7 +500,8 @@ fn one_pass_operand_rewrite_preserves_package_bytes() {
     let mut events = |_: crate::test_support::EmitProbeEvent<'_>| {};
     let mut probe = crate::test_support::EmissionProbe::new(&mut events);
     probe.force_repeated_operand_rewrite();
-    let repeated = super::emit_checked_with_probe(&package, ceiling(), &mut probe)
+    let probe = std::cell::RefCell::new(probe);
+    let repeated = crate::emit(&package, &crate::EmitRequest::new(ceiling()).probe(&probe))
         .expect("the package emits with repeated rewrites");
 
     assert_eq!(one_pass.package().bytes(), repeated.package().bytes());
@@ -586,7 +525,7 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
         [7, 2, 7].map(CheckedOperandEntry::Node)
     );
     let (_, emission) = emit_from_text("function f using v(): Integer pure { 1 }\n");
-    let graph = WireGraph::of_package_bytes(emission.package.bytes()).unwrap();
+    let graph = WireGraph::read_package_bytes(emission.package.bytes()).unwrap();
     let mut nodes = typed_nodes(&emission);
     let foreign = CheckedTerm::DependencyReference {
         package: "dependency".into(),
@@ -2392,7 +2331,13 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
 fn a_cancelled_handle_stops_the_emitter_before_it_writes_a_node() {
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
-    match super::emit_checked_with_cancel(&package(vec![t_read_from_text()]), &cancel, ceiling()) {
+    match crate::emit(
+        &package(vec![t_read_from_text()]),
+        &crate::EmitRequest {
+            cancel: Some(&cancel),
+            ..crate::EmitRequest::new(ceiling())
+        },
+    ) {
         Err(EmitRefusal::Cancelled { cause }) => {
             assert_eq!(cause, filament_exact::CancelCause::Deadline);
         }
@@ -3043,21 +2988,21 @@ fn a_fault_injected_partway_through_node_emission_writes_nothing() {
     let target = total / 2;
     let attempts = std::cell::Cell::new(0usize);
     let fault_reason = "fault injection (test): forced encoding failure";
-    let refusal = emit_package_with_fault(
+    let refusal = crate::emit(
         &package,
-        whole_unit,
-        |_id| {
-            let seen = attempts.get();
-            attempts.set(seen + 1);
-            if seen == target {
-                Some(EmitRefusal::Encoding {
-                    reason: fault_reason.to_owned(),
-                })
-            } else {
-                None
-            }
-        },
-        crate::EmitLimits::fixture(),
+        &crate::EmitRequest::new(crate::EmitLimits::fixture())
+            .regions(&whole_unit)
+            .fault(&|_id| {
+                let seen = attempts.get();
+                attempts.set(seen + 1);
+                if seen == target {
+                    Some(EmitRefusal::Encoding {
+                        reason: fault_reason.to_owned(),
+                    })
+                } else {
+                    None
+                }
+            }),
     )
     .expect_err("a mid-emission fault refuses the whole package");
 
@@ -3817,7 +3762,7 @@ fn an_unknown_model_type_refuses_at_the_assembler_and_a_missing_package_at_intak
         Vec::new(),
     )
     .expect_err("M::Nope refuses");
-    let [error] = &refusal.errors[..] else {
+    let [error] = &refusal.errors()[..] else {
         panic!("one error: {refusal:?}");
     };
     assert_eq!(
@@ -3880,7 +3825,7 @@ fn a_model_declaration_with_no_admitted_package_refuses_at_the_assembler() {
         Vec::new(),
     )
     .expect_err("no package is admitted for M");
-    let first = &refusal.errors[0];
+    let first = &refusal.errors()[0];
     assert_eq!(
         first.cause,
         fsl_semantics::check::AssemblyCause::UnadmittedModel {
@@ -4022,13 +3967,23 @@ fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
             assert_eq!(package.dependency_selections().len(), level + 1);
         }
         assert!(package.remembered_emission().is_none());
-        let fresh = super::emit_checked(&package, ceiling()).expect("the fresh root emits");
-        let repeated = super::emit_checked_with_cancel(&package, &Cancel::new(), ceiling())
-            .expect("uncached emission keeps the same linked snapshots");
+        let fresh = crate::emit(&package, &crate::EmitRequest::new(ceiling()))
+            .expect("the fresh root emits");
+        let repeated = crate::emit(
+            &package,
+            &crate::EmitRequest {
+                cancel: Some(&Cancel::new()),
+                ..crate::EmitRequest::new(ceiling())
+            },
+        )
+        .expect("uncached emission keeps the same linked snapshots");
         assert_eq!(fresh.package().bytes(), repeated.package().bytes());
         assert_eq!(package.dependency_selections().len(), LINKS);
         assert!(matches!(
-            super::emit_checked(&package, crate::EmitLimits::new(0)),
+            crate::emit(
+                &package,
+                &crate::EmitRequest::new(crate::EmitLimits::new(0))
+            ),
             Err(EmitRefusal::OutputLimit(_))
         ));
         drop(package);

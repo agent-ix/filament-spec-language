@@ -19,6 +19,14 @@ function r using v(x: Int[0, 9]): Integer pure { 10 mod (x + 1) }\n";
 #[trace("TC-1173", "FR-404-AC-4")]
 #[test]
 fn public_root_consumer_runs_builds_and_settles() {
+    let source_invocation = invocation_ref("source");
+    let invocation = invocation_ref("product");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "fixture".to_owned(),
+        identity: "selected-observation".to_owned(),
+    };
+    let source_documents =
+        crate::replay_source_documents::function_source_documents(&source_invocation, &observation);
     let call = Call {
         clocks: Default::default(),
         wire_arguments: Vec::new(),
@@ -46,24 +54,24 @@ fn public_root_consumer_runs_builds_and_settles() {
         backend: fsl_replay::ExecutionBackendChoice::Interpreter,
         live_occurrences: 1_048_576,
     };
-    let result = run_with_replay_context(
-        SourceIdentity::new("agent-ix", "fr404:root-consumer"),
-        "fixture".to_owned(),
-        "unit.native",
-        SOURCE.as_bytes(),
-        &ModelPackageInput::new(),
-        &DependencyInput::default(),
-        CallerLimits::default(),
-        invocation_ref("source"),
-        invocation_ref("product"),
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "fixture".to_owned(),
-            identity: "selected-observation".to_owned(),
+    let result = run_with_replay_context(fsl_replay::ReplayContextRun {
+        unit: fsl_replay::CompileUnit {
+            source: SourceIdentity::new("agent-ix", "fr404:root-consumer"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: SOURCE.as_bytes(),
         },
-        &call,
-        &ObjectEnvironment::default(),
-        &Cancel::new(),
-    )
+        packages: &ModelPackageInput::new(),
+        dependencies: &DependencyInput::default(),
+        limits: CallerLimits::default(),
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
+        call: &call,
+        objects: &ObjectEnvironment::default(),
+        cancel: &Cancel::new(),
+    })
     .expect("the call runs");
     assert!(matches!(
         result.outcome(),

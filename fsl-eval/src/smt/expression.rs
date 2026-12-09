@@ -16,9 +16,8 @@ use filament_checked::node::{
 use filament_exact::{Integer, OrderingOperator, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_foundation::walk::{
-    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids,
-};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids};
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::source::CheckedNode;
 use fsl_semantics::source::NodeId;
@@ -38,7 +37,7 @@ use crate::smt::{Refusal, SmtEncodingRefusal};
 ///
 /// An option nests its payload, so `Drop`, `Clone` and `Debug` walk the
 /// chain of options in a loop (ADR-030 D-1.2).
-pub enum Sym {
+pub(crate) enum Sym {
     /// A Boolean term.
     Bool(Term),
     /// An integer or enumeration-rank term.
@@ -117,7 +116,7 @@ impl fmt::Debug for Sym {
 
 /// An expression's value and the condition under which it is defined.
 #[derive(Clone, Debug)]
-pub struct Encoded {
+pub(super) struct Encoded {
     /// What the expression denotes where it is defined.
     pub sym: Sym,
     /// The condition under which it is defined.
@@ -136,7 +135,7 @@ impl Encoded {
 /// The state copies a body's reads observe (FR-104): `pre` and `post` are the
 /// operation's, `current` the state an invariant or an atom reads.
 #[derive(Clone, Debug)]
-pub struct Views {
+pub(crate) struct Views {
     /// The state `Observation::Pre` reads.
     pub pre: StateRef,
     /// The state `Observation::Post` reads.
@@ -147,7 +146,7 @@ pub struct Views {
 
 impl Views {
     /// Views that read `state` whatever the observation.
-    pub fn of(state: StateRef) -> Self {
+    pub(crate) fn of(state: StateRef) -> Self {
         Self {
             pre: state.clone(),
             post: state.clone(),
@@ -168,7 +167,7 @@ impl Views {
 /// reads, the state of its copy at the position read, and the component each
 /// model read of the condition reads (FR-315 "Hyper self-composition
 /// queries").
-pub struct Components<'r, 'a> {
+pub(super) struct Components<'r, 'a> {
     /// The layout and subject of each trace variable, in quantifier order.
     pub layouts: Vec<(&'r StateLayout, &'r SymbolicSubject<'a>)>,
     /// The state of each trace variable's copy.
@@ -199,7 +198,7 @@ impl Components<'_, '_> {
 }
 
 /// Reads checked expressions of one clause or atom over one set of views.
-pub struct Reader<'r, 'a> {
+pub(super) struct Reader<'r, 'a> {
     components: Option<Components<'r, 'a>>,
     layout: &'r StateLayout,
     subject: &'r SymbolicSubject<'a>,
@@ -213,7 +212,7 @@ pub struct Reader<'r, 'a> {
 impl<'r, 'a> Reader<'r, 'a> {
     /// A reader of the body of the clause `clause`, whose model reads observe
     /// `reads` and otherwise `default`, with `slots` bound in slot order.
-    pub fn new(
+    pub(super) fn new(
         layout: &'r StateLayout,
         subject: &'r SymbolicSubject<'a>,
         clause: &'r str,
@@ -237,7 +236,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     /// The reader reads each model read in the component `components` names
     /// for it.
     #[must_use]
-    pub fn in_components(mut self, components: Components<'r, 'a>) -> Self {
+    pub(super) fn in_components(mut self, components: Components<'r, 'a>) -> Self {
         self.components = Some(components);
         self
     }
@@ -248,7 +247,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     ///
     /// [`SmtEncodingRefusal::Expression`] naming the first construct outside
     /// the fragment.
-    pub fn boolean(&mut self, node: CheckedNode<'_>) -> Result<(Term, Term), SmtEncodingRefusal> {
+    pub(super) fn boolean(&mut self, node: CheckedNode<'_>) -> Result<(Term, Term), SmtEncodingRefusal> {
         let mut encoded = self.encode(node)?;
         match &mut encoded.sym {
             Sym::Bool(term) => Ok((term.take(), encoded.defined)),
@@ -262,7 +261,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     ///
     /// [`SmtEncodingRefusal::Refused`] naming the first construct outside
     /// the fragment.
-    pub fn value(&mut self, node: CheckedNode<'_>) -> Result<Encoded, SmtEncodingRefusal> {
+    pub(super) fn value(&mut self, node: CheckedNode<'_>) -> Result<Encoded, SmtEncodingRefusal> {
         self.encode(node)
     }
 

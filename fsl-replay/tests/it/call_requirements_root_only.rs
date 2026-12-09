@@ -49,18 +49,24 @@ fn run(source: &str, cancel: &Cancel) -> Result<fsl_replay::RunWithRequirements,
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    run_with_requirements(&fsl_replay::RequirementsRun {
-        source: SourceIdentity::new("a", "u"),
-        package_name: "fixture".to_owned(),
-        path: "unit.native",
-        bytes: source.as_bytes(),
-        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
-        dependencies: &DependencyInput::default(),
-        limits: SpineLimits::default(),
-        call: &call,
-        objects: &ObjectEnvironment::default(),
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let objects = ObjectEnvironment::default();
+    let request = fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: SourceIdentity::new("a", "u"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: source.as_bytes(),
+        },
+        &packages,
+        &dependencies,
+        SpineLimits::default(),
+        &call,
+        &objects,
         cancel,
-    })
+    );
+    run_with_requirements(request, |_, _| ()).map(|(run, ())| run)
 }
 
 /// The whole consumer path: call, read the id, the outcome's payloads and the

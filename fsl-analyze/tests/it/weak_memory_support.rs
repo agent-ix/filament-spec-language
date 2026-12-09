@@ -32,9 +32,9 @@ use fsl_eval::simulation::Location;
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    replay_protocol_trace, settle_protocol_check, ModelCheckItem, ModelCheckLimits,
-    ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult, ModelTraceSubject,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, TemporalCounterexample,
+    settle_protocol_check, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord,
+    ModelTraceReplayResult, ModelTraceSubject, ProtocolTraceSubject, ReplayLimits, ReplayRefusal,
+    TemporalCounterexample,
 };
 use fsl_route::model_request::ModelRequest;
 
@@ -154,7 +154,8 @@ impl Case {
                     .unwrap_or_else(|_| panic!("same original inline/reserved output owner"));
             assert!(previous.is_none());
             assert!(matches!(outcome, Some(Ok(_))));
-            let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
+            let fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) = record.settlement
+            else {
                 panic!("these same supported SIX fixtures settle actual terminals");
             };
             terminal

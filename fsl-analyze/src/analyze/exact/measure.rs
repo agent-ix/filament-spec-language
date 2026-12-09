@@ -51,7 +51,7 @@ pub(super) fn run(
         Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
     };
     let Some(probabilistic) = simulation.input.source_probabilistic else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     let claims = probabilistic.claims();
     let item = match claim_subject::claim_identity(claim) {
@@ -111,7 +111,7 @@ pub(super) fn run(
             MeasurePayoffKind::Satisfied
         }
         ProbForm::Quantile { .. } => MeasurePayoffKind::Shifted,
-        _ => return not_yet(),
+        _ => return not_yet(NOT_YET),
     };
     let (payoff, reward, optimization) = match measure_objective(
         &system,
@@ -156,7 +156,7 @@ pub(super) fn run(
             }
             (product, Some(lower_product))
         }
-        Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
+        Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(NOT_YET),
         Ok((ProbBuild::Undefined(path), monitor)) => {
             return undefined::run(
                 simulation,
@@ -255,7 +255,7 @@ pub(super) fn run(
         let least = if kind == MeasurePayoffKind::Shifted {
             match &claim.form {
                 ProbForm::Quantile { q, .. } => q.neg(),
-                _ => return not_yet(),
+                _ => return not_yet(NOT_YET),
             }
         } else {
             Rational::from_integer(0_i64.into())
@@ -308,7 +308,7 @@ pub(super) fn run(
                 (ProbForm::Quantile { .. }, MeasurePayoffKind::Shifted) => {
                     Rational::from_integer(0_i64.into())
                 }
-                _ => return not_yet(),
+                _ => return not_yet(NOT_YET),
             };
             match backward_induction(
                 solve_product,
@@ -445,32 +445,32 @@ pub(super) fn run(
     }
     if let Some((lower, upper, precision_bits)) = interval {
         if lower_product.is_some() {
-            return not_yet();
+            return not_yet(NOT_YET);
         }
         let Some(bound) = claim_side_bound(&claim.form) else {
-            return not_yet();
+            return not_yet(NOT_YET);
         };
-        return finish_measure_interval(
-            &bound,
-            &system,
-            &checker,
+        return finish_measure_interval(FinishMeasureInterval {
+            bound: &bound,
+            system: &system,
+            checker: &checker,
             claim,
             claims,
-            &item,
-            &product,
+            item: &item,
+            product: &product,
             kind,
             lower,
             upper,
             precision_bits,
-            &limits,
-            document_limits,
+            exact_limits: &limits,
+            limits: document_limits,
             cancel,
             optimization,
-            binding.as_ref(),
+            binding: binding.as_ref(),
             subject,
-            &work,
+            work: &work,
             accounting,
-        );
+        });
     }
     if lower_product.is_some() {
         // A partial product shows only a `lower`: the claim side of `>= θ`
@@ -729,30 +729,52 @@ fn claim_side_bound(form: &ProbForm) -> Option<Bound> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[implements("FR-1042-AC-31")]
-#[implements("FR-621-AC-37")]
-fn finish_measure_interval(
-    bound: &Bound,
-    system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
-    item: &fsl_package::ObligationIdentity,
-    product: &ProbProduct,
+struct FinishMeasureInterval<'a, 'model> {
+    bound: &'a Bound,
+    system: &'a ModelSystem<'model>,
+    checker: &'a ProbabilityCheckSubject<'model>,
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    claims: &'a [fsl_semantics::check::CheckedProbabilisticClaim],
+    item: &'a fsl_package::ObligationIdentity,
+    product: &'a ProbProduct,
     kind: MeasurePayoffKind,
     lower: Vec<Dyadic>,
     upper: Vec<Dyadic>,
     precision_bits: u32,
-    exact_limits: &crate::exact_probabilistic::ExactProbLimits,
+    exact_limits: &'a crate::exact_probabilistic::ExactProbLimits,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    cancel: &'a Cancel,
     optimization: ProbabilityObjective,
-    binding: Option<&fsl_replay::ClaimBinding>,
-    subject: SubjectLimits<'_>,
-    work: &filament_exact::WorkScope,
-    accounting: &mut accounting::Capture,
-) -> EngineReport {
+    binding: Option<&'a fsl_replay::ClaimBinding>,
+    subject: SubjectLimits<'model>,
+    work: &'a filament_exact::WorkScope,
+    accounting: &'a mut accounting::Capture,
+}
+
+#[implements("FR-1042-AC-31")]
+#[implements("FR-621-AC-37")]
+fn finish_measure_interval(request: FinishMeasureInterval<'_, '_>) -> EngineReport {
+    let FinishMeasureInterval {
+        bound,
+        system,
+        checker,
+        claim,
+        claims,
+        item,
+        product,
+        kind,
+        lower,
+        upper,
+        precision_bits,
+        exact_limits,
+        limits,
+        cancel,
+        optimization,
+        binding,
+        subject,
+        work,
+        accounting,
+    } = request;
     let interval_limits = ProbabilityDocumentLimits::for_interval(exact_limits, limits.accounting);
     let certificate = |ends: Vec<Dyadic>| {
         let mut values = product
@@ -1027,7 +1049,7 @@ fn refute(
             };
             produce_witness(product, policy, scope, initial, &accepting, &past, limits)
         }
-        _ => return not_yet(),
+        _ => return not_yet(NOT_YET),
     };
     if let Some(issue) = issue {
         return settled(*issue, subject);
@@ -1043,10 +1065,24 @@ fn refute(
         Ok(produced) => produced,
         Err(report) => return *report,
     };
-    replay_produced_witness(
-        system, checker, claim, product, produced, initial, binding, None, limits, cancel, subject,
-        tamper, meter, storage, work, accounting,
-    )
+    replay_produced_witness(ReplayProducedWitness {
+        system,
+        checker,
+        claim,
+        product,
+        produced,
+        initial,
+        binding,
+        monitor: None,
+        limits,
+        cancel,
+        subject,
+        tamper,
+        producer_meter: meter,
+        producer_storage: storage,
+        work,
+        accounting,
+    })
 }
 
 fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDocumentError {
@@ -1159,7 +1195,7 @@ fn refute_mean(
         }
     };
     let [first] = initials.as_slice() else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     let initial_key = match product
         .states

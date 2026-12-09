@@ -299,7 +299,7 @@ type ExpansionResult<T, S, F> = Result<Expansion<T, S, F>, ExpansionStop>;
 /// FR-255). The search horizon is `explore_request`'s `max_depth`, never a
 /// member of this type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Limits {
+pub struct ExplorationLimits {
     /// Greatest number of distinct discovered states, by key equality.
     /// Setting `explore.states`.
     pub max_states: usize,
@@ -309,7 +309,7 @@ pub struct Limits {
     pub max_transitions: usize,
 }
 
-impl Default for Limits {
+impl Default for ExplorationLimits {
     /// FR-255's published defaults: `max_states` 10,000,000 and
     /// `max_transitions` 100,000,000.
     fn default() -> Self {
@@ -320,7 +320,7 @@ impl Default for Limits {
     }
 }
 
-impl Limits {
+impl ExplorationLimits {
     /// These limits with `explore.states` set to `bound`.
     #[must_use]
     pub const fn with_max_states(mut self, bound: usize) -> Self {
@@ -337,7 +337,7 @@ impl Limits {
 }
 
 /// FR-255: the one mapping from each field to its setting.
-impl SettingLimits for Limits {
+impl SettingLimits for ExplorationLimits {
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let widen = |bound: usize| u64::try_from(bound).unwrap_or(u64::MAX);
         vec![
@@ -519,7 +519,7 @@ fn frontier_of<S>(head: StateKey, queue: &VecDeque<Queued<S>>) -> Frontier {
 /// The construction refusal or an encoding failure reached during the walk.
 pub(crate) fn explore<S: TransitionSystem>(
     system: &S,
-    limits: Limits,
+    limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
     mut poll: impl FnMut() -> bool,
@@ -671,7 +671,8 @@ pub(crate) fn explore<S: TransitionSystem>(
             findings.push(StateFindings {
                 state: key,
                 depth,
-                findings: state_findings,
+                findings: fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                    .expect("state findings are guarded by a non-empty check"),
             });
         }
     };
@@ -708,7 +709,7 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     domains: &[R],
     types: &TypeEnvironment,
     position_limit: u64,
-    limits: Limits,
+    limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
     poll: impl FnMut() -> bool,
@@ -769,7 +770,7 @@ mod packed_queue_tests {
     use std::convert::Infallible;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{explore, Limits, Outcome, PackedPayload, Stats, TransitionSystem};
+    use super::{explore, ExplorationLimits, Outcome, PackedPayload, Stats, TransitionSystem};
     use crate::simulation::{Expansion, ExpansionStop};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use ix_trace_rs::trace;
@@ -828,7 +829,7 @@ mod packed_queue_tests {
     #[trace("TC-1417", "FR-101-AC-21")]
     #[test]
     fn packed_queue_restoration_preserves_exploration_results() {
-        let limits = Limits {
+        let limits = ExplorationLimits {
             max_states: 8,
             max_transitions: 8,
         };

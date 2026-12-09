@@ -13,7 +13,8 @@ use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, TypeEnvironment, UnionMemberDeclaration,
 };
-use fsl_foundation::walk::{drop_children, fold, fold_with_funding, Entered, Fold, Kids};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{fold, fold_with_funding, Entered, Fold, Kids};
 use fsl_semantics::model::object_environment::{
     ReferenceOccurrence, ReferenceOriginProjectionError,
 };

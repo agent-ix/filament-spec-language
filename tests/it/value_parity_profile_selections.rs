@@ -119,6 +119,23 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
     let envelope = WitnessEnvelope::reconstruct(packet, ReplayLimits::default()).expect("admitted");
     assert!(envelope.profile_selections().is_empty());
 
+    let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "ix://test/observations/value-parity-profile-selections".to_owned(),
+    };
+    let mut documents = vec![document.to_vec()];
+    documents.extend(
+        crate::support::replay_source_documents::function_source_documents(
+            &invocation,
+            &observation,
+        ),
+    );
     let wire = ReplayRequestWire {
         certificate: None,
         profile_selections: envelope.profile_selections().to_vec(),
@@ -130,22 +147,9 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(inc(), envelope.occurrence_key().clone()),
         source: envelope.source().clone().into(),
-        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
-        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "ix://test/observations/value-parity-profile-selections".to_owned(),
-        }),
-        source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
+        invocation: Some(invocation.clone()),
+        observation: Some(observation.clone()),
+        source_invocation: Some(invocation),
         obligation_identity: envelope.obligation_identity(),
         backend: envelope.backend().as_str().to_owned(),
         state_environment: StateEnvironment::new(vec![]),
@@ -159,7 +163,7 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
             "test:value-parity-uc".to_owned(),
             source.as_bytes().to_vec(),
         )],
-        documents: vec![document.to_vec()],
+        documents,
     };
     assert!(
         ReplayRequest::decode(wire.clone(), ReplayLimits::default()).is_ok(),

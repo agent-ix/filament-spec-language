@@ -401,8 +401,11 @@ fn request(
 }
 
 fn run(path: &Path) -> command::RunResult {
-    command::run(path, &crate::negotiation::Fr290)
-        .unwrap_or_else(|error| panic!("{}", error.value().expect("error document")))
+    command::run(&fsl_command::command::RunRequest::new(
+        path,
+        &crate::negotiation::Fr290,
+    ))
+    .unwrap_or_else(|error| panic!("{}", error.value().expect("error document")))
 }
 
 fn result(
@@ -423,6 +426,18 @@ fn analyze_embedded_protocol_with_classification(body: &[u8], classification: &s
     let case = Case::new();
     case.write("review.native", body);
     case.write("counter.json", MODEL);
+    case.write(
+        "source-invocation.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-invocation.json"),
+    );
+    case.write(
+        "source-pre.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-pre.json"),
+    );
+    case.write(
+        "source-post.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-post.json"),
+    );
     let mut snapshot: Value = serde_json::from_slice(PROTOCOL_SNAPSHOT).expect("snapshot fixture");
     snapshot["identity"] =
         json!({"authority": "synthetic", "identity": "synthetic:review-process-start"});
@@ -621,6 +636,18 @@ fn classifications_are_preserved_and_only_effective_binds_a_checked_protocol_rol
     let request_case = Case::new();
     request_case.write("review.native", native_source().as_bytes());
     request_case.write("counter.json", MODEL);
+    request_case.write(
+        "source-invocation.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-invocation.json"),
+    );
+    request_case.write(
+        "source-pre.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-pre.json"),
+    );
+    request_case.write(
+        "source-post.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-post.json"),
+    );
     let mut snapshot: Value = serde_json::from_slice(effective).expect("snapshot fixture");
     snapshot["identity"] = json!({"authority": "synthetic", "identity": "start"});
     request_case.json("start.json", &snapshot);

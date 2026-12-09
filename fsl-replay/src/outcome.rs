@@ -29,11 +29,15 @@ use filament_semantic_value::catalog::CatalogCoded;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 mod recording;
+mod schema;
+mod unspelled;
 pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
 pub use recording::{
     read_recording_result_entry, ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome,
     RecordingResultCause,
 };
+use schema::outcome_schema;
+pub use unspelled::UnspelledMember;
 mod counterexample;
 mod proof_basis_funding;
 mod refinement_replay;
@@ -1935,11 +1939,18 @@ struct OutcomeItemRecord {
     settled_by: accounting::AccountingSettlement,
     #[serde(skip_serializing_if = "Option::is_none")]
     backend: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    witness_samples: Option<u64>,
+    /// A disposition's terminal diagnostic inside the record envelope.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    diagnostic: Option<ItemDiagnostic>,
 }
 
 impl OutcomeItemRecord {
-    #[implements("FR-286-AC-3")]
-    fn from_terminal(record: &TerminalRecord) -> Self {
+    #[implements("FR-286-AC-3", "FR-990-AC-20", "FR-621-AC-42")]
+    fn from_terminal(record: &TerminalRecord, diagnostic: Option<ItemDiagnostic>) -> Self {
         let settled_by = if record.settled_by_disposition() {
             accounting::AccountingSettlement::Disposition
         } else {
@@ -1948,6 +1959,13 @@ impl OutcomeItemRecord {
         Self {
             settled_by,
             backend: None,
+            seed: None,
+            witness_samples: None,
+            diagnostic: if record.settled_by_disposition() {
+                diagnostic
+            } else {
+                None
+            },
         }
     }
 }
@@ -2584,7 +2602,7 @@ impl RecordingHeaderStorage {
         let mut item = OutcomeItem::recording_failure_item(
             record.request_index(),
             value.category(),
-            diagnostic,
+            diagnostic.clone(),
             row,
         );
         item.record = Some(OutcomeItemRecord {
@@ -2594,6 +2612,9 @@ impl RecordingHeaderStorage {
                 accounting::AccountingSettlement::Result
             },
             backend,
+            seed: None,
+            witness_samples: None,
+            diagnostic,
         });
         item.label = ItemLabel::of(value);
         item.result = (!invalid_request).then_some(item.label);
@@ -4688,7 +4709,7 @@ impl OutcomeItem {
         };
         Self {
             request_index: record.request_index().get(),
-            record: Some(OutcomeItemRecord::from_terminal(record)),
+            record: Some(OutcomeItemRecord::from_terminal(record, diagnostic.clone())),
             result: (!invalid_request).then_some(result),
             label: result,
             cause: if invalid_request
@@ -4995,6 +5016,9 @@ impl OutcomeItem {
             record: Some(OutcomeItemRecord {
                 settled_by: accounting::AccountingSettlement::Disposition,
                 backend: None,
+                seed: None,
+                witness_samples: None,
+                diagnostic: diagnostic.clone(),
             }),
             result: None,
             label: ItemLabel::Declined,
@@ -5071,6 +5095,7 @@ impl OutcomeItem {
 
     /// The FR-331 item for one settled state-graph claim instance, including
     /// FR-391's method parameters and effective run limits.
+    #[implements("FR-628-AC-3", "FR-286-AC-32")]
     pub fn from_state_graph_using(
         record: &mut TerminalRecord,
         graph: &crate::StateGraphRecord,
@@ -5078,6 +5103,12 @@ impl OutcomeItem {
     ) -> Result<Self, OutcomeItemError> {
         let mut item = Self::from_terminal_using(record, owner)?;
         item.accounting = accounting::OutcomeAccounting::from_graph(record.request_index(), graph);
+        let output_record = item
+            .record
+            .as_mut()
+            .expect("a state-graph item has its terminal record");
+        output_record.seed = Some(graph.seed.to_string());
+        output_record.witness_samples = Some(graph.witness_samples);
         item.limit_reached = graph.limit_reached.map(|reached| ReachedLimitWire {
             limit: reached.limit.as_str(),
             value: reached.value,
@@ -5149,6 +5180,9 @@ impl OutcomeItem {
             record: Some(OutcomeItemRecord {
                 settled_by: accounting::AccountingSettlement::Result,
                 backend: None,
+                seed: None,
+                witness_samples: None,
+                diagnostic: None,
             }),
             result: Some(ItemLabel::Refuted),
             label: ItemLabel::Refuted,
@@ -5362,15 +5396,6 @@ fn statistical_interval_wire(
             "upper": rational_wire(upper),
         })
     })
-}
-
-/// The first member of a sampled witness that has no FSpec FR-410 spelling,
-/// so the witness is not in its verdict's `witnesses`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnspelledMember {
-    /// The RFC 6901 pointer to the member, rooted at the witness object;
-    /// empty for a witness nothing spelled.
-    pub at: String,
 }
 
 /// One witness a verdict leaves out, and the member that keeps it out: the
@@ -7233,7 +7258,8 @@ fn read_outcome_document_owned_in_context(
             accounting_omissions.push(recording::accounting_may_be_absent(item, &wire)?);
         }
     }
-    let schema = outcome_schema().map_err(OutcomeReadError::SchemaDefinition)?;
+    let schema =
+        outcome_schema().map_err(|error| OutcomeReadError::SchemaDefinition(error.to_string()))?;
     if let Err(errors) = schema.validate(&wire) {
         let error = errors
             .into_iter()
@@ -7377,17 +7403,6 @@ fn read_outcome_document_owned_in_context(
         })
         .collect::<Result<_, OutcomeReadError>>()?;
     Ok(document)
-}
-
-/// The published outcome schema, compiled for one read: the reader keeps no
-/// process-wide cache (FR-284-AC-4).
-fn outcome_schema() -> Result<jsonschema::JSONSchema, String> {
-    let schema: serde_json::Value =
-        serde_json::from_str(OUTCOME_SCHEMA_1).map_err(|error| error.to_string())?;
-    jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft202012)
-        .compile(&schema)
-        .map_err(|error| error.to_string())
 }
 
 /// The settled requirement items of an `execute` call (FR-963): one FR-621
@@ -8224,7 +8239,7 @@ impl OutcomeDocument {
             .with_diagnostics(vec![OutcomeDiagnostic::from_cause_codec_error(error)]);
         }
         if let Some(failure) = refusal.output_admission_failure() {
-            let (code, cause) = crate::execute::output_admission_catalog(failure);
+            let (code, cause) = crate::shared_wire::diagnostic::output_admission_catalog(failure);
             return Self::new(Operation::Replay, replay_stage(refusal), code.category())
                 .with_diagnostics(vec![OutcomeDiagnostic::new(
                     Some(cause),
@@ -8785,8 +8800,8 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
-    use crate::identity::QualifiedName;
     use crate::SpillStorageFailure;
+    use fsl_foundation::QualifiedName;
 
     /// FR-621-AC-38: an item that names a dependency package resolves its
     /// accounting references in that dependency's graph, not the request's own.
@@ -9589,11 +9604,23 @@ mod tests {
         assert_eq!(read.into_key(), key);
     }
     use crate::proof_result::{IncompleteCause, ProofRefusalCause, UnavailabilityCause};
-    use crate::result::{DisagreementCause, EvaluatedValue, InputArmResult, Verdict, WitnessCheck};
+    use crate::result::{
+        DisagreementCause, EvaluatedValue, InputArmResult, ReplayResultVerdict, WitnessCheck,
+    };
     use crate::spine::{
         check, default_accounting, package, parse, run, select, Call, CallLocus, DependencyInput,
         PackageLimits, ParseRequest, SpineLimits,
     };
+
+    /// One unit of the `fixture` package.
+    fn fixture_unit(bytes: &str) -> crate::CompileUnit<'_> {
+        crate::CompileUnit {
+            source: SourceIdentity::new("agent-ix", "test:outcome"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: bytes.as_bytes(),
+        }
+    }
 
     const FIXTURE: &str = include_str!("../../tests/fixtures/spine-compile.native");
     const ILL_TYPED: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -9627,11 +9654,13 @@ mod tests {
         .into_value();
         let checked = check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         );
         let emitted = checked
             .as_ref()
@@ -9799,18 +9828,15 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("the bounded call returns an incomplete outcome");
         let document = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -11366,8 +11392,8 @@ mod tests {
     #[trace("TC-522", "FR-127-AC-10", "FR-072-AC-2")]
     #[test]
     fn replay_verdict_disagreement_writes_exact_replay_parity() {
-        let proved = Verdict::from_category(Category::Violation);
-        let replayed = Verdict::from_category(Category::Success);
+        let proved = ReplayResultVerdict::from_category(Category::Violation);
+        let replayed = ReplayResultVerdict::from_category(Category::Success);
         let replay = crate::WitnessArmResult::settle(
             proved,
             replayed,
@@ -11413,8 +11439,8 @@ mod tests {
     #[test]
     fn terminal_causes_use_their_own_spellings() {
         let parity = DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Success),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Success),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
         };
         let cases = [
             (
@@ -11762,18 +11788,15 @@ mod tests {
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
             };
-            let mut outcome = run(
-                SourceIdentity::new("agent-ix", "test:outcome"),
-                "fixture".to_owned(),
-                "unit.native",
-                FIXTURE.as_bytes(),
+            let mut outcome = run(crate::RunRequest::new(
+                fixture_unit(FIXTURE),
                 &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
                 &ObjectEnvironment::default(),
                 &Cancel::new(),
-            )
+            ))
             .expect("seven runs");
             json_of(
                 &OutcomeDocument::from_call(&mut outcome, None)
@@ -11811,18 +11834,15 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("seven runs");
         assert_eq!(
             json_of(
@@ -11846,18 +11866,15 @@ mod tests {
             supplied: Default::default(),
             ..call
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("seven runs");
         assert_eq!(
             json_of(
@@ -11901,11 +11918,13 @@ mod tests {
         cancelled.cancel(CancelCause::Requested);
         let result = check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancelled,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancelled,
+            ),
         );
         let document = json_of(&OutcomeDocument::from_check(&result));
         assert_eq!(document["category"], "incomplete");
@@ -12090,7 +12109,7 @@ mod tests {
             result_units: 10,
             projection_bytes: 1024,
         };
-        let success = Verdict::from_category(Category::Success);
+        let success = ReplayResultVerdict::from_category(Category::Success);
         let arm = InputArmResult::settle(
             success,
             success,
@@ -12192,7 +12211,8 @@ mod tests {
                         requested,
                     } => (*limit, *consumed, *requested),
                 };
-                let (code, cause) = crate::execute::output_admission_catalog(original);
+                let (code, cause) =
+                    crate::shared_wire::diagnostic::output_admission_catalog(original);
                 let outcome = OutcomeDocument::from_replay_refusal(&refusal);
                 // Arch's QSL-3899 ruling retains only this legacy three-member
                 // owner form; it is not an AC-19 schema-conformance assertion.
@@ -12364,11 +12384,8 @@ mod tests {
         function: &str,
         cancel: &Cancel,
     ) -> Result<CallOutcome, Box<RunRefusal>> {
-        run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            text.as_bytes(),
+        run(crate::RunRequest::new(
+            fixture_unit(text),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -12386,7 +12403,7 @@ mod tests {
             },
             &ObjectEnvironment::default(),
             cancel,
-        )
+        ))
     }
 
     /// FR-286-AC-6: `from_run` over each arm of `spine::run`'s result.
@@ -12693,26 +12710,7 @@ mod tests {
         );
     }
 
-    /// FR-286-AC-40: only the `missing_import`/`missing-selection` pair carries
-    /// a `selection`; any other diagnostic is left as built.
-    #[trace("TC-3203", "FR-286-AC-40")]
-    #[test]
-    fn a_selection_is_written_only_on_the_missing_selection_pair() {
-        for (cause, code) in [
-            (Some("invalid-value"), "missing_import"),
-            (None, "missing_import"),
-            (Some("missing-selection"), "ill_typed"),
-        ] {
-            let built = OutcomeDiagnostic::new(cause, code, None, "m");
-            let marked = built
-                .clone()
-                .with_selection(Some(hint::MissingSelection::Model));
-            assert_eq!(marked, built, "{code}/{cause:?}");
-            assert_eq!(marked.selection, None);
-        }
-        let pair = OutcomeDiagnostic::new(Some("missing-selection"), "missing_import", None, "m");
-        assert_eq!(pair.clone().with_selection(None), pair);
-    }
+    include!("outcome_selection_pair_test.rs");
 }
 
 /// FR-286's physical native allocation payload, using the original expression

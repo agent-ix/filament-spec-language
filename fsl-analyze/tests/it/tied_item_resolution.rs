@@ -3,6 +3,7 @@
 //! `operation-contract` tie reaches negotiation with the one provider FR-489's
 //! claim-form rule selects, and any other multi-candidate set stays whole.
 
+use crate::counter::CounterStarts as _;
 use std::sync::Mutex;
 
 use ix_trace_rs::trace;
@@ -26,8 +27,8 @@ impl fsl_analyze::analyze::document::Negotiate for Recording {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         let ids = match candidates {
             fsl_route::CandidateOutcome::Candidates(set) => set
@@ -516,7 +517,7 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
     let document = crate::counter::document(false);
     let package =
         crate::counter::package(&document, &format!("{}{WRONG}", crate::counter::CONTRACT));
-    let mut documents = crate::counter::Documents::new(document);
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
     let start = documents.start("start", &[("a", 0)]);
     let subject = crate::counter::subject(
         &package,

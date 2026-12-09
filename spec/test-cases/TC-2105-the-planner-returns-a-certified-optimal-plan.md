@@ -17,7 +17,7 @@ Verify plan search, policy pruning, native replay, the core certificate checker 
 1. Over the counter fixture with goal value 8 and an empty policy, run with the objective `length`, then with the per-step cost sum (`double` 5, `inc` 1).
 2. Run goal value 21. Through `PlanFault::DropSuccessor`, drop successor 1 of entry 0 from the goal-8 `potential` certificate, and successor 0 of entry 0 from the goal-21 closure certificate.
 3. Run with the policy `always holds(c.value != 4)`.
-4. Through `run_with_plan_fault`, report five `double` steps; send `synthesis` members carrying `replay_plan` and `engines`.
+4. Through `run`, report five `double` steps; send `synthesis` members carrying `replay_plan` and `engines`.
 
 ## Expected Results
 

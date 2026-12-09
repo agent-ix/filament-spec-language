@@ -85,8 +85,8 @@ between two destinations.
   sibling temporary file and links it into place without
   replacing an existing path, or, where the filesystem cannot link, creates
   the target exclusively and removes it again if that write fails.
-- The library entry is FR-640's `compile_outcome_with_overrides(path,
-  overrides)`, whose `RequestOverrides` SHALL gain `output: Option<&Path>`,
+- The library entry is FR-640's `compile` over a `CompileRequest`
+  whose `overrides` member, a `RequestOverrides`, SHALL gain `output: Option<&Path>`,
   the request member supplied beside the request file, as `clocks` is. A
   request that carries `output` and overrides that also supply it SHALL
   refuse `invalid-request` at stage `request`, exit 20, naming both `output`
@@ -102,7 +102,7 @@ between two destinations.
 | --- | --- | --- |
 | FR-810-AC-1 | `fsl_command::command::compile` over a `native-compile/1` request for `tests/fixtures/spine-compile.native` carrying `output` `{"package": "spine.package.json"}` exits 0, returns package bytes equal to the bytes of the written file `spine.package.json` beside the request, and its outcome document has `artifacts` `[]`. | Test (TC-2297) |
 | FR-810-AC-2 | AC-1's request run a second time refuses `invalid-request`, exit 20, naming the existing path and leaving its bytes unchanged; a request whose program does not check carries `output` and writes no file; `output` `{"package": ""}`, `{"path": "x"}` and `{"package": 3}` each refuse `invalid-request` at stage `request` naming the member, and write no file; a `package` path under a missing directory fails with its I/O code, exit 20, and leaves no file. | Test (TC-2297) |
-| FR-810-AC-3 | `compile_outcome_with_overrides` over AC-1's request without `output` and with `RequestOverrides::output` `Some("cli.package.json")` writes a file byte-equal to AC-1's; over AC-1's request (which carries `output`) with `Some(..)` it refuses at stage `request` `invalid-request` naming `output` and `--output` and writes neither file. | Test (TC-2297) |
+| FR-810-AC-3 | `compile` over AC-1's request without `output` and with `RequestOverrides::output` `Some("cli.package.json")` writes a file byte-equal to AC-1's; over AC-1's request (which carries `output`) with `Some(..)` it refuses at stage `request` `invalid-request` naming `output` and `--output` and writes neither file. | Test (TC-2297) |
 | FR-810-AC-4 | The driver's `fsl compile <request> --output <file>` over AC-1's request without `output` writes a file byte-equal to AC-1's, and `--output` on `fsl run` is refused as an unknown option (FSpec FR-301). | Driver test (TC-2297): the `fsl` binary parses the option, so the code ticket QSL-2299 adds the test in the filament-driver repository. |
 | FR-810-AC-5 | A request carrying FR-665-AC-1's `handoff` and `output` `{"package": "spine.package.json"}` writes both, the file and the directory's `checked-package.json` byte-equal; the same request with `output` `{"package": "handoff/pkg.json"}` refuses `invalid-request` at stage `request`, exit 20, naming `output` and `handoff`, and writes neither. | Test (TC-2297) |
 | FR-810-AC-6 | FR-810-AC-1's request, with the request file in directory `reqs`, returns a document whose `result` is `{"kind":"packaged","package":{"bytes":N,"output":"reqs/spine.package.json","handoff":null}}` (FR-286-AC-39), and the file exists at that path. | Test (TC-3203) |

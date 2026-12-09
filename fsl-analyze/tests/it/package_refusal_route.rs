@@ -3,6 +3,8 @@
 //! route with the reader's own typed refusal and that code's exit, never as
 //! a runtime invariant (exit 30).
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{
     analyze, AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, DeadlineSupply, Engines,
@@ -12,7 +14,7 @@ use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, package, universe, Documents, CONTRACT};
+use crate::counter::{document, package, universe, CONTRACT};
 
 /// The Counter unit selects the `test/counter` domain package, and a binding
 /// whose `packages` leave that package out makes the strict reader refuse the
@@ -22,7 +24,7 @@ use crate::counter::{document, package, universe, Documents, CONTRACT};
 fn a_package_the_reader_refuses_settles_the_model_check_route_as_its_own_refusal() {
     let document = document(false);
     let checked = package(&document, CONTRACT);
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let initial = vec![documents.start("c0", &[("c", 0)])];
     let supplied = ModelPackageInput::new();
     let request = AnalyzeRequest {
@@ -96,8 +98,8 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
         ) -> (
-            fsl_route::routing::Disposition,
-            Option<fsl_analyze::analyze::Diagnostic>,
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
         ) {
             self.0.set(self.0.get() + 1);
             crate::analyze_cli_support::Fr290.negotiate(item, candidates)
@@ -110,7 +112,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
             &document,
             &[("Bounded", "", "always[0,3] holds(c.value <= 3)")],
         );
-        let mut documents = Documents::new(document);
+        let mut documents = ModelDocuments::new(document);
         let initial = vec![documents.start("c0", &[("c", 0)])];
         let supplied = ModelPackageInput::new();
         let engines = Engines::fsl().expect("the built-in engines register");

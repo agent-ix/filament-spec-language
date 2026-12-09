@@ -543,8 +543,11 @@ mod persisted_analyze {
             "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
             "package_name":"persisted-values", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
         }});
-        command::compile(&case.json("compile.json", &compile))
-            .expect("actual checked package handoff");
+        command::compile(&fsl_command::command::CompileRequest::new(
+            &case.json("compile.json", &compile),
+        ))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("actual checked package handoff");
         let mut packaged = input;
         packaged["request"]
             .as_object_mut()
@@ -678,8 +681,8 @@ mod persisted_analyze {
             _item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
         ) -> (
-            fsl_route::routing::Disposition,
-            Option<fsl_analyze::analyze::Diagnostic>,
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
         ) {
             let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
                 panic!("actual candidate set")
@@ -690,7 +693,7 @@ mod persisted_analyze {
                 .find(|candidate| candidate.id().as_str() == self.0)
                 .expect("selection is actually admitted");
             (
-                fsl_route::routing::Disposition::Supported(candidate.clone()),
+                fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                 None,
             )
         }
@@ -1702,8 +1705,11 @@ fn the_public_request_selects_its_starting_engine_set() {
             "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
             "package_name":"registry-controls", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
         }});
-        fsl_command::command::compile(&case.json("compile.json", &compile))
-            .expect("public package handoff");
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+            &case.json("compile.json", &compile),
+        ))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("public package handoff");
         let mut packaged = input;
         packaged["request"]
             .as_object_mut()

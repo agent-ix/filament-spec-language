@@ -161,7 +161,10 @@ pub(crate) fn package_selection_named_with_mode(
     }
     let compile = json!({"format": "native-compile/1", "request": compiled});
     let compile_path = ws.write("compile.json", compile.to_string().as_bytes());
-    let package = fsl_command::command::compile(&compile_path).expect("the program compiles");
+    let package =
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .expect("the program compiles");
     let written = std::fs::read(ws.path(&format!("{HANDOFF}/checked-package.json")))
         .expect("the handoff holds its package");
     assert_eq!(written, package, "the handoff holds the compiled package");
@@ -186,32 +189,34 @@ impl fsl_analyze::analyze::document::Negotiate for Fr290 {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
-        use fsl_analyze::analyze::{Diagnostic, Payload};
-        use fsl_route::routing::Disposition;
+        use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
+        use fsl_route::routing::RouteDisposition;
         use fsl_semantics::check::NegotiationOutcome;
         match candidates {
             fsl_route::CandidateOutcome::UnknownBackend(backend) => (
-                Disposition::InvalidRequest,
-                Some(Diagnostic {
+                RouteDisposition::InvalidRequest,
+                Some(DispositionDiagnostic {
                     code: NegotiationOutcome::UnknownBackend.code(),
                     payload: Payload::Backend(backend.clone()),
                 }),
             ),
             fsl_route::CandidateOutcome::Candidates(set) => match set.candidates() {
-                [candidate] => (Disposition::Supported(candidate.clone()), None),
+                [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
                 [] => (
-                    Disposition::Unsupported,
-                    Some(Diagnostic {
+                    RouteDisposition::Unsupported,
+                    Some(DispositionDiagnostic {
                         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: Payload::Kind(item.kind),
                     }),
                 ),
                 _ => (
-                    Disposition::InvalidRequest,
-                    Some(Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code())),
+                    RouteDisposition::InvalidRequest,
+                    Some(DispositionDiagnostic::new(
+                        NegotiationOutcome::AmbiguousBackend.code(),
+                    )),
                 ),
             },
         }
@@ -441,6 +446,81 @@ pub(crate) fn request_over(
     for (name, value) in extra.as_object().expect("extra request members") {
         request[name] = value.clone();
     }
+    let can_emit_function_replay = request["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|item| {
+            item["kind"] == "finite-replay"
+                || (matches!(
+                    item["kind"].as_str(),
+                    Some("global-conformance" | "temporal-satisfaction")
+                ) && matches!(
+                    item["temporal"]["item_kind"].as_str(),
+                    Some(
+                        "deadlock-freedom"
+                            | "time-lock-freedom"
+                            | "race-freedom"
+                            | "loop-invariant"
+                            | "loop-termination"
+                    )
+                ))
+        });
+    if can_emit_function_replay {
+        let observation = if request.get("source_observation").is_some() {
+            request["source_observation"]
+                .as_object()
+                .and_then(|identity| {
+                    Some(fsl_replay::ObservationIdentity {
+                        authority: identity.get("authority")?.as_str()?.to_owned(),
+                        identity: identity.get("identity")?.as_str()?.to_owned(),
+                    })
+                })
+        } else {
+            let observation = fsl_replay::ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "ix://test/analyze-source-pre".to_owned(),
+            };
+            request["source_observation"] = json!({
+                "authority": observation.authority,
+                "identity": observation.identity,
+            });
+            Some(observation)
+        };
+        let invocation = request["invocation"].as_object().and_then(|identity| {
+            Some(fsl_replay::InvocationDocumentRef {
+                authority: identity.get("authority")?.as_str()?.to_owned(),
+                identity: identity.get("identity")?.as_str()?.to_owned(),
+                revision_namespace: identity
+                    .get("revision_namespace")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                revision: identity
+                    .get("revision")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            })
+        });
+        if let (Some(observation), Some(invocation)) = (observation, invocation) {
+            let mut documents = request["documents"].as_array().cloned().unwrap_or_default();
+            for (name, bytes) in
+                fsl_replay::test_support::function_source_documents(&invocation, &observation)
+                    .into_iter()
+                    .enumerate()
+            {
+                let filename = match name {
+                    0 => "source-invocation.json",
+                    1 => "source-pre.json",
+                    _ => unreachable!("the shared builder returns invocation and pre-snapshot"),
+                };
+                ws.write(filename, &bytes);
+                documents.push(json!({"file": filename}));
+            }
+            request["documents"] = Value::Array(documents);
+        }
+    }
     let document = json!({"format": "native-analyze/1", "request": request});
     ws.write("analyze.json", document.to_string().as_bytes())
 }
@@ -580,7 +660,7 @@ pub(crate) fn assert_identity_names_claim(ws: &Workspace, item: &Value) {
     let written = std::fs::read(ws.path("analyze.json")).expect("the request document");
     let document: Value = serde_json::from_slice(&written).expect("the request is JSON");
     let (_, package) = package_selection(ws, &document["request"]);
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(&package)
+    let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(&package)
         .expect("the package has a graph");
     let claim = graph
         .structural_value(&item["request"]["claim"]["node"])

@@ -53,7 +53,8 @@ fn prepare(directory: &Path, diamond: bool) -> Value {
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&path)
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
         .expect("the transitive unit compiles and writes its artifact closure");
     request
 }
@@ -77,7 +78,10 @@ fn run_request(
         serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
     )
     .unwrap();
-    match fsl_command::command::run_with_limits(&path, limits, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest {
+        limits,
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     }
@@ -446,7 +450,9 @@ fn transitive_library_claim_analysis_and_replay_equal_source_after_source_deleti
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": compile})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&compile_path).expect("the library-dependent Counter compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the library-dependent Counter compiles");
     std::fs::write(directory.join("start.json"), serde_json::to_vec(&json!({"format": "filament.state.snapshot/v1", "identity": {"authority": "contracts", "identity": "counter-start"}, "observation": "current", "model": {"identity": "test/counter"}, "anchor": {"kind": "initialization", "name": "counter-start"}, "populations": [{"population": "ix://test/counter/counters", "complete": true, "objects": [{"key": "counter", "type": "ix://test/counter/Counter", "fields": {"value": {"integer": "0"}}}]}]})).unwrap()).unwrap();
     let source_request = json!({"program": {"source": source("unit.native")}, "libraries": compile["libraries"], "models": models, "documents": [{"file": "start.json"}], "items": [{"claim": "LibraryBound"}, {"claim": "Bounded"}]});
     let (source_exit, source_result) = analyze(directory, source_request.clone(), 1 << 20);
@@ -598,7 +604,9 @@ fn a_domain_document_selected_only_by_a_library_is_bound_to_that_library() {
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": compile})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&path).expect("a library-only model selection compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("a library-only model selection compiles");
     let request = json!({"models": models, "package": {"directory": "handoff"}, "call": {"function": "answer", "arguments": []}});
     let (exit, result) = run_request(directory, request.clone(), Default::default());
     assert_eq!(
@@ -738,7 +746,9 @@ fn dependency_handoff_is_deterministic_under_provision_order_and_refuses_conflic
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&path).expect("reordered library provision remains valid");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("reordered library provision remains valid");
     assert_eq!(tree(&directory.path().join("reordered")), original);
     request["libraries"]
         .as_array_mut()
@@ -751,7 +761,9 @@ fn dependency_handoff_is_deterministic_under_provision_order_and_refuses_conflic
     )
     .unwrap();
     assert!(
-        fsl_command::command::compile(&path).is_err(),
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .is_err(),
         "conflicting provisions cannot choose the first artifact"
     );
     assert!(
@@ -770,7 +782,8 @@ fn dependency_handoff_is_deterministic_under_provision_order_and_refuses_conflic
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&path)
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
         .expect("import-free handoff writes an explicit empty closure");
     assert_eq!(std::fs::read(directory.path().join("empty/dependencies.json")).unwrap(), b"{\n  \"format\": \"filament.checked-handoff.dependencies/1\",\n  \"dependencies\": []\n}\n");
     assert!(!directory.path().join("empty/dependencies").exists());
@@ -885,7 +898,9 @@ fn closure_expansion_shares_the_sixty_four_selected_file_limit_with_runtime_inpu
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&path).expect("twenty unique libraries fit the source intake");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("twenty unique libraries fit the source intake");
     let artifacts = tree(&directory.path().join("handoff"));
     assert_eq!(
         artifacts
@@ -1094,8 +1109,11 @@ fn nested_library_composites_keep_source_values_after_source_deletion() {
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&directory.path().join("compile.json"))
-        .expect("library-local nested records and imported scalar calls are valid source");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+        &directory.path().join("compile.json"),
+    ))
+    .map(|outcome| outcome.package_bytes().to_vec())
+    .expect("library-local nested records and imported scalar calls are valid source");
     request.as_object_mut().unwrap().remove("handoff");
     request["call"] = json!({"function": "answer", "arguments": []});
     let (source_exit, source_result) = run_request(directory.path(), request, Default::default());
@@ -1134,7 +1152,11 @@ fn extraneous_models_keep_the_run_request_pointer_and_analyze_mapping() {
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": compile})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&directory.path().join("compile.json")).unwrap();
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+        &directory.path().join("compile.json"),
+    ))
+    .map(|outcome| outcome.package_bytes().to_vec())
+    .unwrap();
     std::fs::write(
         directory.path().join("counter.json"),
         include_bytes!("../fixtures/cli-contract/counter.semantic-ir.json"),

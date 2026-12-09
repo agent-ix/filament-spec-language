@@ -262,57 +262,52 @@ fn receipt_binding_preserves_actual_source_outcome_and_model_truth() {
 }
 
 #[test]
-#[trace("FR-620-AC-17")]
-fn derived_global_conformance_requires_the_caller_invocation_before_running_items() {
-    let mut fixture = Fixture::new();
-    fixture.request["request"]
-        .as_object_mut()
-        .unwrap()
-        .remove("invocation");
-
-    let outcome = analyze(
-        &fixture
-            .case
-            .json("missing-invocation.json", &fixture.request),
-    );
-    assert_eq!(
-        outcome.document["last_stage"],
-        Value::Null,
-        "{}",
-        outcome.document
-    );
-    assert_eq!(
-        outcome.document["category"], "refusal",
-        "{}",
-        outcome.document
-    );
-    assert_eq!(
-        outcome.document["diagnostics"][0]["code"], "invalid-request",
-        "{}",
-        outcome.document
-    );
-    assert!(
-        outcome.document["diagnostics"][0]["message"]
-            .as_str()
+#[trace("FR-620-AC-17", "FR-620-AC-22")]
+fn derived_protocol_model_subject_items_do_not_require_caller_invocation() {
+    for item_kind in [
+        "deadlock-freedom",
+        "time-lock-freedom",
+        "race-freedom",
+        "loop-invariant",
+        "loop-termination",
+    ] {
+        let mut fixture = Fixture::new();
+        fixture.request["request"]["items"][0]["temporal"]["item_kind"] = json!(item_kind);
+        fixture.request["request"]
+            .as_object_mut()
             .unwrap()
-            .contains("caller-selected invocation DocumentRef"),
-        "{}",
-        outcome.document
-    );
-    assert!(
-        outcome.document["items"]
+            .remove("invocation");
+        fixture.request["request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("source_observation");
+
+        let outcome = analyze(&fixture.case.json(
+            &format!("missing-invocation-{item_kind}.json"),
+            &fixture.request,
+        ));
+        let invocation_refusal = outcome.document["diagnostics"]
             .as_array()
-            .is_none_or(Vec::is_empty),
-        "items must not run before invocation admission: {}",
-        outcome.document
-    );
+            .into_iter()
+            .flatten()
+            .any(|diagnostic| {
+                diagnostic["message"].as_str().is_some_and(|message| {
+                    message.contains("caller-selected invocation DocumentRef")
+                })
+            });
+        assert!(
+            !invocation_refusal,
+            "{item_kind} is not function-target replay when the typed model subject is selected: {}",
+            outcome.document
+        );
+    }
 }
 
-/// FR-620-AC-22: function-target replay requires an independent source
-/// observation selection before any item runs.
+/// FR-620-AC-22: a model-subject state-clause replay does not require function
+/// source metadata when the caller omits it.
 #[trace("FR-620-AC-22")]
 #[test]
-fn derived_global_conformance_requires_caller_source_observation() {
+fn derived_global_model_subject_replay_does_not_require_source_observation() {
     let mut fixture = Fixture::new();
     fixture.request["request"]
         .as_object_mut()
@@ -325,27 +320,21 @@ fn derived_global_conformance_requires_caller_source_observation() {
             .json("missing-source-observation.json", &fixture.request),
     );
     assert_eq!(
-        outcome.document["last_stage"],
-        Value::Null,
+        outcome.exit, 10,
+        "model-subject replay is not function-target replay: {}",
+        outcome.document
+    );
+    assert_eq!(
+        outcome.document["category"], "violation",
         "{}",
         outcome.document
     );
     assert_eq!(
-        outcome.document["category"], "refusal",
+        outcome.document["items"][0]["replay"]["target"]["state_clause"], "Review",
         "{}",
         outcome.document
     );
-    assert_eq!(
-        outcome.document["diagnostics"][0]["code"],
-        "invalid-request"
-    );
-    assert!(outcome.document["diagnostics"][0]["message"]
-        .as_str()
-        .unwrap()
-        .contains("caller-selected source observation identity"));
-    assert!(outcome.document["items"]
-        .as_array()
-        .is_none_or(Vec::is_empty));
+    assert_eq!(outcome.document["items"][0]["replay"]["reproduced"], true);
 }
 
 /// FR-620-AC-22: the caller-selected two-label source observation reaches a
@@ -952,8 +941,11 @@ fn checked_package_receipts_match_the_same_actual_recommendation() {
         "program": fixture.request["request"]["program"], "models": fixture.request["request"]["models"],
         "handoff": {"directory": "handoff", "package_name": "recommendation", "native_join": {
             "work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
-    let emitted = fsl_command::command::compile(&fixture.case.json("compile.json", &compile))
-        .expect("public checked handoff");
+    let emitted = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+        &fixture.case.json("compile.json", &compile),
+    ))
+    .map(|outcome| outcome.package_bytes().to_vec())
+    .expect("public checked handoff");
     let package: Value = serde_json::from_slice(&emitted).unwrap();
     let protocol = package["semantic_graph"]["nodes"]
         .as_array()

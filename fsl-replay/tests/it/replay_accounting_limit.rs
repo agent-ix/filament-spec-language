@@ -11,8 +11,8 @@ use fsl_replay::spine::SpineStage;
 use fsl_replay::{
     call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, DisagreementCause, Identifier,
     QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequest, ReplayRequestWire,
-    ReplaySource, RequestClocks, RequestTargetWire, SourceIdentity, StateEnvironment, Verdict,
-    WitnessValue,
+    ReplayResultVerdict, ReplaySource, RequestClocks, RequestTargetWire, SourceIdentity,
+    StateEnvironment, WitnessValue,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -66,30 +66,17 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
 const OBSERVATION_IDENTITY: &str = "ix://test/observation/tc-921-replay-accounting-limit";
 
 fn source_documents() -> Vec<Vec<u8>> {
-    let invocation = json!({
-        "format": "filament.state.invocation/v1",
-        "identity": {
-            "authority": "test", "identity": "ix://test/invocation",
-            "revision_namespace": "test-revisions", "revision": "test-revision-1"
-        },
-        "context": "ix://test/fixture/Context",
-        "operation": "run",
-        "self": {"population": "ix://test/fixture/items", "key": "item"},
-        "pre": {"identity": {"authority": "test", "identity": OBSERVATION_IDENTITY}},
-        "post": {"identity": {"authority": "test", "identity": "ix://test/replay-accounting-limit-post"}},
-        "parameters": {}, "result": null, "created": [], "deleted": []
-    });
-    let snapshot = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": {"authority": "test", "identity": OBSERVATION_IDENTITY},
-        "observation": "pre",
-        "anchor": {"kind": "initialization", "name": "start"},
-        "populations": []
-    });
-    vec![
-        serde_json::to_vec(&invocation).expect("the invocation fixture serializes"),
-        serde_json::to_vec(&snapshot).expect("the pre-snapshot fixture serializes"),
-    ]
+    let invocation = fsl_replay::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: OBSERVATION_IDENTITY.to_owned(),
+    };
+    fsl_replay::test_support::function_source_documents(&invocation, &observation)
 }
 
 fn request(source_text: &str, function: &str, argument: i64) -> ReplayRequestWire {
@@ -173,8 +160,14 @@ fn accounting_work_limit_stops_execution_and_s3_limit_stays_a_stage_refusal() {
     let Some(DisagreementCause::NoValue { proved, replayed }) = result.disagreement() else {
         panic!("accounting exhaustion preserves its no-value disagreement");
     };
-    assert_eq!(*proved, Verdict::from_category(Category::Violation));
-    assert_eq!(*replayed, Verdict::from_category(Category::Incomplete));
+    assert_eq!(
+        *proved,
+        ReplayResultVerdict::from_category(Category::Violation)
+    );
+    assert_eq!(
+        *replayed,
+        ReplayResultVerdict::from_category(Category::Incomplete)
+    );
     let fsl_replay::ReplayResult::Input(input) = &result else {
         panic!("accounting exhaustion returns an input arm, got {result:?}");
     };

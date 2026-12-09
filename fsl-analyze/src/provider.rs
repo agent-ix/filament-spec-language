@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-280's in-process provider boundary over the same admitted analyze request.
 
+mod emission;
+pub(crate) use emission::{emit_selected, emit_selected_for_analysis};
+
 use crate::analyze::{
     analyze_bound, AnalyzeLimits, AnalyzeRefusal, Engines, ItemCounterexample, NegotiatedItem,
     SourceProvision, SubjectBinding,
@@ -27,7 +30,7 @@ use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{EmitLimits, EmittedPackage};
 use fsl_replay::planner::{interface_mismatch, InterfaceMismatch};
-use fsl_replay::value_check::{Selection, ValueTarget};
+use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
 use fsl_replay::{Certification, InconclusiveCause, Value};
 use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
 use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderOrigin, Registry};
@@ -406,7 +409,7 @@ impl<'r> PackageBytes<'r> {
 /// FR-940), with its dependency closure: all a provider request is built from
 /// when no checked package exists.
 #[derive(Debug)]
-pub(crate) struct AdmittedPackage {
+pub(crate) struct AdmittedProviderPackage {
     /// The package name its bytes declare.
     pub(crate) name: String,
     /// The admitted v2 bytes.
@@ -422,7 +425,7 @@ enum WorkPackage<'a> {
     /// admitted back when the request is built.
     Checked(&'a CheckedPackage),
     /// The admitted bytes of the package route.
-    Admitted(std::sync::Arc<AdmittedPackage>),
+    Admitted(std::sync::Arc<AdmittedProviderPackage>),
 }
 
 impl WorkPackage<'_> {
@@ -880,7 +883,7 @@ pub fn settle_scalar_smt_query(
                 .unwrap_or(usize::MAX);
             output_admission.admit_output_materialization(replay_assignment_bytes)?;
             match selection.target().evaluate(&assignment, cancel) {
-                Ok(fsl_replay::value_check::Verdict::Violated(violation)) => {
+                Ok(fsl_replay::value_check::ValueCheckVerdict::Violated(violation)) => {
                     output_admission.admit_output_materialization(replay_assignment_bytes)?;
                     match selection.target().replay(&assignment, &violation, cancel) {
                         Ok(Some(_)) => Ok(ScalarQuerySettlement::Refuted {
@@ -897,8 +900,8 @@ pub fn settle_scalar_smt_query(
                         }),
                     }
                 }
-                Ok(fsl_replay::value_check::Verdict::Stopped(
-                    fsl_replay::value_check::Stop::Cancelled(_),
+                Ok(fsl_replay::value_check::ValueCheckVerdict::Stopped(
+                    fsl_foundation::budget::BudgetStop::Cancelled(_),
                 )) => Ok(ScalarQuerySettlement::Inconclusive {
                     cause: ScalarQueryInconclusiveCause::Cancelled(
                         cancel
@@ -907,7 +910,7 @@ pub fn settle_scalar_smt_query(
                     ),
                     z3: z3_status,
                 }),
-                Ok(fsl_replay::value_check::Verdict::Stopped(_)) => {
+                Ok(fsl_replay::value_check::ValueCheckVerdict::Stopped(_)) => {
                     Ok(ScalarQuerySettlement::Inconclusive {
                         cause: ScalarQueryInconclusiveCause::ReplayFault,
                         z3: z3_status,
@@ -1473,7 +1476,7 @@ impl serde::Serialize for ProviderRequest<'_> {
             .filter_map(|dependency| {
                 Some((
                     dependency.identity.clone(),
-                    WireGraph::of_package_bytes(&dependency.package).ok()?,
+                    WireGraph::read_package_bytes(&dependency.package).ok()?,
                 ))
             })
             .collect();
@@ -2266,7 +2269,7 @@ pub struct ProviderItemInput<'a> {
     /// The strict reader's ceilings on the package read back.
     pub read: fsl_package::V2ReadLimits,
     /// The claim's target.
-    pub selection: Result<ValueTarget<'a>, Selection>,
+    pub selection: Result<ValueTarget<'a>, ValueCheckSelection>,
 }
 
 /// A provider item's members, held by its [`AnalyzeItem`] until
@@ -2284,7 +2287,7 @@ pub(crate) struct ProviderWork<'a> {
 /// The selected target retained until an external provider's verdict settles.
 enum ProviderSelection<'a> {
     Composition(CompositionTarget),
-    Value(Result<Box<ValueTarget<'a>>, Selection>),
+    Value(Result<Box<ValueTarget<'a>>, ValueCheckSelection>),
     Contract(
         Result<
             Box<crate::contract_check::ContractRequest<'a>>,
@@ -2360,7 +2363,7 @@ pub(crate) fn provider_item_over<'a>(
 pub(crate) fn package_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
-    admitted: std::sync::Arc<AdmittedPackage>,
+    admitted: std::sync::Arc<AdmittedProviderPackage>,
     input: PackageProviderInput<'a>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_provider(
@@ -2386,7 +2389,7 @@ pub(crate) fn package_provider_item<'a>(
 pub(crate) fn package_composition_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
-    admitted: std::sync::Arc<AdmittedPackage>,
+    admitted: std::sync::Arc<AdmittedProviderPackage>,
     input: PackageCompositionProviderInput<'a>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_provider(
@@ -2763,7 +2766,7 @@ pub(crate) fn settle_items(
                 )
             }
         };
-        let Ok(graph) = WireGraph::of_package_bytes(bytes.bytes()) else {
+        let Ok(graph) = WireGraph::read_package_bytes(bytes.bytes()) else {
             for index in indices {
                 settled.insert(index, Err(Refusal::NotEmitted));
             }
@@ -2888,17 +2891,17 @@ pub(crate) fn finish(
     let mut contract = None;
     let target = match work.selection {
         ProviderSelection::Value(Ok(target)) => Some(*target),
-        ProviderSelection::Value(Err(Selection::NoForm))
+        ProviderSelection::Value(Err(ValueCheckSelection::NoForm))
         | ProviderSelection::Contract(Err(fsl_replay::contract_check::ContractSelection::NoForm)) =>
         {
             return EngineReport::Refused(crate::value_check::invalid_input());
         }
-        ProviderSelection::Value(Err(Selection::MissingNode))
+        ProviderSelection::Value(Err(ValueCheckSelection::MissingNode))
         | ProviderSelection::Contract(Err(
             fsl_replay::contract_check::ContractSelection::MissingNode
             | fsl_replay::contract_check::ContractSelection::Unbound(_),
         )) => return EngineReport::Refused(crate::value_check::incomplete_input()),
-        ProviderSelection::Value(Err(Selection::Fault(fault)))
+        ProviderSelection::Value(Err(ValueCheckSelection::Fault(fault)))
         | ProviderSelection::Contract(Err(fsl_replay::contract_check::ContractSelection::Fault(
             fault,
         ))) => return EngineReport::Refused(Refusal::Failed(fault.catalog_code())),
@@ -3303,10 +3306,10 @@ fn replay_parity_record(index: RequestIndex, backend: BackendId) -> TerminalReco
         index,
         backend,
         InconclusiveCause::ReplayParity(fsl_replay::DisagreementCause::Verdicts {
-            proved: fsl_replay::Verdict::from_category(
+            proved: fsl_replay::ReplayResultVerdict::from_category(
                 filament_semantic_value::catalog::Category::Violation,
             ),
-            replayed: fsl_replay::Verdict::from_category(
+            replayed: fsl_replay::ReplayResultVerdict::from_category(
                 filament_semantic_value::catalog::Category::Success,
             ),
         }),
@@ -3458,46 +3461,6 @@ fn read_contract(
             EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
         }
     }
-}
-
-/// Emit `package`'s source with its clock selections. A package linked from a
-/// prepared source owner is an explicit independent operation: it supplies a
-/// new caller-owned E4 budget, borrows the retained source captures, and pays its
-/// own traversal. A completed remembered emission is still reused.
-pub(crate) fn emit_selected(
-    package: &CheckedPackage,
-    selections: &[fsl_package::TemporalClockSelection],
-    limits: EmitLimits,
-) -> Result<fsl_package::Emission, fsl_package::EmitRefusal> {
-    if !package.has_original_source_operation() {
-        return fsl_package::emit_checked_with_temporal_selections(package, selections, limits);
-    }
-    if selections.is_empty() && package.remembered_emission().is_some() {
-        return fsl_package::emit_checked(package, limits);
-    }
-    let cancel = Cancel::new();
-    let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
-    let mut operation = package.source_emission_operation(&mut owner)?;
-    operation.emit_with_temporal_selections(selections, limits)
-}
-
-/// The analysis pass of [`emit_selected`], over an explicit independent owner.
-pub(crate) fn emit_selected_for_analysis(
-    package: &CheckedPackage,
-    selections: &[fsl_package::TemporalClockSelection],
-    limits: EmitLimits,
-) -> fsl_package::AnalysisEmission {
-    if !package.has_original_source_operation() {
-        return fsl_package::emit_checked_for_analysis(package, selections, limits);
-    }
-    let cancel = Cancel::new();
-    let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
-    // Bind the result so the operation's borrow of `owner` ends before `owner` drops (E0597).
-    let emission = match package.source_emission_operation(&mut owner) {
-        Ok(mut operation) => operation.emit_for_analysis(selections, limits),
-        Err(refusal) => fsl_package::AnalysisEmission::Refused(refusal),
-    };
-    emission
 }
 
 #[cfg(test)]

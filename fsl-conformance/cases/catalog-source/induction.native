@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+language "ix:native" edition "1-draft";
+predicate Holds(x: Integer): Boolean { true }
+predicate IsBase(x: Integer): Boolean { x = 0 }
+predicate Extends(a: Integer, b: Integer): Boolean { b = a + 1 }
+function Measure(x: Integer): Integer pure { x }
+induction I of Holds { base IsBase; step Extends; order Measure; }

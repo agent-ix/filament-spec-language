@@ -6,9 +6,10 @@
 //! the core names no family cause type; no crate below layer 3 depends on
 //! this crate; and `fsl-semantics`, layer 3 itself, depends on layers 2, F,
 //! SV and K only. Uses the resolved-import and definition scans of TC-256, TC-170 and
-//! TC-176 (`xtask::import_graph`, `xtask::definition_scan`), so a
+//! TC-176 (`arch_lint::import_graph`, `xtask::definition_scan`), so a
 //! fully-qualified inline path is caught as well as a `use` line.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
@@ -93,7 +94,7 @@ fn no_module_below_the_check_core_names_a_family_outcome_type() {
             "{root} does not exist"
         );
     }
-    let paths = xtask::import_graph::resolved_paths(&workspace_root(), &BELOW_CORE)
+    let paths = arch_lint::import_graph::resolved_paths(&workspace_root(), &BELOW_CORE)
         .expect("the resolved-import scan runs cleanly");
     assert!(!paths.is_empty(), "the scan found no paths at all");
     let offending: Vec<_> = paths
@@ -117,7 +118,7 @@ fn no_module_below_the_check_core_names_a_family_outcome_type() {
 #[test]
 fn the_check_core_names_no_family_cause_type() {
     let paths =
-        xtask::import_graph::resolved_paths(&workspace_root(), &["fsl-semantics/src/family"])
+        arch_lint::import_graph::resolved_paths(&workspace_root(), &["fsl-semantics/src/family"])
             .expect("the resolved-import scan runs cleanly");
     assert!(
         !paths.is_empty(),
@@ -316,7 +317,7 @@ fn fcd_is_named_by_adapter_only(dependencies: &[String]) {
     assert!(!fcd.is_empty(), "fsl-model-intake names no FCD crate");
     let root = workspace_root().join("fsl-model-intake/src");
     let mut pending = vec![root.clone()];
-    let mut naming = std::collections::BTreeSet::new();
+    let mut naming = BTreeSet::new();
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(&dir).expect("the source tree lists") {
             let path = entry.expect("a directory entry").path();
@@ -371,7 +372,7 @@ fn forwards_to_test_support(value: &str, workspace_crates: &[&str]) -> bool {
 /// Cargo feature unification would otherwise switch it on in a shipped
 /// build. Measured: a root `default = ["fsl-semantics/test-support"]` fails
 /// this test.
-#[trace("FR-087-AC-1", "TC-243", "FR-400-AC-9")]
+#[trace("NFR-144-AC-2", "FR-400-AC-9")]
 #[test]
 fn no_shipped_dependency_enables_test_support() {
     let packages = workspace_dependencies();
@@ -691,4 +692,94 @@ fn command_intake_is_a_non_core_leaf_consumer() {
             );
         }
     }
+}
+
+/// The crate each recipe line of `check-test-support-off` checks, or the line
+/// when it is not `cargo check --locked -p <crate> --lib --bins`.
+fn feature_off_commands(makefile: &str) -> Vec<Result<String, String>> {
+    makefile
+        .lines()
+        .skip_while(|line| !line.starts_with("check-test-support-off:"))
+        .skip(1)
+        .take_while(|line| line.starts_with('\t'))
+        .map(|line| {
+            line.strip_prefix("\tcargo check --locked -p ")
+                .and_then(|rest| rest.strip_suffix(" --lib --bins"))
+                .filter(|name| !name.contains(' '))
+                .map(str::to_owned)
+                .ok_or_else(|| line.to_owned())
+        })
+        .collect()
+}
+
+/// What is wrong with the feature-off target of `makefile` for the crates
+/// `declaring` the feature.
+fn feature_off_findings(makefile: &str, declaring: &BTreeSet<String>) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut checked = BTreeSet::new();
+    for command in feature_off_commands(makefile) {
+        match command {
+            Ok(name) => {
+                checked.insert(name);
+            }
+            Err(line) => findings.push(format!("not an isolated feature-off check: {line}")),
+        }
+    }
+    for name in declaring.difference(&checked) {
+        findings.push(format!("{name} declares test-support and is not checked"));
+    }
+    for name in checked.difference(declaring) {
+        findings.push(format!("{name} is checked and declares no test-support"));
+    }
+    let aggregated = makefile
+        .lines()
+        .find_map(|line| line.strip_prefix("CI_CHECKS :="))
+        .is_some_and(|checks| {
+            checks
+                .split_whitespace()
+                .any(|name| name == "check-test-support-off")
+        });
+    if !aggregated {
+        findings.push("CI_CHECKS does not name check-test-support-off".to_owned());
+    }
+    findings
+}
+
+#[trace("NFR-144-AC-1")]
+#[test]
+fn every_crate_declaring_test_support_is_checked_with_it_off() {
+    let declaring: BTreeSet<String> = workspace_dependencies()
+        .into_iter()
+        .filter(|package| {
+            package
+                .features
+                .iter()
+                .any(|(feature, _)| feature == "test-support")
+        })
+        .map(|package| package.name)
+        .collect();
+    assert!(declaring.contains("fsl-semantics"), "{declaring:?}");
+    let makefile = std::fs::read_to_string(workspace_root().join("Makefile")).expect("Makefile");
+    let findings = feature_off_findings(&makefile, &declaring);
+    assert!(findings.is_empty(), "{findings:#?}");
+}
+
+#[trace("NFR-144-AC-1")]
+#[test]
+fn the_feature_off_check_reports_a_missing_extra_or_feature_selecting_command() {
+    let declaring = BTreeSet::from(["a".to_owned(), "b".to_owned()]);
+    let makefile = "CI_CHECKS := other\n\
+                    check-test-support-off:\n\
+                    \tcargo check --locked -p a --lib --bins\n\
+                    \tcargo check --locked -p c --lib --bins\n\
+                    \tcargo check --locked -p b --all-features --lib --bins\n";
+    assert_eq!(
+        feature_off_findings(makefile, &declaring),
+        [
+            "not an isolated feature-off check: \tcargo check --locked -p b --all-features --lib --bins",
+            "b declares test-support and is not checked",
+            "c is checked and declares no test-support",
+            "CI_CHECKS does not name check-test-support-off",
+        ]
+    );
 }

@@ -56,8 +56,8 @@ the FR-331 wire:
 ### The run-side entry
 
 `run` routes items to providers too (FR-287, driver FR-006, FR-014). Its
-entry is `fsl_command::command::run_with_providers(request, negotiate, providers,
-options, cancel)` (FR-961).
+entry is `fsl_command::command::run` over a `RunRequest` that holds the
+providers (FR-961).
 It runs the call the request names, routes and negotiates the call's
 requirement items as analyze does, and settles the provider items through
 the same seam, `fsl_analyze::provider::settle_items`, which builds each
@@ -111,7 +111,7 @@ and one `ProviderVerdict` per request, which FR-290 and FR-281 settle.
 | FR-950-AC-2 | The same run with `ProviderOptions.provider_limits` setting `deadline_ms` 250 and `max_frame_bytes` 1048576 gives a request whose `request.deadline_ms` is 250 and whose unserialized `transport_limits` hold `max_frame_bytes` 1048576 and FR-287's defaults for the other five; the request's FR-331 serialization, which holds no transport limit, is schema-valid against `urn:filament:backend-provider:v1` and equals the bytes the transport writes as the `request` frame body. | Test (TC-2660) |
 | FR-950-AC-3 | Two items routed to one provider give one request holding both items in request order; an item that negotiates to `en-1` is in no provider request; no provider is called when no item settles `Supported` on it. | Test (TC-2660) |
 | FR-950-AC-4 | Negative: an item routed to a process provider over a package that `package` refuses to emit (FR-185) settles `unsupported` `unsupported_projection`/`unsupported-requested-capability` naming the capability kind and the backend, and the provider's `settle` is never called. | Test (TC-2660) |
-| FR-950-AC-5 | `fsl_command::run_with_providers` over a run request whose call `Even(n)` holds a `value-validity` item named for the recording provider, with `options.provider_limits` setting `deadline_ms` 250, calls `provider::settle_items`, so the provider's `settle` receives one `ProviderRequest` built as AC-1 states with `request.deadline_ms` 250; the returned run outcome holds the call's result and the item's `proved` verdict naming the provider; the same request through `fsl_command::command::run` with no providers settles the item without calling the provider. | Test (TC-2664) |
+| FR-950-AC-5 | `fsl_command::run` over a run request whose call `Even(n)` holds a `value-validity` item named for the recording provider, with `options.provider_limits` setting `deadline_ms` 250, calls `provider::settle_items`, so the provider's `settle` receives one `ProviderRequest` built as AC-1 states with `request.deadline_ms` 250; the returned run outcome holds the call's result and the item's `proved` verdict naming the provider; the same request through `fsl_command::command::run` with no providers settles the item without calling the provider. | Test (TC-2664) |
 
 ## Dependencies
 

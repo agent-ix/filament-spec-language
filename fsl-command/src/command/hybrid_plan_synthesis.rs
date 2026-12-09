@@ -25,7 +25,7 @@ struct GeneratedClaimContext<'a, 'i> {
     original: &'a crate::formal_source::FormalSource,
     package_name: &'a str,
     model_documents: &'a fsl_semantics::model::intake::ModelPackageInput,
-    compiled_original: &'a crate::emit_checked_v2::Compiled,
+    compiled_original: &'a crate::emit_checked_v2::EmittedCheckedV2,
     libraries: &'a [crate::formal_source::FormalSource],
     spine: fsl_replay::spine::SpineLimits,
     settle: &'a super::settle::Settle<'i>,
@@ -42,7 +42,7 @@ pub(super) struct HybridPlanRun<'a, 'i> {
     pub package: &'a str,
     pub member: &'a Value,
     pub models: &'a fsl_semantics::model::intake::ModelPackageInput,
-    pub compiled: &'a crate::emit_checked_v2::Compiled,
+    pub compiled: &'a crate::emit_checked_v2::EmittedCheckedV2,
     pub libraries: &'a [crate::formal_source::FormalSource],
     pub spine: fsl_replay::spine::SpineLimits,
     pub settle: &'a super::settle::Settle<'i>,
@@ -516,7 +516,7 @@ fn provider_validates_final_mode_candidate(
     else {
         return Ok(FinalModeCandidate::NotApplicable);
     };
-    let Ok(wire) = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+    let Ok(wire) = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
         compiled.emitted.package().bytes(),
     ) else {
         return Ok(FinalModeCandidate::NotApplicable);
@@ -564,7 +564,7 @@ fn provider_validates_final_mode_candidate(
 
 #[implements("FSpec-FR-819-AC-1")]
 fn admit_compiled_candidate(
-    compiled: &crate::emit_checked_v2::Compiled,
+    compiled: &crate::emit_checked_v2::EmittedCheckedV2,
     model_documents: &fsl_semantics::model::intake::ModelPackageInput,
     read_limits: fsl_package::V2ReadLimits,
 ) -> super::Result<()> {

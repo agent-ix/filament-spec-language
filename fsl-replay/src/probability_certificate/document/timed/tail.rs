@@ -17,6 +17,24 @@ pub(super) fn tail_maximises(bound: &Bound) -> bool {
     matches!(bound, Bound::AtMost(_))
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum WindowReachability {
+    Reachable,
+    Unreachable,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum BodyValue {
+    Holds,
+    Fails,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Objective {
+    Maximise,
+    Minimise,
+}
+
 /// Whether `e(q)` accepts, for a monitor of `kind` in `phase`.
 ///
 /// For `until`, `A` holding at every earlier position is carried by `phase`
@@ -29,25 +47,33 @@ pub(super) fn tail_maximises(bound: &Bound) -> bool {
 pub(super) fn tail_accepts(
     kind: DeadlineKind,
     phase: DeadlinePhase,
-    window_reachable: bool,
-    body_holds: bool,
-    maximise: bool,
+    window: WindowReachability,
+    body: BodyValue,
+    objective: Objective,
 ) -> bool {
-    match (phase, kind, maximise) {
+    match (phase, kind, objective) {
         (DeadlinePhase::Accept, _, _) => true,
         (DeadlinePhase::Reject, _, _) => false,
         // eventually / until, maximum: a stutter must land in the window with
         // the body true.
-        (DeadlinePhase::Pending, DeadlineKind::Eventually | DeadlineKind::Until, true) => {
-            body_holds && window_reachable
-        }
+        (
+            DeadlinePhase::Pending,
+            DeadlineKind::Eventually | DeadlineKind::Until,
+            Objective::Maximise,
+        ) => body == BodyValue::Holds && window == WindowReachability::Reachable,
         // eventually / until, minimum: the scheduler places no stutter.
-        (DeadlinePhase::Pending, DeadlineKind::Eventually | DeadlineKind::Until, false) => false,
+        (
+            DeadlinePhase::Pending,
+            DeadlineKind::Eventually | DeadlineKind::Until,
+            Objective::Minimise,
+        ) => false,
         // always, maximum: the scheduler places no stutter, nothing violates.
-        (DeadlinePhase::Pending, DeadlineKind::Always, true) => true,
+        (DeadlinePhase::Pending, DeadlineKind::Always, Objective::Maximise) => true,
         // always, minimum: a violating stutter lands iff the body fails at q
         // and the window is reachable.
-        (DeadlinePhase::Pending, DeadlineKind::Always, false) => !(window_reachable && !body_holds),
+        (DeadlinePhase::Pending, DeadlineKind::Always, Objective::Minimise) => {
+            !(window == WindowReachability::Reachable && body == BodyValue::Fails)
+        }
     }
 }
 
@@ -106,7 +132,25 @@ mod tests {
         ];
         for (kind, maximise, window, body, value) in rows {
             assert_eq!(
-                tail_accepts(kind, DeadlinePhase::Pending, window, body, maximise),
+                tail_accepts(
+                    kind,
+                    DeadlinePhase::Pending,
+                    if window {
+                        WindowReachability::Reachable
+                    } else {
+                        WindowReachability::Unreachable
+                    },
+                    if body {
+                        BodyValue::Holds
+                    } else {
+                        BodyValue::Fails
+                    },
+                    if maximise {
+                        Objective::Maximise
+                    } else {
+                        Objective::Minimise
+                    },
+                ),
                 value,
                 "{kind:?} maximise={maximise} window={window} body={body}"
             );
@@ -126,16 +170,40 @@ mod tests {
                 assert!(tail_accepts(
                     kind,
                     DeadlinePhase::Accept,
-                    window,
-                    body,
-                    maximise
+                    if window {
+                        WindowReachability::Reachable
+                    } else {
+                        WindowReachability::Unreachable
+                    },
+                    if body {
+                        BodyValue::Holds
+                    } else {
+                        BodyValue::Fails
+                    },
+                    if maximise {
+                        Objective::Maximise
+                    } else {
+                        Objective::Minimise
+                    }
                 ));
                 assert!(!tail_accepts(
                     kind,
                     DeadlinePhase::Reject,
-                    window,
-                    body,
-                    maximise
+                    if window {
+                        WindowReachability::Reachable
+                    } else {
+                        WindowReachability::Unreachable
+                    },
+                    if body {
+                        BodyValue::Holds
+                    } else {
+                        BodyValue::Fails
+                    },
+                    if maximise {
+                        Objective::Maximise
+                    } else {
+                        Objective::Minimise
+                    }
                 ));
             }
         }

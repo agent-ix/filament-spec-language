@@ -38,8 +38,11 @@ fn both_views_read_equal_facts_for_the_counter_package() {
         EmitLimits::fixture(),
     )
     .expect("the strict reader admits the package's own emission");
-    let emission =
-        fsl_package::emit_checked(&package, EmitLimits::fixture()).expect("the package emits");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the package emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &domain,
@@ -93,7 +96,8 @@ fn both_views_read_equal_facts_for_the_counter_package() {
 #[test]
 fn value_record_views_and_native_charges_equal_the_source() {
     use filament_exact::{Cancel, Meter, Value};
-    use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
+    use fsl_foundation::QualifiedName;
     use fsl_package::BareSupply;
     // Mixed requirement kinds must keep the Source map's absolute row order.
     let model = document(false);

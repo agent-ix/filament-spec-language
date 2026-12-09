@@ -21,7 +21,7 @@ Scope: FR-027-AC-5, FR-027-AC-7 and FR-027-AC-8.
 ## Test Procedure
 
 1. Run `tests/fixtures/spine-compile.native` (a record, an Integer function
-   and a function with parameters) S1 to S4 through `emit_checked` and FSL's
+   and a function with parameters) S1 to S4 through `emit` and FSL's
    I2 reader (`fsl-package`).
 2. Compile a native-compile/1 request selecting that fixture, no models and no
    clause bindings, and compare the outcome's package bytes with the FR-278 composition over the

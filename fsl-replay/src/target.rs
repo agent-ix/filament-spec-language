@@ -10,10 +10,10 @@
 
 use std::fmt;
 
-use crate::identity::QualifiedName;
 use crate::witness::FrameOperation;
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::QualifiedName;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -200,23 +200,32 @@ impl ReplayTarget {
     /// Model-subject targets are internal and have no FR-323 member; calling
     /// this accessor for one indicates an invalid external-wire path.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics when called on `ReplayTarget::ModelSubject`.
+    /// Returns [`ReplayTargetConversionRefusal::ModelSubject`] when called on
+    /// `ReplayTarget::ModelSubject`.
     #[implements("FR-071-AC-34")]
-    pub fn member(&self) -> TargetMember {
+    pub fn member(&self) -> Result<TargetMember, ReplayTargetConversionRefusal> {
         match self {
-            Self::ModelSubject(_) => panic!("internal model subject has no FR-323 member"),
+            Self::ModelSubject(_) => Err(ReplayTargetConversionRefusal::ModelSubject),
             Self::Declaration {
                 kind: NamedKind::Function,
                 ..
-            } => TargetMember::Function,
+            } => Ok(TargetMember::Function),
             Self::Declaration {
                 kind: NamedKind::StateClause,
                 ..
-            } => TargetMember::StateClause,
-            Self::FrameOperation(_) => TargetMember::FrameOperation,
+            } => Ok(TargetMember::StateClause),
+            Self::FrameOperation(_) => Ok(TargetMember::FrameOperation),
         }
+    }
+
+    /// The target member's pointer, or the replay root when this is an
+    /// internal model-subject selector.
+    pub(crate) fn member_pointer(&self) -> &'static str {
+        self.member()
+            .map(TargetMember::pointer)
+            .unwrap_or("/replay")
     }
 
     /// The function name, when this is a `function` target.
@@ -293,12 +302,22 @@ impl fmt::Display for ReplayTarget {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Declaration {
+                kind: NamedKind::Function,
                 name,
                 owner: Some(owner),
                 ..
-            } => write!(f, "{} `{name}` of `{owner}`", self.member()),
-            Self::Declaration { name, .. } => write!(f, "{} `{name}`", self.member()),
-            Self::FrameOperation(operation) => write!(f, "{} `{operation}`", self.member()),
+            } => write!(f, "function `{}` of `{owner}`", name.render_dotted()),
+            Self::Declaration {
+                kind: NamedKind::Function,
+                name,
+                ..
+            } => write!(f, "function `{}`", name.render_dotted()),
+            Self::Declaration {
+                kind: NamedKind::StateClause,
+                name,
+                ..
+            } => write!(f, "state_clause `{}`", name.render_dotted()),
+            Self::FrameOperation(operation) => write!(f, "frame_operation `{operation}`"),
             Self::ModelSubject(target) => write!(f, "model subject `{}`", target.model_root()),
         }
     }
@@ -406,7 +425,7 @@ impl ReplayTargetMembers {
         self.function
             .iter()
             .chain(self.state_clause.iter())
-            .map(|name| name.to_string().len())
+            .map(|name| name.render_dotted().len())
             .sum::<usize>()
             + self
                 .function_owner
@@ -484,8 +503,7 @@ mod tests {
 
     #[trace("FR-071-AC-34")]
     #[test]
-    #[should_panic(expected = "internal model subject has no FR-323 member")]
-    fn model_subject_has_no_external_target_member() {
+    fn model_subject_member_returns_the_typed_conversion_refusal() {
         let root = NodeKey::new(
             "test/model",
             vec![filament_exact::PathSegment::Text("model_root".into())],
@@ -493,7 +511,10 @@ mod tests {
         )
         .expect("model root");
         let target = ReplayTarget::ModelSubject(ModelSubjectTarget { model_root: root });
-        let _ = target.member();
+        assert_eq!(
+            target.member(),
+            Err(super::ReplayTargetConversionRefusal::ModelSubject)
+        );
     }
 }
 

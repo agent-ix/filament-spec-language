@@ -16,10 +16,11 @@ use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
 
+use crate::invariant::JitInvariant;
 use crate::translate::{divide, NativeCharge, Op, OpKind, Repr};
 use filament_checked::node::{Arithmetic, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
-use fsl_eval::value::composite::{construct_record, construct_tuple};
+use fsl_eval::value::composite::{construct_record, construct_tuple, CompositeFault};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -46,14 +47,20 @@ pub(crate) enum Halt {
     Fault(&'static str),
 }
 
+impl From<CompositeFault> for Halt {
+    fn from(fault: CompositeFault) -> Self {
+        Self::Fault(fault.invariant())
+    }
+}
+
 impl From<Stop> for Halt {
     fn from(stop: Stop) -> Self {
         Self::Stop(stop)
     }
 }
 
-impl From<fsl_eval::value::collections::Halt> for Halt {
-    fn from(halt: fsl_eval::value::collections::Halt) -> Self {
+impl From<fsl_eval::value::collections::ValueCollectionHalt> for Halt {
+    fn from(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Self {
         iteration_halt(halt)
     }
 }
@@ -121,14 +128,16 @@ fn iteration_index(iterations: &[Option<Iteration>], handle: i64) -> Result<usiz
         .ok_or(Halt::Fault("jit-iteration-handle-is-valid"))
 }
 
-fn iteration_halt(halt: fsl_eval::value::collections::Halt) -> Halt {
+fn iteration_halt(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Halt {
     match halt {
-        fsl_eval::value::collections::Halt::Stop(stop) => Halt::Stop(stop),
-        fsl_eval::value::collections::Halt::Fault(invariant) => Halt::Fault(invariant),
-        fsl_eval::value::collections::Halt::SumSeedOutOfDomain => {
+        fsl_eval::value::collections::ValueCollectionHalt::Stop(stop) => Halt::Stop(stop),
+        fsl_eval::value::collections::ValueCollectionHalt::Fault(invariant) => {
+            Halt::Fault(invariant)
+        }
+        fsl_eval::value::collections::ValueCollectionHalt::SumSeedOutOfDomain => {
             Halt::Stop(Stop::Undefined(Undefined::SumOutOfDomain))
         }
-        fsl_eval::value::collections::Halt::OnlyNotOne { .. } => {
+        fsl_eval::value::collections::ValueCollectionHalt::OnlyNotOne { .. } => {
             Halt::Fault("jit-only-cardinality-family-result-unimplemented")
         }
     }
@@ -212,27 +221,27 @@ impl<'a> KernelState<'a> {
 
     /// Release every activation still open after a stop or an abnormal exit.
     #[implements("FR-1056-AC-3")]
-    pub(crate) fn unwind_calls(&mut self) -> Result<(), &'static str> {
+    pub(crate) fn unwind_calls(&mut self) -> Result<(), JitInvariant> {
         while let Some((index, occurrences)) = self.call_frames.pop() {
             self.frame_depth = self
                 .frame_depth
                 .checked_sub(1)
-                .ok_or("jit-frame-depth-does-not-underflow")?;
+                .ok_or(JitInvariant::FrameDepthUnderflow)?;
             self.live_occurrences = self
                 .live_occurrences
                 .checked_sub(occurrences)
-                .ok_or("jit-live-occurrences-do-not-underflow")?;
+                .ok_or(JitInvariant::LiveOccurrencesUnderflow)?;
             self.call_arguments
                 .get_mut(index)
-                .ok_or("jit-call-frame-index")?
+                .ok_or(JitInvariant::CallFrameIndex)?
                 .clear();
             self.call_argument_occurrences
                 .get_mut(index)
-                .ok_or("jit-call-frame-index")?
+                .ok_or(JitInvariant::CallFrameIndex)?
                 .clear();
             self.call_slots
                 .get_mut(index)
-                .ok_or("jit-call-frame-index")?
+                .ok_or(JitInvariant::CallFrameIndex)?
                 .clear();
         }
         self.continuations.clear();
@@ -286,13 +295,11 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         }
         OpKind::Literal(value) => store_value(values, value.clone()),
         OpKind::MaterializeInteger => store_integer(values, integer_operand(op, values, a, 0)?),
-        OpKind::FrameStart => {
-            let index = call_arguments.len();
-            call_arguments.push(Vec::new());
-            call_argument_occurrences.push(Vec::new());
-            call_slots.push(Vec::new());
-            Ok(i64::try_from(index).unwrap_or(i64::MAX))
-        }
+        OpKind::FrameStart => Ok(start_frame(
+            call_arguments,
+            call_argument_occurrences,
+            call_slots,
+        )),
         OpKind::FrameArgument {
             boolean,
             integer: is_integer,
@@ -574,7 +581,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
             let arguments = std::mem::take(&mut builders[index]);
             let value =
-                construct_record(types, declaration, slots, arguments).map_err(Halt::Fault)?;
+                construct_record(types, declaration, slots, arguments).map_err(Halt::from)?;
             let value = outcome_into_stop(retain_composite(value, meter))?;
             store_value(values, value)
         }
@@ -584,7 +591,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 .filter(|index| *index < builders.len())
                 .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
             let arguments = std::mem::take(&mut builders[index]);
-            let value = construct_tuple(types, declaration, arguments).map_err(Halt::Fault)?;
+            let value = construct_tuple(types, declaration, arguments).map_err(Halt::from)?;
             let value = outcome_into_stop(retain_composite(value, meter))?;
             store_value(values, value)
         }
@@ -1021,7 +1028,9 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             };
             let result = fsl_eval::value::collections::flatten(result_type, &outer, meter)
                 .map_err(|halt| match halt {
-                    fsl_eval::value::collections::Halt::Stop(stop) => Halt::Stop(stop),
+                    fsl_eval::value::collections::ValueCollectionHalt::Stop(stop) => {
+                        Halt::Stop(stop)
+                    }
                     _ => Halt::Fault("jit-flatten-valid-collection"),
                 })?;
             store_value(values, result)
@@ -1172,4 +1181,17 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             }
         }
     }
+}
+
+#[implements("FR-560-AC-2")]
+fn start_frame(
+    call_arguments: &mut Vec<Vec<Value>>,
+    call_argument_occurrences: &mut Vec<Vec<Integer>>,
+    call_slots: &mut Vec<Vec<i64>>,
+) -> i64 {
+    let index = call_arguments.len();
+    call_arguments.push(Vec::new());
+    call_argument_occurrences.push(Vec::new());
+    call_slots.push(Vec::new());
+    i64::try_from(index).unwrap_or(i64::MAX)
 }

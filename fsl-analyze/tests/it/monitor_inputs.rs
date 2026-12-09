@@ -4,6 +4,8 @@
 //! over one compiled unit holding the `Counter` model, a `Reading` record
 //! trace subject and their temporal clauses.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -30,7 +32,7 @@ use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, Observati
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{document, Documents, UNLIMITED};
+use crate::counter::{document, UNLIMITED};
 
 const PATH: &str = "monitor-inputs.native";
 
@@ -130,11 +132,15 @@ fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
         .collect()
 }
 
-fn compile(documents: &Documents, text: String) -> Compiled {
+fn compile(documents: &ModelDocuments, text: String) -> Compiled {
     compile_with(documents, text, &DependencyInput::default())
 }
 
-fn compile_with(documents: &Documents, text: String, dependencies: &DependencyInput) -> Compiled {
+fn compile_with(
+    documents: &ModelDocuments,
+    text: String,
+    dependencies: &DependencyInput,
+) -> Compiled {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
@@ -162,21 +168,22 @@ fn compile_with(documents: &Documents, text: String, dependencies: &DependencyIn
     )
     .expect("the unit parses");
     let selections = selections(&cst);
-    let checked = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        "fixture".to_owned(),
-        &StateClauseExecutionPoints::new(),
-        spine::SourceInputs {
-            temporal_selections: &selections,
-            // A function body is checked under Kernel, so `refusingCount`'s
-            // range refusal is left to S6a; the temporal clauses stay Linked.
-            check_mode: Some(CheckMode::Kernel),
-            ..spine::SourceInputs::default()
+    let checked = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&StateClauseExecutionPoints::new()),
         },
-        &models,
-        dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions {
+            temporal_selections: &selections,
+            check_mode: Some(CheckMode::Kernel),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                dependencies,
+                limits,
+                &cancel,
+            )
+        },
     )
     .expect("the unit checks")
     .into_value();
@@ -194,11 +201,11 @@ struct World {
     event: Compiled,
     window: Compiled,
     until: Compiled,
-    documents: Documents,
+    documents: ModelDocuments,
 }
 
 fn world() -> World {
-    let documents = Documents::new(document(false));
+    let documents = ModelDocuments::new(document(false));
     World {
         event: compile(&documents, event_unit()),
         window: compile(&documents, window_unit()),
@@ -608,6 +615,7 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
     let object = over("c1");
     let run = |cancel: &Cancel| {
         run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
             package: world.event.unit.package(),
             packages: &world.documents.packages,
             model_limits: ModelNormalizationLimits::default(),
@@ -1227,11 +1235,11 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     let emission = package
         .source_emission_operation(&mut owner)
         .expect("the prepared source owns its emission")
-        .emit_with_temporal_selections_and_cancel(
-            &world.window.selections,
-            &cancel,
-            SpineLimits::default().package.emit(),
-        )
+        .emit(&fsl_package::EmitRequest {
+            temporal_selections: Some(&world.window.selections),
+            cancel: Some(&cancel),
+            ..fsl_package::EmitRequest::new(SpineLimits::default().package.emit())
+        })
         .expect("the selected model emits before testing invalid registries");
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("emitted package JSON");

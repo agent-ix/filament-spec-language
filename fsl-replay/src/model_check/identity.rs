@@ -20,11 +20,10 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
-    emit_checked_for_analysis_with_cancel, read_import_view, resolve_clause_root,
-    resolve_hyper_root, resolve_state_graph_root, AdmittedPackageRead, AdmittedPackages,
-    AnalysisEmission, CheckedPackage, CheckedPackageV2, ClauseRootUnresolved, EmissionGraph,
-    EmissionIdentity, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
-    UseEmissionBudget, V2ReadLimits,
+    read_import_view, resolve_clause_root, resolve_hyper_root, resolve_state_graph_root,
+    AdmittedPackageRead, AdmittedPackages, AnalysisEmission, CheckedPackage, CheckedPackageV2,
+    ClauseRootUnresolved, EmissionGraph, EmissionIdentity, EmissionIdentityKind, EmitRefusal,
+    ImportViewRefusal, TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
 };
 use fsl_semantics::check::{
     CheckedHyperClause, CheckedStateGraphClaim, CheckedTemporalClause, TemporalClauseNode,
@@ -324,14 +323,27 @@ fn read_back<'a>(
     let analysis = if package.has_original_source_operation() {
         let mut owner = UseEmissionBudget::new(emit, cancel);
         let emitted = match package.source_emission_operation(&mut owner) {
-            Ok(mut operation) => {
-                operation.emit_for_analysis_with_cancel(temporal_clock_selections, cancel, emit)
-            }
+            Ok(mut operation) => operation.emit(
+                &fsl_package::EmitRequest {
+                    temporal_selections: Some(temporal_clock_selections),
+                    cancel: Some(cancel),
+                    ..fsl_package::EmitRequest::new(emit)
+                }
+                .analysis(),
+            ),
             Err(refusal) => AnalysisEmission::Refused(refusal),
         };
         emitted
     } else {
-        emit_checked_for_analysis_with_cancel(package, temporal_clock_selections, cancel, emit)
+        fsl_package::emit(
+            package,
+            &fsl_package::EmitRequest {
+                temporal_selections: Some(temporal_clock_selections),
+                cancel: Some(cancel),
+                ..fsl_package::EmitRequest::new(emit)
+            }
+            .analysis(),
+        )
     };
     let emission = match analysis {
         AnalysisEmission::Complete(emission) => emission,

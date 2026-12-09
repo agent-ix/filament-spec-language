@@ -78,11 +78,13 @@ fn check(text: &str, dependencies: &DependencyInput, cancel: &Cancel) -> Checked
     .into_value();
     spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        dependencies,
-        limits,
-        cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            dependencies,
+            limits,
+            cancel,
+        ),
     )
 }
 
@@ -102,24 +104,26 @@ fn execute_p(text: &str, dependencies: &DependencyInput) -> Result<CallOutcome, 
         default_accounting(spine::DEFAULT_WORK_UNITS),
         Default::default(),
     );
-    spine::run(
-        program_identity(),
-        "fixture".to_owned(),
-        "program.native",
-        text.as_bytes(),
+    spine::run(fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: program_identity(),
+            package_name: "fixture".to_owned(),
+            path: "program.native",
+            bytes: text.as_bytes(),
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies,
         SpineLimits::default(),
         &call,
         &Default::default(),
         &Cancel::new(),
-    )
+    ))
     .map_err(|refusal| refusal.to_string())
 }
 
 /// The FR-278 composition's bytes over the same source and inputs.
 fn composed_bytes(text: &str, dependencies: &DependencyInput) -> Vec<u8> {
-    compile_package(
+    compile_package(fsl_replay::CompileRequest::new(
         CompileUnit {
             source: program_identity(),
             package_name: "fixture".to_owned(),
@@ -130,7 +134,7 @@ fn composed_bytes(text: &str, dependencies: &DependencyInput) -> Vec<u8> {
         dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the composition compiles the source")
     .bytes()
     .to_vec()

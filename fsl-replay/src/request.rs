@@ -1006,7 +1006,9 @@ fn decode_target(wire: RequestTargetWire) -> Result<ReplayTarget, ReplayRequestR
             ReplayRequestRefusal::FunctionOwnerWithoutFunction
         }
     })?;
-    let member = target.member();
+    let member = target
+        .member()
+        .map_err(|_| ReplayRequestRefusal::MissingReplayTarget)?;
     if member == TargetMember::Function {
         let Some(key) = occurrence_key else {
             return Err(ReplayRequestRefusal::MissingOccurrenceKey);
@@ -1321,22 +1323,22 @@ impl ReplayRequest {
             let over = wire.replay_target.over.clone();
             let replay_target = decode_target(std::mem::take(&mut wire.replay_target))?;
             if matches!(wire.source, ReplaySource::Hybrid(_))
-                && (replay_target.member() != TargetMember::StateClause
+                && (replay_target.member() != Ok(TargetMember::StateClause)
                     || replay_target.occurrence_key().is_some()
                     || over.is_some())
             {
                 return Err(ReplayRequestRefusal::UnexpectedModelGraphTarget {
-                    member: Some(replay_target.member()),
+                    member: replay_target.member().ok(),
                 });
             }
-            if over.is_some() && replay_target.member() != TargetMember::StateClause {
+            if over.is_some() && replay_target.member() != Ok(TargetMember::StateClause) {
                 return Err(ReplayRequestRefusal::UnexpectedOverBinding);
             }
             (Some(replay_target), over)
         };
         let function_target = replay_target
             .as_ref()
-            .is_some_and(|target| target.member() == TargetMember::Function);
+            .is_some_and(|target| target.member() == Ok(TargetMember::Function));
         if function_target {
             let Some(observation) = wire.observation.as_ref() else {
                 return Err(ReplayRequestRefusal::ObservationIdentity {
@@ -1617,10 +1619,10 @@ pub(crate) fn raw_package_descriptor(name: &str, sources: &[SourceRefWire]) -> R
 mod tests {
     use super::*;
     use crate::bounds::DEFAULT_INPUT_BYTES;
-    use crate::identity::QualifiedName;
     use crate::target::ReplayTargetMembers;
     use filament_exact::Identifier;
     use filament_semantic_value::provenance::OccurrenceKey as OccurrenceKeyForTest;
+    use fsl_foundation::QualifiedName;
     use ix_trace_rs::trace;
 
     fn scalar_limits(seed: u64) -> ScalarLimits {
@@ -1834,6 +1836,7 @@ mod tests {
         non_function.replay_target = RequestTargetWire::frame_operation(frame_target());
         non_function.invocation = None;
         non_function.source_invocation = None;
+        non_function.observation = None;
         assert!(
             ReplayRequest::decode(non_function.clone(), crate::ReplayLimits::default()).is_ok()
         );
@@ -1843,6 +1846,7 @@ mod tests {
             RequestTargetWire::frame_operation(frame_target());
         non_function_product_invocation.source_invocation = None;
         non_function_product_invocation.invocation = Some(crate::test_invocation_ref());
+        non_function_product_invocation.observation = None;
         assert!(matches!(
             ReplayRequest::decode(
                 non_function_product_invocation,
@@ -2124,7 +2128,7 @@ mod tests {
             .push(br#"{"b": 1, "a": [true]}"#.to_vec());
         let admitted =
             ReplayRequest::decode(domain_package, crate::ReplayLimits::default()).unwrap();
-        assert_eq!(admitted.byte_provision().documents().count(), 1);
+        assert_eq!(admitted.byte_provision().package_documents().count(), 1);
 
         // Incomplete byte provision: omit the one entry.
         let mut incomplete = wire(1);
@@ -2377,11 +2381,11 @@ mod tests {
         assert_eq!(refusal.cause(), Some("unknown-member"));
     }
 
-    /// FR-331-AC-6: an observed temporal replay request carries the object
-    /// that binds the clause's `over` parameter through decode and re-encode.
-    #[trace("TC-841", "FR-331-AC-6")]
+    /// FR-620-AC-22 refuses observation identities on non-function targets;
+    /// FR-331-AC-6 round-trips a temporal clause's `over` binding without one.
+    #[trace("TC-841", "FR-331-AC-6", "FR-620-AC-22")]
     #[test]
-    fn an_observed_temporal_request_round_trips_its_over_binding() {
+    fn an_unobserved_temporal_request_round_trips_its_over_binding() {
         let binding = ReplayOverBinding {
             population: "Counters".to_owned(),
             key: "c1".to_owned(),
@@ -2390,6 +2394,17 @@ mod tests {
         wire.replay_target = RequestTargetWire::state_clause_over(clause_name(), binding.clone());
         wire.invocation = None;
         wire.source_invocation = None;
+        let refusal =
+            ReplayRequest::decode(wire.clone(), crate::ReplayLimits::default()).unwrap_err();
+        assert_eq!(
+            refusal,
+            ReplayRequestRefusal::ObservationIdentity {
+                pointer: "/replay/observation",
+                cause: InvocationIdentityCause::Unknown,
+            }
+        );
+
+        wire.observation = None;
         let request = ReplayRequest::decode(wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.over(), Some(&binding));
 
@@ -2460,9 +2475,10 @@ mod tests {
         ];
         for target in targets {
             let mut wire = wire(1);
-            if target.member() != TargetMember::Function {
+            if target.member() != Ok(TargetMember::Function) {
                 wire.invocation = None;
                 wire.source_invocation = None;
+                wire.observation = None;
             }
             wire.replay_target = target
                 .clone()
@@ -2528,12 +2544,14 @@ mod tests {
         request_wire.source = model_graph_source();
         request_wire.invocation = None;
         request_wire.source_invocation = None;
+        request_wire.observation = None;
         let request = ReplayRequest::decode(request_wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.replay_target(), None);
         assert!(matches!(request.source(), ReplaySource::ModelGraph(_)));
 
         let mut with_target = wire(1);
         with_target.source = model_graph_source();
+        with_target.observation = None;
         assert!(matches!(
             ReplayRequest::decode(with_target, crate::ReplayLimits::default()),
             Err(ReplayRequestRefusal::UnexpectedModelGraphTarget {
@@ -2545,6 +2563,7 @@ mod tests {
         ordinary_without_target.replay_target = RequestTargetWire::default();
         ordinary_without_target.invocation = None;
         ordinary_without_target.source_invocation = None;
+        ordinary_without_target.observation = None;
         assert_eq!(
             ReplayRequest::decode(ordinary_without_target, crate::ReplayLimits::default())
                 .unwrap_err(),
@@ -2812,6 +2831,7 @@ mod tests {
         request_wire.source = ReplaySource::ModelTrace;
         request_wire.invocation = None;
         request_wire.source_invocation = None;
+        request_wire.observation = None;
         request_wire.obligation_identity = identity.clone();
 
         assert!(

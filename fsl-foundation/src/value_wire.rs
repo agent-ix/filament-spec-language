@@ -626,7 +626,7 @@ impl TypeLeafWire {
         Ok(())
     }
 
-    pub fn of(value_type: &ValueType) -> Option<Self> {
+    pub(crate) fn of(value_type: &ValueType) -> Option<Self> {
         Some(match value_type {
             ValueType::Boolean => Self::Boolean,
             ValueType::Integer => Self::Integer,
@@ -859,7 +859,7 @@ impl ScalarWire {
         Ok(())
     }
 
-    pub fn of(value: &Value) -> Option<Self> {
+    pub(crate) fn of(value: &Value) -> Option<Self> {
         Some(match value {
             Value::Boolean(value) => Self::Boolean { value: *value },
             Value::Integer(integer) => Self::Integer {

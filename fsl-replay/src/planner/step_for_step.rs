@@ -91,17 +91,28 @@ impl From<StepForStep> for Wire {
     }
 }
 
+/// A written step-for-step fact whose members contradict each other.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ContradictoryFact {
+    /// A fact that holds gives a reason it does not.
+    #[error("a holding fact carries no reason")]
+    HoldingWithReason,
+    /// A fact gives both reasons.
+    #[error("a fact has one reason, `time` or `row`")]
+    TwoReasons,
+}
+
 impl TryFrom<Wire> for StepForStep {
-    type Error = &'static str;
+    type Error = ContradictoryFact;
 
     fn try_from(wire: Wire) -> Result<Self, Self::Error> {
         match (wire.holds, wire.time, wire.row) {
             (true, None, None) => Ok(Self::Holds),
-            (true, _, _) => Err("a holding fact carries no reason"),
+            (true, _, _) => Err(ContradictoryFact::HoldingWithReason),
             (false, Some(Time::Dense), None) => Ok(Self::Dense),
             (false, None, Some(row)) => Ok(Self::Row(row)),
             (false, None, None) => Ok(Self::Unexplained),
-            (false, Some(_), Some(_)) => Err("a fact has one reason, `time` or `row`"),
+            (false, Some(_), Some(_)) => Err(ContradictoryFact::TwoReasons),
         }
     }
 }

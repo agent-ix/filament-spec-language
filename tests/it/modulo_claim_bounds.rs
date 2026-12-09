@@ -11,8 +11,8 @@ use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, DisagreementCause, EvaluatedValue, InconclusiveCause, InvocationDocumentRef,
-    ObjectEnvironment, ReplayLimits, ReplayResult, TerminalRecord, TerminalValue, Value, Verdict,
-    WitnessValue,
+    ObjectEnvironment, ReplayLimits, ReplayResult, ReplayResultVerdict, TerminalRecord,
+    TerminalValue, Value, WitnessValue,
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
@@ -376,24 +376,34 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let run = run_with_replay_context(
-            SourceIdentity::new("agent-ix", "test:modulo-claim-bounds"),
-            "fixture".to_owned(),
-            "modulo.native",
-            SOURCE.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            CallerLimits::default(),
-            invocation_ref("source"),
-            invocation_ref("source"),
-            filament_semantic_value::value_path::ObservationIdentity {
-                authority: "agent-ix".to_owned(),
-                identity: "test:modulo-claim-bounds/observation".to_owned(),
+        let source_invocation = invocation_ref("source");
+        let invocation = invocation_ref("source");
+        let observation = filament_semantic_value::value_path::ObservationIdentity {
+            authority: "agent-ix".to_owned(),
+            identity: "test:modulo-claim-bounds/observation".to_owned(),
+        };
+        let source_documents = crate::support::replay_source_documents::function_source_documents(
+            &source_invocation,
+            &observation,
+        );
+        let run = run_with_replay_context(fsl_replay::ReplayContextRun {
+            unit: fsl_replay::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "test:modulo-claim-bounds"),
+                package_name: "fixture".to_owned(),
+                path: "modulo.native",
+                bytes: SOURCE.as_bytes(),
             },
-            &call,
-            &ObjectEnvironment::default(),
-            &Cancel::new(),
-        )
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            limits: CallerLimits::default(),
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+            call: &call,
+            objects: &ObjectEnvironment::default(),
+            cancel: &Cancel::new(),
+        })
         .expect("the selected function runs");
         let member = run
             .requirements()
@@ -502,8 +512,8 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             matches!(
                 result.disagreement(),
                 Some(DisagreementCause::Verdicts { proved, replayed })
-                    if *proved == Verdict::from_category(Category::Violation)
-                        && *replayed == Verdict::from_category(Category::Success),
+                    if *proved == ReplayResultVerdict::from_category(Category::Violation)
+                        && *replayed == ReplayResultVerdict::from_category(Category::Success),
             ),
             "{function} replay verdicts: {:?}",
             result.disagreement()

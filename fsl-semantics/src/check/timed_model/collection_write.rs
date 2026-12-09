@@ -11,8 +11,9 @@ use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{CollectionKind, EffectiveId, Rational};
+use filament_walk::drop_children;
 use fsl_forms::{BinderQuery, ExprId, ExprNode};
-use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 

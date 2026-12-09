@@ -13,8 +13,8 @@ use super::*;
 use crate::{
     ClauseIdentityMismatch, DisagreementCause, EvaluatedValue, FamilyPayload, InputSettlement,
     ObservationForm, ReplayRefusal, ReplayRequestRefusal, ReplayRequestWire, ReplayResult,
-    ReplaySource, ReplayTarget, SnapshotValue, StateClauseCounterexample, StateClauseKind,
-    StateClauseReplayResult, Verdict, WitnessEnvelope, WitnessSettlement,
+    ReplayResultVerdict, ReplaySource, ReplayTarget, SnapshotValue, StateClauseCounterexample,
+    StateClauseKind, StateClauseReplayResult, WitnessEnvelope, WitnessSettlement,
 };
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
@@ -339,7 +339,7 @@ fn case_targeting_with_witness(
     adjust: impl FnOnce(&mut ReplayRequestWire, &mut (NodeKey, OccurrenceKey)),
 ) -> Case {
     let mut identity = clause_identity(&unit, clause);
-    let function_target = request_target.member() == crate::TargetMember::Function;
+    let function_target = request_target.member() == Ok(crate::TargetMember::Function);
     let mut wire = request(
         &unit.bytes,
         &unit.domain_document,
@@ -420,7 +420,7 @@ fn assert_reproduces_keeping_identities(case: Case, clause: &str) -> StateClause
     assert_eq!(arm.category(), Category::Violation);
     assert_eq!(arm.value(), Some(EvaluatedValue::Boolean(false)));
     assert_eq!(result.source().identity(), IDENTITY);
-    assert_eq!(result.clause().to_string(), clause);
+    assert_eq!(result.clause().render_double_colon(), clause);
     assert_eq!(result.clause_node().clone(), node);
     assert_eq!(result.occurrence_key(), &occurrence);
     assert_eq!(result.documents(), &read[..]);
@@ -479,7 +479,7 @@ fn an_input_arm_envelope_reproduces_without_a_witness() {
     };
     assert_eq!(arm.settlement(), InputSettlement::ReproducedWithoutWitness);
     assert_eq!(arm.value(), Some(EvaluatedValue::Boolean(false)));
-    assert_eq!(result.clause().to_string(), "VersionUnchanged");
+    assert_eq!(result.clause().render_double_colon(), "VersionUnchanged");
     assert_eq!(result.clause_node().clone(), node);
     assert_eq!(result.occurrence_key(), &occurrence);
     assert_eq!(result.documents(), &read[..]);
@@ -531,8 +531,8 @@ fn assert_inconclusive_by_verdicts(result: &StateClauseReplayResult) {
     assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Success),
         }),
         &mut comparison_owner
     ));
@@ -592,8 +592,8 @@ fn an_exhausted_evaluation_budget_is_inconclusive_with_no_value() {
     assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::NoValue {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Incomplete),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Incomplete),
         }),
         &mut comparison_owner
     ));
@@ -717,7 +717,7 @@ fn a_clause_naming_no_state_clause_refuses_missing_name() {
         let refusal = replay(case).unwrap_err();
         assert!(
             matches!(&refusal, ReplayRefusal::UnknownClause { clause, .. }
-                if clause.to_string() == missing),
+                if clause.render_dotted() == missing),
             "{refusal:?}"
         );
         assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
@@ -1105,7 +1105,7 @@ fn a_replay_target_the_entry_does_not_read_refuses_before_the_recompile() {
                     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);
                     assert_eq!(refusal.cause(), Some("unknown-member"));
                     assert_eq!(
-                        target.member().pointer(),
+                        target.member_pointer(),
                         match request_target {
                             ReplayTarget::Declaration { .. } => "/replay/function",
                             _ => "/replay/frame_operation",

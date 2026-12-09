@@ -24,8 +24,8 @@ use fsl_package::CheckedPackage;
 use ix_trace_rs::implements;
 
 use super::argument::{declaration_of, enum_declarations};
+use super::refusal::fault;
 use super::ReplayRefusal;
-use crate::fault::fault;
 use crate::identity::DeclaredDomain;
 
 /// What a request, a claim or a derivation got wrong about a claim's
@@ -247,7 +247,7 @@ impl Drop for Step {
     #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         let pending: Vec<Rc<Step>> = self.parent.take().into_iter().collect();
-        fsl_foundation::walk::drop_owned(pending, |step, pending| {
+        filament_walk::drop_owned(pending, |step, pending| {
             if let Ok(mut owned) = Rc::try_unwrap(step) {
                 pending.extend(owned.parent.take());
             }
@@ -261,7 +261,7 @@ impl Drop for Open {
     #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         let pending: Vec<Rc<Open>> = self.parent.take().into_iter().collect();
-        fsl_foundation::walk::drop_owned(pending, |open, pending| {
+        filament_walk::drop_owned(pending, |open, pending| {
             if let Ok(mut owned) = Rc::try_unwrap(open) {
                 pending.extend(owned.parent.take());
             }

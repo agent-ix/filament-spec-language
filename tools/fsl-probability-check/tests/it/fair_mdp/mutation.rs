@@ -4,7 +4,7 @@
 use super::*;
 use crate::bounded::{request_with, run, DOMAIN};
 use fsl_certificate_mutation::{
-    check_document, AllowedMutation, Fixture, MutationId, MutationKind, Verdict,
+    check_document, AllowedMutation, Fixture, MutationCheckVerdict, MutationId, MutationKind,
 };
 use ix_trace_rs::trace;
 
@@ -43,9 +43,9 @@ pub(crate) fn cyclic_mdp_fair_certificate_rejects_each_single_mutation() {
                 .expect("certificate encoding")
                 .into();
             if run(&offered).0 == 0 {
-                Verdict::Accepted
+                MutationCheckVerdict::Accepted
             } else {
-                Verdict::Rejected
+                MutationCheckVerdict::Rejected
             }
         },
     )

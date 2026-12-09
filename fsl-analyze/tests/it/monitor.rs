@@ -3,6 +3,8 @@
 //! position is a snapshot of one counter `c1` with the stated `value`, read
 //! through genuine FR-106 admission and the TemporalTrace evaluator.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -11,8 +13,6 @@ use fsl_analyze::monitor::{
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_model_intake::package_input;
-use fsl_package::CheckedPackage;
 use fsl_replay::spine::{
     run_clause, ClauseDisposition, ClauseRunReport, ClauseRunRequest, ClauseRunSelection,
     ClauseRunSource, DependencyInput, OverObject, PackageTemporalRequest, SpineLimits,
@@ -25,8 +25,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 use crate::counter::{
-    bounded_package_with_clauses, clause_text, document, package_with_clauses, unit_text,
-    Documents, UNLIMITED,
+    bounded_package_with_clauses, clause_text, document, package_with_clauses, unit_text, UNLIMITED,
 };
 
 /// Require the observed arm of a supplied-trace monitor counterexample.
@@ -49,17 +48,20 @@ const DIVIDES_BY_VALUE: &str = "always holds(monitor_remainder(10, c.value) >= 0
 const REACH_TWO: &str = "eventually[0,2] holds(c.value = 2)";
 const REACH_ONE: &str = "eventually[0,1] holds(c.value = 2)";
 
-struct World {
-    package: CheckedPackage,
-    documents: Documents,
-}
+/// This file holds nothing next to the shared world; the type names its
+/// methods.
+pub(crate) struct MonitorExtra;
+
+pub(crate) type World = crate::shared_world::World<MonitorExtra>;
 
 fn world(clauses: &[(&str, &str, &str)]) -> World {
     let document = document(false);
     let (package, _) = package_with_clauses(&document, "", clauses);
     World {
         package,
-        documents: Documents::new(document),
+        documents: ModelDocuments::new(document),
+        initial: Vec::new(),
+        extra: MonitorExtra,
     }
 }
 
@@ -73,7 +75,9 @@ fn kernel_world(clauses: &[(&str, &str, &str)]) -> World {
     );
     World {
         package,
-        documents: Documents::new(document),
+        documents: ModelDocuments::new(document),
+        initial: Vec::new(),
+        extra: MonitorExtra,
     }
 }
 
@@ -82,7 +86,9 @@ fn bounded_world(clauses: &[(&str, &str, &str)]) -> World {
     let document = document(false);
     World {
         package: bounded_package_with_clauses(&document, clauses),
-        documents: Documents::new(document),
+        documents: ModelDocuments::new(document),
+        initial: Vec::new(),
+        extra: MonitorExtra,
     }
 }
 
@@ -133,7 +139,7 @@ impl World {
         cancel: &Cancel,
     ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
         self.run_with(
-            fsl_replay::spine::run_package_temporal_bounded,
+            fsl_replay::spine::run_package_temporal,
             names,
             key,
             trace,
@@ -850,16 +856,8 @@ fn a_zero_width_label_is_not_blank() {
 
 /// A trace evaluator that is the real one except that it returns
 /// `TemporalRefusal::Fault` for the clause `Broken`.
-fn faulting_evaluator(
-    request: &PackageTemporalRequest<'_>,
-    covered_positions: u64,
-    max_window_values: u64,
-) -> ClauseRunReport {
-    let mut report = fsl_replay::spine::run_package_temporal_bounded(
-        request,
-        covered_positions,
-        max_window_values,
-    );
+fn faulting_evaluator(request: &PackageTemporalRequest<'_>) -> ClauseRunReport {
+    let mut report = fsl_replay::spine::run_package_temporal(request);
     if request.name == "Broken" {
         report.disposition = ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new("test", "a-broken-invariant"),
@@ -896,11 +894,8 @@ fn an_evaluator_fault_for_one_clause_fails_the_whole_request() {
     );
 
     // Without the fault the same two clauses each report a record.
-    let outcome = run(
-        fsl_replay::spine::run_package_temporal_bounded,
-        &["Safe", "Broken"],
-    )
-    .expect("the request completes");
+    let outcome = run(fsl_replay::spine::run_package_temporal, &["Safe", "Broken"])
+        .expect("the request completes");
     assert_eq!(outcome.records.len(), 2);
 }
 

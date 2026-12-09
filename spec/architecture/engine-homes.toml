@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# QSL-4435 / ADR-040: planned homes before extraction from fsl-analyze.
+# Lower ranks are allowed to depend on higher ranks only when the ratchet
+# records the existing references; every count may only decrease.
+
+version = 1
+source = "fsl-analyze/src"
+surface = "spec/architecture/analyze-root-surface.txt"
+
+[ratchet]
+upward = 22
+sideways = 18
+scc_modules = 14
+
+[[crates]]
+name = "fsl-engine-kernel"
+rank = 0
+paths = [
+    "analyze::accounting", "analyze::claim_family", "analyze::fault",
+    "analyze::extent_failure", "claim_family", "fault", "extent_failure",
+    "model_check::graph", "model_check::scc", "model_check::reduction",
+    "model_check::fair", "model_check::refinement_kernel",
+    "exact_probabilistic::model_constraints",
+]
+
+[[crates]]
+name = "fsl-monitor"
+rank = 1
+paths = ["monitor", "monitor_session", "monitor_entries", "monitor_plan"]
+
+[[crates]]
+name = "fsl-engine-explicit"
+rank = 2
+paths = ["model_check"]
+
+[[crates]]
+name = "fsl-engine-probabilistic"
+rank = 2
+paths = ["exact_probabilistic"]
+
+[[crates]]
+name = "fsl-engine-zone"
+rank = 2
+paths = ["zone_check", "schedulability", "task_admission", "tie_rule"]
+
+[[crates]]
+name = "fsl-engine-statistical"
+rank = 2
+paths = ["statistical"]
+
+[[crates]]
+name = "fsl-engine-protocol"
+rank = 2
+paths = ["protocol_analysis"]
+
+[[crates]]
+name = "fsl-engine-plan"
+rank = 2
+paths = ["plan_search", "plan_source"]
+
+[[crates]]
+name = "fsl-engine-arms"
+rank = 2
+paths = ["value_check", "contract_check"]
+
+[[crates]]
+name = "fsl-analyze"
+rank = 3
+paths = [
+    "analyze", "provider", "plan", "step_simulation", "monitor_root",
+    "protocol_analysis::item", "protocol_analysis::conformance",
+    "protocol_analysis::recording_workflow_bindings",
+    "shared_world", "test_support", "native_allocation_location_fixture",
+    "test_ids", "letters", "counter", "units", "timed_world",
+    "timed_hand_models", "zone_search", "zone_orbits",
+]

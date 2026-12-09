@@ -44,9 +44,8 @@ use std::collections::VecDeque;
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_exact::{Charge, ChargePoint, Meter};
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_foundation::walk::{
-    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
-};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
 use super::engine::{PositionReader, PositionStop, Stop, Tri};
@@ -522,7 +521,9 @@ impl ClauseStream {
             }
             Err(stop) => {
                 self.ended = Some(match stop {
-                    Stop::FamilyIncomplete(cause) => Ended::FamilyIncomplete(std::sync::Arc::new(cause)),
+                    Stop::FamilyIncomplete(cause) => {
+                        Ended::FamilyIncomplete(std::sync::Arc::new(cause))
+                    }
                     Stop::NativeConstruction(outcome) => {
                         return Err(StreamStop::NativeConstruction(outcome))
                     }
@@ -894,7 +895,9 @@ impl ClauseStream {
         meter: &mut Meter,
     ) -> Result<super::outcome::TemporalOutcomeView, TemporalRefusal> {
         if let Some(Ended::FamilyIncomplete(cause)) = self.ended.as_ref() {
-            return Ok(super::outcome::TemporalOutcomeView::FamilyIncomplete(std::sync::Arc::clone(cause)));
+            return Ok(super::outcome::TemporalOutcomeView::FamilyIncomplete(
+                std::sync::Arc::clone(cause),
+            ));
         }
         match self.reading_outcome(meter) {
             Ok(Ok(outcome)) => Ok(super::outcome::TemporalOutcomeView::Owned(outcome)),
@@ -1576,6 +1579,9 @@ mod walk_tests {
             Vec::new(),
             construct::temporal_claim(BTreeMap::new(), false, Vec::new(), BTreeSet::new(), false),
             CaptureSite::Never,
+            Default::default(),
+            None,
+            false,
         );
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         ClauseStream::open(&clause, &mut meter)

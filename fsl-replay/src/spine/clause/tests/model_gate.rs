@@ -103,7 +103,7 @@ fn compile(
 /// The assembler errors of an assembly refusal.
 fn errors(refusal: CompileRefusal) -> Vec<AssemblyError> {
     match refusal {
-        CompileRefusal::Assembly { refusal, .. } => refusal.errors,
+        CompileRefusal::Assembly { refusal } => refusal.errors().cloned().collect(),
         other => panic!("an assembly refusal, not {other:?}"),
     }
 }
@@ -339,7 +339,7 @@ fn the_selection_belongs_to_the_unit() {
         CompileRefusal::Dependency { refusal, .. } => match *refusal.into_boxed() {
             CompileRefusal::Assembly { refusal, .. } => {
                 assert!(matches!(
-                    refusal.errors[0].cause,
+                    refusal.pairs()[0].first().cause,
                     AssemblyCause::UnselectedModelConstruct(_)
                 ));
             }

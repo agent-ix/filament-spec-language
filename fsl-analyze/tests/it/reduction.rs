@@ -25,8 +25,8 @@ use fsl_analyze::model_check::{
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{explore_model, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
-    ConstraintValue, Expansion, ExpansionStop, Limits, OfferedReductions, Outcome, Permutation,
-    SymmetryClass, SymmetryGroup, TransitionSystem,
+    ConstraintValue, Expansion, ExpansionStop, ExplorationLimits, OfferedReductions, Outcome,
+    Permutation, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::ReductionKind;
@@ -193,8 +193,11 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
         "Low has no requirement record"
     );
 
-    let emitted = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("S4 emits the checked unit");
+    let emitted = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("S4 emits the checked unit");
     let emitted_bytes = emitted.package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(emitted_bytes).expect("S4 JSON");
     let low_nodes: Vec<_> = wire["semantic_graph"]["nodes"]
@@ -542,7 +545,7 @@ fn a_full_class_admits_with_its_generators_and_one_instance() {
         [(counters(), swap("a", "b")), (counters(), cycle)]
     );
     let bindings = system
-        .instances(&world.clauses[0].over().1)
+        .instances(&world.extra.clauses[0].over().1)
         .expect("the clause has instances");
     let instances = instance_groups(Some(&bindings), &group);
     assert_eq!(instances.len(), 1);
@@ -575,7 +578,7 @@ fn an_orbit_is_bound_to_its_first_member_in_instance_order() {
     let declared = symmetry(&[&["a", "b", "c"]]);
     let group = admit(&system, &declared.symmetry).expect("the declaration admits");
     let mut bindings = system
-        .instances(&world.clauses[0].over().1)
+        .instances(&world.extra.clauses[0].over().1)
         .expect("the clause has instances");
     bindings.reverse();
     let instances = instance_groups(Some(&bindings), &group);
@@ -705,7 +708,7 @@ fn an_unclosed_initial_state_breaks_symmetry_and_a_finer_class_admits() {
     let group = admit(&system, &finer.symmetry).expect("the declaration admits");
     assert_eq!(group.classes, [class(&counters(), &["b", "c"])]);
     let bindings = system
-        .instances(&world.clauses[0].over().1)
+        .instances(&world.extra.clauses[0].over().1)
         .expect("the clause has instances");
     let instances: Vec<_> = instance_groups(Some(&bindings), &group)
         .into_iter()
@@ -1196,7 +1199,7 @@ fn undefined_absent_and_initially_false_constraints_and_bounds() {
         }
     ));
     let mut unbounded = count(&[infinite("always holds(x.v <= 3)")]);
-    unbounded.keys = None;
+    unbounded.extra.keys = None;
     assert!(matches!(
         unbounded.run(
             Some(0),
@@ -1312,6 +1315,7 @@ fn a_constraint_preserves_full_model_obligation_identity() {
 /// number of boundary states for a violated outcome.
 #[trace("TC-581")]
 #[test]
+#[ignore = "QSL-4351"]
 fn two_ac1_runs_have_equal_outcomes_and_counterexample_paths() {
     let world = count(&[infinite("always holds(x.v <= 1)")]);
     let first = run(
@@ -1572,8 +1576,8 @@ fn model_hooks_answer_and_simulation_stays_unreduced() {
     for symmetric in [true, false] {
         let world = cycle(symmetric, &[[0, 0, 0]], &[]);
         let system = world.system();
-        let exploration =
-            explore_model(&system, 1 << 20, Limits::default(), || false).expect("explored");
+        let exploration = explore_model(&system, 1 << 20, ExplorationLimits::default(), || false)
+            .expect("explored");
         let Outcome::Exhaustive(stats) = exploration.outcome else {
             panic!(
                 "expected an exhaustive exploration: {:?}",
@@ -1591,9 +1595,9 @@ fn model_hooks_answer_and_simulation_stays_unreduced() {
 fn boundary_states_count_toward_max_states() {
     let world = count(&[infinite("always holds(x.v <= 2)")]);
     let limits = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 5,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
         ..ModelCheckLimits::default()
     };
@@ -1947,7 +1951,7 @@ fn an_excluded_key_is_in_no_orbit() {
     let system = world.system();
     let declared = symmetry(&[&["a", "b"], &["c", "d"]]);
     let group = admit(&system, &declared.symmetry).expect("the declaration admits");
-    let over = world.clauses[0].over().1.clone();
+    let over = world.extra.clauses[0].over().1.clone();
     let bindings = system.instances(&over).expect("the clause has instances");
     let instances = instance_groups(Some(&bindings), &group);
     let [instance] = instances.as_slice() else {

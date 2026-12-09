@@ -125,7 +125,7 @@ fn output_owner(work_units: u64, output_bytes: u64) -> fsl_foundation::budget::O
 /// The package bytes and handoff rows admitted for a selected package. The
 /// export route shares this reader so package execution and mapping apply the
 /// same strict V2 admission and file/directory handoff rules.
-pub(super) struct AdmittedPackage {
+pub(super) struct AdmittedCommandPackage {
     pub(super) dependencies: Vec<fsl_package::DependencyArtifact>,
     pub(super) package: filament_contract_model::CheckedPackageV2,
     pub(super) package_bytes: Vec<u8>,
@@ -739,8 +739,8 @@ fn execute_clause(
         })
         .transpose()?;
     let report = match &work.over {
-        None => *fsl_replay::spine::run_package_sampled_authenticated_with_budget(
-            &fsl_replay::spine::PackageSampledRequest {
+        None => {
+            *fsl_replay::spine::run_package_sampled(&fsl_replay::spine::PackageSampledRequest {
                 package: bare,
                 sources,
                 ledger: work.ledger.as_ref(),
@@ -750,12 +750,12 @@ fn execute_clause(
                 clause: found.as_ref().map(|(clause, key)| (clause, key)),
                 types: model.input().types,
                 trace: &work.trace,
+                authenticated: None,
+                native_join_budget: Some(native_join_budget),
                 accounting: work.accounting,
-            },
-            bare.package(),
-            native_join_budget,
-        )
-        .map_err(selection_not_read)?,
+            })
+            .map_err(selection_not_read)?
+        }
         Some(over) => {
             let input = fsl_replay::PackageModelCheckInput::from(model.input());
             fsl_replay::spine::run_package_snapshots(&fsl_replay::spine::PackageSnapshotRequest {
@@ -990,7 +990,7 @@ pub(super) fn admit(
     dependent_bytes: usize,
     snapshot: Option<&str>,
     stage: &fsl_replay::spine::SpineLimits,
-) -> Result<AdmittedPackage> {
+) -> Result<AdmittedCommandPackage> {
     admit_cached(
         directory,
         request,
@@ -1011,7 +1011,7 @@ fn admit_cached(
     snapshot: Option<&str>,
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
-) -> Result<AdmittedPackage> {
+) -> Result<AdmittedCommandPackage> {
     let mut admitted = admit_files(
         directory,
         request,
@@ -1038,7 +1038,7 @@ pub(super) fn admit_files(
     files: &[&str],
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
-) -> Result<AdmittedPackage> {
+) -> Result<AdmittedCommandPackage> {
     let cached = cache.and_then(AdmissionCache::get);
     let (core, budget, mut intake) = match cached {
         Some(core) => {
@@ -1090,7 +1090,7 @@ pub(super) fn admit_files(
         .iter()
         .map(|file| intake.file(file, intake.remaining))
         .collect::<Result<Vec<_>>>()?;
-    Ok(AdmittedPackage {
+    Ok(AdmittedCommandPackage {
         dependencies: core.dependencies,
         package: core.package,
         package_bytes: core.package_bytes,
@@ -1767,29 +1767,18 @@ fn execute_inner(
         }
     }
     let cancel = filament_exact::Cancel::new();
-    let called = match &snapshot_views {
-        Some(views) => fsl_replay::spine::run_package_with_snapshot_views(
-            &bare,
-            &call,
-            &objects,
-            views,
-            &mut budget,
-            &sources,
-            &cancel,
-        ),
-        None => fsl_replay::spine::run_package_with_sources_and_budget(
-            &bare,
-            &call,
-            &objects,
-            fsl_replay::spine::DomainPackages {
-                packages: &packages,
-                limits: model_limits,
-            },
-            &mut budget,
-            &sources,
-            &cancel,
-        ),
+    let views = match &snapshot_views {
+        Some(views) => fsl_replay::spine::PackageViews::Snapshot(views),
+        None => fsl_replay::spine::PackageViews::Domain(fsl_replay::spine::DomainPackages {
+            packages: &packages,
+            limits: model_limits,
+        }),
     };
+    let called = fsl_replay::spine::run_package(fsl_replay::spine::PackageRun {
+        joins: Some(&mut budget),
+        sources: &sources,
+        ..fsl_replay::spine::PackageRun::new(&bare, &call, &objects, views, &cancel)
+    });
     if let Some(claim) = claim_selection {
         let report = fsl_replay::spine::package_function_claim_report(
             called,
@@ -2108,7 +2097,10 @@ pub(super) fn execute_value_invariants(
         })
         .map_err(super::analyze::dependency_join_cause)?;
     let cancel = request.cancel.clone();
-    let mut output_owner = output_owner(request.accounting.work_units, request.accounting.projection_bytes);
+    let mut output_owner = output_owner(
+        request.accounting.work_units,
+        request.accounting.projection_bytes,
+    );
     let result = fsl_replay::spine::run_bare_value_invariants(
         &bare,
         &packages,
@@ -2285,7 +2277,7 @@ struct ClaimParts {
 #[implements("FR-1039-AC-15")]
 fn prepare_claim(
     parts: ClaimParts,
-    admitted: AdmittedPackage,
+    admitted: AdmittedCommandPackage,
     overrides: &super::RequestOverrides<'_>,
 ) -> Result<PreparedPackageRun> {
     let ClaimParts {

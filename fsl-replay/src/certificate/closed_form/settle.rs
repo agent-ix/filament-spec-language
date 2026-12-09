@@ -4,7 +4,6 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
 use crate::certificate::closed_form::outcome::ClosedFormOutcome;
@@ -13,10 +12,12 @@ use crate::certificate::closed_form::task_set::ScheduleSubject;
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, TerminalValue,
 };
-use crate::result::{DisagreementCause, Verdict};
+use crate::result::{DisagreementCause, ReplayResultVerdict};
 
 #[cfg(test)]
 mod retention_tests;
+#[cfg(test)]
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 
 /// The terminal value `outcome` settles as once [`recompute`] has checked
 /// it (FR-248), so no caller can settle an outcome the checker did not see:
@@ -52,7 +53,8 @@ pub fn settle(
     reason = "Preserve the original native outcome on denial"
 )]
 #[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3", "FSpec-FR-331-AC-87")]
-pub fn settle_retaining(
+#[cfg(test)]
+pub(crate) fn settle_retaining(
     subject: &ScheduleSubject,
     outcome: ClosedFormOutcome,
     owner: &mut OutputAdmission,
@@ -85,6 +87,7 @@ pub fn settle_retaining(
 }
 
 #[implements("FSpec-FR-331-AC-87")]
+#[cfg(test)]
 fn stopped_outcome(value: TerminalValue) -> ClosedFormOutcome {
     match value {
         TerminalValue::Incomplete(cause) => ClosedFormOutcome::Stopped(cause),
@@ -132,8 +135,8 @@ fn check_claim(
         // verdict is the inconclusive one.
         ClosedFormCheck::Disagrees(_) => TerminalValue::Inconclusive(
             InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
-                proved: Verdict::from_category(claimed),
-                replayed: Verdict::from_category(Category::Inconclusive),
+                proved: ReplayResultVerdict::from_category(claimed),
+                replayed: ReplayResultVerdict::from_category(Category::Inconclusive),
             }),
         ),
     }

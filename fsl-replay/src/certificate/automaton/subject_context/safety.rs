@@ -38,12 +38,12 @@ impl Safety {
     ///
     /// [`KeyRefusal::Encoding`] when the context does not encode within the
     /// identity byte budget.
-    pub fn deadlock_freedom() -> Result<Self, KeyRefusal> {
+    pub(crate) fn deadlock_freedom() -> Result<Self, KeyRefusal> {
         Self::new(SafetyItem::DeadlockFreedom, &context::deadlock_freedom())
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub fn deadlock_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
+    pub(crate) fn deadlock_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
         Self::new_with_limits(
             SafetyItem::DeadlockFreedom,
             &context::deadlock_freedom(),
@@ -57,12 +57,12 @@ impl Safety {
     ///
     /// [`KeyRefusal::Encoding`] when the context does not encode within the
     /// identity byte budget.
-    pub fn race_freedom() -> Result<Self, KeyRefusal> {
+    pub(crate) fn race_freedom() -> Result<Self, KeyRefusal> {
         Self::new(SafetyItem::RaceFreedom, &context::race_freedom())
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub fn race_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
+    pub(crate) fn race_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
         Self::new_with_limits(SafetyItem::RaceFreedom, &context::race_freedom(), identity)
     }
 
@@ -73,12 +73,12 @@ impl Safety {
     ///
     /// [`KeyRefusal::Encoding`] when the context does not encode within the
     /// identity byte budget.
-    pub fn state_invariant(occurrence: OccurrenceKey) -> Result<Self, KeyRefusal> {
+    pub(crate) fn state_invariant(occurrence: OccurrenceKey) -> Result<Self, KeyRefusal> {
         Self::new(SafetyItem::StateInvariant, &context::invariant(occurrence))
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub fn state_invariant_with_limits(
+    pub(crate) fn state_invariant_with_limits(
         occurrence: OccurrenceKey,
         identity: IdentityLimits,
     ) -> Result<Self, KeyRefusal> {
@@ -90,12 +90,12 @@ impl Safety {
     }
 
     /// The safety-state key translation for a protocol repeat's invariant.
-    pub fn loop_invariant(repeat: ProtocolNodeId) -> Result<Self, KeyRefusal> {
+    pub(crate) fn loop_invariant(repeat: ProtocolNodeId) -> Result<Self, KeyRefusal> {
         Self::new(SafetyItem::LoopInvariant, &context::loop_invariant(repeat))
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub fn loop_invariant_with_limits(
+    pub(crate) fn loop_invariant_with_limits(
         repeat: ProtocolNodeId,
         identity: IdentityLimits,
     ) -> Result<Self, KeyRefusal> {
@@ -107,7 +107,7 @@ impl Safety {
     }
 
     /// The safety-state key translation for a protocol repeat's termination.
-    pub fn loop_termination(repeat: ProtocolNodeId) -> Result<Self, KeyRefusal> {
+    pub(crate) fn loop_termination(repeat: ProtocolNodeId) -> Result<Self, KeyRefusal> {
         Self::new(
             SafetyItem::LoopTermination,
             &context::loop_termination(repeat),
@@ -115,7 +115,7 @@ impl Safety {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub fn loop_termination_with_limits(
+    pub(crate) fn loop_termination_with_limits(
         repeat: ProtocolNodeId,
         identity: IdentityLimits,
     ) -> Result<Self, KeyRefusal> {
@@ -134,7 +134,7 @@ impl Safety {
     /// holds(A)` under infinite-trace or `context` names another profile;
     /// [`TranslationRefusal::Key`] when the context does not encode.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
-    pub fn reachable_invariant(
+    pub(crate) fn reachable_invariant(
         clause: &CheckedTemporalClause,
         context: &StateContext,
     ) -> Result<Self, TranslationRefusal> {
@@ -150,7 +150,7 @@ impl Safety {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub fn reachable_invariant_with_limits(
+    pub(crate) fn reachable_invariant_with_limits(
         clause: &CheckedTemporalClause,
         context: &StateContext,
         identity: IdentityLimits,
@@ -189,14 +189,14 @@ impl Safety {
     }
 
     /// What the translation translates.
-    pub const fn item(&self) -> SafetyItem {
+    pub(crate) const fn item(&self) -> SafetyItem {
         self.item
     }
 
     /// The state after reading a position whose atom is `holds`, from
     /// `before`, or from the initial root obligation when `before` is
     /// `None` (position zero).
-    pub fn read(&self, before: Option<SafetyState>, holds: bool) -> SafetyState {
+    pub(crate) fn read(&self, before: Option<SafetyState>, holds: bool) -> SafetyState {
         read_state(before, holds)
     }
 
@@ -208,7 +208,7 @@ impl Safety {
     /// budget; no truncated key is produced.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
     #[implements("FR-259-AC-7")]
-    pub fn key(&self, state: SafetyState) -> Result<AutomatonStateKey, KeyRefusal> {
+    pub(crate) fn key(&self, state: SafetyState) -> Result<AutomatonStateKey, KeyRefusal> {
         canonical_state_key(&self.context, state_encoding(state), self.max_bytes)
             .map_err(|error| super::context::canonical_error(&error, self.max_bytes))
     }
@@ -221,7 +221,7 @@ impl Safety {
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-338-AC-5")]
     #[implements("FR-259-AC-7")]
-    pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, SafetyState), KeyRefusal> {
+    pub(crate) fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, SafetyState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
         })
@@ -525,7 +525,7 @@ impl SafetyKeys {
     /// or `context` names another profile; [`TranslationRefusal::Key`] when
     /// the context does not encode.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
-    pub fn clause(
+    pub(crate) fn clause(
         clause: &CheckedTemporalClause,
         context: &StateContext,
         subject: SubjectKind,
@@ -536,7 +536,7 @@ impl SafetyKeys {
     /// Build safety states from the paired FSL source clause so its checked
     /// property-form classification remains authoritative.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
-    pub fn clause_from_source(
+    pub(crate) fn clause_from_source(
         node: &TemporalClauseNode,
         context: &StateContext,
         subject: SubjectKind,
@@ -588,7 +588,7 @@ impl SafetyKeys {
     }
 
     /// The maximum canonical state-key byte length for this context.
-    pub const fn max_key_bytes(&self) -> u64 {
+    pub(crate) const fn max_key_bytes(&self) -> u64 {
         self.max_bytes
     }
 
@@ -605,7 +605,7 @@ impl SafetyKeys {
     /// would refuse.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
     #[implements("FR-259-AC-7")]
-    pub fn key(&self, branches: &[Configuration]) -> Result<AutomatonStateKey, KeyRefusal> {
+    pub(crate) fn key(&self, branches: &[Configuration]) -> Result<AutomatonStateKey, KeyRefusal> {
         let key = canonical_state_key(
             &self.context,
             safety_enc(branches, self.max_bytes)?,
@@ -625,7 +625,7 @@ impl SafetyKeys {
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-338-AC-5")]
     #[implements("FR-259-AC-7")]
-    pub fn admit(
+    pub(crate) fn admit(
         &self,
         octets: &[u8],
     ) -> Result<(AutomatonStateKey, Vec<Configuration>), KeyRefusal> {

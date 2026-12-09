@@ -463,12 +463,12 @@ fn polynomial_normalization_stops_at_the_certificate_edge_budget() {
         let settled = settle_step_records(holding_verdicts(8), checked, &[], no_replay)
             .expect("the fixture native construction succeeds");
         assert!(settled.records.iter().all(|record| matches!(
-            record.value.native_value(), TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            record.value.incomplete_cause(), Some(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::CertificateMaxEdges, value, required: None
             }) if *value == one_short
         )));
-        assert!(matches!(settled.safety().value.native_value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        assert!(matches!(settled.safety().value.incomplete_cause(),
+            Some(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::CertificateMaxEdges, value, required: None
             }) if *value == one_short));
     });
@@ -1106,8 +1106,8 @@ fn a_stopped_or_faulted_check_settles_incomplete_or_failed() {
         for record in &settled.records {
             if stopped {
                 assert!(matches!(
-                    record.value.native_value(),
-                    TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                    record.value.incomplete_cause(),
+                    Some(IncompleteCause::LimitReached {
                         limit: ModelCheckLimit::CertificateMaxBytes,
                         value: 1,
                         required: None
@@ -1119,8 +1119,8 @@ fn a_stopped_or_faulted_check_settles_incomplete_or_failed() {
         }
         if stopped {
             assert!(matches!(
-                settled.safety().value.native_value(),
-                TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                settled.safety().value.incomplete_cause(),
+                Some(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::CertificateMaxBytes,
                     value: 1,
                     required: None
@@ -1300,8 +1300,8 @@ fn the_rule_order_outranks_the_query_order() {
     // AC-17: a stopped check follows the first other result, but a counterexample wins.
     let stopped = settle(&[], 2, None);
     assert!(matches!(
-        stopped.safety().value.native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        stopped.safety().value.incomplete_cause(),
+        Some(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::CertificateMaxBytes,
             value: 1,
             required: None

@@ -14,15 +14,16 @@
 //! result by hand); its settlement from a replay result that reproduces the
 //! undefined value is.
 
+use crate::counter::CounterStarts as _;
 use filament_exact::{Cancel, CancelCause, Undefined};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::{
-    analyze as analyze_request, analyze_items, model_item, Aggregate, AggregateGap, AnalyzeItem,
-    AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, ClaimItem, DeadlineSupply, DispositionKind,
-    Engine, Engines, ItemForm, ItemOptions, NegotiatedItem, Payload, ProbabilisticItem,
-    ProbabilisticLimits, Settlement,
+    analyze as analyze_request, analyze_items, model_item, Aggregate, AggregateGap,
+    AnalysisSettlement, AnalyzeItem, AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, ClaimItem,
+    DeadlineSupply, DispositionKind, Engine, Engines, ItemForm, ItemOptions, NegotiatedItem,
+    Payload, ProbabilisticItem, ProbabilisticLimits,
 };
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -32,7 +33,7 @@ use fsl_replay::{
     ModelTraceValue, ProofBasis, RunStats, TemporalCounterexample, TerminalValue,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_route::{request::ExtentClassification, routing::Disposition};
+use fsl_route::{request::ExtentClassification, routing::RouteDisposition};
 use fsl_route::{Candidate, EvidenceKind, ManifestMembers, Mode, ProviderOrigin};
 use fsl_semantics::check::{Capability, DeclarationFamily};
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -73,15 +74,35 @@ fn assert_same_measured_record(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     assert_eq!(actual.request_index(), expected.request_index());
-    assert_eq!(actual.protocol_analysis_key(), expected.protocol_analysis_key());
-    assert!(actual.protocol_analysis_root().is_none() && expected.protocol_analysis_root().is_none());
+    assert_eq!(
+        actual.protocol_analysis_key(),
+        expected.protocol_analysis_key()
+    );
+    assert!(
+        actual.protocol_analysis_root().is_none() && expected.protocol_analysis_root().is_none()
+    );
     assert!(actual.exact_certificate().is_none() && expected.exact_certificate().is_none());
-    assert_eq!(actual.exact_certificate_document(), expected.exact_certificate_document());
-    assert_eq!(actual.exact_counterpart_document(), expected.exact_counterpart_document());
+    assert_eq!(
+        actual.exact_certificate_document(),
+        expected.exact_certificate_document()
+    );
+    assert_eq!(
+        actual.exact_counterpart_document(),
+        expected.exact_counterpart_document()
+    );
     assert_eq!(actual.warning_copy_bytes(), expected.warning_copy_bytes());
-    assert_eq!(actual.verdict_cancellation(), expected.verdict_cancellation());
-    assert_eq!(actual.replay_result().is_some(), expected.replay_result().is_some());
-    assert_eq!(actual.settled_by_disposition(), expected.settled_by_disposition());
+    assert_eq!(
+        actual.verdict_cancellation(),
+        expected.verdict_cancellation()
+    );
+    assert_eq!(
+        actual.replay_result().is_some(),
+        expected.replay_result().is_some()
+    );
+    assert_eq!(
+        actual.settled_by_disposition(),
+        expected.settled_by_disposition()
+    );
     assert_eq!(actual.disposition_detail(), expected.disposition_detail());
     let actual_terminal = actual;
     let expected_terminal = expected;
@@ -115,13 +136,16 @@ fn assert_same_limited_value(
 ) {
     assert_eq!(actual.request_index(), expected.request_index());
     assert_eq!(actual.warning_copy_bytes(), expected.warning_copy_bytes());
-    assert_eq!(actual.verdict_cancellation(), expected.verdict_cancellation());
-    assert_eq!(actual.settled_by_disposition(), expected.settled_by_disposition());
-    assert_eq!(actual.disposition_detail(), expected.disposition_detail());
     assert_eq!(
-        actual.backend(),
-        expected.backend()
+        actual.verdict_cancellation(),
+        expected.verdict_cancellation()
     );
+    assert_eq!(
+        actual.settled_by_disposition(),
+        expected.settled_by_disposition()
+    );
+    assert_eq!(actual.disposition_detail(), expected.disposition_detail());
+    assert_eq!(actual.backend(), expected.backend());
     let (
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: actual_limit,
@@ -233,7 +257,8 @@ fn three_items_give_three_records_the_first_unsupported_naming_its_kind() {
         records.iter().map(|r| r.request_index).collect::<Vec<_>>(),
         [index(0), index(1), index(2)]
     );
-    let Settlement::Disposed(unsupported) = &records[0].settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(unsupported) = &records[0].settlement
+    else {
         panic!("expected a disposition: {:?}", records[0].settlement);
     };
     assert_eq!(unsupported.kind, DispositionKind::Unsupported);
@@ -269,7 +294,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
         "",
         filament_semantic_value::checking::CheckMode::Linked,
     );
-    let mut documents = crate::counter::Documents::new(document);
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
     let initial = documents.start("binding", &[("c", 0)]);
     let subject = crate::counter::subject(
         &package,
@@ -346,7 +371,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
                 options: ItemOptions::default(),
                 form: None,
             },
-            disposition: Disposition::Supported(backend.clone()),
+            disposition: RouteDisposition::Supported(backend.clone()),
             diagnostic: None,
         })
         .collect();
@@ -542,9 +567,9 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
     let world = world("", &[("c", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let limits = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 1,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
         ..ModelCheckLimits::default()
     };
@@ -896,7 +921,7 @@ pub(crate) fn routed_service_item(world: &crate::prob_world::World) -> Negotiate
                 timed_sampling: Some(request.timed_sampling),
             })),
         },
-        disposition: Disposition::Supported(candidate),
+        disposition: RouteDisposition::Supported(candidate),
         diagnostic: None,
     }
 }
@@ -920,7 +945,7 @@ fn run_provider(
     fsl_analyze::provider::run(
         &world.package,
         &world.binding(),
-        &world.provision,
+        &world.extra.provision,
         items,
         &Engines::fsl().expect("they register"),
         limits,
@@ -991,8 +1016,11 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
          { quantile 0.95 of (accumulate duration from holds(s.phase = 1) \
          until holds(s.phase = 2) within 10) <= 2 }\n";
     let world = World::new(&prob_world::service(claim));
-    let before = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("S4 emits Service with its random parameters, reward and workload");
+    let before = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("S4 emits Service with its random parameters, reward and workload");
     assert!(!before.package().bytes().is_empty());
 
     let engines = Engines::fsl().expect("they register");
@@ -1004,7 +1032,7 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
         &world.package,
         &AnalyzeRequest {
             binding: world.binding(),
-            provision: world.provision.clone(),
+            provision: world.extra.provision.clone(),
             items: vec![routed_service_item(&world)],
             certification: Default::default(),
             invocation: None,
@@ -1020,7 +1048,7 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
     let served = fsl_analyze::provider::run(
         &world.package,
         &world.binding(),
-        &world.provision,
+        &world.extra.provision,
         &[routed_service_item(&world)],
         &engines,
         &limits,
@@ -1050,8 +1078,11 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
             fsl_replay::statistical::SampledWitnessReplay::Reproduced
         );
     }
-    let after = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("Service still emits after both provider entries settle");
+    let after = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("Service still emits after both provider entries settle");
     assert_eq!(after.package().bytes(), before.package().bytes());
 }
 
@@ -1077,7 +1108,7 @@ fn provider_entry_settles_an_incomplete_binding_per_item() {
     let records = fsl_analyze::provider::run(
         &world.package,
         &binding,
-        &world.provision,
+        &world.extra.provision,
         &[routed_service_item(&world)],
         &Engines::fsl().expect("they register"),
         &limits,
@@ -1140,7 +1171,7 @@ fn provider_entry_refuses_undeclared_population_before_running_items_in_input_or
     let records = fsl_analyze::provider::run(
         &world.package,
         &binding,
-        &world.provision,
+        &world.extra.provision,
         &[second, first],
         &Engines::fsl().expect("they register"),
         &AnalyzeLimits {
@@ -1194,7 +1225,7 @@ fn provider_entry_settles_a_zero_millisecond_deadline_as_incomplete() {
     let records = fsl_analyze::provider::run(
         &world.package,
         &world.binding(),
-        &world.provision,
+        &world.extra.provision,
         &[routed_service_item(&world)],
         &Engines::fsl().expect("they register"),
         &AnalyzeLimits {
@@ -1439,7 +1470,7 @@ fn analyze_joins_required_items_to_the_aggregate() {
             &world.package,
             &AnalyzeRequest {
                 binding: world.binding(),
-                provision: world.provision.clone(),
+                provision: world.extra.provision.clone(),
                 items,
                 certification: Default::default(),
                 invocation: None,

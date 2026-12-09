@@ -34,7 +34,7 @@ fn document() -> Vec<u8> {
 
 /// The unit selecting `profile` as `t`, the time source `source` and the
 /// clause `Bound` over the ConfigVersion model subject.
-fn unit(profile: &str, source: &str) -> String {
+pub(super) fn unit(profile: &str, source: &str) -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -111,12 +111,12 @@ fn member<'n>(node: &'n Value, name: &str) -> &'n Value {
 }
 
 /// The emission of the Timed unit with no clock selection supplied.
-fn emitted(unit: &str) -> (Emission, Value) {
+pub(super) fn emitted(unit: &str) -> (Emission, Value) {
     let (graph, owner) = prepared(unit);
     let package = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
     let emission = package
         .original_source_operation()
-        .and_then(|mut operation| operation.emit_checked(ceiling()))
+        .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(ceiling())))
         .expect("the package emits");
     assert_eq!(emission.omitted, []);
     let wire = wire(&emission);

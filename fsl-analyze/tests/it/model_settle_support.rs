@@ -5,10 +5,12 @@
 )]
 //! Shared model replay helpers used by integration test targets.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use std::borrow::Borrow;
 
 use crate::counter::{
-    document, package_with_mode, subject, unit_text, universe, Documents, Letters, UNLIMITED,
+    document, package_with_mode, subject, unit_text, universe, Letters, UNLIMITED,
 };
 use filament_exact::{Cancel, Identifier, NodeKey, Origin, Role};
 use filament_semantic_value::checking::CheckMode;
@@ -83,7 +85,7 @@ pub(crate) const NO_ATOMS: Letters = Letters { atom: |_| None };
 /// engine's deadlock-freedom outcome over universe `{c}`.
 pub(crate) struct Case {
     pub(crate) unit: Vec<u8>,
-    pub(crate) documents: Documents,
+    pub(crate) documents: ModelDocuments,
     pub(crate) initial: Vec<fsl_semantics::model::observation::DocumentRef>,
     pub(crate) checked: CheckedPackage,
     pub(crate) outcome: ModelCheckOutcome,
@@ -165,7 +167,7 @@ fn case_in_mode(body: &str, values: &[i64], mode: CheckMode) -> Case {
     let document = document(false);
     let unit = unit_text(body).into_bytes();
     let checked = package_with_mode(&document, body, mode);
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let initial: Vec<_> = values
         .iter()
         .enumerate()
@@ -271,10 +273,13 @@ pub(crate) fn request<'a>(
     for (_, bytes) in snapshots {
         documents.push(bytes.clone());
     }
-    let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
+    let emission = fsl_package::emit(
         checked,
-        temporal_clock_selections,
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(temporal_clock_selections),
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        }
+        .through_original_operation(),
     )
     .expect("the original checked replay package emits");
     ReplayRequestWire {

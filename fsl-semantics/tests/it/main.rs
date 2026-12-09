@@ -48,6 +48,8 @@ mod hyper_clauses;
 mod ieee_profiles;
 mod import_view_names;
 mod imported_call;
+#[cfg(feature = "test-support")]
+mod induction_declarations;
 mod integer_division;
 mod interval_soundness;
 mod library_resolution;
@@ -152,8 +154,6 @@ mod tc235_k2;
 mod temporal_clock_names;
 #[cfg(feature = "test-support")]
 mod temporal_fairness;
-#[cfg(feature = "test-support")]
-mod induction_declarations;
 mod terminal_declarations;
 mod text_to_number;
 #[cfg(feature = "test-support")]
@@ -194,11 +194,13 @@ pub(crate) fn package_input<'a>(
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| "fixture has no package.identity".to_owned())?
             .to_owned();
-        input.insert(
-            identity,
-            ModelPackageDocument::from_value(value),
-            bytes.len() as u64,
-        )?;
+        input
+            .insert(
+                identity,
+                ModelPackageDocument::from_value(value),
+                bytes.len() as u64,
+            )
+            .map_err(|duplicate| duplicate.to_string())?;
     }
     Ok(input)
 }

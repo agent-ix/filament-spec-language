@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Original private FR114 model view and source generator, owned by its tests.
 /// The original two protocols sharing an ordinary binder name.
-pub fn shared_binder_protocols() -> String {
+pub(super) fn shared_binder_protocols() -> String {
     let first =
         attempt_flow("First", "").replacen("as (tried: Boolean)", "as (shared: Boolean)", 1);
     let second =
@@ -19,7 +19,7 @@ use filament_checked::key::DeclarationKey;
 use semantics::model::normalize::{normalize, NormalizeOutcome};
 
 /// The owning protocol test's original native header.
-pub const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
+pub(super) const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     profile t = \"filament.temporal.infinite-trace/v1\";\n\
     profile e = \"filament.temporal.event-position.false-extension/v1\";\n\
@@ -34,7 +34,7 @@ pub const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// which now runs for every protocol) resolves rather than refusing at
 /// assembly. This module's FR-113 tests still exercise anchor
 /// resolution and binder shadowing only; FR-114 touches neither.
-pub fn m_actor_model() -> SelectedModel {
+pub(super) fn m_actor_model() -> SelectedModel {
     let key = |name: &str| DeclarationKey {
         package: "example/protocol-fixture".to_owned(),
         node: format!("ix://example/protocol-fixture/{name}"),
@@ -139,7 +139,7 @@ pub fn m_actor_model() -> SelectedModel {
 /// full (`super::content`): one role, a `run sequence` holding one
 /// `attempt` of `M::Actor::op` with `contracts [contracts]`, and a
 /// `finish`, every body the bare literal `true`.
-pub fn attempt_flow(name: &str, contracts: &str) -> String {
+pub(super) fn attempt_flow(name: &str, contracts: &str) -> String {
     format!(
         "protocol {name} using pp over (input: M::Actor) on origin {{\n\
          role R on M::Actor;\n\

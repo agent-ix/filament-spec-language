@@ -150,7 +150,7 @@ above.
   checked-in to pad this list.
 - Wire-totality: `fsl-package/src/emit/tests.rs`'s
   `a_function_identity_survives_emission_and_the_i2_read` asserts the real
-  `fsl_package::emit_checked`/I2 round trip recovers the minted identity, and
+  `fsl_package::emit`/I2 round trip recovers the minted identity, and
   `fsl-semantics/src/family/mod.rs`'s own `FamilyKind` `match`es (the
   seam-probe target above) have no `_` arm.
 - Backend-absence corpus: not applicable -- function declaration and
@@ -160,7 +160,7 @@ above.
   test category for real.
 
 **Required conversions, as delivered:**
-- v2 emitter: `fsl_package::emit_checked`, over the S4-linked
+- v2 emitter: `fsl_package::emit`, over the S4-linked
   `CheckedPackage` (`fsl-package/src/emit.rs`). `FamilyContract::package`
   (and `ValueFunctionFamily`'s implementation of it) is deleted (PR #262
   review, findings F1/F2 -- see the entry below): the family's own

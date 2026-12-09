@@ -2909,8 +2909,11 @@ mod tests {
             universes(),
         ))
         .expect("actual source model system");
-        let emission = fsl_package::emit_checked_for_fixture(checked, EmitLimits::new(16_777_216))
-            .expect("genuine source emission");
+        let emission = fsl_package::emit(
+            checked,
+            &fsl_package::EmitRequest::original(EmitLimits::new(16_777_216)),
+        )
+        .expect("genuine source emission");
         let read = fsl_package::read_evaluation_emission(
             checked,
             &emission,
@@ -4027,8 +4030,11 @@ mod tests {
             Err(ReferenceCatalogError::Denied(_))
         ));
 
-        let emission =
-            fsl_package::emit_checked_for_fixture(checked, EmitLimits::new(16_777_216)).unwrap();
+        let emission = fsl_package::emit(
+            checked,
+            &fsl_package::EmitRequest::original(EmitLimits::new(16_777_216)),
+        )
+        .unwrap();
         let read = fsl_package::read_evaluation_emission(
             checked,
             &emission,

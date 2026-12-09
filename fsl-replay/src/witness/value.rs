@@ -547,7 +547,7 @@ impl Clone for WitnessValue {
 impl Drop for WitnessValue {
     #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, Self::take_children);
+        filament_walk::drop_children(self, Self::take_children);
     }
 }
 

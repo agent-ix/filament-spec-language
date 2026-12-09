@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use super::TransitionIdentity;
 use crate::outcome::WireLocus;
-use fsl_foundation::RequestIndex;
+use fsl_foundation::{Code, RequestIndex};
 
 pub use fsl_foundation::budget::{DiagnosticItemContext, DiagnosticReadContext};
 
@@ -255,7 +255,80 @@ fn registered_native_pair(code: &str, cause: &str) -> bool {
     .into_iter()
     .flatten()
     .any(|pair| pair.code() == code && pair.cause() == cause)
-        || crate::spine::kernel_diagnostic_pair(code, cause)
+        || kernel_diagnostic_pair(code, cause)
+}
+
+/// FR-096's kernel rows always carry a located record and these catalog
+/// fields. Family causes without a row have no fields; their optional
+/// location cannot be inferred from their code alone.
+#[ix_trace_rs::string_edge]
+fn kernel_fields(code: &str) -> Option<&'static [&'static str]> {
+    match code {
+        "cardinality_out_of_bound" => Some(&["collection", "bound", "count"]),
+        "foreign_reference" => Some(&["required", "supplied"]),
+        "inexact_decimal"
+        | "inexact_conversion"
+        | "decimal_out_of_domain"
+        | "division_out_of_domain"
+        | "modulo_out_of_domain"
+        | "text_length_out_of_domain"
+        | "integer_out_of_domain"
+        | "rational_out_of_domain"
+        | "ieee_rational_out_of_domain" => Some(&["expected"]),
+        "ieee_not_exact" => Some(&["expected", "flags"]),
+        "ieee_nan_payload_not_representable" => Some(&["expected", "actual"]),
+        _ => None,
+    }
+}
+
+#[ix_trace_rs::string_edge]
+fn kernel_causes(code: &str) -> Option<&'static [&'static str]> {
+    match code {
+        "cardinality_out_of_bound" => Some(&["above-maximum", "below-minimum"]),
+        "foreign_reference" => Some(&["foreign-universe"]),
+        "inexact_decimal" => Some(&["nonzero-discarded-digit"]),
+        "inexact_conversion" => Some(&["inexact-conversion"]),
+        "division_out_of_domain" => Some(&["quotient-outside-domain", "remainder-outside-domain"]),
+        "ieee_not_exact" => Some(&["rounding-required"]),
+        "ieee_nan_payload_not_representable" => Some(&["payload-exceeds-target"]),
+        "decimal_out_of_domain"
+        | "modulo_out_of_domain"
+        | "text_length_out_of_domain"
+        | "integer_out_of_domain"
+        | "rational_out_of_domain"
+        | "ieee_rational_out_of_domain" => Some(&["outside-domain"]),
+        _ => None,
+    }
+}
+
+/// Reuse the native kernel diagnostic owner's closed cause rows.
+#[implements("FSpec-FR-331-AC-80")]
+pub(crate) fn kernel_diagnostic_pair(code: &str, cause: &str) -> bool {
+    kernel_causes(code).is_some_and(|causes| causes.contains(&cause))
+}
+
+/// Required catalog-owned kernel payload names, shared by both native readers.
+#[implements("FSpec-FR-331-AC-80")]
+pub(crate) fn kernel_diagnostic_fields(code: &str) -> Option<&'static [&'static str]> {
+    kernel_fields(code)
+}
+
+/// Classify a request output-owner denial with its existing native catalog pair.
+///
+/// Callers retain the original failure separately when the diagnostic needs
+/// its work/output counters or requested amount.
+#[must_use]
+pub fn output_admission_catalog(
+    failure: &fsl_foundation::budget::OutputAdmissionFailure,
+) -> (Code, &'static str) {
+    match failure {
+        fsl_foundation::budget::OutputAdmissionFailure::Work { .. } => {
+            (Code::ResourceExhausted, "insufficient-next-charge")
+        }
+        fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => {
+            (Code::StageLimitExceeded, "output-bytes-exceeded")
+        }
+    }
 }
 
 /// A producer stream shared by the native model record and terminal projection.
@@ -316,11 +389,9 @@ impl DiagnosticStreamReservation {
     /// Reserve the ordinary shared stream plus one additional Arc handle for
     /// the original recording observation, from the same diagnostic owner.
     #[implements("FR-226-AC-13", "FR-621-AC-36", "FR-621-AC-42")]
-    pub fn new_for_recording_observation(
-        owner: &DiagnosticBudget,
-    ) -> Result<Self, BudgetStop> {
-        let observation_handle = u64::try_from(std::mem::size_of::<Arc<NativeStream>>())
-            .unwrap_or(u64::MAX);
+    pub fn new_for_recording_observation(owner: &DiagnosticBudget) -> Result<Self, BudgetStop> {
+        let observation_handle =
+            u64::try_from(std::mem::size_of::<Arc<NativeStream>>()).unwrap_or(u64::MAX);
         owner.retain(Self::retained_bytes().saturating_add(observation_handle))?;
         Ok(Self {
             _private: (),
@@ -412,7 +483,7 @@ impl RecordedDiagnosticStream {
                         cause: cause.into(),
                     });
                 }
-                if crate::spine::kernel_diagnostic_fields(code).is_some_and(|fields| {
+                if kernel_diagnostic_fields(code).is_some_and(|fields| {
                     fields
                         .iter()
                         .any(|name| !diagnostic.catalog_detail_is_text(name))

@@ -12,7 +12,7 @@
 //! snapshots and protocol subjects the protocol tests build from it.
 
 use filament_semantic_value::checking::CheckMode;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
 use filament_checked::key::DeclarationKey;
@@ -33,11 +33,12 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_semantics::check::{PackageDeclarations, TemporalProfile};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;
+use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 
 pub(crate) const PACKAGE: &str = "test/fill";
 
@@ -531,36 +532,16 @@ fn declarations_from_packages(
     package_name: &str,
     text: &str,
 ) -> PackageDeclarations {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        SourceIdentity::new("agent-ix", "counter"),
-        "counter.native",
-        text.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(
-        parsed.is_admissible(),
-        "S1: {text}: {:?}",
-        parsed.diagnostics()
-    );
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
+    shared_world::declarations(
+        text,
+        &UnitSource {
+            authority: "agent-ix",
+            identity: "counter",
+            path: "counter.native",
+        },
+        package_name,
         &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
-    })
-    .expect("the operation clauses parse");
-    PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        package_name.to_owned(),
-        built,
-        models,
+        OperationClauses::Parsed,
         Vec::new(),
     )
     .expect("the unit assembles")
@@ -588,42 +569,7 @@ pub(crate) fn package_with_documents(
 /// Runtime fixtures use this when they exercise interpreter behavior that
 /// the finite-global wire profile does not emit.
 pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedPackage {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let document = document();
-    let text = unit_text_with(PROTOCOL_PROFILE, body);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        SourceIdentity::new("agent-ix", "counter"),
-        "counter.native",
-        text.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(
-        parsed.is_admissible(),
-        "S1: {text}: {:?}",
-        parsed.diagnostics()
-    );
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
-        &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
-    })
-    .expect("the operation clauses parse");
-    let mut declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "package".to_owned(),
-        built,
-        models,
-        Vec::new(),
-    )
-    .expect("the unit assembles");
+    let mut declarations = declarations_over(document(), "package", PROTOCOL_PROFILE, body);
     declarations
         .profile_selections
         .retain(|selection| selection.selection.alias != "pp");
@@ -682,23 +628,24 @@ pub(crate) fn fill_unit(two_pre: &str, members: &str) -> String {
     contracts(two_pre) + &protocol("Fill", members, &fill_run(), "d")
 }
 
-/// A subject's documents: the domain package and the snapshots.
-pub(crate) struct Documents {
-    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
-    pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
+/// The documents of a subject over [`document`].
+pub(crate) fn documents() -> ModelDocuments {
+    ModelDocuments::new(document())
 }
 
-impl Documents {
-    pub(crate) fn new() -> Self {
-        Self {
-            packages: fsl_model_intake::package_input([document().as_slice()]).unwrap(),
-            snapshots: BTreeMap::new(),
-        }
-    }
-
+/// The `cells` snapshots of a subject's documents.
+pub(crate) trait CellStarts {
     /// An initialization snapshot named `name` of the cells `objects`, each
     /// `(key, v)` with `w = 0`, provisioned here.
-    pub(crate) fn start(&mut self, name: &str, objects: &[(&str, i64)]) -> DocumentRef {
+    fn start(&mut self, name: &str, objects: &[(&str, i64)]) -> DocumentRef;
+
+    /// An initialization snapshot named `name` of the cells `objects`, each
+    /// `(key, v, w)`, provisioned here.
+    fn start_cells(&mut self, name: &str, objects: &[(&str, i64, i64)]) -> DocumentRef;
+}
+
+impl CellStarts for ModelDocuments {
+    fn start(&mut self, name: &str, objects: &[(&str, i64)]) -> DocumentRef {
         let cells: Vec<(&str, i64, i64)> = objects
             .iter()
             .map(|(key, value)| (*key, *value, 0))
@@ -706,9 +653,7 @@ impl Documents {
         self.start_cells(name, &cells)
     }
 
-    /// An initialization snapshot named `name` of the cells `objects`, each
-    /// `(key, v, w)`, provisioned here.
-    pub(crate) fn start_cells(&mut self, name: &str, objects: &[(&str, i64, i64)]) -> DocumentRef {
+    fn start_cells(&mut self, name: &str, objects: &[(&str, i64, i64)]) -> DocumentRef {
         let objects: Vec<Json> = objects
             .iter()
             .map(|(key, value, weight)| {
@@ -717,26 +662,14 @@ impl Documents {
                         "w": {"integer": weight.to_string()}}})
             })
             .collect();
-        let header = json!({"identity": PACKAGE});
-        let document = json!({
-            "format": "filament.state.snapshot/v1",
-            "identity": {"authority": "test", "identity": name},
-            "observation": "current", "model": header,
-            "anchor": {"kind": "initialization", "name": "start"},
-            "populations": [{"population": ident("cells"), "complete": true,
-                "objects": objects},
-                {"population": ident("idles"), "complete": true, "objects": []}],
-        });
-        let bytes = document.to_string().into_bytes();
-        self.snapshots.insert(
-            fsl_semantics::model::observation::document_reference(&bytes)
-                .expect("a document names itself"),
-            bytes,
-        );
-        DocumentRef {
-            authority: "test".to_owned(),
-            identity: name.to_owned(),
-        }
+        self.write(
+            name,
+            PACKAGE,
+            vec![
+                json!({"population": ident("cells"), "complete": true, "objects": objects}),
+                json!({"population": ident("idles"), "complete": true, "objects": []}),
+            ],
+        )
     }
 }
 
@@ -765,7 +698,7 @@ pub(crate) fn universe(keys: &[&str]) -> Vec<PopulationUniverse> {
 /// The model subject over `package` from `initial` with universe `keys`.
 pub(crate) fn model_subject<'a>(
     package: &'a CheckedPackage,
-    documents: &'a Documents,
+    documents: &'a ModelDocuments,
     initial: Vec<DocumentRef>,
     keys: &[&str],
 ) -> ModelSubject<'a> {
@@ -792,7 +725,7 @@ pub(crate) fn model_subject<'a>(
 /// cell `over` and `w` bound to the model.
 pub(crate) fn subject<'a>(
     package: &'a CheckedPackage,
-    documents: &'a Documents,
+    documents: &'a ModelDocuments,
     initial: Vec<DocumentRef>,
     protocol: &str,
     over: &str,
@@ -857,7 +790,7 @@ pub(crate) fn compiled_with(
     body: &str,
 ) -> Result<fsl_replay::CompiledPackage, fsl_replay::ReplayRefusal> {
     let document = document();
-    fsl_replay::compile_package(
+    fsl_replay::compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("agent-ix", "counter"),
             package_name: "package".to_owned(),
@@ -869,7 +802,7 @@ pub(crate) fn compiled_with(
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
-    )
+    ))
 }
 
 /// One materialized reachable state for tests that inspect protocol payloads.
@@ -905,7 +838,7 @@ macro_rules! explored {
                 worker_limit: NonZeroUsize,
             ) -> Reachable<Self> {
                 system
-                    .reachable(worker_limit, fsl_eval::simulation::Limits::default().max_states)
+                    .reachable(worker_limit, fsl_eval::simulation::ExplorationLimits::default().max_states)
                     .expect("the reachable states")
             }
         }

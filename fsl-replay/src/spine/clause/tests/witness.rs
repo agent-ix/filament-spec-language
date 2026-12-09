@@ -19,14 +19,12 @@ use crate::result::{DecidingElement, SeparatingWitnessRecord};
 use crate::witness::{derive_separating_witness, Derived};
 use crate::{
     DisagreementCause, InputSettlement, ObservationIdentity, ReplayRefusal, ReplayResult,
-    ReplaySource, RuntimeValuePath, SeparationReason, SeparationStep, StateClauseCounterexample,
-    StateClauseReplayResult, ValuePathStep, ValuePathSubject, Verdict, WitnessEnvelope,
-    WitnessFailure, WitnessSettlement,
+    ReplayResultVerdict, ReplaySource, RuntimeValuePath, SeparationReason, SeparationStep,
+    StateClauseCounterexample, StateClauseReplayResult, ValuePathStep, ValuePathSubject,
+    WitnessEnvelope, WitnessFailure, WitnessSettlement,
 };
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind};
-use filament_semantic_value::catalog::Category;
-use filament_semantic_value::checking::CheckMode;
-use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::{catalog::Category, checking::CheckMode, provenance::OccurrenceKey};
 use fsl_eval::value::ClauseEvaluation;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm, Operator};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -3319,8 +3317,8 @@ fn tc_3121_absent_comparison_record_is_no_value_one_unit_below_need() {
     assert!(disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::NoValue {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
         }),
         &mut comparison_owner
     ));
@@ -3422,7 +3420,8 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
     );
     let mut stale_packet = envelope
         .expect("the stale-node source envelope reconstructs")
-        .to_packet();
+        .to_packet()
+        .expect("external target encodes");
     stale_packet.clause_node = Some(
         unit.compiled
             .package
@@ -4050,7 +4049,7 @@ fn tc_744_a_mismatch_holds_both_records_and_no_result_record() {
         },
     );
     let unit = witness_replay_unit(&["AllBelow"]);
-    let violation = Verdict::from_category(Category::Violation);
+    let violation = ReplayResultVerdict::from_category(Category::Violation);
     let derived = all_below_record(&unit);
     for given in [Some(after_stop_record(&unit)), None] {
         let result = replay_with(&unit, "AllBelow", given.clone(), witness_source()).unwrap();
@@ -4258,7 +4257,7 @@ fn text(payload: &str) -> Value {
 
 /// A `Witness` cause whose `given` record decides on `element`.
 fn cause_deciding(unit: &Unit, element: Value) -> DisagreementCause {
-    let violation = Verdict::from_category(Category::Violation);
+    let violation = ReplayResultVerdict::from_category(Category::Violation);
     DisagreementCause::Witness {
         proved: violation,
         replayed: violation,
@@ -4317,7 +4316,7 @@ fn a_100000_deep_deciding_element_round_trips_on_a_small_stack() {
                     ("record value", deep_record, r#""slot":"present""#, DEEP),
                 ];
                 for (label, element, level, levels) in elements {
-                    let violation = Verdict::from_category(Category::Violation);
+                    let violation = ReplayResultVerdict::from_category(Category::Violation);
                     let cause = DisagreementCause::Witness {
                         proved: violation,
                         replayed: violation,
@@ -4678,7 +4677,7 @@ fn tc_744_member_option_value_and_field_steps_round_trip() {
     );
     let unit = witness_unit();
     let package = &unit.compiled.package;
-    let violation = Verdict::from_category(Category::Violation);
+    let violation = ReplayResultVerdict::from_category(Category::Violation);
     let mut record = all_below_record(&unit);
     record.value_path.steps = vec![
         ValuePathStep::Member("record".to_owned()),
@@ -4741,7 +4740,7 @@ fn tc_744_a_refusal_reads_only_catalog_spellings() {
     );
     let unit = witness_unit();
     let package = &unit.compiled.package;
-    let violation = Verdict::from_category(Category::Violation);
+    let violation = ReplayResultVerdict::from_category(Category::Violation);
     let cause = DisagreementCause::Witness {
         proved: violation,
         replayed: violation,
@@ -4850,7 +4849,7 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
     use crate::result::CauseCodecError;
     let unit = codec_unit();
     let package = &unit.compiled.package;
-    let violation = Verdict::from_category(Category::Violation);
+    let violation = ReplayResultVerdict::from_category(Category::Violation);
     let cause = |record: SeparatingWitnessRecord| DisagreementCause::Witness {
         proved: violation,
         replayed: violation,

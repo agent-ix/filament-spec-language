@@ -17,6 +17,22 @@ pub struct Policy {
     external: Vec<String>,
     governed_prefixes: Vec<String>,
     packages: Vec<PackageRule>,
+    #[serde(default)]
+    module_rules: Vec<ModuleRule>,
+}
+
+/// One module tree and its shrink-only upward/sideways reference counts.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleRule {
+    /// Stable name shown in the report.
+    pub name: String,
+    /// Plan whose module ownership and ranks classify the source tree.
+    pub plan: String,
+    /// Maximum upward references observed at the baseline.
+    pub upward: usize,
+    /// Maximum sideways references observed at the baseline.
+    pub sideways: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +88,18 @@ impl Policy {
             return Err(invalid(
                 "empty packages or governed prefix in layering policy",
             ));
+        }
+        let mut module_names = BTreeSet::new();
+        for rule in &policy.module_rules {
+            if rule.name.is_empty()
+                || rule.plan.is_empty()
+                || !module_names.insert(rule.name.as_str())
+            {
+                return Err(invalid(format!(
+                    "duplicate or empty module-direction rule {}",
+                    rule.name
+                )));
+            }
         }
         for rule in &policy.packages {
             for (kind, edges) in [
@@ -130,6 +158,14 @@ impl Policy {
         Self::parse(&text)
     }
 
+    /// The layer the policy gives `package`, if it has a row.
+    pub fn layer(&self, package: &str) -> Option<&str> {
+        self.packages
+            .iter()
+            .find(|rule| rule.name == package)
+            .map(|rule| rule.layer.as_str())
+    }
+
     /// Qualified-core package names, shared by direction and ambient checks.
     #[implements("FR-059-AC-12")]
     pub fn core_crates(&self) -> impl Iterator<Item = &str> {
@@ -137,6 +173,12 @@ impl Policy {
             .iter()
             .filter(|rule| rule.core)
             .map(|rule| rule.name.as_str())
+    }
+
+    /// Module-level direction rules checked by the layering command.
+    #[implements("FR-059-AC-20")]
+    pub fn module_rules(&self) -> &[ModuleRule] {
+        &self.module_rules
     }
 
     fn governed(&self, name: &str, known: &BTreeSet<&str>) -> bool {

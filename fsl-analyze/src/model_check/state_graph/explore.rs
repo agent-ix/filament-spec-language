@@ -60,6 +60,7 @@ use super::{
 };
 use crate::model_check::check::{fault, widen, EN1_STATE_OVERHEAD_BYTES};
 use crate::model_check::fingerprint::fingerprint;
+use crate::model_check::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use crate::model_check::initial::{admit_initial, Refused};
 use crate::model_check::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use crate::model_check::FingerprintOptions;
@@ -555,21 +556,24 @@ impl Exploration<'_, '_, '_> {
                 .map_err(ModelCheckRefusal::SpillStorage)?;
             return self.finish(walk);
         }
-        while let Some(at) = walk
-            .queue
-            .pop_front()
-            .map_err(ModelCheckRefusal::SpillStorage)?
-        {
+        drive_fifo(|| -> Result<bool, ModelCheckRefusal> {
+            let Some(at) = walk
+                .queue
+                .pop_front()
+                .map_err(ModelCheckRefusal::SpillStorage)?
+            else {
+                return Ok(false);
+            };
             match self.visit(&mut walk, at, &mut known, accounting.as_deref_mut())? {
-                Ok(()) => {}
+                Ok(()) => Ok(true),
                 Err(halt) => {
                     super::capture_stop(accounting.as_deref_mut(), &halt);
                     walk.halt(at);
                     walk.graph.end = halt.into_end(output_owner)?;
-                    break;
+                    Ok(false)
                 }
             }
-        }
+        })?;
         known.close().map_err(ModelCheckRefusal::SpillStorage)?;
         walk.queue
             .close()
@@ -580,6 +584,7 @@ impl Exploration<'_, '_, '_> {
     /// Label and expand node `at`.
     #[implements(
         "FR-101-AC-1",
+        "FR-126-AC-26",
         "FR-126-AC-32",
         "FR-167-AC-7",
         "FR-168-AC-11",
@@ -610,31 +615,9 @@ impl Exploration<'_, '_, '_> {
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
         let state_key = self.system.canonical_state_key(&state)?;
-        let mut keys = Vec::new();
-        let mut predicates = Vec::new();
-        for view in self.views.iter().flatten() {
-            for (role, claim) in &view.predicates {
-                if let Some(claim) = claim {
-                    keys.push((view.item, view.instance, *role));
-                    predicates.push((*claim, *role, view.over.as_ref()));
-                }
-            }
+        if let Err(halt) = self.label_node(walk, at, &state)? {
+            return Ok(Err(halt));
         }
-        let readings = match self.system.state_graph_predicates(&state, &predicates) {
-            Ok(readings) => readings,
-            Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
-        };
-        let labels = keys
-            .into_iter()
-            .zip(readings)
-            .map(|((item, instance, role), reading)| PredicateLabel {
-                item,
-                instance,
-                role,
-                reading,
-            })
-            .collect();
-        walk.graph.nodes[at].labels = labels;
         if let Some(name) = self.constraint {
             match self.system.constraint_value(&state, name) {
                 Ok(ConstraintValue::Holds) => {}
@@ -828,9 +811,21 @@ impl Exploration<'_, '_, '_> {
                 )));
             }
             let edge = walk.transitions;
-            let existing_target = known
-                .get(&identity)
-                .map_err(ModelCheckRefusal::SpillStorage)?;
+            let admission = admit_candidate(
+                known,
+                &identity,
+                walk.graph.nodes.len(),
+                self.limits.limits.max_states,
+                false,
+                || state,
+            )
+            .map_err(ModelCheckRefusal::SpillStorage)?;
+            let existing_target = match &admission {
+                CandidateAdmission::Existing(node) => Some(*node),
+                CandidateAdmission::New(_)
+                | CandidateAdmission::ExistingAndNew(_, _)
+                | CandidateAdmission::OverLimit => None,
+            };
             // Path-only deadlock runs need a transition only for a state's
             // first-discovery parent link. Do not retain distinct identities
             // for back, self, or other non-tree edges.
@@ -839,15 +834,15 @@ impl Exploration<'_, '_, '_> {
             } else {
                 None
             };
-            let target = match existing_target {
-                Some(node) => node,
-                None => {
-                    if walk.graph.nodes.len() >= self.limits.limits.max_states {
-                        return Ok(Err(stopped(
-                            ModelCheckLimit::MaxStates,
-                            widen(self.limits.limits.max_states),
-                        )));
-                    }
+            let target = match admission {
+                CandidateAdmission::Existing(node) => node,
+                CandidateAdmission::OverLimit => {
+                    return Ok(Err(stopped(
+                        ModelCheckLimit::MaxStates,
+                        widen(self.limits.limits.max_states),
+                    )));
+                }
+                CandidateAdmission::New(state) => {
                     if let Some(halt) = self.retain_successor(key.as_bytes().len()) {
                         return Ok(Err(halt));
                     }
@@ -879,6 +874,9 @@ impl Exploration<'_, '_, '_> {
                         .map_err(ModelCheckRefusal::SpillStorage)?;
                     node
                 }
+                CandidateAdmission::ExistingAndNew(_, _) => {
+                    return Err(fault("state-graph-does-not-retain-existing-candidates"));
+                }
             };
             walk.transitions += 1;
             if !walk.path_only {
@@ -891,6 +889,46 @@ impl Exploration<'_, '_, '_> {
                 walk.graph.outgoing[at].push(edge);
             }
         }
+        Ok(Ok(()))
+    }
+
+    #[implements(
+        "FR-167-AC-7",
+        "FR-168-AC-11",
+        "FR-168-AC-12",
+        "FR-168-AC-13",
+        "FR-168-AC-16"
+    )]
+    fn label_node(
+        &self,
+        walk: &mut Walk,
+        at: usize,
+        state: &ModelSimState,
+    ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
+        let mut keys = Vec::new();
+        let mut predicates = Vec::new();
+        for view in self.views.iter().flatten() {
+            for (role, claim) in &view.predicates {
+                if let Some(claim) = claim {
+                    keys.push((view.item, view.instance, *role));
+                    predicates.push((*claim, *role, view.over.as_ref()));
+                }
+            }
+        }
+        let readings = match self.system.state_graph_predicates(state, &predicates) {
+            Ok(readings) => readings,
+            Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+        };
+        walk.graph.nodes[at].labels = keys
+            .into_iter()
+            .zip(readings)
+            .map(|((item, instance, role), reading)| PredicateLabel {
+                item,
+                instance,
+                role,
+                reading,
+            })
+            .collect();
         Ok(Ok(()))
     }
 

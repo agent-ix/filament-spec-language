@@ -86,8 +86,11 @@ fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
             )
             .expect("the unit checks"),
     );
-    let emission =
-        crate::emit_checked(&checked, crate::EmitLimits::fixture()).expect("the declarations emit");
+    let emission = crate::emit(
+        &checked,
+        &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+    )
+    .expect("the declarations emit");
     let package = crate::package_admission::admit_checked_package(
         emission.package().bytes(),
         &Default::default(),

@@ -1182,6 +1182,22 @@ fn refuse_repeated_identity(
     Ok(())
 }
 
+/// Refuse a field and operation of one owner that share an identity.
+#[implements("FR-056-AC-30", "FSpec-FR-154-AC-13")]
+fn refuse_shared_field_operation_identity(
+    package: &str,
+    fields: &[Value],
+    fields_at: &str,
+    operations: &[Value],
+    operations_at: &str,
+) -> Result<(), ModelRefusal> {
+    refuse_repeated_identity(
+        package,
+        &[(fields, fields_at), (operations, operations_at)],
+        None,
+    )
+}
+
 /// Refuses the second of two operations of one owner that share a `name`
 /// under distinct identities, naming both, after checking repeated identities.
 /// Runs before any operation is read so the
@@ -2384,10 +2400,12 @@ pub(super) fn read_object_type(
     let fields = ctx.array_field("fields")?;
     let operations_at = format!("{at}.operations");
     let operations = ctx.array_field("operations")?;
-    refuse_repeated_identity(
+    refuse_shared_field_operation_identity(
         package,
-        &[(fields, &fields_at), (operations, &operations_at)],
-        None,
+        fields,
+        &fields_at,
+        operations,
+        &operations_at,
     )?;
     for (position, field) in fields.iter().enumerate() {
         records.push(DomainPackageRecord::FieldMember(read_field_member(
@@ -2448,7 +2466,7 @@ pub(super) fn read_object_type(
     clippy::too_many_arguments,
     reason = "record intake shares the document's identity context and distinct output collections"
 )]
-#[implements("FR-512-AC-4")]
+#[implements("FR-512-AC-4", "FR-056-AC-30", "FSpec-FR-154-AC-13")]
 pub(super) fn read_record_value_type(
     package: &str,
     type_value: &Value,
@@ -2488,6 +2506,20 @@ pub(super) fn read_record_value_type(
         }
     }
     let fields = ctx.array_field("fields")?;
+    let fields_at = format!("{at}.fields");
+    let operations_at = format!("{at}.operations");
+    let operations = ctx.array_field("operations")?;
+    if names == OperationNames::Validated {
+        refuse_shared_field_operation_identity(
+            package,
+            fields,
+            &fields_at,
+            operations,
+            &operations_at,
+        )?;
+    } else {
+        refuse_repeated_identity(package, &[(fields, &fields_at)], None)?;
+    }
     records.push(DomainPackageRecord::RecordValueType(
         RecordValueTypeRecord {
             key: declaration_key(package, node),
@@ -2495,7 +2527,6 @@ pub(super) fn read_record_value_type(
             supertypes,
         },
     ));
-    let fields_at = format!("{at}.fields");
     for (position, field) in fields.iter().enumerate() {
         records.push(DomainPackageRecord::FieldMember(read_field_member(
             package,
@@ -2505,10 +2536,7 @@ pub(super) fn read_record_value_type(
             position,
         )?));
     }
-    let operations_at = format!("{at}.operations");
-    let operations = ctx.array_field("operations")?;
     if names == OperationNames::Validated {
-        refuse_repeated_identity(package, &[(operations, &operations_at)], None)?;
         refuse_repeated_operation_name(package, operations, &operations_at)?;
     }
     for (position, operation) in operations.iter().enumerate() {
@@ -3030,17 +3058,16 @@ fn read_rational_value_type(
         }
     }
 
+    let mut found = Vec::new();
     for keyword in KEYWORDS {
-        if !seen.contains_key(keyword) {
+        let Some(entry) = seen.get(keyword) else {
             return Err(ctx.malformed_in("constraints", format!("{keyword}: missing")));
-        }
+        };
+        found.push((keyword, entry));
     }
 
     let mut bounds = [0_i64; 4];
-    for (index, keyword) in KEYWORDS.into_iter().enumerate() {
-        let (constraint, constraint_at) = seen
-            .get(keyword)
-            .expect("all required Rational constraints were checked above");
+    for (index, (keyword, (constraint, constraint_at))) in found.into_iter().enumerate() {
         let operands = constraint.get("operands");
         let value = operands
             .filter(|operands| {
@@ -5640,6 +5667,37 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
                         }
                         _ => None,
                     });
+                    let mut allowed_owners = HashSet::from([event.key.node.as_str()]);
+                    let mut pending = event
+                        .supertypes
+                        .iter()
+                        .map(|supertype| supertype.node.as_str())
+                        .collect::<Vec<_>>();
+                    while let Some(owner) = pending.pop() {
+                        if allowed_owners.contains(owner) {
+                            continue;
+                        }
+                        if let Some(DomainPackageRecord::EventType(parent)) = record_for(owner) {
+                            allowed_owners.insert(owner);
+                            pending.extend(
+                                parent.supertypes.iter().map(|parent| parent.node.as_str()),
+                            );
+                        }
+                    }
+                    if field
+                        .is_some_and(|field| !allowed_owners.contains(field.owner.node.as_str()))
+                    {
+                        if let Some((position, value)) = type_value_at(&event.key.node) {
+                            refusals.push(malformed_member(
+                                value,
+                                &format!("$.types[{position}]"),
+                                "TypeDefinition.occurrenceField"
+                                    .parse()
+                                    .expect("member path is valid"),
+                                "occurrenceField: event occurrence must belong to this event or an event supertype",
+                            ));
+                        }
+                    }
                     if field.is_some_and(|field| {
                         !matches!(
                             super::domain_package::unaliased(&field.value_type, |key| {
@@ -6241,6 +6299,30 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
     let states = nested_identities(document, "states");
     let operations = nested_identities(document, "operations");
     let clauses = nested_identities(document, "clauses");
+    let meanings = meaning_index(document).ok();
+    let is_state_machine_member = |reference: &str| -> Option<bool> {
+        let Some((owner, _)) = reference.rsplit_once('/') else {
+            return None;
+        };
+        let kind = document
+            .get("types")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|type_value| type_value.get("identity").and_then(Value::as_str) == Some(owner))
+            .and_then(|type_value| type_value.get("kind"))
+            .and_then(Value::as_object);
+        let kind = kind?;
+        let module = kind.get("module")?.as_str()?;
+        let name = kind.get("name")?.as_str()?;
+        let meaning = meanings
+            .as_ref()?
+            .get(&(module.to_owned(), name.to_owned()))?;
+        if !meaning::ALL.contains(&meaning.as_str()) {
+            return None;
+        }
+        Some(meaning == meaning::STATE_MACHINE)
+    };
     let mut declarations = types.clone();
     for type_value in document
         .get("types")
@@ -6522,13 +6604,23 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
                         "guard" => &clauses,
                         _ => &declarations,
                     };
-                    let owner = type_value.get("identity").and_then(Value::as_str);
-                    let is_owned_member = owner.is_some_and(|owner| {
-                        reference
-                            .strip_prefix(owner)
-                            .is_some_and(|suffix| suffix.starts_with('/'))
-                    });
-                    if !target_set.contains(reference.as_str()) || !is_owned_member {
+                    let declared = match member {
+                        "guard" if !raw_reference.contains('/') => {
+                            (target_set.contains(reference.as_str())
+                                && is_state_machine_member(&reference).unwrap_or(true))
+                                || target_set.iter().any(|candidate| {
+                                    candidate.rsplit_once('/').is_some_and(|(_, name)| {
+                                        name == raw_reference
+                                            && is_state_machine_member(candidate).unwrap_or(true)
+                                    })
+                                })
+                        }
+                        _ => {
+                            target_set.contains(reference.as_str())
+                                && is_state_machine_member(&reference).unwrap_or(true)
+                        }
+                    };
+                    if !declared {
                         let at = format!("{type_at}.transitions[{transition_position}].{member}");
                         refusals.push(missing_reference(
                             type_value,

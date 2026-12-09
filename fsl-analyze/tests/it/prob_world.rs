@@ -16,6 +16,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
 use filament_exact::{Integer, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
@@ -29,10 +30,8 @@ use fsl_semantics::check::{
     RewardEvaluator, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning};
-use fsl_semantics::model::observation::{
-    declared_type_universe_for, DocumentRef, ObservationLimits,
-};
+use fsl_semantics::model::intake::meaning;
+use fsl_semantics::model::observation::{declared_type_universe_for, ObservationLimits};
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
@@ -304,16 +303,15 @@ impl Model {
     }
 }
 
-/// A checked fixture model with its initial snapshot.
-pub(crate) struct World {
-    pub(crate) package: CheckedPackage,
+/// What this file holds next to the shared world.
+pub(crate) struct ProbExtra {
     pub(crate) provision: fsl_analyze::analyze::SourceProvision,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
-    snapshots: fsl_semantics::model::observation::DocumentProvision,
-    initial: Vec<DocumentRef>,
     universe: PopulationUniverse,
     source_universe: Option<PopulationUniverse>,
 }
+
+/// A checked fixture model with its initial snapshot.
+pub(crate) type World = crate::shared_world::World<ProbExtra>;
 
 /// The evaluation budget: ample for every fixture.
 pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -584,89 +582,63 @@ impl World {
             model.package,
             model.body
         );
-        let parsed = fsl_cst::parse(
-            &fsl_cst::ParserContext::new(),
-            fsl_foundation::SourceIdentity::new("test", "fr-188"),
-            "fr-188.native",
-            unit.as_bytes(),
-            fsl_cst::Limits::default(),
-        )
-        .expect("S1 parses the unit");
-        assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-        let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-        let models = admit_unit(
-            &built.selections().models,
+        let graph = shared_world::declarations(
+            &unit,
+            &UnitSource {
+                authority: "test",
+                identity: "fr-188",
+                path: "fr-188.native",
+            },
+            "package",
             &packages,
-            ModelNormalizationLimits::default(),
-        )
-        .expect("the model selection admits")
-        .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(
-                &fsl_cst::ParserContext::new(),
-                text,
-                fsl_cst::Limits::default(),
-            )
-        })
-        .expect("the kept operation clauses parse");
-        let graph = PackageDeclarations::assemble(
-            parsed.source().reference().clone(),
-            "package".to_owned(),
-            built,
-            models,
+            OperationClauses::Parsed,
             Vec::new(),
         )
         .expect("the unit assembles")
         .check(mode, CheckingLimits::default(), evaluator)?;
 
-        let header = json!({"identity": model.package});
         let mut snapshots = BTreeMap::new();
         let mut initial = Vec::new();
         for (index, fields) in initials.iter().enumerate() {
             let identity = format!("s{index}");
-            let snapshot = json!({
-                "format": "filament.state.snapshot/v1",
-                "identity": {"authority": "test", "identity": identity},
-                "observation": "current", "model": header,
-                "anchor": {"kind": "initialization", "name": "start"},
-                "populations": [{"population": model.ident(model.population), "complete": true,
-                    "objects": live.iter().filter_map(|key| {
-                        let fields = fields.get("objects").and_then(|each| each.get(key))
-                            .unwrap_or(fields);
-                        (!fields.is_null()).then(|| json!({"key": key,
-                            "type": model.ident(model.object), "fields": fields}))
-                    })
-                        .collect::<Vec<_>>()}],
-            })
-            .to_string()
-            .into_bytes();
-            snapshots.insert(
-                fsl_semantics::model::observation::document_reference(&snapshot)
-                    .expect("a document names itself"),
-                snapshot,
-            );
-            initial.push(DocumentRef {
-                authority: "test".to_owned(),
-                identity,
-            });
+            let population = json!({"population": model.ident(model.population), "complete": true,
+                "objects": live.iter().filter_map(|key| {
+                    let fields = fields.get("objects").and_then(|each| each.get(key))
+                        .unwrap_or(fields);
+                    (!fields.is_null()).then(|| json!({"key": key,
+                        "type": model.ident(model.object), "fields": fields}))
+                })
+                    .collect::<Vec<_>>()});
+            initial.push(write_snapshot(
+                &mut snapshots,
+                &identity,
+                model.package,
+                vec![population],
+            ));
         }
         let population = filament_checked::key::DeclarationKey {
             package: model.package.to_owned(),
             node: model.ident(model.population),
         };
+        let provision =
+            fsl_analyze::analyze::SourceProvision::single(graph.source(), unit.as_bytes());
+        let document = model.document(false);
         Ok(Self {
-            provision: fsl_analyze::analyze::SourceProvision::single(
-                graph.source(),
-                unit.as_bytes(),
-            ),
             package: CheckedPackage::link(graph),
-            packages,
-            snapshots,
-            initial,
-            universe: PopulationUniverse {
-                population,
-                keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            documents: ModelDocuments {
+                document,
+                packages,
+                snapshots,
             },
-            source_universe: None,
+            initial,
+            extra: ProbExtra {
+                provision,
+                universe: PopulationUniverse {
+                    population,
+                    keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+                },
+                source_universe: None,
+            },
         })
     }
 
@@ -692,16 +664,17 @@ impl World {
                 // Units sort by identity: the analyzed model's unit is the first
                 // (primary) one when `analyzed_first`, and the second otherwise.
                 let rank = usize::from((at == 0) != analyzed_first);
-                let parsed = fsl_cst::parse(
+                let identity = format!("unit-{rank}");
+                let (parsed, unit) = shared_world::parse_unit(
                     &fsl_cst::ParserContext::new(),
-                    fsl_foundation::SourceIdentity::new("test", format!("unit-{rank}")),
-                    "unit.native",
-                    texts[at].as_bytes(),
-                    fsl_cst::Limits::default(),
+                    &texts[at],
+                    &UnitSource {
+                        authority: "test",
+                        identity: &identity,
+                        path: "unit.native",
+                    },
                 )
                 .expect("S1 parses the unit");
-                assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-                let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
                 (parsed.source().reference().clone(), unit)
             })
             .collect();
@@ -736,9 +709,9 @@ impl World {
         for (&at, source) in order.iter().zip(&sources) {
             provision.insert(source, texts[at].as_bytes().to_vec());
         }
-        world.provision = provision;
+        world.extra.provision = provision;
         world.package = CheckedPackage::link(graph);
-        world.packages = packages;
+        world.documents.packages = packages;
         world
     }
 
@@ -755,7 +728,7 @@ impl World {
         let declared = source_population(&self.package, population);
         let row = json!({"population": population, "complete": true,
             "objects": [{"key": key, "type": object, "fields": fields}]});
-        self.snapshots = std::mem::take(&mut self.snapshots)
+        self.documents.snapshots = std::mem::take(&mut self.documents.snapshots)
             .into_values()
             .map(|bytes| {
                 let mut snapshot: Json =
@@ -772,15 +745,15 @@ impl World {
                 )
             })
             .collect();
-        self.source_universe = Some(PopulationUniverse {
+        self.extra.source_universe = Some(PopulationUniverse {
             population: declared,
             keys: vec![key.to_owned()],
         });
     }
 
     fn universes(&self) -> Vec<PopulationUniverse> {
-        std::iter::once(&self.universe)
-            .chain(&self.source_universe)
+        std::iter::once(&self.extra.universe)
+            .chain(&self.extra.source_universe)
             .cloned()
             .collect()
     }
@@ -789,9 +762,9 @@ impl World {
         ModelSimulationRequest {
             emit: fsl_package::EmitLimits::fixture(),
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
-            packages: &self.packages,
+            packages: &self.documents.packages,
             normalization: ModelNormalizationLimits::default(),
-            snapshots: &self.snapshots,
+            snapshots: &self.documents.snapshots,
             initial: self.initial.clone(),
             universes: self.universes(),
             observation: ObservationLimits::default(),
@@ -805,9 +778,9 @@ impl World {
     /// The checker subject's input over this world's initial snapshot.
     pub(crate) fn subject_input(&self) -> fsl_replay::ProbabilitySubjectInput<'_> {
         fsl_replay::ProbabilitySubjectInput {
-            packages: &self.packages,
+            packages: &self.documents.packages,
             normalization: ModelNormalizationLimits::default(),
-            snapshots: &self.snapshots,
+            snapshots: &self.documents.snapshots,
             initial: self.initial.clone(),
             universes: self.universes(),
             observation: ObservationLimits::default(),
@@ -864,11 +837,17 @@ impl World {
             self.package.graph().probabilistic_model().claims(),
         );
         let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
-        let emission = fsl_package::emit_checked(&self.package, fsl_package::EmitLimits::fixture())
-            .expect("the checked package emits");
-        let admitted =
-            fsl_package::admit_checked_package(emission.package().bytes(), &self.packages, limits)
-                .expect("the emitted bytes admit");
+        let emission = fsl_package::emit(
+            &self.package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("the checked package emits");
+        let admitted = fsl_package::admit_checked_package(
+            emission.package().bytes(),
+            &self.documents.packages,
+            limits,
+        )
+        .expect("the emitted bytes admit");
         let mut budget = limits.native_join_limits().budget();
         let identities = emission
             .identity_rows(&admitted, &mut budget)
@@ -887,7 +866,7 @@ impl World {
             .expect("the supply joins");
         let owner = fsl_eval::simulation::model::PackageModelInput::of(
             &bare,
-            &self.packages,
+            &self.documents.packages,
             ModelNormalizationLimits::default(),
         )
         .unwrap_or_else(|pending| panic!("the package input admits: {pending}"));
@@ -909,7 +888,7 @@ impl World {
     pub(crate) fn reference(&self, model: &Model, key: &str) -> filament_exact::ObjectReference {
         let (effective, universe) = declared_type_universe_for(
             self.package.graph().model_selections(),
-            &self.packages,
+            &self.documents.packages,
             ModelNormalizationLimits::default(),
             &filament_checked::key::DeclarationKey {
                 package: model.package.to_owned(),
@@ -945,8 +924,8 @@ impl World {
     /// FR-280's subject binding for provider-entry tests.
     pub(crate) fn binding(&self) -> fsl_analyze::analyze::SubjectBinding<'_> {
         fsl_analyze::analyze::SubjectBinding {
-            packages: &self.packages,
-            snapshots: &self.snapshots,
+            packages: &self.documents.packages,
+            snapshots: &self.documents.snapshots,
             initial: self.initial.clone(),
             universes: self.universes(),
         }

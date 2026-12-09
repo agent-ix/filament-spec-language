@@ -63,9 +63,10 @@ fn assembly_error<'a>(source: &'a str, refusal: &CompileRefusal) -> (AssemblyCau
     let CompileRefusal::Assembly { refusal, .. } = refusal else {
         panic!("not an assembler refusal: {refusal}");
     };
-    let [error] = refusal.errors.as_slice() else {
-        panic!("not one assembler error: {:?}", refusal.errors);
+    let [pair] = refusal.pairs().as_slice() else {
+        panic!("not one assembler error: {:?}", refusal.pairs());
     };
+    let error = pair.first();
     let start = error.span.start;
     let end = error.span.end;
     (error.cause.clone(), &source[start..end])
@@ -139,7 +140,7 @@ fn a_bound_outside_i128_refuses_at_its_type_form() {
         assert_eq!(covered, parameter);
         assert_eq!(refusal.stage(), SpineStage::Assembly);
         let catalog = match &refusal.as_ref() {
-            CompileRefusal::Assembly { refusal, .. } => refusal.errors[0].cause.catalog_code(),
+            CompileRefusal::Assembly { refusal } => refusal.pairs()[0].first().cause.catalog_code(),
             _ => unreachable!("asserted above"),
         };
         assert_eq!(catalog.to_string(), "ill_typed/type-mismatch");

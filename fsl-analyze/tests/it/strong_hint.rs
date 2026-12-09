@@ -11,10 +11,9 @@ use filament_exact::Cancel;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay::{
-    replay_model_trace, settle_model_check, CounterexampleKind, ModelCheckItem, ModelCheckLimits,
-    ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult, ModelTraceSettlement,
-    ModelTraceSubject, ReplayLimits, ResultLabel, StrongFairnessHint, TemporalCounterexample,
-    TerminalValue,
+    settle_model_check, CounterexampleKind, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
+    ModelCheckRecord, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
+    ReplayLimits, ResultLabel, StrongFairnessHint, TemporalCounterexample, TerminalValue,
 };
 use fsl_semantics::check::CheckedTemporalClause;
 use ix_trace_rs::trace;
@@ -57,9 +56,9 @@ fn settled(
             request(
                 &world.package,
                 &[],
-                &world.domain.document,
-                world.snapshots.iter(),
-                &world.unit,
+                &world.extra.domain.document,
+                world.documents.snapshots.iter(),
+                &world.extra.unit,
             ),
             &ModelTraceSubject {
                 timed: None,
@@ -86,13 +85,13 @@ fn settled(
             &world.unlimited(),
             &[],
             &ModelCheckItem::Clause {
-                clause: &world.clauses[0],
+                clause: &world.extra.clauses[0],
                 letters: &letters,
             },
             Some(
                 &fsl_analyze::model_check::ModelCheckRequest::clause_claim(
                     &world.unlimited(),
-                    &world.clauses[0],
+                    &world.extra.clauses[0],
                 )
                 .expect("the package lists the clause"),
             ),
@@ -132,7 +131,7 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
     let hint = &replayed.hints[0];
     assert_eq!(
         hint.suggested,
-        strong(&world.clauses[0], FairnessGranularity::Each)
+        strong(&world.extra.clauses[0], FairnessGranularity::Each)
     );
     assert_eq!(hint.first_enabled_position, 0);
     let warning = fsl_replay::RecordedWarning::StrongFairnessWouldExclude(hint.clone());
@@ -290,7 +289,9 @@ fn a_stutter_loop_a_bounded_prefix_and_a_deadlock_carry_no_hint() {
 fn the_weak_each_mutex_refutation_names_acq_one_at_loop_position_zero() {
     let fixture = mutex("fair weak each M::Counter::setTo;");
     let outcome = fixture.decide(is_one).expect("checked");
-    let settlement_outcome = fixture.decide(is_one).expect("checked again for owned settlement");
+    let settlement_outcome = fixture
+        .decide(is_one)
+        .expect("checked again for owned settlement");
     let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
         panic!("expected a violation, got {outcome:?}");
     };
@@ -347,7 +348,9 @@ fn the_weak_each_mutex_refutation_names_acq_one_at_loop_position_zero() {
 fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     let fixture = mutex("fair strong M::Counter::setTo;");
     let outcome = fixture.decide(is_one).expect("checked");
-    let settlement_outcome = fixture.decide(is_one).expect("checked again for owned settlement");
+    let settlement_outcome = fixture
+        .decide(is_one)
+        .expect("checked again for owned settlement");
     let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
         panic!("expected a violation, got {outcome:?}");
     };

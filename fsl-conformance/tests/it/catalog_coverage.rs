@@ -324,7 +324,15 @@ source_cases! {
     domain_reference_equality => original!("fs-distinct", "tests/corpus/operations/fs-distinct.native", &["filament.op.reference.eq"], &[]),
     domain_state_transition => original!("switch-adjust", "examples/switch-transition/adjust.native", &["filament.op.state.transition"], &[("state", "transition")]),
     domain_fairness => original!("counter-monitor", "fsl-conformance/cases/counter-monitor.native", &["filament.op.temporal.fair"], &[("temporal", "fairness")]),
-    domain_model_root => original!("checked-handoff-library", "examples/checked-handoff/library.native", &[], &[("model", "model_root"), ("model", "record_value_type")]),
+    domain_model_root => Case {
+        name: "catalog-domain-model-root",
+        source: include_str!("../../cases/catalog-source/domain-model-root.native"),
+        documents: &[include_bytes!("../fixtures/domain-model-root.semantic-ir.json")],
+        supplies: Supplies::NOTHING,
+        operations: &[],
+        forms: &[("model", "model_root"), ("model", "record_value_type")],
+    },
+    domain_induction ["FSpec-FR-322-AC-667"] => sourced!("induction", &[], &[("relation", "induction")]),
     domain_refinement => original!("refinement-constant-map", "tests/corpus/refinement/refinement-constant-map.native", &[], &[("relation", "refinement")]),
     source_object => sourced!("source-object", &[], &[("model", "object_type"), ("composite_type", "reference")]),
     state_graph_claims => sourced!("state-graph-claims", &[], &[("claim", "state_graph")]),
@@ -768,26 +776,31 @@ fn try_compile_supplied_inspecting(
     let dependencies = DependencyInput::new(libraries).expect("a case's libraries are distinct");
     let checked = spine::check(
         &parsed,
-        "catalog-source".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "catalog-source".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .map_err(|error| Refusal::new("check", error))?
     .into_value();
     let emit_limits = || EmitLimits::new(16_777_216);
+    let mut source_operation = checked
+        .package()
+        .original_source_operation()
+        .map_err(|error| Refusal::new("admit", error))?;
     let emission = if supplies.clocks.is_empty() {
-        fsl_package::emit_checked(checked.package(), emit_limits())
+        source_operation.emit(&fsl_package::EmitRequest::new(emit_limits()))
     } else {
         let selections = request_clocks(supplies.clocks)
             .package_selections(&checked, &[&parsed])
             .map_err(|error| Refusal::new("admit", error))?;
-        fsl_package::emit_checked_with_temporal_selections(
-            checked.package(),
-            &selections,
-            emit_limits(),
-        )
+        source_operation.emit(&fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(emit_limits())
+        })
     }
     .map_err(|error| Refusal::new("admit", error))?;
     let read = fsl_package::read_evaluation_emission(

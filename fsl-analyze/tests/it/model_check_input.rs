@@ -3,13 +3,15 @@
 //! source route from the source package and on the package route once from
 //! a `BarePackage`'s admitted nodes and handoff supply.
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem, PackageModelInput};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, package_with_clauses, subject, Documents, CONTRACT, UNLIMITED};
+use crate::counter::{document, package_with_clauses, subject, CONTRACT, UNLIMITED};
 
 const DIRECT_DENSE: &str =
     "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n";
@@ -95,8 +97,11 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             &json!({"p": initial_union}),
         );
         let request = world.request();
-        let emission = fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture())
-            .expect("emit source checked package");
+        let emission = fsl_package::emit(
+            &world.package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+        )
+        .expect("emit source checked package");
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
             request.packages,
@@ -271,8 +276,11 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         DIRECT_DENSE,
     );
     let request = world.request();
-    let emission =
-        fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture()).expect("emit");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("emit");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         request.packages,
@@ -405,8 +413,11 @@ fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
             &body,
         );
         let request = world.request();
-        let emission = fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture())
-            .expect("emit");
+        let emission = fsl_package::emit(
+            &world.package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+        )
+        .expect("emit");
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
             request.packages,
@@ -462,9 +473,14 @@ fn package_direct_dense_model_items_match_source_cli_results() {
     let ws = Workspace::new("package-direct-dense-items");
     let path = request_over(
         &ws,
-        std::str::from_utf8(&world.unit).expect("unit"),
-        &world.document,
-        &world.snapshots.values().cloned().collect::<Vec<_>>(),
+        std::str::from_utf8(&world.extra.unit).expect("unit"),
+        &world.documents.document,
+        &world
+            .documents
+            .snapshots
+            .values()
+            .cloned()
+            .collect::<Vec<_>>(),
         json!({"items": [{"claim": "Yes"}, {"claim": "No"}]}),
     );
     let source = analyze(&path);
@@ -529,8 +545,11 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         ),
     );
     let request = world.request();
-    let emission =
-        fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture()).expect("emit");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("emit");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         request.packages,
@@ -668,9 +687,9 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         let mut wire = crate::model_settle_support::request(
             &world.package,
             &[],
-            &world.document,
-            world.snapshots.iter(),
-            &world.unit,
+            &world.documents.document,
+            world.documents.snapshots.iter(),
+            &world.extra.unit,
         );
         wire.replay_target = fsl_replay::RequestTargetWire::default();
         wire.invocation = None;
@@ -808,8 +827,12 @@ struct Handoff {
     equality: fsl_package::ReadEqualityRows,
 }
 
-fn handoff(package: &CheckedPackage, documents: &Documents) -> Handoff {
-    let emission = fsl_package::emit_checked(package, EmitLimits::fixture()).expect("emits");
+fn handoff(package: &CheckedPackage, documents: &ModelDocuments) -> Handoff {
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &documents.packages,
@@ -869,7 +892,7 @@ fn initial_keys(system: &ModelSystem<'_>) -> Vec<Vec<u8>> {
 fn the_package_route_input_builds_the_source_route_model_system() {
     let model = still_document();
     let (package, _) = package_with_clauses(&model, "", &[]);
-    let mut documents = Documents::new(model);
+    let mut documents = ModelDocuments::new(model);
     let start = documents.start("start", &[("a", 1), ("b", 2)]);
     let source = subject(&package, &documents, vec![start], &["a", "b"], UNLIMITED);
     let handoff = handoff(&package, &documents);
@@ -921,7 +944,7 @@ fn package_operation_parameters_read_admitted_unit_names() {
         "dimension Time;\nunit ms : Time = rational(1, 1);\n",
         &[],
     );
-    let documents = Documents::new(model);
+    let documents = ModelDocuments::new(model);
     let handoff = handoff(&package, &documents);
     let bare = bare(&handoff);
     let input = PackageModelInput::of(
@@ -1004,7 +1027,7 @@ fn terminal_when_population_and_self_classify_equally_on_both_routes() {
             let model = still_document();
             let body = format!("terminal Done using v on M when {{ {predicate} }};\n");
             let (package, _) = package_with_clauses(&model, &body, &[]);
-            let mut documents = Documents::new(model);
+            let mut documents = ModelDocuments::new(model);
             let start = documents.start("start", &objects);
             let keys: Vec<_> = objects.iter().map(|(key, _)| *key).collect();
             let source = subject(&package, &documents, vec![start], &keys, UNLIMITED);
@@ -1053,7 +1076,7 @@ fn a_package_route_input_reads_a_terminal_declaration_as_the_source_does() {
         let model = document(false);
         let body = format!("{CONTRACT}{declaration}");
         let (package, _) = package_with_clauses(&model, &body, &[]);
-        let mut documents = Documents::new(model);
+        let mut documents = ModelDocuments::new(model);
         let start = documents.start("start", &[("a", 0)]);
         let source = subject(&package, &documents, vec![start], &["a"], UNLIMITED);
         let handoff = handoff(&package, &documents);
@@ -1135,7 +1158,7 @@ fn reachable(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, Vec<Vec<u8>>)> {
 fn a_package_route_system_steps_the_operations_of_its_domain_packages() {
     let model = document(false);
     let (package, _) = package_with_clauses(&model, "", &[]);
-    let mut documents = Documents::new(model);
+    let mut documents = ModelDocuments::new(model);
     let start = documents.start("start", &[("a", 1)]);
     let source = subject(&package, &documents, vec![start], &["a"], UNLIMITED);
     let handoff = handoff(&package, &documents);
@@ -1217,7 +1240,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
             ("AtMostTwo", "", "always holds(c.value <= 2)"),
         ],
     );
-    let mut documents = Documents::new(model);
+    let mut documents = ModelDocuments::new(model);
     let start = documents.start("start", &[("a", 0)]);
     let source = subject(&package, &documents, vec![start], &["a"], UNLIMITED);
     let handoff = handoff(&package, &documents);
@@ -1306,7 +1329,7 @@ fn the_model_checker_decides_deadlock_freedom_over_the_package_route_as_over_sou
     let mut verdicts = Vec::new();
     for model in [document(false), still_document()] {
         let (package, _) = package_with_clauses(&model, "", &[]);
-        let mut documents = Documents::new(model);
+        let mut documents = ModelDocuments::new(model);
         let start = documents.start("start", &[("a", 0)]);
         let source = subject(&package, &documents, vec![start], &["a"], UNLIMITED);
         let handoff = handoff(&package, &documents);
@@ -1462,7 +1485,7 @@ fn deadlock_parity_with_terminal_variant(
             &run,
             &world.binding(&["c"]),
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
-            &world.provision,
+            &world.extra.provision,
             derived.occurrence(),
             &form,
         )
@@ -1656,11 +1679,12 @@ fn deadlock_parity_with_terminal_variant(
         let terminal_replay =
             (terminal_item.replay)(&counterexample, &replay_cancel, &mut terminal_output_owner)
                 .expect("the typed package route replays the same model trace");
-        let violated = fsl_replay::Verdict::from_category(
+        let violated = fsl_replay::ReplayResultVerdict::from_category(
             filament_semantic_value::catalog::Category::Violation,
         );
-        let success =
-            fsl_replay::Verdict::from_category(filament_semantic_value::catalog::Category::Success);
+        let success = fsl_replay::ReplayResultVerdict::from_category(
+            filament_semantic_value::catalog::Category::Success,
+        );
         assert!(matches!(
             terminal_replay.settlement,
             fsl_replay::ModelTraceSettlement::Inconclusive(
@@ -1813,7 +1837,7 @@ fn a_package_route_finds_the_terminal_whose_predicate_is_at_a_locus() {
     let model = document(false);
     let body = format!("{CONTRACT}terminal Done using v on M when {{ self.value = 3 }};\n");
     let (package, _) = package_with_clauses(&model, &body, &[]);
-    let documents = Documents::new(model);
+    let documents = ModelDocuments::new(model);
     let handoff = handoff(&package, &documents);
     let bare = bare(&handoff);
     let input = PackageModelInput::of(
@@ -1884,7 +1908,7 @@ fn a_package_route_terminal_self_is_the_populations_canonical_member() {
 
     let body = "terminal Done using v on M when { true };\n";
     let (package, _) = package_with_clauses(&model, body, &[]);
-    let mut documents = Documents::new(model);
+    let mut documents = ModelDocuments::new(model);
     let start = documents.start("start", &[("a", 3), ("b", 1)]);
     let source = subject(&package, &documents, vec![start], &["a", "b"], UNLIMITED);
     let handoff = handoff(&package, &documents);
@@ -1991,9 +2015,9 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
         let mut wire = crate::model_settle_support::request(
             &world.package,
             &[],
-            &world.document,
-            world.snapshots.iter(),
-            &world.unit,
+            &world.documents.document,
+            world.documents.snapshots.iter(),
+            &world.extra.unit,
         );
         wire.invocation = None;
         wire.source_invocation = None;

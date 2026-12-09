@@ -10,7 +10,7 @@ use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
     self, ExecuteLimits, ExecuteRequest, ExecuteSelection, PrepareLimits, SuppliedBackends,
 };
-use fsl_eval::value::QualifiedName;
+use fsl_foundation::QualifiedName;
 use fsl_foundation::SourceIdentity;
 use fsl_inspect::{inspect_package, render_view, InspectLimits, RenderForm, RenderSources};
 use fsl_replay::spine::{self, default_accounting, ParseRequest, SpineLimits};
@@ -34,30 +34,17 @@ const GENERATED_VARIABLES: usize = 200;
 const OBSERVATION_IDENTITY: &str = "ix://test/qualified-core-environment-observation";
 
 fn source_documents() -> Vec<Vec<u8>> {
-    let invocation = json!({
-        "format": "filament.state.invocation/v1",
-        "identity": {
-            "authority": "test", "identity": "ix://test/invocation",
-            "revision_namespace": "test-revisions", "revision": "test-revision-1"
-        },
-        "context": "ix://test/fixture/Context",
-        "operation": "run",
-        "self": {"population": "ix://test/fixture/items", "key": "item"},
-        "pre": {"identity": {"authority": "test", "identity": OBSERVATION_IDENTITY}},
-        "post": {"identity": {"authority": "test", "identity": "ix://test/post-snapshot"}},
-        "parameters": {}, "result": null, "created": [], "deleted": []
-    });
-    let snapshot = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": {"authority": "test", "identity": OBSERVATION_IDENTITY},
-        "observation": "pre",
-        "anchor": {"kind": "initialization", "name": "start"},
-        "populations": []
-    });
-    vec![
-        serde_json::to_vec(&invocation).expect("the invocation fixture serializes"),
-        serde_json::to_vec(&snapshot).expect("the pre-snapshot fixture serializes"),
-    ]
+    let invocation = InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: OBSERVATION_IDENTITY.to_owned(),
+    };
+    fsl_replay::test_support::function_source_documents(&invocation, &observation)
 }
 
 fn lifecycle_outcome() -> JsonValue {
@@ -81,11 +68,13 @@ fn lifecycle_outcome() -> JsonValue {
         .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("the fixture checks")
     .into_value();
@@ -166,11 +155,13 @@ fn replay_outcome() -> JsonValue {
         .into_value();
     let checked = spine::check(
         &parsed,
-        "counterexample".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "counterexample".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("the counterexample fixture checks")
     .into_value();
@@ -227,12 +218,12 @@ fn replay_outcome() -> JsonValue {
             output_bytes: wire.accounting_limits.projection_bytes,
         },
     );
-    let replayed = fsl_replay::replay(
+    let replayed = fsl_replay::replay(fsl_replay::ReplayJob::new(
         wire,
         &ModelPackageInput::new(),
         ReplayLimits::default(),
         &mut output_owner,
-    )
+    ))
     .expect("the fixture counterexample replays");
     serde_json::from_str(
         &replayed

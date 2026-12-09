@@ -97,7 +97,7 @@ pub fn entry_within_coverage(
     let Some(name) = entry.name() else {
         return Ok(false);
     };
-    let name = name.to_string();
+    let name = name.render_double_colon();
     let (parameters, body): (&[(String, ValueType)], _) = match entry.kind() {
         EntryKind::Function => function_entry(graph, &name)?,
         // A clause binds its inputs itself; only its body is translated.

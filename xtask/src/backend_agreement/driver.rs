@@ -15,7 +15,7 @@ use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, ItemForm, Sub
 use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::spine::{self, CheckedUnit, DependencyInput, ParseRequest};
-use fsl_replay::value_check::{ValueTarget, Verdict};
+use fsl_replay::value_check::{ValueCheckVerdict, ValueTarget};
 use fsl_route::Registry;
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -23,10 +23,10 @@ use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use super::super::{self as corpus, ConsumerType, InputKind, Vector};
 use super::{CandidateRecord, Entry, Item, Negotiated, Provider, Recheck, Settlement};
 use crate::error::{Error, Result};
 use crate::Outcome;
+use fsl_qualification::qualification::{self as corpus, ConsumerType, InputKind, Vector};
 
 pub(super) struct Driver {
     executable: PathBuf,
@@ -283,7 +283,7 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
         &item.claim.item.claim,
     ) {
         Ok(target) => target.with_limits(item.limits.accounting),
-        Err(fsl_replay::value_check::Selection::Fault(fault)) => {
+        Err(fsl_replay::value_check::ValueCheckSelection::Fault(fault)) => {
             return Recheck::Fault {
                 detail: format!("{fault:?}"),
             };
@@ -327,21 +327,23 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
     };
     let cancel = Cancel::new();
     match target.evaluate(&values, &cancel) {
-        Ok(Verdict::Violated(expected)) => match target.replay(&values, &expected, &cancel) {
-            Ok(Some(_)) => Recheck::ReproducedWithEvaluatedWitness,
-            Ok(None) => Recheck::Inconclusive,
-            Err(fault) => Recheck::Fault {
-                detail: format!("{fault:?}"),
-            },
-        },
-        Ok(Verdict::Holds | Verdict::NotDecisive) => Recheck::Inconclusive,
-        Ok(Verdict::Stopped(_)) => Recheck::Refused {
+        Ok(ValueCheckVerdict::Violated(expected)) => {
+            match target.replay(&values, &expected, &cancel) {
+                Ok(Some(_)) => Recheck::ReproducedWithEvaluatedWitness,
+                Ok(None) => Recheck::Inconclusive,
+                Err(fault) => Recheck::Fault {
+                    detail: format!("{fault:?}"),
+                },
+            }
+        }
+        Ok(ValueCheckVerdict::Holds | ValueCheckVerdict::NotDecisive) => Recheck::Inconclusive,
+        Ok(ValueCheckVerdict::Stopped(_)) => Recheck::Refused {
             code: "resource_exhausted".to_owned(),
             cause: "replay-accounting-limit".to_owned(),
         },
         // The reference evaluation ran past `value_check.max_cases`: a typed
         // exhaustion naming that setting, not an undecided replay.
-        Ok(Verdict::CaseLimit) => Recheck::Refused {
+        Ok(ValueCheckVerdict::CaseLimit) => Recheck::Refused {
             code: "resource_exhausted".to_owned(),
             cause: fsl_replay::ModelCheckLimit::ValueCheckMaxCases
                 .setting()
@@ -499,9 +501,9 @@ fn compile(
         } else {
             Settlement::NotCompiled
         };
-        let detail = match corpus::adapters::front_end_failure(error) {
-            Ok(execution) => execution.actual.into_inner(),
-            Err(error) => serde_json::to_value(error).unwrap_or(Value::Null),
+        let detail = match corpus::gate_front_end_failure(error) {
+            Ok(actual) => actual,
+            Err(error) => error,
         };
         Box::new(failed_vector(vector, settlement, detail))
     };
@@ -534,11 +536,13 @@ fn compile(
         .into_value();
     let checked = spine::check(
         &parsed,
-        source.0.path.clone(),
-        &models,
-        &DependencyInput::default(),
-        limits.spine,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            source.0.path.clone(),
+            &models,
+            &DependencyInput::default(),
+            limits.spine,
+            &cancel,
+        ),
     )
     .map_err(compile_error)?
     .into_value();
@@ -600,7 +604,7 @@ pub(super) fn execute_with_items(
     if items.values().flatten().any(|item| item.backend.is_some()) {
         return Err(refusal("item selection must leave the backend unnamed"));
     }
-    let fspec = corpus::fspec_dir();
+    let fspec = crate::published_fspec::directory("proposals/");
     let prepared = corpus::prepare(fspec.path(), operands)?;
     if items.keys().any(|id| {
         !prepared
@@ -859,11 +863,13 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             .into_value();
         let checked = spine::check(
             &parsed,
-            "counter-step.native".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits.spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "counter-step.native".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits.spine,
+                &cancel,
+            ),
         )
         .unwrap()
         .into_value();
@@ -922,7 +928,9 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             .unwrap();
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.0.work_units,
+                // This output owner builds the fixture counterexample; the
+                // caller limit under test is applied later by Driver::replay.
+                work_units: fsl_replay::CallerLimits::default().accounting.0.work_units,
                 output_bytes: limits.spine.package.emit().output_bytes,
             },
         );
@@ -972,11 +980,13 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             .into_value();
         let checked = spine::check(
             &parsed,
-            "protocol-counter.native".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits.spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "protocol-counter.native".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits.spine,
+                &cancel,
+            ),
         )
         .unwrap()
         .into_value();
@@ -1151,7 +1161,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
         .expect("the protocol over reference resolves");
         let wire = fsl_replay::protocol_temporal_wire(
             &counterexample,
-            &fsl_replay::ProtocolWire {
+            &fsl_replay::outcome::ProtocolWire {
                 protocol: protocol_binding.protocol.clone(),
                 over: over_reference,
                 roles: protocol_binding

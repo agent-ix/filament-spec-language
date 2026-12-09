@@ -98,7 +98,7 @@ pub enum AnalyzeReadError {
     Identity(String),
     /// The source target's original selection refusal.
     #[error("native source target selection was refused: {0:?}")]
-    SourceTarget(Box<fsl_replay::value_check::Selection>),
+    SourceTarget(Box<fsl_replay::value_check::ValueCheckSelection>),
     /// The package target's original selection refusal.
     #[error("native package target selection was refused: {0:?}")]
     PackageTarget(Box<fsl_replay::value_check::PackageSelection>),
@@ -396,13 +396,17 @@ impl<'a> AnalyzeCompute<'a> {
                     let AnalyzeReadError::RecordingPreparation(original) = error else {
                         unreachable!()
                     };
-                    let items = retain_recording_failure_items(
-                        original.records(), original.recording_settlements(), error, storage,
-                    ).expect("the original settled native owner and its pre-funded failure headers are coherent");
-                    failure.recording_retained = Some(RetainedRecordingResult {
-                        session: None,
-                        items,
-                    });
+                    if let Ok(items) = retain_recording_failure_items(
+                        original.records(),
+                        original.recording_settlements(),
+                        error,
+                        storage,
+                    ) {
+                        failure.recording_retained = Some(RetainedRecordingResult {
+                            session: None,
+                            items,
+                        });
+                    }
                 }
                 return Err(Box::new(failure));
             }
@@ -728,12 +732,17 @@ fn retain_bound_recording_read_error(
         .borrow_mut()
         .take()
         .expect("one original acquisition owns its prepared failure storage");
-    let items = retain_recording_failure_items(&owner.records, &owner.recording_settlements, &error, storage)
-        .expect("original selected rows, closed native terminals and pre-funded primitive headers share one owner");
+    let items = retain_recording_failure_items(
+        &owner.records,
+        &owner.recording_settlements,
+        &error,
+        storage,
+    )
+    .ok();
     Box::new(RunError {
         cause: RunCause::RecordingResultRead(error),
         sources: sources.clone(),
-        recording_retained: Some(RetainedRecordingResult {
+        recording_retained: items.map(|items| RetainedRecordingResult {
             session: Some(session.clone()),
             items,
         }),
@@ -802,13 +811,23 @@ impl<'a> AnalyzeReadContext<'a> {
         {
             return Err(AnalyzeReadError::Context("/items"));
         }
-        for (position, ((candidate, original), request)) in document
-            .items()
-            .iter()
-            .zip(original_items)
-            .zip(self.selection.requests())
-            .enumerate()
+        for (position, (candidate, original)) in
+            document.items().iter().zip(original_items).enumerate()
         {
+            let index = candidate
+                .get("request_index")
+                .and_then(Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .map(fsl_foundation::RequestIndex::new)
+                .ok_or(AnalyzeReadError::Context("/items/request_index"))?;
+            if candidate.get("request_index") != original.get("request_index") {
+                return Err(AnalyzeReadError::Context("/items/request_index"));
+            }
+            let request = self
+                .selection
+                .requests()
+                .get(index.get())
+                .ok_or(AnalyzeReadError::Context("/request/items/request_index"))?;
             if request.get("recording").is_none() {
                 continue;
             }
@@ -817,12 +836,6 @@ impl<'a> AnalyzeReadContext<'a> {
                 1,
                 locus,
             )?;
-            let index = request
-                .get("request_index")
-                .and_then(Value::as_u64)
-                .and_then(|index| usize::try_from(index).ok())
-                .map(fsl_foundation::RequestIndex::new)
-                .ok_or(AnalyzeReadError::Context("/request/items/request_index"))?;
             if candidate.get("request_index") != original.get("request_index")
                 || candidate.get("request") != original.get("request")
             {
@@ -1543,10 +1556,13 @@ impl<'a> AnalyzeReadContext<'a> {
         *remaining = remaining
             .checked_sub(cases)
             .ok_or(AnalyzeReadError::ReplayLimit)?;
-        if matches!(verdict, fsl_replay::value_check::Verdict::CaseLimit) {
+        if matches!(
+            verdict,
+            fsl_replay::value_check::ValueCheckVerdict::CaseLimit
+        ) {
             return Err(AnalyzeReadError::ReplayLimit);
         }
-        let fsl_replay::value_check::Verdict::Violated(violation) = verdict else {
+        let fsl_replay::value_check::ValueCheckVerdict::Violated(violation) = verdict else {
             return Err(AnalyzeReadError::Context("/items/counterexample/replay"));
         };
         let (reproduced, cases, exhausted) = target

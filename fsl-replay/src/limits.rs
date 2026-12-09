@@ -11,7 +11,7 @@
 use filament_exact::{LimitKind as Counter, ScalarLimits};
 use fsl_eval::execution::PrepareLimits;
 use fsl_eval::simulation::model::ExpansionLimits;
-use fsl_eval::simulation::Limits as ExploreLimits;
+use fsl_eval::simulation::ExplorationLimits as ExploreLimits;
 use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
 use fsl_foundation::{
     AccountingSetting, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
@@ -63,32 +63,32 @@ impl AccountingLimits {
 
     /// The setting that raises `counter`'s bound (FR-255 Behavior 9).
     #[must_use]
-    pub const fn setting_of(counter: Counter) -> AccountingSetting {
+    pub const fn setting_of(counter: Counter) -> Option<AccountingSetting> {
         match counter {
-            Counter::IntegerBits => AccountingSetting::IntegerBits,
-            Counter::DecimalDigits => AccountingSetting::DecimalDigits,
-            Counter::ScaleExpansion => AccountingSetting::ScaleExpansion,
-            Counter::TextInputBytes => AccountingSetting::TextInputBytes,
-            Counter::TextScalars => AccountingSetting::TextScalars,
-            Counter::NormalizedScalars => AccountingSetting::NormalizedScalars,
-            Counter::UnitEdges => AccountingSetting::UnitEdges,
-            Counter::ValueOccurrences => AccountingSetting::ValueOccurrences,
-            Counter::WorkUnits => AccountingSetting::WorkUnits,
-            Counter::ResultUnits => AccountingSetting::ResultUnits,
-            Counter::ProjectionBytes => AccountingSetting::ProjectionBytes,
-            Counter::LiveOccurrences => {
-                panic!("LiveOccurrences is configured outside AccountingSetting")
-            }
+            Counter::IntegerBits => Some(AccountingSetting::IntegerBits),
+            Counter::DecimalDigits => Some(AccountingSetting::DecimalDigits),
+            Counter::ScaleExpansion => Some(AccountingSetting::ScaleExpansion),
+            Counter::TextInputBytes => Some(AccountingSetting::TextInputBytes),
+            Counter::TextScalars => Some(AccountingSetting::TextScalars),
+            Counter::NormalizedScalars => Some(AccountingSetting::NormalizedScalars),
+            Counter::UnitEdges => Some(AccountingSetting::UnitEdges),
+            Counter::ValueOccurrences => Some(AccountingSetting::ValueOccurrences),
+            Counter::WorkUnits => Some(AccountingSetting::WorkUnits),
+            Counter::ResultUnits => Some(AccountingSetting::ResultUnits),
+            Counter::ProjectionBytes => Some(AccountingSetting::ProjectionBytes),
+            Counter::LiveOccurrences => None,
         }
     }
 
     /// The public setting name for an incomplete evaluation record, including
     /// the evaluation-session limit that is outside `ScalarLimits`.
     #[must_use]
-    pub const fn setting_name(counter: Counter) -> &'static str {
+    pub fn setting_name(counter: Counter) -> &'static str {
         match counter {
             Counter::LiveOccurrences => "evaluation.live_occurrences",
-            _ => Self::setting_of(counter).name(),
+            _ => Self::setting_of(counter)
+                .map(AccountingSetting::name)
+                .unwrap_or("evaluation.live_occurrences"),
         }
     }
 
@@ -240,7 +240,7 @@ const PLAN_SEARCH_DEFAULTS: [u64; 5] =
 
 /// The default of `certificate_check.max_rank` (FR-255): the closed
 /// profile's Count representability ceiling.
-pub const DEFAULT_CERTIFICATE_MAX_RANK: u64 = 9_007_199_254_740_991;
+pub(crate) const DEFAULT_CERTIFICATE_MAX_RANK: u64 = 9_007_199_254_740_991;
 
 /// The FR-255 engine-table limits accepted by the settings operation.
 /// `expansion` is absent until a caller supplies its required
@@ -778,6 +778,18 @@ mod tests {
         Setting::MonitorPreparationWorkUnits,
         Setting::MonitorPreparationStorage,
     ];
+
+    /// FR-255-AC-3: the session occurrence counter is deliberately not a
+    /// scalar accounting setting and therefore has no `AccountingSetting`.
+    #[trace("FR-255-AC-3")]
+    #[test]
+    fn live_occurrences_has_no_scalar_accounting_setting() {
+        assert_eq!(AccountingLimits::setting_of(Counter::LiveOccurrences), None);
+        assert_eq!(
+            AccountingLimits::setting_name(Counter::LiveOccurrences),
+            "evaluation.live_occurrences"
+        );
+    }
 
     fn bound_of(limits: &CallerLimits, setting: Setting) -> u64 {
         limits

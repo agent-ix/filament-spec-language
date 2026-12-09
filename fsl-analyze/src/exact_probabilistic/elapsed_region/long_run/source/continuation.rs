@@ -65,8 +65,9 @@ impl Source {
         if !(0..self.positions.len()).any(ready) {
             return Ok(false);
         }
-        if self.continuation.is_none() {
-            self.continuation = match super::super::super::SourceGraph::build_admitted(
+        let source = match self.continuation.take() {
+            Some(source) => source,
+            None => match super::super::super::SourceGraph::build_admitted(
                 timed.system(),
                 claim,
                 limits,
@@ -75,7 +76,7 @@ impl Source {
                 storage_bound,
                 cancel,
             ) {
-                Ok(source) => Some(source),
+                Ok(source) => source,
                 Err(ProductRefusal::TimedFormShape { .. }) => {
                     let mut meter = work.meter();
                     let mut admission = ProbabilityKeyAdmission::new(
@@ -87,12 +88,9 @@ impl Source {
                     return self.mark_ready_persistent_locks(timed, &mut admission);
                 }
                 Err(error) => return Err(Error::Product(error)),
-            };
-        }
-        let source = self
-            .continuation
-            .as_ref()
-            .expect("the original source was constructed");
+            },
+        };
+        let source = &*self.continuation.insert(source);
         let mut meter = work.meter();
         let mut admission = ProbabilityKeyAdmission::new(
             &mut meter,
@@ -341,8 +339,7 @@ mod tests {
     #[trace("FR-204-AC-44")]
     #[test]
     fn a_persistent_lock_needs_its_tightest_bound_attained() {
-        for (first, second, locked) in [("<", "<=", false), ("<=", "<", true), ("<=", "<=", true)]
-        {
+        for (first, second, locked) in [("<", "<=", false), ("<=", "<", true), ("<=", "<=", true)] {
             with_source(
                 bounded_world(first, second),
                 |timed, _claim, _grid, source, work, cancel, limits, storage| {

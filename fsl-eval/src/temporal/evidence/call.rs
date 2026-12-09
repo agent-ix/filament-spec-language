@@ -11,7 +11,6 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) use crate::fault::temporal_evidence as fault;
 use filament_checked::model::temporal::{Activation as ClauseActivation, TemporalProfile};
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure};
 use filament_exact::{Charge, ChargePoint, Incomplete, LimitKind, Meter};
@@ -19,8 +18,8 @@ use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 
 use super::activation::{
-    activate, retained_instance, ActivationInput, ActivationStop, ClauseShape, Disposition,
-    FaultKind, FaultSubject, Instance, InstanceState, UnknownKind,
+    activate, retained_instance, ActivationDisposition, ActivationInput, ActivationStop,
+    ClauseShape, FaultKind, FaultSubject, Instance, InstanceState, UnknownKind,
 };
 use super::binding::{AuthenticatedBinding, ClauseSelection};
 use super::counters::{CallMeter, ClauseStop, EvidenceStop, LimitReached, Visit};
@@ -32,7 +31,7 @@ use super::limits::{EvidenceCounter, EvidenceUsage};
 use super::request::{
     ActivationState, EvidenceIncomplete, EvidencePosition, EvidenceRef, EvidenceRequest,
     EvidenceResult, EvidenceSubject, Indeterminate, NonValue, NonValueKind, Relation,
-    ResultSubject, Settlement, SupportRef, Truth,
+    ResultSubject, SupportRef, TemporalEvidenceSettlement, Truth,
 };
 use super::trigger::{
     CaptureFact, Evicted, SemanticTriggerIdentity, TriggerEvidence, TriggerRecord, TriggerScope,
@@ -132,7 +131,7 @@ fn resolve<'p>(
 ) -> Result<ResolvedSubject<'p>, CallFailure> {
     let chosen = select_occurrence(&subject.occurrences, request.occurrence.as_ref())?;
     let occurrence_key = serde_json::to_vec(&(subject.declaration, &chosen.occurrence))
-        .map_err(|_| crate::fault::call_failure("temporal.evidence", "clause-identity-encodes"))?;
+        .map_err(|_| fault("clause-identity-encodes"))?;
     Ok(ResolvedSubject {
         package_subject: subject,
         selection: ClauseSelection {
@@ -184,7 +183,7 @@ struct Outcome {
     usage: EvidenceUsage,
     truth: Option<Truth>,
     non_value: Option<NonValue>,
-    settlement: Option<Settlement>,
+    settlement: Option<TemporalEvidenceSettlement>,
     indeterminate: Option<Indeterminate>,
     incomplete: Option<EvidenceIncomplete>,
     support: Vec<SupportRef>,
@@ -367,7 +366,7 @@ pub fn matches_result_identity(
         &obligation,
         meter_ceiling,
     )
-    .map_err(|_| crate::fault::call_failure("temporal.evidence", "identity-members-encode"))?;
+    .map_err(|_| fault("identity-members-encode"))?;
     Ok(identity.result_identity().as_bytes() == bytes)
 }
 
@@ -421,7 +420,7 @@ fn admit<'a>(
         &obligation,
         meter.limits().work_units,
     )
-    .map_err(|_| crate::fault::call_failure("temporal.evidence", "identity-members-encode"))?;
+    .map_err(|_| fault("identity-members-encode"))?;
     let (result_identity, input_identity) = (identity.result_identity(), identity.input_identity());
     let (lineage, superseded) = admit_relation(request, &obligation, &input_identity)?;
     match subject.facts.activation() {
@@ -1433,7 +1432,7 @@ fn admit_trace(
         // Position `i` of the listing has coordinate `i` (FR-504). A withdrawn
         // watermark asserts nothing beyond the last observation.
         let last = u64::try_from(request.positions.len().saturating_sub(1))
-            .map_err(|_| crate::fault::call_failure("temporal.evidence", "positions-in-u64"))?;
+            .map_err(|_| fault("positions-in-u64"))?;
         let progress = SampleProgress {
             watermark: request.decision_progress.unwrap_or(last),
             completeness,
@@ -1448,10 +1447,7 @@ fn admit_trace(
             .collect();
         return match TimestampedTrace::admit_progressed(clause_facts, observations, progress, meter)
         {
-            Err(_) => Err(crate::fault::call_failure(
-                "temporal.evidence",
-                "trace-admits",
-            )),
+            Err(_) => Err(fault("trace-admits")),
             Ok(Ok(trace)) => Ok(Ok(trace)),
             Ok(Err(ProgressedRefusal::Incomplete(incomplete))) => {
                 Ok(Err(Box::new(Outcome::stopped(EvidenceIncomplete::Meter {
@@ -1505,26 +1501,27 @@ fn admit_trace(
         },
     )
     .map(Ok)
-    .map_err(|_| crate::fault::call_failure("temporal.evidence", "trace-admits"))
+    .map_err(|_| fault("trace-admits"))
 }
 
-fn disposition_outcome(disposition: Disposition) -> Outcome {
+fn disposition_outcome(disposition: ActivationDisposition) -> Outcome {
     match disposition {
-        Disposition::Inactive => Outcome::of(ActivationState::Inactive).with_non_value(
+        ActivationDisposition::Inactive => Outcome::of(ActivationState::Inactive).with_non_value(
             NonValueKind::Inactive,
             "no-trigger-admitted",
             None,
         ),
-        Disposition::Unknown { kind, .. } => Outcome::of(ActivationState::Unknown).with_non_value(
-            NonValueKind::ActivationUnknown,
-            match kind {
-                UnknownKind::Open => "trigger-scope-open",
-                UnknownKind::Missing => "trigger-evidence-missing",
-                UnknownKind::Refused => "trigger-evidence-refused",
-            },
-            None,
-        ),
-        Disposition::Active => Outcome::of(ActivationState::Active),
+        ActivationDisposition::Unknown { kind, .. } => Outcome::of(ActivationState::Unknown)
+            .with_non_value(
+                NonValueKind::ActivationUnknown,
+                match kind {
+                    UnknownKind::Open => "trigger-scope-open",
+                    UnknownKind::Missing => "trigger-evidence-missing",
+                    UnknownKind::Refused => "trigger-evidence-refused",
+                },
+                None,
+            ),
+        ActivationDisposition::Active => Outcome::of(ActivationState::Active),
     }
 }
 
@@ -1539,9 +1536,9 @@ pub(super) fn disagreement(invariant: &'static str, owner: String, local: String
 
 /// A scope that created no instance: an owner `Active` contradicts the
 /// evaluator, which knows no instance exists.
-fn empty_scope_outcome(owner: Disposition) -> Result<Outcome, CallFailure> {
+fn empty_scope_outcome(owner: ActivationDisposition) -> Result<Outcome, CallFailure> {
     match owner {
-        Disposition::Active => Err(disagreement(
+        ActivationDisposition::Active => Err(disagreement(
             "owner-activation-agrees",
             "Active".to_owned(),
             "no instance".to_owned(),
@@ -1552,9 +1549,9 @@ fn empty_scope_outcome(owner: Disposition) -> Result<Outcome, CallFailure> {
 
 /// An instance the evaluator holds active: any other owner answer contradicts
 /// the evaluator.
-fn instance_is_active(owner: Disposition) -> Result<(), CallFailure> {
+fn instance_is_active(owner: ActivationDisposition) -> Result<(), CallFailure> {
     match owner {
-        Disposition::Active => Ok(()),
+        ActivationDisposition::Active => Ok(()),
         other => Err(disagreement(
             "owner-activation-agrees",
             format!("{other:?}"),
@@ -1572,7 +1569,7 @@ pub(super) fn owner_disposition(
     view: &filament_observation::authority::activation::ActivationView,
     scope: TriggerScope,
     execution: super::activation::ExecutionDisposition,
-) -> Result<Disposition, CallFailure> {
+) -> Result<ActivationDisposition, CallFailure> {
     state_disposition(view.activation(), view.evidence(), scope, execution)
 }
 
@@ -1582,18 +1579,18 @@ fn state_disposition(
     evidence: filament_observation::authority::activation::EvidenceState,
     scope: TriggerScope,
     execution: super::activation::ExecutionDisposition,
-) -> Result<Disposition, CallFailure> {
+) -> Result<ActivationDisposition, CallFailure> {
     use filament_observation::authority::activation::{ActivationState as State, EvidenceState};
     let admitted = scope.evidence == super::trigger::TriggerEvidence::Admitted;
     match activation {
-        State::Active => Ok(Disposition::Active),
-        State::Inactive if admitted => Ok(Disposition::Inactive),
+        State::Active => Ok(ActivationDisposition::Active),
+        State::Inactive if admitted => Ok(ActivationDisposition::Inactive),
         State::Inactive => Err(disagreement(
             "owner-activation-agrees",
             "Inactive".to_owned(),
             format!("{:?}", scope.evidence),
         )),
-        State::Unknown => Ok(Disposition::Unknown {
+        State::Unknown => Ok(ActivationDisposition::Unknown {
             kind: match scope.evidence {
                 super::trigger::TriggerEvidence::Missing => UnknownKind::Missing,
                 super::trigger::TriggerEvidence::Refused => UnknownKind::Refused,
@@ -1719,9 +1716,7 @@ fn assess(
                 .and_then(|supplied| request.positions.get(supplied))
                 .is_some_and(|position| position.observation.identity == *anchor)
         })
-        .ok_or_else(|| {
-            crate::fault::call_failure("temporal.evidence", "anchor-names-a-position")
-        })?;
+        .ok_or_else(|| fault("anchor-names-a-position"))?;
     let activation_position = match shape.activation() {
         ClauseActivation::Origin => 0,
         ClauseActivation::Each { .. } => canonical_anchor,
@@ -1730,9 +1725,7 @@ fn assess(
         .positions()
         .get(activation_position)
         .map(|position| position.stamp)
-        .ok_or_else(|| {
-            crate::fault::call_failure("temporal.evidence", "activation-position-is-admitted")
-        })?;
+        .ok_or_else(|| fault("activation-position-is-admitted"))?;
     match facts.subject.facts.formula().work() {
         Ok(_) | Err(ReachFault::Overflow) => {}
         Err(unreadable) => {
@@ -1805,12 +1798,7 @@ fn run_instance(
         Err(ClauseStop::Limit(limit)) => {
             return Ok(Outcome::stopped(EvidenceIncomplete::Limit(limit)));
         }
-        Err(ClauseStop::Unreadable(_)) => {
-            return Err(crate::fault::call_failure(
-                "temporal.evidence",
-                "clause-reach-is-finite",
-            ))
-        }
+        Err(ClauseStop::Unreadable(_)) => return Err(fault("clause-reach-is-finite")),
     }
     let Some(lineage) = facts.lineage else {
         return Ok(Outcome::stopped(EvidenceIncomplete::Limit(LimitReached {
@@ -1830,22 +1818,18 @@ fn run_instance(
     let activation = match activate(shape, &facts.obligation, input.clone(), call) {
         Ok(activation) => activation,
         Err(ActivationStop::Contradiction(_) | ActivationStop::Surplus(_)) => {
-            return Err(crate::fault::call_failure(
-                "temporal.evidence",
-                "refusals-precede-charges",
-            ));
+            return Err(fault("refusals-precede-charges"));
         }
         Err(ActivationStop::Stop(stop)) => return Ok(Outcome::stopped(incomplete_of(stop))),
     };
     let mut instances = activation.instances.clone();
     let supplied = trace
         .supplied_index(TemporalPosition::new(*activation_position as u64))
-        .ok_or_else(|| {
-            crate::fault::call_failure("temporal.evidence", "activation-anchor-is-supplied")
-        })?;
-    let anchor = request.positions.get(supplied).ok_or_else(|| {
-        crate::fault::call_failure("temporal.evidence", "activation-anchor-is-supplied")
-    })?;
+        .ok_or_else(|| fault("activation-anchor-is-supplied"))?;
+    let anchor = request
+        .positions
+        .get(supplied)
+        .ok_or_else(|| fault("activation-anchor-is-supplied"))?;
     // The owner answers for a scope that created no instance. The evaluator
     // knows no instance exists, so an owner `Active` is a disagreement.
     let empty_scope = || -> Result<Outcome, CallFailure> {
@@ -1948,12 +1932,12 @@ fn instance_activation_agrees(
             .map(|entry| entry.value().as_bytes());
         let fact = if let Some(value) = value {
             serde_json::json!({"value": serde_json::from_slice::<serde_json::Value>(value)
-                .map_err(|_| crate::fault::call_failure("temporal.evidence", "retained-capture-is-semantic-json"))?})
+                .map_err(|_| fault("retained-capture-is-semantic-json"))?})
         } else {
             match incoming.and_then(|facts| facts.get(index)) {
                 Some(CaptureFact::Value { value, .. }) => {
                     serde_json::json!({"value": serde_json::from_slice::<serde_json::Value>(value.as_bytes())
-                    .map_err(|_| crate::fault::call_failure("temporal.evidence", "admitted-capture-is-semantic-json"))?})
+                    .map_err(|_| fault("admitted-capture-is-semantic-json"))?})
                 }
                 Some(CaptureFact::Missing) | None => serde_json::json!({"fault":"missing"}),
                 Some(CaptureFact::Null) => serde_json::json!({"fault":"null"}),
@@ -2058,11 +2042,11 @@ fn evaluate(
     };
     let mut outcome = Outcome::of(ActivationState::Active);
     outcome.settlement = Some(match evaluation.basis {
-        Basis::ClosedScope => Settlement::ClosedScope,
-        Basis::DecisiveWitness => Settlement::DecisiveWitness,
-        Basis::DecisiveCounterexample => Settlement::DecisiveCounterexample,
-        Basis::Unsettled => Settlement::Unsettled,
-        Basis::Unavailable => Settlement::Unavailable,
+        Basis::ClosedScope => TemporalEvidenceSettlement::ClosedScope,
+        Basis::DecisiveWitness => TemporalEvidenceSettlement::DecisiveWitness,
+        Basis::DecisiveCounterexample => TemporalEvidenceSettlement::DecisiveCounterexample,
+        Basis::Unsettled => TemporalEvidenceSettlement::Unsettled,
+        Basis::Unavailable => TemporalEvidenceSettlement::Unavailable,
     });
     match evaluation.verdict {
         WindowVerdict::Holds => outcome.truth = Some(Truth::True),
@@ -2078,12 +2062,7 @@ fn evaluate(
                         .facts
                         .formula()
                         .atom_index(atom.index())
-                        .ok_or_else(|| {
-                            crate::fault::call_failure(
-                                "temporal.evidence",
-                                "indeterminate-atom-is-an-atom",
-                            )
-                        })?;
+                        .ok_or_else(|| fault("indeterminate-atom-is-an-atom"))?;
                     let bound = facts.subject.instance_bound.contains(&atom);
                     (
                         Indeterminate::MissingValuation {
@@ -2108,12 +2087,7 @@ fn evaluate(
                             .facts
                             .formula()
                             .atom_index(atom.index())
-                            .ok_or_else(|| {
-                                crate::fault::call_failure(
-                                    "temporal.evidence",
-                                    "indeterminate-atom-is-an-atom",
-                                )
-                            })?,
+                            .ok_or_else(|| fault("indeterminate-atom-is-an-atom"))?,
                     },
                     NonValueKind::Refused,
                     "conflicting-valuation",
@@ -2145,12 +2119,7 @@ fn evaluate(
                     .find_map(|(position, atom, recorded)| {
                         (*position == undefined.at.index() && *recorded == data).then_some(*atom)
                     })
-                    .ok_or_else(|| {
-                        crate::fault::call_failure(
-                            "temporal.evidence",
-                            "insufficient-data-has-aggregate-atom",
-                        )
-                    })?;
+                    .ok_or_else(|| fault("insufficient-data-has-aggregate-atom"))?;
                 let dimension = format!("valuation:{atom}@{}", undefined.at.index());
                 outcome = outcome.with_non_value(
                     NonValueKind::Missing,
@@ -2195,10 +2164,7 @@ fn evaluate(
         WindowVerdict::ActivationIncomplete { .. }
         | WindowVerdict::Inactive
         | WindowVerdict::ActivationUnknown => {
-            return Err(crate::fault::call_failure(
-                "temporal.evidence",
-                "anchored-activation-has-no-guard",
-            ));
+            return Err(fault("anchored-activation-has-no-guard"));
         }
     }
     for pair in &evaluation.support {
@@ -2216,9 +2182,7 @@ fn evaluate(
             .facts
             .formula()
             .atom_index(pair.atom.index())
-            .ok_or_else(|| {
-                crate::fault::call_failure("temporal.evidence", "support-atom-is-an-atom")
-            })?;
+            .ok_or_else(|| fault("support-atom-is-an-atom"))?;
         // A pair the request admitted no valuation for is not support, and a
         // pair appears once (FR-526 "Result subject and support").
         if !admitted_valuation(&request.positions[position], trigger, atom)
@@ -2433,6 +2397,11 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
     }
 }
 
+/// Builds a fault for temporal evidence evaluation.
+pub(super) fn fault(invariant: &'static str) -> CallFailure {
+    CallFailure::Fault(crate::fault::identity("temporal.evidence", invariant))
+}
+
 #[cfg(test)]
 mod tests {
     use super::refusal_kind;
@@ -2448,7 +2417,7 @@ mod tests {
     #[ix_trace_rs::trace("FR-861-AC-4", "TC-2442")]
     #[test]
     fn an_owner_activation_answer_the_evaluator_cannot_have_is_a_fault() {
-        use super::super::activation::{Disposition, ExecutionDisposition};
+        use super::super::activation::{ActivationDisposition, ExecutionDisposition};
         use super::super::trigger::{TriggerEvidence, TriggerRecord, TriggerScope};
         use super::{empty_scope_outcome, instance_is_active, state_disposition};
         use crate::temporal::ProgressClosure;
@@ -2469,20 +2438,21 @@ mod tests {
         // The owner agrees: inactive over admitted evidence, active, unknown.
         assert_eq!(
             state(ActivationState::Inactive, TriggerEvidence::Admitted).expect("inactive"),
-            Disposition::Inactive
+            ActivationDisposition::Inactive
         );
         // The owner says Inactive over evidence the caller reported missing.
         let failure =
             state(ActivationState::Inactive, TriggerEvidence::Missing).expect_err("a disagreement");
         assert!(invariant_of(&failure).contains("owner-activation-agrees"));
         // The owner says Active for a scope with no instance.
-        let Err(failure) = empty_scope_outcome(Disposition::Active) else {
+        let Err(failure) = empty_scope_outcome(ActivationDisposition::Active) else {
             panic!("a disagreement");
         };
         assert!(invariant_of(&failure).contains("owner-activation-agrees"));
         // The owner says something other than Active for an active instance.
-        assert!(instance_is_active(Disposition::Active).is_ok());
-        let failure = instance_is_active(Disposition::Inactive).expect_err("a disagreement");
+        assert!(instance_is_active(ActivationDisposition::Active).is_ok());
+        let failure =
+            instance_is_active(ActivationDisposition::Inactive).expect_err("a disagreement");
         let text = invariant_of(&failure);
         assert!(
             text.contains("owner-activation-agrees") && text.contains("Inactive"),

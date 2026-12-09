@@ -267,7 +267,7 @@ fn run_unit(
         selected,
         Vec::new(),
     )
-    .unwrap_or_else(|refusal| panic!("assembly succeeds: {:?}", refusal.errors))
+    .unwrap_or_else(|refusal| panic!("assembly succeeds: {:?}", refusal.errors()))
     .check(
         CheckMode::Linked,
         CheckingLimits::default(),

@@ -1264,6 +1264,7 @@ pub struct PrefixRefusal {
 /// order of the local orders joined with the correlations, ties by array
 /// position, observations on a cycle last in array order.
 /// Original causal-order entry, shared by legacy prefixes and native retention.
+#[implements("FR-895-AC-58")]
 fn causal_prefix_order(whole: &serde_json::Value) -> Result<Vec<usize>, RecordingRefusal> {
     let count = whole["observations"].as_array().map_or(0, Vec::len);
     causal_prefix_order_core(
@@ -1274,8 +1275,19 @@ fn causal_prefix_order(whole: &serde_json::Value) -> Result<Vec<usize>, Recordin
                     return Ok(());
                 };
                 let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
-                    return Ok(());
+                    return Err(RecordingRefusal::new(
+                        "invalid-value",
+                        "causal relation index is outside the platform range",
+                        None,
+                    ));
                 };
+                if from >= count || to >= count {
+                    return Err(RecordingRefusal::new(
+                        "invalid-value",
+                        "causal relation names an absent observation",
+                        Some(from.max(to)),
+                    ));
+                }
                 visit(from, to)
             };
             for order in whole["local_order"]
@@ -1295,6 +1307,25 @@ fn causal_prefix_order(whole: &serde_json::Value) -> Result<Vec<usize>, Recordin
         },
         &mut |_, _| Ok(()),
     )
+}
+
+#[cfg(test)]
+mod bounded_input_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-896-AC-6")]
+    fn prefix_assessment_refuses_a_correlation_outside_the_observation_array() {
+        let bytes = br#"{"format":"fsl-recording/v1","protocol":"P","observations":[],"local_order":{},"correlations":[{"send":0,"receive":0}],"closure":{"state":"open","premises":[]}}"#;
+        let refusal = assess_prefixes(bytes, |_, _, _| Ok::<_, RecordingRefusal>(()))
+            .expect_err("an input relation cannot refer outside its recording");
+        assert_eq!(refusal.prefix, 0);
+        assert_eq!(
+            refusal.refusal.code(),
+            CatalogCode::new("invalid_runtime_input", "invalid-value")
+        );
+    }
 }
 
 /// The assessment of each observation prefix, in causal order, of the
@@ -1536,9 +1567,57 @@ pub(super) fn assess_selected_recording(
     )
 }
 
+/// Prepare the closed-scope candidate for native on-each qualification. The
+/// conformance publisher withholds it until the native lifecycle is complete.
+#[implements("FR-896-AC-6")]
+fn prepare_native_on_each_candidate<M: fsl_eval::simulation::protocol::MemoryModel>(
+    assessment: &mut RecordingAssessment,
+    protocol: &CheckedProtocol<'_>,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(), RecordingRefusal> {
+    if !protocol.on_each
+        || assessment.global.label != "inconclusive"
+        || assessment.trace_position.is_some()
+        || assessment.closure.state != "closed"
+        || !assessment.closure_scope_complete
+    {
+        return Ok(());
+    }
+    fsl_replay::protocol_analysis::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        filament_contract_model::NativeJoinChargeKind::Work,
+        assessment.obligations.len() as u128 + 1,
+        locus,
+    )
+    .map_err(RecordingRefusal::native_prefix_failure)?;
+    if assessment
+        .obligations
+        .iter()
+        .any(|row| row.verdict != RecordingVerdict::Satisfied)
+    {
+        return Ok(());
+    }
+    let mut charge = |kind, amount| {
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
+    };
+    assessment.global.label = lifecycle::metadata_text("proved", &mut charge)?;
+    assessment.global.basis = lifecycle::metadata_text("closed-scope", &mut charge)?;
+    assessment.global.cause = None;
+    assessment.global.complete = true;
+    Ok(())
+}
+
 /// Assess raw recording rows, retain their safe projection, then qualify against
 /// the same original native subject exactly once. Native facts never enter from a caller.
-#[implements("FR-895-AC-58", "FR-895-AC-61")]
+#[implements("FR-895-AC-58", "FR-895-AC-61", "FR-896-AC-6")]
 pub(crate) fn assess_selected_recording_native<
     'a,
     M: fsl_eval::simulation::protocol::MemoryModel + 'static,
@@ -1576,7 +1655,7 @@ pub(crate) fn assess_selected_recording_native<
         locus,
     )
     .map_err(RecordingRefusal::native_prefix_failure)?;
-    let (assessment, document, protocol) = assess_with_native_definitions(
+    let (mut assessment, document, protocol) = assess_with_native_definitions(
         input,
         selected_protocol,
         bytes,
@@ -1592,6 +1671,7 @@ pub(crate) fn assess_selected_recording_native<
         cancel,
         locus,
     )?;
+    prepare_native_on_each_candidate(&mut assessment, &protocol, system, original, cancel, locus)?;
     let retained_indices = if let Some((indices, count)) = original_indices {
         let mut charge = |kind, amount| {
             fsl_replay::protocol_analysis::admit_native_protocol_charge(
@@ -1635,6 +1715,7 @@ pub(crate) fn assess_selected_recording_native<
 #[implements(
     "FR-895-AC-58",
     "FR-895-AC-61",
+    "FR-896-AC-6",
     "FSpec-FR-737-AC-10",
     "FSpec-FR-737-AC-11"
 )]
@@ -1678,7 +1759,7 @@ pub(crate) fn assess_selected_recording_native_prefixes<
         locus,
     )
     .map_err(RecordingRefusal::native_prefix_failure)?;
-    let (assessment, document, protocol) = assess_with_native_definitions(
+    let (mut assessment, document, protocol) = assess_with_native_definitions(
         input,
         selected_protocol,
         bytes,
@@ -1694,6 +1775,7 @@ pub(crate) fn assess_selected_recording_native_prefixes<
         cancel,
         locus,
     )?;
+    prepare_native_on_each_candidate(&mut assessment, &protocol, system, original, cancel, locus)?;
     let count = document.observations.len();
     let mut settled = lifecycle::retain_native(
         input,
@@ -1766,7 +1848,7 @@ pub(crate) fn assess_selected_recording_native_prefixes<
             let prefix_bytes = recording_prefix_bytes_funded(
                 &settled, admitted, &kept, system, original, cancel, locus,
             )?;
-            let (raw, document, partial_protocol) = assess_with_native_definitions(
+            let (mut raw, document, partial_protocol) = assess_with_native_definitions(
                 input,
                 selected_protocol,
                 &prefix_bytes,
@@ -1777,6 +1859,14 @@ pub(crate) fn assess_selected_recording_native_prefixes<
                 selected_execution_instance,
                 selected_workflow_bindings,
                 Some((&kept, count)),
+                system,
+                original,
+                cancel,
+                locus,
+            )?;
+            prepare_native_on_each_candidate(
+                &mut raw,
+                &partial_protocol,
                 system,
                 original,
                 cancel,
@@ -5491,7 +5581,7 @@ fn closure_obligations(
 }
 
 #[ix_trace_rs::string_edge]
-#[implements("FR-990-AC-14")]
+#[implements("FR-990-AC-7", "FR-990-AC-8", "FR-990-AC-14")]
 fn add_fanout_control_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -5552,9 +5642,17 @@ fn add_fanout_control_obligations(
                         })
                         .map(|(position, _)| position)
                         .collect::<Vec<_>>();
+                    let reaches_join = !observed.is_empty()
+                        && document.closure.premises.iter().any(|premise| {
+                            premise.kind == RecordingPremiseKind::Branch
+                                && premise.instance.as_ref()
+                                    == on_each.then_some(instance.as_ref()).flatten()
+                                && premise.node == node
+                                && premise.role_instance.as_ref() == Some(&member)
+                        });
                     let (verdict, cause) = if population.is_none() {
                         (RecordingVerdict::Pending, None)
-                    } else if !observed.is_empty() {
+                    } else if reaches_join {
                         (RecordingVerdict::Satisfied, None)
                     } else if document.closure.state == "closed" && population.is_some() {
                         (RecordingVerdict::Violated, Some(RecordingCause::Missing))
@@ -5683,6 +5781,17 @@ fn causal_topological_order(
                 ready.insert((sort_key(target), target));
             }
         }
+    }
+    // A causal cycle is itself an observed violation. Keep a deterministic
+    // total walk for downstream checks that need every observation; the
+    // causal-order obligations still report the cycle independently.
+    if ordered.len() < document.observations.len() {
+        let seen: BTreeSet<_> = ordered.iter().copied().collect();
+        let mut cyclic: Vec<_> = (0..document.observations.len())
+            .filter(|position| !seen.contains(position))
+            .collect();
+        cyclic.sort_by_key(|position| sort_key(*position));
+        ordered.extend(cyclic);
     }
     ordered
 }

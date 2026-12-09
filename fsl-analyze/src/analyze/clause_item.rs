@@ -26,7 +26,7 @@ use fsl_eval::simulation::model::{
     ReferenceBudget,
 };
 use fsl_eval::simulation::protocol::{PackageProtocolProgram, ProtocolTransition};
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
@@ -61,7 +61,7 @@ pub const CLAUSE_TRANSCRIPT: &str = "<<<assertion|model_check|clause|>>>";
 /// the bound the crate's own EN-1 fixtures run under. `analyze` admission
 /// itself is unbounded because it expands nothing; a run that expands states
 /// takes a finite default, and a caller with a larger subject raises it.
-pub const DEFAULT_MAX_CANDIDATES: u64 = 1_000_000;
+pub(super) const DEFAULT_MAX_CANDIDATES: u64 = 1_000_000;
 
 /// A negotiated temporal form already carries its effective item profile.
 /// Caller settings supply the identity allowance only when that form is absent.
@@ -90,7 +90,7 @@ fn owned_model<'a>(
 #[derive(Clone, Copy, Debug)]
 pub struct ClauseLimits {
     /// FR-101's `max_states` and `max_transitions`.
-    pub limits: Limits,
+    pub limits: ExplorationLimits,
     /// The search horizon `k`; `None` sets none.
     pub max_depth: Option<usize>,
     /// The most successor candidates one expansion enumerates.
@@ -100,7 +100,7 @@ pub struct ClauseLimits {
 impl Default for ClauseLimits {
     fn default() -> Self {
         Self {
-            limits: Limits::default(),
+            limits: ExplorationLimits::default(),
             max_depth: None,
             max_candidates: DEFAULT_MAX_CANDIDATES,
         }
@@ -807,8 +807,7 @@ pub(crate) struct WireParts<'r, 'a> {
     pub(crate) byte_provision: Vec<(String, String, Vec<u8>)>,
     pub(crate) backend: &'static str,
     pub(crate) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
-    pub(crate) source_observation:
-        Option<&'r fsl_semantics::model::observation::DocumentRef>,
+    pub(crate) source_observation: Option<&'r fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// FR-128's replay request over `package` and the witness envelope of
@@ -1619,7 +1618,7 @@ impl<'a> PackageClauseSubject<'a> {
             .time_binding()
             .map(|binding| fsl_replay::TimedReplay {
                 model: binding.model.clone(),
-                exploration: Limits::default(),
+                exploration: ExplorationLimits::default(),
                 max_clocks: self
                     .temporal
                     .as_ref()
@@ -1977,23 +1976,19 @@ impl<'a> PackageProtocolWork<'a> {
                     Some(letters) => letters,
                     None => &NoLetters,
                 };
-                let make_item = || match self.clause.as_ref() {
-                    Some(clause) => ModelCheckItem::Clause { clause, letters },
-                    None if loop_repeat.is_some() && self.form.item_kind == fsl_route::request::ItemKind::LoopTermination => ModelCheckItem::LoopTermination {
-                        repeat: loop_repeat.expect("the admitted repeat was validated"),
-                    },
-                    None if loop_repeat.is_some() => ModelCheckItem::LoopInvariant {
-                        repeat: loop_repeat.expect("the admitted repeat was validated"),
-                    },
-                    None if self.form.item_kind == fsl_route::request::ItemKind::RaceFreedom => {
+                let make_item = || match (self.clause.as_ref(), loop_repeat) {
+                    (Some(clause), _) => ModelCheckItem::Clause { clause, letters },
+                    (None, Some(repeat)) if self.form.item_kind == fsl_route::request::ItemKind::LoopTermination => ModelCheckItem::LoopTermination { repeat },
+                    (None, Some(repeat)) => ModelCheckItem::LoopInvariant { repeat },
+                    (None, None) if self.form.item_kind == fsl_route::request::ItemKind::RaceFreedom => {
                         ModelCheckItem::RaceFreedom
                     }
-                    None if self.form.item_kind
+                    (None, None) if self.form.item_kind
                         == fsl_route::request::ItemKind::DeadlockFreedom =>
                     {
                         ModelCheckItem::DeadlockFreedom
                     }
-                    None => ModelCheckItem::DeadlockFreedom,
+                    (None, None) => ModelCheckItem::DeadlockFreedom,
                 };
                 let make_subject = || ProtocolSubject {
                     model: ModelSubject {
@@ -2263,6 +2258,7 @@ fn named(name: &str) -> Result<QualifiedName, ClauseItemRefusal> {
 
 #[cfg(test)]
 mod tests {
+    use crate::counter::CounterStarts as _;
     use fsl_foundation::Code;
     use fsl_replay::{InconclusiveCause, TerminalValue};
     use ix_trace_rs::trace;
@@ -2284,7 +2280,7 @@ mod tests {
             crate::counter::CONTRACT,
             CheckMode::Linked,
         );
-        let mut documents = crate::counter::Documents::new(document);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("owned-identity", &[("a", 0)])];
         let subject = crate::counter::subject(
             &package,
@@ -2404,11 +2400,13 @@ protocol Flow using p over (input: M::Widget) on origin {
             .into_value();
         let checked = check(
             &parsed,
-            "replay-clock".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "replay-clock".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the real source passes checking")
         .into_value();
@@ -2450,6 +2448,10 @@ protocol Flow using p over (input: M::Widget) on origin {
             revision_namespace: "git".to_owned(),
             revision: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         };
+        let source_observation = fsl_semantics::model::observation::DocumentRef {
+            authority: "caller-source".to_owned(),
+            identity: "pre-call".to_owned(),
+        };
         let inputs = ReplayInputs {
             cancel: &cancel,
             reference_budget: None,
@@ -2462,7 +2464,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             backend: en1::BACKEND_ID,
             stutter_closure: false,
             invocation: Some(&invocation),
-            source_observation: None,
+            source_observation: Some(&source_observation),
         };
         let keys = package
             .graph()
@@ -2501,9 +2503,13 @@ protocol Flow using p over (input: M::Widget) on origin {
         .expect("the Source replay request emits its actual package");
         assert_eq!(wire.invocation.as_ref(), Some(&invocation));
         assert_eq!(wire.source_invocation.as_ref(), Some(&invocation));
-        assert!(
-            wire.observation.is_none(),
-            "analyze cannot derive source observation from the invocation reference"
+        assert_eq!(
+            wire.observation,
+            Some(filament_semantic_value::value_path::ObservationIdentity {
+                authority: "caller-source".to_owned(),
+                identity: "pre-call".to_owned(),
+            }),
+            "the independently selected source observation reaches function replay"
         );
         let bytes = wire.package.bytes();
         let admitted = fsl_package::admit_checked_package(
@@ -2512,7 +2518,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             fsl_package::V2ReadLimits::bounded(1 << 24),
         )
         .expect("the strict reader admits the actual replay emission");
-        let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes)
+        let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)
             .expect("the replay package identities");
         let node = graph
             .wire_id(

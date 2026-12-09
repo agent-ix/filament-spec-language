@@ -65,9 +65,38 @@ pub use contract::{CheckContext, FamilyContract};
 // `CheckContext` through `check::check_context`; no shipped caller outside
 // layer 3 names them.
 #[cfg(any(test, feature = "test-support"))]
-pub use contract::{Diagnostic, DiagnosticSink, ScopeStack, StageLimits};
+pub(crate) use contract::{DiagnosticSink, ScopeStack, StageLimits};
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use contract::{DiagnosticSink, ScopeStack, StageLimits};
+
+/// Test-only mutable state used by downstream family contract tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    /// Test-only diagnostic sink for direct family checks.
+    #[derive(Default)]
+    pub struct DiagnosticSink(super::contract::DiagnosticSink);
+
+    impl DiagnosticSink {
+        pub(crate) fn inner_mut(&mut self) -> &mut super::contract::DiagnosticSink {
+            &mut self.0
+        }
+
+        /// Number of diagnostics recorded by the family check.
+        pub fn entries_len(&self) -> usize {
+            self.0.entries().len()
+        }
+    }
+
+    /// Test-only scope stack for direct family checks.
+    #[derive(Default)]
+    pub struct ScopeStack(super::contract::ScopeStack);
+
+    impl ScopeStack {
+        pub(crate) fn inner_mut(&mut self) -> &mut super::contract::ScopeStack {
+            &mut self.0
+        }
+    }
+}
 pub use outcome::CheckOutcome;
 pub use requirements::{
     classify_domains, classify_extent, classify_extent_at, classify_unbounded_populations_with,
@@ -76,7 +105,7 @@ pub use requirements::{
 
 // ADR-013 O-11's `QualifiedName` (the replay executor's typed
 // function-selection key, FR-065-AC-6) lives at
-// `fsl_eval::value::QualifiedName` today: it is `pub`, because
+// `fsl_foundation::QualifiedName` today: it is `pub`, because
 // `CheckedPackage::call` -- the one entry point that needs it in this
 // ticket -- is part of `value::expression`'s own public API, and only
 // `Value`'s function family uses it yet. When the layer-6 `replay` facade

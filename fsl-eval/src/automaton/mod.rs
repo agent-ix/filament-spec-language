@@ -64,14 +64,16 @@ mod timed_claim;
 mod timed_window;
 mod translate;
 
-pub use bounded::{bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation};
+pub use bounded::{
+    bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation, OnEachStep,
+};
 pub use capture_vector::{
     capture_lanes_supported, capture_value_json, is_step_capture, CaptureBound, CaptureVector,
     CapturedLane,
 };
 pub use counters::{
-    AlwaysOffsets, DeadlineCounter, EventuallyWindows, Expired, ExtentCounter, PastAgeCounter,
-    ShiftCounter, Violated,
+    AlwaysOffsets, CountedStep, DeadlineCounter, EventuallyWindows, Expired, ExtentCounter,
+    PastAgeCounter, ShiftCounter, Violated,
 };
 pub use error::AutomatonError;
 pub use gba::{Gba, GbaBuilder, Transition};
@@ -96,8 +98,8 @@ pub use timed_claim::{
     has_timed_interval, position_automaton, ClockedEdge, PositionAutomaton, TimedClaim,
 };
 pub use timed_window::{
-    bounded_formula_verdict, bounded_window_verdict, Atoms, Read, Stamp, Undefined, WindowClaim,
-    WindowFault, WindowRefusal, WindowState,
+    bounded_formula_verdict, bounded_window_verdict, Atoms, Read, Stamp, Undefined, WindowAtomStop,
+    WindowClaim, WindowFault, WindowRefusal, WindowState,
 };
 pub(crate) use translate::UNMETERED;
 pub use translate::{

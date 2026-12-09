@@ -15,12 +15,12 @@ use fsl_foundation::source::Source;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::spine::{
-    authenticate_emission, authenticate_package_trace, run_package_temporal_bounded,
+    authenticate_emission, authenticate_package_trace, run_package_temporal,
     run_package_trace_subject, AuthenticationFailure, ClauseDisposition, ClauseRunReport,
     ClauseRunStage, OverObject, PackageAuthentication, PackageTemporalRequest,
     PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal, SpineLimits,
-    TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
-    TraceInput, TraceRefusal,
+    TemporalBounds, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
+    TemporalVerdict, TraceInput, TraceRefusal,
 };
 use fsl_replay::{
     ClauseRunNotAnItem, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem, OutcomeStage,
@@ -279,7 +279,7 @@ impl MonitorRecord {
     }
 }
 
-/// What settled a clause (FR-643 "Settlement").
+/// What settled a clause (FR-643 "MonitorSettlement").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SettleTrigger {
     /// The profile's evaluator decided it.
@@ -318,10 +318,10 @@ pub struct DecidingReading {
     pub through: Option<fsl_package::number::ExactRational>,
 }
 
-/// How a settled clause settled (FR-643 "Settlement"): the report stays
+/// How a settled clause settled (FR-643 "MonitorSettlement"): the report stays
 /// `B(s)`, and this records the reading that made it final.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Settlement {
+pub struct MonitorSettlement {
     /// The call at which the clause settled.
     pub step: u64,
     /// What settled it.
@@ -335,10 +335,10 @@ pub struct Settlement {
 pub struct MonitorOutcome {
     /// One record per selected clause, in request order.
     pub records: Vec<MonitorRecord>,
-    /// For each record, how its clause settled (FR-643 "Settlement"); a clause
+    /// For each record, how its clause settled (FR-643 "MonitorSettlement"); a clause
     /// still pending at the end settles at `finish`. Empty for the one-shot
     /// `monitor`, which settles nothing early.
-    pub settlements: Vec<Settlement>,
+    pub settlements: Vec<MonitorSettlement>,
     /// The session's final progress ledger, for a kind that carries progress.
     pub ledger: Option<fsl_replay::spine::ProgressLedger>,
 }
@@ -551,22 +551,15 @@ pub fn monitor(
     limits: &MonitorLimits,
     cancel: &Cancel,
 ) -> Result<Staged<MonitorOutcome>, Failure> {
-    monitor_with_evaluator(
-        run_package_temporal_bounded,
-        package,
-        request,
-        limits,
-        cancel,
-    )
+    monitor_with_evaluator(run_package_temporal, package, request, limits, cancel)
 }
 
 /// The trace evaluator [`monitor`] runs each selected clause through over a
-/// `Document` or `Typed` trace, with the covered-position capacity and the
-/// maximum values per aggregate window, in that order.
-pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>, u64, u64) -> ClauseRunReport;
+/// `Document` or `Typed` trace.
+pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>) -> ClauseRunReport;
 
 /// [`monitor`] with the trace evaluator of the `Document` and `Typed`
-/// routes supplied by the caller; [`monitor`] passes `run_package_temporal_bounded`.
+/// routes supplied by the caller; [`monitor`] passes `run_package_temporal`.
 /// FR-283-AC-13 names a test trace evaluator that returns
 /// `TemporalRefusal::Fault`.
 pub fn monitor_with_evaluator(
@@ -581,7 +574,7 @@ pub fn monitor_with_evaluator(
         MonitorTrace::Document(bytes) => {
             document = read_trace(bytes, limits.observation)
                 .map_err(|defect| {
-                    let (record, pointer) = *defect;
+                    let TraceDefect { record, pointer } = *defect;
                     let record = Box::new(record);
                     StageFailure::Refused(MonitorRefusal::TraceDocument { record, pointer })
                 })?
@@ -849,25 +842,25 @@ impl Runs<'_> {
                 ))
             })?)
         };
-        let report = (self.evaluator)(
-            &PackageTemporalRequest {
-                package: self.package,
-                packages: self.request.packages,
-                model_limits: self.limits.normalization,
-                snapshots: self.request.snapshots,
-                observation_limits: self.limits.observation,
-                accounting: self.limits.accounting,
-                name: &clause.name,
-                trace: input,
-                over,
-                ledger: None,
-                sources: self.request.sources,
-                authentication: authentication.map(PackageAuthentication::temporal),
-                cancel: self.cancel,
+        let report = (self.evaluator)(&PackageTemporalRequest {
+            package: self.package,
+            packages: self.request.packages,
+            model_limits: self.limits.normalization,
+            snapshots: self.request.snapshots,
+            observation_limits: self.limits.observation,
+            accounting: self.limits.accounting,
+            name: &clause.name,
+            trace: input,
+            over,
+            ledger: None,
+            sources: self.request.sources,
+            authentication: authentication.map(PackageAuthentication::temporal),
+            bounds: TemporalBounds {
+                max_window_values: self.limits.max_window_values,
+                ..TemporalBounds::default()
             },
-            fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
-            self.limits.max_window_values,
-        );
+            cancel: self.cancel,
+        });
         self.cancelled()?;
         Ok(report)
     }
@@ -1154,22 +1147,30 @@ impl TraceDocument {
     }
 }
 
-type Defect = Box<(AdmissionRecord, String)>;
+/// A trace document's first defect: its catalog record and JSON pointer.
+#[derive(Debug, thiserror::Error)]
+#[error("trace document defect at `{pointer}`")]
+struct TraceDefect {
+    record: AdmissionRecord,
+    pointer: String,
+}
+
+type Defect = Box<TraceDefect>;
 
 fn defect(code: Code, cause: &'static str, field: Option<&str>, pointer: &str) -> Defect {
     let mut fields = BTreeMap::new();
     if let Some(field) = field {
         fields.insert("field", field.to_owned());
     }
-    Box::new((
-        AdmissionRecord {
+    Box::new(TraceDefect {
+        record: AdmissionRecord {
             catalog: CatalogCode::new(code.as_str(), cause),
             fields,
             path: Vec::new(),
             kernel: None,
         },
-        pointer.to_owned(),
-    ))
+        pointer: pointer.to_owned(),
+    })
 }
 
 /// A limit defect of the trace document: `stage_limit_exceeded` with the
@@ -1182,7 +1183,7 @@ fn limit_defect(limit: &LimitExceeded) -> Defect {
         "",
     );
     if let Some(fields) = limit.catalog_fields() {
-        found.0.fields.extend(fields);
+        found.record.fields.extend(fields);
     }
     found
 }
@@ -1390,7 +1391,10 @@ fn read_ref(item: NodeRef<'_>, pointer: &str) -> Result<DocumentRef, Defect> {
             None,
             &identity_pointer,
         );
-        found.0.fields.insert("label", blank.as_str().to_owned());
+        found
+            .record
+            .fields
+            .insert("label", blank.as_str().to_owned());
         return Err(found);
     }
     let reference = DocumentRef {

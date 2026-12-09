@@ -19,8 +19,9 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, SuppliedBackends};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::diagnostic::category_of;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     checked_dispatch_operation, CheckCause, DispatchRoot, DispatchTable, OperationClauses,
@@ -602,7 +603,7 @@ fn tc790_all_instances_missing_target_type_refuses_during_assembly() {
         vec![],
     )
     .expect_err("the unresolved allInstances target refuses at assembly");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one assembly error: {refusal:?}");
     };
     assert!(matches!(
@@ -938,7 +939,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         .expect("one admitted precondition evaluates");
     assert_eq!(single.outcome, ClauseSetOutcome::Undecided);
     assert_eq!(single.results.len(), 1);
-    assert_eq!(single.results[0].name.to_string(), "F");
+    assert_eq!(single.results[0].name.render_double_colon(), "F");
     assert!(matches!(
         &single.results[0].evaluation.evaluation.outcome,
         FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause))
@@ -955,7 +956,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         together
             .results
             .iter()
-            .map(|entry| entry.name.to_string())
+            .map(|entry| entry.name.render_double_colon())
             .collect::<Vec<_>>(),
         ["F"]
     );
@@ -973,7 +974,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         )
         .expect("admitted precondition and postcondition evaluate");
     assert_eq!(post_skipped.results.len(), 1);
-    assert_eq!(post_skipped.results[0].name.to_string(), "F");
+    assert_eq!(post_skipped.results[0].name.render_double_colon(), "F");
     assert_eq!(post_skipped.outcome, ClauseSetOutcome::Undecided);
 
     let false_stops = package
@@ -984,7 +985,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         .expect("the false precondition is admitted");
     assert_eq!(false_stops.outcome, ClauseSetOutcome::False);
     assert_eq!(false_stops.results.len(), 1);
-    assert_eq!(false_stops.results[0].name.to_string(), "E");
+    assert_eq!(false_stops.results[0].name.render_double_colon(), "E");
     assert!(matches!(
         &false_stops.results[0].evaluation.evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
@@ -1001,7 +1002,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         .expect("the exhausted precondition is admitted");
     assert_eq!(incomplete_stops.outcome, ClauseSetOutcome::Incomplete);
     assert_eq!(incomplete_stops.results.len(), 1);
-    assert_eq!(incomplete_stops.results[0].name.to_string(), "F");
+    assert_eq!(incomplete_stops.results[0].name.render_double_colon(), "F");
     assert!(matches!(
         &incomplete_stops.results[0].evaluation.evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Incomplete(_))
@@ -1193,7 +1194,7 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
             combination
                 .results
                 .last()
-                .map(|entry| entry.name.to_string()),
+                .map(|entry| entry.name.render_double_colon()),
             Some("ZIncomplete".to_owned())
         );
         assert!(matches!(

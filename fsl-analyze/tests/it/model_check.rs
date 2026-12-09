@@ -14,6 +14,8 @@
 //! not exercised here; and a counterexample of those hand-built letters is
 //! not replayed through an authored clause node (FR-337).
 
+use crate::counter::CounterStarts as _;
+use crate::shared_world::ModelDocuments;
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
@@ -32,28 +34,27 @@ use fsl_replay::{
     UndecidedCause, UndefinedLocus, DEFAULT_MAX_AUTOMATON_STATES,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::counter::{
     document, document_with_ranged_parameter, instance, package_with_clauses,
-    package_with_clauses_mode, package_with_mode, subject, universe, value, Documents, Letters,
-    CONTRACT, UNLIMITED, ZERO,
+    package_with_clauses_mode, package_with_mode, subject, universe, value, Letters, CONTRACT,
+    UNLIMITED, ZERO,
 };
 use filament_semantic_value::checking::CheckMode;
 
 const WHEN: &str = "terminal Done using v on M when { self.value = 3 };\n";
 const ANY: &str = "terminal Halt using v on M any;\n";
 
+/// What this file holds next to the shared world.
+pub(crate) struct CheckExtra {
+    body: String,
+}
+
 /// The Counter world: its package with `terminal`, the documents and the
 /// initial snapshots of `starts`, each a list of `(key, value)`.
-struct World {
-    body: String,
-    package: CheckedPackage,
-    documents: Documents,
-    initial: Vec<DocumentRef>,
-}
+pub(crate) type World = crate::shared_world::World<CheckExtra>;
 
 fn world(terminal: &str, starts: &[&[(&str, i64)]]) -> World {
     world_with(document(false), &format!("{CONTRACT}{terminal}"), starts)
@@ -166,17 +167,19 @@ fn world_in_mode(
     mode: CheckMode,
 ) -> World {
     let package = package_with_mode(&document, body, mode);
-    let mut documents = Documents::new(document);
+    let mut documents = ModelDocuments::new(document);
     let initial = starts
         .iter()
         .enumerate()
         .map(|(index, objects)| documents.start(&format!("s{index}"), objects))
         .collect();
     World {
-        body: body.to_owned(),
         package,
         documents,
         initial,
+        extra: CheckExtra {
+            body: body.to_owned(),
+        },
     }
 }
 
@@ -500,7 +503,7 @@ fn parallel_counter_lasso_matches_serial_with_bounded_caches() {
 #[trace("TC-1417", "FR-126-AC-20")]
 #[test]
 fn model_safety_worker_modes_preserve_results() {
-    let world = self::world("", &[&[("a", 0), ("b", 0), ("c", 0)]]);
+    let world = self::world(WHEN, &[&[("a", 0), ("b", 0), ("c", 0)]]);
     let mut expected = None;
     for workers in [1, 2, 4, 64] {
         let outcome = run_with_workers(
@@ -534,7 +537,7 @@ fn model_safety_worker_modes_preserve_results() {
         }
     }
 
-    let reduced_world = self::world("", &[&[("a", 0), ("b", 0), ("c", 0)]]);
+    let reduced_world = self::world(WHEN, &[&[("a", 0), ("b", 0), ("c", 0)]]);
     let reductions = Reductions {
         partial_order: true,
         ..Reductions::default()
@@ -791,7 +794,7 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
     let model = serde_json::to_vec(&model).expect("JSON");
     let body = format!("{CONTRACT}\npre Closed using v on M::Gate::release {{ not self.open }}\npost Released using v on M::Gate::release {{ self.open }}\nterminal Done using v on M when {{ forall(c in M::counters : c.value = 3) and forall(g in M::gates : g.open) }};\n");
     let (package, _) = package_with_clauses(&model, &body, &[]);
-    let mut documents = Documents::new(model);
+    let mut documents = ModelDocuments::new(model);
     let start = documents.start("start", &[("c1", 0)]);
     let bytes = documents.snapshots.get_mut(&start).expect("snapshot");
     let mut snapshot: serde_json::Value = serde_json::from_slice(bytes).expect("JSON");
@@ -1055,7 +1058,7 @@ fn invariant_in_mode(
 ) -> ModelCheckOutcome {
     let (package, clauses) = package_with_clauses_mode(
         &world.documents.document,
-        &world.body,
+        &world.extra.body,
         &[("C", "", formula)],
         mode,
     );
@@ -1113,7 +1116,7 @@ fn a_horizon_at_a_terminal_state_whose_stutter_coalesces_still_holds() {
     let world = self::world("", &[&[("c", 0)]]);
     let (package, clauses) = package_with_clauses(
         &world.documents.document,
-        &world.body,
+        &world.extra.body,
         &[("C", "", "always holds(c.value <= 3)")],
     );
     let [clause] = clauses.as_slice() else {
@@ -1557,7 +1560,7 @@ fn a_cancelled_handle_stops_a_tp1_clause_run_rather_than_refusing() {
     let world = self::world("", &[&[("c", 0)]]);
     let (package, clauses) = package_with_clauses(
         &world.documents.document,
-        &world.body,
+        &world.extra.body,
         &[("C", "", "always holds(c.value <= 3)")],
     );
     let [clause] = clauses.as_slice() else {
@@ -1611,7 +1614,7 @@ fn a_cancelled_handle_stops_a_tp1_clause_run_rather_than_refusing() {
 
 /// Verifies the limits half of FR-126-AC-8, not all of it:
 /// `ModelCheckLimits::default()` is FR-101's
-/// `Limits::default()` (10,000,000 states, 100,000,000 transitions) and
+/// `ExplorationLimits::default()` (10,000,000 states, 100,000,000 transitions) and
 /// 1,048,576 automaton states; `max_automaton_states` 1 stops a run at the
 /// monitor's second state, naming the limit.
 #[trace("TC-536")]
@@ -1696,7 +1699,7 @@ fn zero_instances_report_no_instance_after_the_requires_bound_pre_check() {
     let world = self::world("", &[&[("c", 0)]]);
     let (package, clauses) = package_with_clauses(
         &world.documents.document,
-        &world.body,
+        &world.extra.body,
         &[("C", "", "always holds(c.value <= 3)")],
     );
     let [clause] = clauses.as_slice() else {
@@ -1783,7 +1786,7 @@ fn a_clause_over_a_subject_with_no_initial_state_explores_nothing() {
     let pair = self::world("", &[&[("a", 0), ("b", 1)]]);
     let (_, clauses) = package_with_clauses(
         &pair.documents.document,
-        &pair.body,
+        &pair.extra.body,
         &[("C", "", "always holds(c.value <= 3)")],
     );
     let over = &clauses[0].over().1;
@@ -1800,7 +1803,7 @@ fn a_clause_over_a_subject_with_no_initial_state_explores_nothing() {
     let world = self::world("", &[]);
     let (package, clauses) = package_with_clauses(
         &world.documents.document,
-        &world.body,
+        &world.extra.body,
         &[("C", "", "always holds(c.value <= 3)")],
     );
     let [clause] = clauses.as_slice() else {

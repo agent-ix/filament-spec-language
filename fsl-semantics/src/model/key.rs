@@ -264,10 +264,16 @@ pub(super) fn declaration_key_wire(key: &DeclarationKey) -> DeclarationKeyWire<'
 
 /// The RFC 8785 text of `key`'s preimage (FR-120 "Identities"), the identity
 /// text a model transition carries for the declaration `key` names.
-pub fn declaration_identity_text(key: &DeclarationKey) -> String {
-    let bytes = filament_canonical::to_vec(&declaration_key_wire(key), LIMITS)
-        .unwrap_or_else(|error| panic!("a declaration key encodes: {error}"));
-    String::from_utf8(bytes).unwrap_or_else(|error| panic!("RFC 8785 text is UTF-8: {error}"))
+pub fn declaration_identity_text(key: &DeclarationKey) -> Result<String, Error> {
+    declaration_identity_text_with(key, |wire| filament_canonical::to_vec(wire, LIMITS))
+}
+
+fn declaration_identity_text_with(
+    key: &DeclarationKey,
+    encode: impl FnOnce(&DeclarationKeyWire<'_>) -> Result<Vec<u8>, Error>,
+) -> Result<String, Error> {
+    let bytes = encode(&declaration_key_wire(key))?;
+    Ok(String::from_utf8(bytes).unwrap_or_else(|error| panic!("RFC 8785 text is UTF-8: {error}")))
 }
 
 /// A [`DeclarationKey`]'s preimage form: `{package, node}`.
@@ -325,26 +331,26 @@ impl EffectiveDeclarationPreimage {
     /// `invalid_mutations` named these "refused by the semantic check", i.e.
     /// this engine's own job over an already-constructed preimage (for
     /// example one read back from a checked-package `model_correspondence`
-    /// node), not a wire decode (PR #140 F5). Returns `(cause, detail)` on
-    /// the first defect found, in derivation order.
+    /// node), not a wire decode (PR #140 F5). Returns the first
+    /// [`DerivationDefect`] found, in derivation order.
     #[allow(
         clippy::result_large_err,
         reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline for typed model-admission failures"
     )]
-    pub fn validate_derivation(&self) -> Result<(), (ModelRefusalCause, String)> {
+    pub fn validate_derivation(&self) -> Result<(), DerivationDefect> {
         for (position, fact) in self.derivation.iter().enumerate() {
             if fact.ordinal != position {
-                return Err((
-                    ModelRefusalCause::UnsortedDerivation {
+                return Err(DerivationDefect {
+                    cause: ModelRefusalCause::UnsortedDerivation {
                         original: self.original.clone(),
                         position,
                         ordinal: fact.ordinal,
                     },
-                    format!(
+                    detail: format!(
                         "{} derivation fact at position {position} has ordinal {}, not {position}",
                         self.original.node, fact.ordinal
                     ),
-                ));
+                });
             }
         }
         for earlier in 0..self.derivation.len() {
@@ -352,22 +358,33 @@ impl EffectiveDeclarationPreimage {
                 if self.derivation[earlier].rule == self.derivation[later].rule
                     && self.derivation[earlier].inputs == self.derivation[later].inputs
                 {
-                    return Err((
-                        ModelRefusalCause::DuplicatePath {
+                    return Err(DerivationDefect {
+                        cause: ModelRefusalCause::DuplicatePath {
                             original: self.original.clone(),
                             earlier,
                             later,
                         },
-                        format!(
+                        detail: format!(
                             "{} derivation retains the same input path at positions {earlier} and {later}",
                             self.original.node
                         ),
-                    ));
+                    });
                 }
             }
         }
         Ok(())
     }
+}
+
+/// A defect in a preimage's derivation: its cause and the sentence naming
+/// the facts at fault.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{detail}")]
+pub struct DerivationDefect {
+    /// The FR-150 cause.
+    pub cause: ModelRefusalCause,
+    /// The offending positions, in words.
+    pub detail: String,
 }
 
 /// A lowercase hex encoding of `bytes`.
@@ -457,4 +474,22 @@ pub(crate) fn effective_equal_with_work<E>(
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod declaration_identity_tests {
+    use super::{declaration_identity_text_with, DeclarationKey};
+    use filament_canonical::Error;
+
+    #[test]
+    fn declaration_identity_encoding_returns_the_canonical_allocation_fault() {
+        let key = DeclarationKey {
+            package: "pkg".to_owned(),
+            node: "node".to_owned(),
+        };
+        let result =
+            declaration_identity_text_with(&key, |_| Err(Error::Allocation { requested: 64 }));
+
+        assert!(matches!(result, Err(Error::Allocation { requested: 64 })));
+    }
 }

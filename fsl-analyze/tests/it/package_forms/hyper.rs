@@ -301,8 +301,11 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                 forall trace a of M forall trace b of M {{ always holds(({alias}) @ {trace}) }}"
             );
             let package = crate::counter::package_from_text(document, &source);
-            let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-                .expect("the Linked clause emits");
+            let emission = fsl_package::emit(
+                &package,
+                &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+            )
+            .expect("the Linked clause emits");
             assert!(emission.omitted().is_empty());
             let limits = fsl_package::V2ReadLimits::fixture();
             let admitted =

@@ -58,11 +58,13 @@ fn check_document(text: &str) -> (Value, u8) {
     .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &Cancel::new(),
+        ),
     );
     json(&OutcomeDocument::from_check(&checked))
 }

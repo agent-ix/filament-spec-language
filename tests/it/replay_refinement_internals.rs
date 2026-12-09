@@ -133,20 +133,18 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     let models = spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
         .unwrap()
         .into_value();
-    let checked = spine::check_units_with_refinement_internals(
+    let checked = spine::check_units(
         &admitted,
-        ROOT.into(),
-        fsl_replay::spine::SourceInputs {
-            refinement_internals: Some(root_internals.clone()),
-            temporal_selections: &[],
-            clocks: None,
-            check_mode: None,
-            integer_division: None,
+        fsl_replay::spine::UnitCheckOptions {
+            refinement_internals: Some(&root_internals),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                ROOT.into(),
+                &models,
+                &dependencies,
+                limits,
+                &cancel,
+            )
         },
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
     )
     .expect("the actual root and dependency lists check in their own owners")
     .into_value();
@@ -185,6 +183,23 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
             library.bytes.clone(),
         )
     }));
+    let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "refinement-replay-observation".to_owned(),
+    };
+    let mut documents = documents;
+    documents.extend(
+        crate::support::replay_source_documents::function_source_documents(
+            &invocation,
+            &observation,
+        ),
+    );
     ReplayRequestWire {
         certificate: None,
         package: ReplayPackage::read(&offered, ReplayLimits::default().input_bytes).unwrap(),
@@ -200,22 +215,9 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
             .collect(),
         replay_target: RequestTargetWire::function(selection, located.site.declaration.clone()),
         source: ReplaySource::Input(Vec::new()),
-        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
-        source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
-        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "refinement-replay-observation".to_owned(),
-        }),
+        invocation: Some(invocation.clone()),
+        source_invocation: Some(invocation),
+        observation: Some(observation),
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "actual-refinement-replay".into(),
         state_environment: StateEnvironment::default(),
@@ -237,8 +239,13 @@ fn assert_false_replay(wire: ReplayRequestWire) {
             output_bytes: u64::MAX,
         },
     );
-    let result = fsl_replay::replay(wire, &packages, ReplayLimits::default(), &mut output_owner)
-        .expect("the complete genuine package admits and replays");
+    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+        wire,
+        &packages,
+        ReplayLimits::default(),
+        &mut output_owner,
+    ))
+    .expect("the complete genuine package admits and replays");
     let ReplayResult::Input(input) = result else {
         panic!("an input replay");
     };
@@ -275,8 +282,13 @@ fn unresolved_internal_class_keeps_its_native_cause_and_request_locus() {
             output_bytes: u64::MAX,
         },
     );
-    let error = fsl_replay::replay(wire, &packages, ReplayLimits::default(), &mut output_owner)
-        .unwrap_err();
+    let error = fsl_replay::replay(fsl_replay::ReplayJob::new(
+        wire,
+        &packages,
+        ReplayLimits::default(),
+        &mut output_owner,
+    ))
+    .unwrap_err();
     assert_eq!(error.code(), fsl_foundation::Code::MissingDeclaration);
     assert_eq!(error.cause(), Some("missing-name"));
     assert_eq!(
@@ -326,12 +338,12 @@ fn each_supplied_list_reaches_only_its_root_or_dependency_refinement() {
             output_bytes: u64::MAX,
         },
     );
-    let error = fsl_replay::replay(
+    let error = fsl_replay::replay(fsl_replay::ReplayJob::new(
         misassigned,
         &packages,
         ReplayLimits::default(),
         &mut output_owner,
-    )
+    ))
     .unwrap_err();
     assert_eq!(error.code(), fsl_foundation::Code::MissingDeclaration);
     assert_eq!(error.cause(), Some("missing-name"));

@@ -1,6 +1,6 @@
 [package]
 name = "fsl-replay"
-version = "0.3.0"
+version = "0.2.4"
 publish = false
 edition = "2021"
 rust-version = "1.98"
@@ -72,8 +72,10 @@ serde_path_to_error = "0.1.20"
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 
 [dev-dependencies]
+# Expose this crate's shared fixture builder to integration-test targets.
+fsl-replay = { path = ".", features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0004f6e311f308066d0fe15ac20993b49df89418" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
 allocation-counter = "0.8.1"
 # QSL-2063: the shared property-test policy.
 fsl-bench = { path = "../fsl-bench", features = ["property-generators"] }

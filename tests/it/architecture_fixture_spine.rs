@@ -237,11 +237,13 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     );
     let checked = fsl_replay::spine::check(
         &parsed,
-        "tc-1308-fcd-i2".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "tc-1308-fcd-i2".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("field, Port and Connection references check on the spine")
@@ -296,9 +298,10 @@ fn architecture_fixture_binds_references_through_spine_i2() {
             .is_some(),
         "the field read binds to the selected Pump.id domain key"
     );
-    let emitted = fsl_package::emit_checked_for_fixture(
+    let emitted = fsl_package::emit(
         checked.package(),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .expect("checked unit emits");
     assert!(
@@ -383,11 +386,13 @@ fn spine_check(
         .into_value();
     Ok(fsl_replay::spine::check(
         &parsed,
-        "fcd-refusals".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fcd-refusals".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(fault)?
     .into_value())

@@ -45,7 +45,7 @@ use alloc::vec::Vec;
 #[cfg(feature = "std")]
 use std::sync::{PoisonError, RwLock};
 
-use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
+use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 #[cfg(feature = "std")]
 use fsl_foundation::Code;
 use fsl_semantics::check::{AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation};
@@ -164,7 +164,7 @@ impl fsl_foundation::SettingLimits for EmitLimits {
 }
 
 #[cfg(feature = "std")]
-use crate::emit::{emit_checked, Emission, EmitRefusal};
+use crate::emit::{Emission, EmitRefusal};
 
 /// S4 in-process checked package (ADR-013 T-1): this package's own checked
 /// declarations (a [`CheckedGraph`], S3's stage output) plus the checked
@@ -502,7 +502,7 @@ impl Drop for CheckedPackage {
     fn drop(&mut self) {
         let mut pending = Vec::new();
         self.release_into(&mut pending);
-        fsl_foundation::walk::drop_owned(pending, |package, pending| {
+        filament_walk::drop_owned(pending, |package, pending| {
             if let Ok(mut owned) = Arc::try_unwrap(package) {
                 owned.release_into(pending);
             }
@@ -850,9 +850,9 @@ impl CheckedPackage {
     }
 
     /// The name the emitter used for this package, if it was
-    /// emitted through `emit_checked` or `emit_checked_with_cancel`, which
+    /// emitted through `emit` without clock selections, which
     /// record the emission: the identity Contract IR's admission of those
-    /// bytes declares. A package emitted only through `emit_package` has
+    /// bytes declares. A package emitted only with caller-placed regions has
     /// none.
     #[cfg(feature = "std")]
     pub fn emitted_package_name(&self) -> Option<&str> {
@@ -939,9 +939,9 @@ fn check_dependency_emission(
                 import
                     .package
                     .original_source_operation()
-                    .and_then(|mut operation| operation.emit_checked(emit))
+                    .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(emit)))
             } else {
-                emit_checked(&import.package, emit)
+                crate::emit(&import.package, &crate::EmitRequest::new(emit))
             }
             .map_err(|refusal| LinkRefusal::DependencyEmission {
                 identity: import.identity.clone(),
@@ -1335,10 +1335,9 @@ mod tests {
             )
             .ok()
         };
-        let lock = crate::emit::emit_package(
+        let lock = crate::emit::emit(
             &CheckedPackage::link(graph),
-            whole_unit,
-            crate::EmitLimits::fixture(),
+            &crate::EmitRequest::new(crate::EmitLimits::fixture()).regions(&whole_unit),
         )
         .expect("the package emits")
         .package()

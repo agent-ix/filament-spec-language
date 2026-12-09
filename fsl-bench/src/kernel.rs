@@ -6,11 +6,12 @@ use filament_exact::{
     from_admitted, CardinalityBound, CollectionKind, CollectionType, Integer, Meter, Outcome,
     Value, ValueType,
 };
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{
     Accumulation, BinaryOperator, BuiltinType, DeclaredName, Expression, FunctionDeclaration,
     TypeForm,
 };
+use fsl_foundation::QualifiedName;
 use fsl_foundation::Span;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;

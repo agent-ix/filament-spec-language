@@ -153,7 +153,7 @@ fn an_unreachable_fresh_constructor_still_contributes_to_the_static_lcd() {
         &claim("Upper", "on origin", "<= rational(3, 4)"),
     );
     let header = timed_world::unit_text(timed_world::PACKAGE, PROFILES, "");
-    let body = std::str::from_utf8(&base.unit)
+    let body = std::str::from_utf8(&base.extra.unit)
         .unwrap()
         .strip_prefix(&header)
         .unwrap();
@@ -1152,11 +1152,11 @@ fn unestablished_presence_and_aggregate_masks_keep_the_general_route() {
         &claim("Lower", "on origin", ">= rational(1, 2)"),
     );
     let header = timed_world::unit_text(timed_world::PACKAGE, PROFILES, "");
-    let body = std::str::from_utf8(&base.unit)
+    let body = std::str::from_utf8(&base.extra.unit)
         .unwrap()
         .strip_prefix(&header)
         .unwrap();
-    let mut optional: Value = serde_json::from_slice(&base.document).unwrap();
+    let mut optional: Value = serde_json::from_slice(&base.documents.document).unwrap();
     optional["types"][1]["fields"]
         .as_array_mut()
         .unwrap()

@@ -29,6 +29,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
+use crate::invariant::JitInvariant;
 use crate::kernel::{self, Halt as KernelHalt, KernelState};
 use crate::translate::Op;
 
@@ -125,9 +126,9 @@ impl<'a> EntryFrame<'a> {
     pub(crate) fn store_value(
         &mut self,
         value: filament_exact::Value,
-    ) -> Result<i64, &'static str> {
-        let index =
-            i64::try_from(self.state.values.len()).map_err(|_| "jit-value-handle-overflow")?;
+    ) -> Result<i64, JitInvariant> {
+        let index = i64::try_from(self.state.values.len())
+            .map_err(|_| JitInvariant::ValueHandleOverflow)?;
         self.state.values.push(value);
         Ok(index)
     }
@@ -428,7 +429,7 @@ impl Entry {
         let status = function(std::ptr::from_mut(frame).cast_const().cast());
         let exit_frame_depth = frame.state.frame_depth;
         if let Err(invariant) = frame.state.unwind_calls() {
-            frame.halt = Some(Halt::Fault(invariant));
+            frame.halt = Some(Halt::Fault(invariant.invariant()));
             frame.failed = 1;
             return Err(EntryRefusal::Status);
         }

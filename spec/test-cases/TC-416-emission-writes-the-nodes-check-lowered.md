@@ -93,7 +93,7 @@ Scope: FR-093-AC-7, FR-093-AC-9, FR-093-AC-12, FR-093-AC-13, FR-093-AC-17, FR-09
     effective view and a test-built `OperationClauses` table, with
     `RawSourceRef` (`a`, `u`) as the source, then `check` the returned
     `PackageDeclarations`, `CheckedPackage::link` the graph and
-    `emit_checked` it. That unit's source text holds each clause's text, so
+    `emit` it. That unit's source text holds each clause's text, so
     each clause function's `generated` occurrence is placed at a region of
     it; an `UnlocatedOccurrence` refusal fails the step. For every emitted node, read its `owner` and
     compare it with the owner of the node's preimage; confirm the wire

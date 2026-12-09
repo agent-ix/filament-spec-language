@@ -5,6 +5,7 @@
 use super::super::region::CheckerRegion;
 use super::super::*;
 use super::Query;
+use crate::certificate::scc::ComponentVisit;
 use crate::{ClaimClock, ClockPlace, ProductAction, RegionClock, RegionKey};
 use fsl_eval::simulation::model::DelayClass;
 use ix_trace_rs::{implements, string_edge};
@@ -1346,23 +1347,23 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                             .map_err(|_| Error::Unsupported)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let (choices, _) = digital_tie_choices(
-                    self.system,
-                    self.timed,
-                    self.claim,
-                    &watch,
-                    self.binding.as_ref(),
-                    &here,
-                    &self.caps,
-                    self.scale,
-                    self.window,
-                    self.limits,
-                    self.cancel,
-                    self.meter,
-                    self.storage,
-                    &mut captured,
-                    &mut queue,
-                    &|state, work| {
+                let (choices, _) = digital_tie_choices(DigitalTieChoicesRequest {
+                    system: self.system,
+                    timed: self.timed,
+                    claim: self.claim,
+                    watch: &watch,
+                    binding: self.binding.as_ref(),
+                    current: &here,
+                    caps: &self.caps,
+                    scale: self.scale,
+                    deadline: self.window,
+                    limits: self.limits,
+                    cancel: self.cancel,
+                    meter: self.meter,
+                    storage: self.storage,
+                    reached: &mut captured,
+                    pending: &mut queue,
+                    key_of: &|state, work: &mut window::Arithmetic<'_>| {
                         digital_key(
                             self.system,
                             self.timed,
@@ -1374,7 +1375,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                             Some(&mut *work),
                         )
                     },
-                )?;
+                })?;
                 if choices.len() != names.len() {
                     return Err(Error::Malformed);
                 }
@@ -1448,24 +1449,24 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                                 .map_err(|_| Error::Unsupported)
                         })
                         .collect::<Result<Vec<_>, _>>()?;
-                    let (choice, _) = digital_conditioned_race(
-                        Some(&mut positive),
-                        self.system,
-                        self.timed,
-                        self.claim,
-                        &watch,
-                        self.binding.as_ref(),
-                        &racers,
-                        &self.caps,
-                        self.scale,
-                        self.window,
-                        self.limits,
-                        self.cancel,
-                        self.meter,
-                        self.storage,
-                        &mut captured,
-                        &mut queue,
-                        &|state, work| {
+                    let (choice, _) = digital_conditioned_race(DigitalConditionedRaceRequest {
+                        positive_targets: Some(&mut positive),
+                        system: self.system,
+                        timed: self.timed,
+                        claim: self.claim,
+                        watch: &watch,
+                        binding: self.binding.as_ref(),
+                        racers: &racers,
+                        caps: &self.caps,
+                        scale: self.scale,
+                        deadline: self.window,
+                        limits: self.limits,
+                        cancel: self.cancel,
+                        meter: self.meter,
+                        storage: self.storage,
+                        reached: &mut captured,
+                        pending: &mut queue,
+                        key_of: &|state, work: &mut window::Arithmetic<'_>| {
                             digital_key(
                                 self.system,
                                 self.timed,
@@ -1477,7 +1478,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                                 Some(&mut *work),
                             )
                         },
-                    )?;
+                    })?;
                     if !choice.is_empty() {
                         kernels.push((names, choice));
                     }
@@ -1577,46 +1578,28 @@ fn scc(
             }
         }
     }
-    let mut seen = BTreeSet::new();
-    let mut order = Vec::new();
-    for root in allowed {
-        if !seen.insert(*root) {
-            continue;
-        }
-        let mut stack = vec![(*root, 0)];
-        while let Some((at, next)) = stack.last_mut() {
-            ctx.work(1)?;
-            if let Some(to) = adjacency[*at].get(*next) {
-                *next += 1;
-                if allowed.contains(to) && seen.insert(*to) {
-                    stack.push((*to, 0));
-                }
-            } else {
-                order.push(*at);
-                stack.pop();
-            }
-        }
-    }
-    seen.clear();
-    let mut components = Vec::new();
-    for root in order.into_iter().rev() {
-        if !seen.insert(root) {
-            continue;
-        }
-        let mut component = BTreeSet::from([root]);
-        let mut stack = vec![root];
-        while let Some(at) = stack.pop() {
-            for to in &reverse[at] {
-                ctx.work(1)?;
-                if seen.insert(*to) {
-                    component.insert(*to);
-                    stack.push(*to);
-                }
-            }
-        }
-        components.push(component);
-    }
-    Ok(components)
+    let selected: Vec<_> = (0..adjacency.len())
+        .map(|state| allowed.contains(&state))
+        .collect();
+    let mut account = |event| match event {
+        ComponentVisit::OrderStep | ComponentVisit::AssignmentEdge => ctx.work(1),
+        ComponentVisit::OrderRoot
+        | ComponentVisit::OrderNode
+        | ComponentVisit::AssignmentRoot
+        | ComponentVisit::AssignmentNode
+        | ComponentVisit::TarjanStep => Ok(()),
+    };
+    let (_, components) = crate::certificate::scc::component_assignment_with_visits(
+        adjacency,
+        &reverse,
+        Some(&selected),
+        &mut account,
+        || Error::Malformed,
+    )?;
+    Ok(components
+        .into_iter()
+        .map(|component| component.into_iter().collect())
+        .collect())
 }
 
 fn internal(action: &Action, members: &BTreeSet<usize>) -> bool {

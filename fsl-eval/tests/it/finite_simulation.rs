@@ -19,11 +19,13 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::{
-    explore_request, replay, sample_request, sample_request_until, Expansion, ExpansionStop, Limit,
-    Limits, NotSimulated, Outcome, ReplayError, SampleRequest, StopReason, Trace, TransitionSystem,
+    explore_request, replay, sample_request, sample_request_until, Expansion, ExpansionStop,
+    ExplorationLimits, Limit, NotSimulated, Outcome, ReplayError, SampleRequest, StopReason, Trace,
+    TransitionSystem,
 };
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{LimitExceeded, LimitKind};
+use fsl_foundation::NonEmptyVec;
 use fsl_semantics::family::ClassifyFailure;
 use ix_trace_rs::trace;
 use serde::Serialize;
@@ -320,8 +322,8 @@ fn empty_types() -> TypeEnvironment {
     TypeEnvironment::new([], []).expect("an empty type environment admits")
 }
 
-fn generous_limits() -> Limits {
-    Limits {
+fn generous_limits() -> ExplorationLimits {
+    ExplorationLimits {
         max_states: usize::MAX,
         max_transitions: usize::MAX,
     }
@@ -333,7 +335,7 @@ fn explore_outcome<S: TransitionSystem>(
     domains: &[(NodeKey, &ValueType)],
     types: &TypeEnvironment,
     position_limit: u64,
-    limits: Limits,
+    limits: ExplorationLimits,
     poll: impl FnMut() -> bool,
 ) -> Result<Outcome, NotSimulated> {
     explore_request(
@@ -353,7 +355,7 @@ fn explore_outcome<S: TransitionSystem>(
 /// the outcome.
 fn explore_to_horizon<S: TransitionSystem>(
     system: &S,
-    limits: Limits,
+    limits: ExplorationLimits,
     max_depth: usize,
 ) -> Outcome {
     explore_request(
@@ -509,7 +511,7 @@ fn several_initial_states_in_descending_order_reach_the_horizon_at_depth_zero() 
     let system = EdgeGraph::new(vec!["c", "b", "a", "a"], vec![]);
     let outcome = explore_to_horizon(
         &system,
-        Limits {
+        ExplorationLimits {
             max_states: 3,
             ..generous_limits()
         },
@@ -693,7 +695,7 @@ fn state_limit_on_initial_states_admits_in_canonical_order() {
         NO_DOMAINS,
         &empty_types(),
         1000,
-        Limits {
+        ExplorationLimits {
             max_states: 2,
             ..generous_limits()
         },
@@ -718,7 +720,7 @@ fn state_limit_on_initial_states_admits_in_canonical_order() {
         NO_DOMAINS,
         &empty_types(),
         1000,
-        Limits {
+        ExplorationLimits {
             max_states: 0,
             ..generous_limits()
         },
@@ -855,7 +857,7 @@ fn state_limit_n_stops_bounded_and_n_plus_one_is_exhaustive() {
         NO_DOMAINS,
         &empty_types(),
         1000,
-        Limits {
+        ExplorationLimits {
             max_states: 2,
             ..generous_limits()
         },
@@ -884,7 +886,7 @@ fn state_limit_n_stops_bounded_and_n_plus_one_is_exhaustive() {
         NO_DOMAINS,
         &empty_types(),
         1000,
-        Limits {
+        ExplorationLimits {
             max_states: 3,
             ..generous_limits()
         },
@@ -914,7 +916,7 @@ fn transition_limit_n_stops_bounded_and_n_plus_one_is_exhaustive() {
         NO_DOMAINS,
         &empty_types(),
         1000,
-        Limits {
+        ExplorationLimits {
             max_transitions: 1,
             ..generous_limits()
         },
@@ -943,7 +945,7 @@ fn transition_limit_n_stops_bounded_and_n_plus_one_is_exhaustive() {
         NO_DOMAINS,
         &empty_types(),
         1000,
-        Limits {
+        ExplorationLimits {
             max_transitions: 2,
             ..generous_limits()
         },
@@ -978,7 +980,7 @@ fn state_limit_mid_successors_places_the_blocked_key_after_the_queue() {
         NO_DOMAINS,
         &empty_types(),
         1000,
-        Limits {
+        ExplorationLimits {
             max_states: 3,
             ..generous_limits()
         },
@@ -1001,7 +1003,7 @@ fn state_limit_mid_successors_places_the_blocked_key_after_the_queue() {
 
 /// TC-455 step 4, FR-101-AC-8: a request over an unbounded `Integer` domain
 /// refuses `RequiresBound`, calling no `TransitionSystem` method, under
-/// either a tight or a generous `Limits`; a `position_limit` of 0 refuses
+/// either a tight or a generous `ExplorationLimits`; a `position_limit` of 0 refuses
 /// `Extent` with a node-count stage limit instead.
 #[trace("TC-455", "FR-101-AC-8")]
 #[test]
@@ -1011,11 +1013,11 @@ fn requires_bound_refuses_before_any_transition_system_call() {
     let domains = [(node.clone(), &unbounded)];
     let types = empty_types();
 
-    // A tight `Limits` first, then a generous one: AC-8's "raising
-    // exploration `Limits` does not change a `RequiresBound` result" is
+    // A tight `ExplorationLimits` first, then a generous one: AC-8's "raising
+    // exploration `ExplorationLimits` does not change a `RequiresBound` result" is
     // only exercised if the two values actually differ.
     for limits in [
-        Limits {
+        ExplorationLimits {
             max_states: 1,
             max_transitions: 1,
         },
@@ -1548,7 +1550,7 @@ fn sample_then_replay_round_trips_and_refuses_tampered_traces() {
     let multi_initial = EdgeGraph::new(vec!["a", "b"], vec![("b", op("from_b"), "z")]);
     let trace: Trace<Transition, String> = Trace {
         initial: key("b"),
-        steps: vec![fsl_eval::simulation::Step {
+        steps: vec![fsl_eval::simulation::SimulationTraceStep {
             transition: op("from_b"),
             ordinal: 0,
             key: key("z"),
@@ -1565,12 +1567,12 @@ fn sample_then_replay_round_trips_and_refuses_tampered_traces() {
     let good: Trace<Transition, String> = Trace {
         initial: key("0"),
         steps: vec![
-            fsl_eval::simulation::Step {
+            fsl_eval::simulation::SimulationTraceStep {
                 transition: op("t1"),
                 ordinal: 0,
                 key: key("1"),
             },
-            fsl_eval::simulation::Step {
+            fsl_eval::simulation::SimulationTraceStep {
                 transition: op("t2"),
                 ordinal: 0,
                 key: key("2"),
@@ -1616,10 +1618,12 @@ fn replay_follows_the_recorded_ordinal_among_same_identity_successors() {
             ("q", op("u"), "r"),
         ],
     );
-    let step = |transition: Transition, ordinal: usize, to: &str| fsl_eval::simulation::Step {
-        transition,
-        ordinal,
-        key: key(to),
+    let step = |transition: Transition, ordinal: usize, to: &str| {
+        fsl_eval::simulation::SimulationTraceStep {
+            transition,
+            ordinal,
+            key: key(to),
+        }
     };
     let second: Trace<Transition, String> = Trace {
         initial: key("a"),
@@ -1816,9 +1820,9 @@ const EXHAUSTED: CatalogCode = CatalogCode::new("resource_exhausted", "insuffici
 /// `runtime_invariant`/`established-invariant-broken`, a broken invariant.
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 
-/// TC-474's `Limits`: 100 each.
-fn hundred_limits() -> Limits {
-    Limits {
+/// TC-474's `ExplorationLimits`: 100 each.
+fn hundred_limits() -> ExplorationLimits {
+    ExplorationLimits {
         max_states: 100,
         max_transitions: 100,
     }
@@ -1845,7 +1849,7 @@ fn short_chain() -> EdgeGraph {
 /// `explore_request` over no domains with TC-474's limits.
 fn explore_474(
     system: &EdgeGraph,
-    limits: Limits,
+    limits: ExplorationLimits,
     max_depth: Option<usize>,
 ) -> fsl_eval::simulation::Exploration<String> {
     explore_request(
@@ -1934,7 +1938,7 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
         &vec![fsl_eval::simulation::StateFindings {
             state: key("2"),
             depth: 1,
-            findings: vec!["f".to_owned()],
+            findings: NonEmptyVec::new("f".to_owned(), []),
         }],
     );
 
@@ -1952,17 +1956,17 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
             fsl_eval::simulation::StateFindings {
                 state: key("1"),
                 depth: 1,
-                findings: vec!["g".to_owned(), "g2".to_owned()],
+                findings: NonEmptyVec::new("g".to_owned(), ["g2".to_owned()]),
             },
             fsl_eval::simulation::StateFindings {
                 state: key("2"),
                 depth: 1,
-                findings: vec!["f".to_owned()],
+                findings: NonEmptyVec::new("f".to_owned(), []),
             },
             fsl_eval::simulation::StateFindings {
                 state: key("3"),
                 depth: 2,
-                findings: vec!["h".to_owned()],
+                findings: NonEmptyVec::new("h".to_owned(), []),
             },
         ],
     );
@@ -1987,7 +1991,7 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
     let bounded_system = branch_graph().with_finding("0", "e").with_finding("2", "f");
     let bounded = explore_474(
         &bounded_system,
-        Limits {
+        ExplorationLimits {
             max_states: 2,
             ..hundred_limits()
         },
@@ -2074,7 +2078,7 @@ fn a_stopped_sample_keeps_the_stopped_states_own_findings() {
     let trace = sample_474(&stopping, 1, 4);
     assert_eq!(trace.findings.len(), 1);
     assert_eq!(trace.findings[0].depth, 1);
-    assert_eq!(trace.findings[0].findings, vec!["own".to_owned()]);
+    assert_eq!(trace.findings[0].findings.as_slice(), &["own".to_owned()]);
     assert_eq!(replay(&stopping, &trace, IdentityLimits::default()), Ok(()));
 
     let tampered_system = short_chain()
@@ -2104,13 +2108,13 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
         &vec![fsl_eval::simulation::StateFindings {
             state: key("2"),
             depth: 1,
-            findings: vec!["f".to_owned()],
+            findings: NonEmptyVec::new("f".to_owned(), []),
         }],
     );
     assert_eq!(replay(&system, &trace, IdentityLimits::default()), Ok(()));
 
     let mut edited = trace.clone();
-    edited.findings[0].findings.clear();
+    edited.findings[0].findings = NonEmptyVec::new("different".to_owned(), []);
     assert_eq!(
         replay(&system, &edited, IdentityLimits::default()),
         Err(ReplayError::FindingMismatch { step: 1 })
@@ -2123,7 +2127,7 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
         .push(fsl_eval::simulation::StateFindings {
             state: key("2"),
             depth: 2,
-            findings: vec!["f".to_owned()],
+            findings: NonEmptyVec::new("f".to_owned(), []),
         });
     assert_eq!(
         replay(&system, &past_the_end, IdentityLimits::default()),
@@ -2145,7 +2149,7 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
         fsl_eval::simulation::StateFindings {
             state: key("0"),
             depth: 0,
-            findings: vec!["x".to_owned()],
+            findings: NonEmptyVec::new("x".to_owned(), []),
         },
     );
     assert_eq!(
@@ -2158,7 +2162,7 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
 // TC-536: exploration limits publish their defaults.
 // ---------------------------------------------------------------------------
 
-/// TC-536 steps 1 and 2, FR-101-AC-15: `Limits::default()` publishes
+/// TC-536 steps 1 and 2, FR-101-AC-15: `ExplorationLimits::default()` publishes
 /// FR-255's defaults; a 3-state chain completes under them, and with
 /// `max_states` 2 it stops `Bounded` at `Limit::States` naming the value
 /// and the `explore.states` setting that raises it.
@@ -2166,8 +2170,8 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
 #[test]
 fn tc_536_exploration_limits_publish_their_defaults() {
     assert_eq!(
-        Limits::default(),
-        Limits {
+        ExplorationLimits::default(),
+        ExplorationLimits {
             max_states: 10_000_000,
             max_transitions: 100_000_000,
         }
@@ -2179,7 +2183,7 @@ fn tc_536_exploration_limits_publish_their_defaults() {
         NO_DOMAINS,
         &empty_types(),
         1000,
-        Limits::default(),
+        ExplorationLimits::default(),
         never_cancels,
     )
     .expect("bounded domains explore");
@@ -2190,9 +2194,9 @@ fn tc_536_exploration_limits_publish_their_defaults() {
         NO_DOMAINS,
         &empty_types(),
         1000,
-        Limits {
+        ExplorationLimits {
             max_states: 2,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
         never_cancels,
     )

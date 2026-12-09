@@ -22,10 +22,47 @@ fn is_developer_tool(package: &Value, root: &Path) -> bool {
             .is_ok_and(|relative| relative.starts_with("tools"))
 }
 
+/// Whether a package's metadata edge reaches a developer tool in the shipped
+/// graph. Dev edges are excluded because they do not enter normal or build
+/// dependency closures.
+fn shipped_tool_edge(package: &Value, tools: &[&str]) -> Option<String> {
+    package["dependencies"]
+        .as_array()?
+        .iter()
+        .find_map(|dependency| {
+            let kind = dependency["kind"].as_str();
+            let name = dependency["name"].as_str()?;
+            (kind != Some("dev") && tools.contains(&name)).then(|| name.to_owned())
+        })
+}
+
+/// FR-567-AC-17: the graph guard rejects a shipped package with a normal or
+/// build edge to `xtask`, while allowing that edge in the dev-only graph.
+#[trace("FR-567-AC-17")]
+#[test]
+fn dependency_guard_rejects_a_shipped_xtask_edge_fixture() {
+    let tools = ["xtask"];
+    let shipped = serde_json::json!({
+        "dependencies": [{"name": "xtask", "kind": null}]
+    });
+    let build = serde_json::json!({
+        "dependencies": [{"name": "xtask", "kind": "build"}]
+    });
+    let dev_only = serde_json::json!({
+        "dependencies": [{"name": "xtask", "kind": "dev"}]
+    });
+    assert_eq!(
+        shipped_tool_edge(&shipped, &tools).as_deref(),
+        Some("xtask")
+    );
+    assert_eq!(shipped_tool_edge(&build, &tools).as_deref(), Some("xtask"));
+    assert_eq!(shipped_tool_edge(&dev_only, &tools), None);
+}
+
 /// FR-287-AC-1: a `bin` target exists only in the developer-tool packages,
 /// the root package has no `default_run`, and no other workspace member lists
 /// a developer-tool package as a normal or build dependency.
-#[trace("TC-771", "FR-287-AC-1")]
+#[trace("TC-771", "FR-287-AC-1", "FR-567-AC-17")]
 #[test]
 fn only_developer_tool_packages_list_a_bin_target() {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
@@ -62,15 +99,8 @@ fn only_developer_tool_packages_list_a_bin_target() {
             assert!(package["default_run"].is_null(), "{name} sets default_run");
         }
         if !tool {
-            for dependency in package["dependencies"].as_array().expect("dependencies") {
-                // `kind` is null for a normal dependency; a dev-dependency is
-                // admitted.
-                let kind = dependency["kind"].as_str();
-                let dependency_name = dependency["name"].as_str().expect("dependency name");
-                assert!(
-                    kind == Some("dev") || !tools.contains(&dependency_name),
-                    "{name} depends on developer tool {dependency_name} ({kind:?})"
-                );
+            if let Some(dependency) = shipped_tool_edge(package, &tools) {
+                panic!("{name} depends on developer tool {dependency}");
             }
         }
     }

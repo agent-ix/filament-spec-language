@@ -105,11 +105,11 @@ fn show(f: &mut fmt::Formatter<'_>, root: Shown<'_>) -> fmt::Result {
             CompileRefusal::Extension(value) => {
                 DebugNode::tuple("Extension", [DebugField::Value(value)])
             }
-            CompileRefusal::Assembly { refusal, regions } => DebugNode::record(
+            CompileRefusal::Assembly { refusal } => DebugNode::record(
                 "Assembly",
                 [
                     ("refusal", DebugField::Value(refusal)),
-                    ("regions", DebugField::Value(regions)),
+                    ("regions", DebugField::Value(refusal.regions())),
                 ],
             ),
             CompileRefusal::Check { refusals } => {
@@ -141,6 +141,9 @@ fn show(f: &mut fmt::Formatter<'_>, root: Shown<'_>) -> fmt::Result {
                 "Emit",
                 [DebugField::Value(value), DebugField::Value(region)],
             ),
+            CompileRefusal::CanonicalIdentity(value) => {
+                DebugNode::tuple("CanonicalIdentity", [DebugField::Value(value)])
+            }
             CompileRefusal::Limit(value) => DebugNode::tuple("Limit", [DebugField::Value(value)]),
             CompileRefusal::Omitted(value) => {
                 DebugNode::tuple("Omitted", [DebugField::Value(value)])
@@ -165,12 +168,37 @@ impl fmt::Debug for NestedRefusal {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ImportRefusal, RawSourceRef, SourceRegion};
+    use super::super::{ImportRefusal, LocatedAssemblyRefusal, RawSourceRef, SourceRegion};
     use super::{CompileRefusal, LibraryName, NestedRefusal};
     use fsl_foundation::diagnostic::{LimitExceeded, RequestKind};
     use fsl_foundation::setting::Setting;
+    use fsl_foundation::{NonEmptyVec, Span};
+    use fsl_semantics::check::{AssemblyCause, AssemblyError, AssemblyRefusal};
     use ix_trace_rs::trace;
     use std::fmt::{self, Write};
+
+    #[test]
+    #[trace("FR-356-AC-14")]
+    fn assembly_refusal_debug_keeps_prior_wire_shape() {
+        let refusal = CompileRefusal::Assembly {
+            refusal: LocatedAssemblyRefusal::new(
+                AssemblyRefusal::new(NonEmptyVec::new(
+                    AssemblyError {
+                        cause: AssemblyCause::UnresolvedTypeName {
+                            name: "Missing".to_owned(),
+                        },
+                        span: Span { start: 1, end: 2 },
+                    },
+                    [],
+                )),
+                |_| None,
+            ),
+        };
+        assert_eq!(
+            format!("{refusal:?}"),
+            "Assembly { refusal: AssemblyRefusal { errors: [AssemblyError { cause: UnresolvedTypeName { name: \"Missing\" }, span: Span { start: 1, end: 2 } }] }, regions: [None] }"
+        );
+    }
 
     fn chain(depth: usize, leaf: CompileRefusal) -> CompileRefusal {
         let mut chain = leaf;

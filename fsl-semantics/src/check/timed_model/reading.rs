@@ -24,12 +24,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use filament_exact::{EffectiveId, Integer, NonZeroInteger, Rational};
+use filament_walk::drop_children;
 use fsl_forms::{
     BinaryOperator, BinderQuery, ExprId, ExprNode, Expression, ExpressionForm, ExpressionSpans,
     NameForm, TypeFormHead,
 };
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::walk::{drop_children, fold as walk_fold, Entered as Opened, Flow, Fold, Kids};
+use fsl_foundation::walk::{fold as walk_fold, Entered as Opened, Flow, Fold, Kids};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 

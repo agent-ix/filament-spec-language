@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-3215: protocol forms execute from their admitted handoff alone.
 
+use crate::fill::CellStarts as _;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -35,7 +36,7 @@ pub(crate) fn package_without_sources(ws: &Workspace, path: &Path) -> Run {
 }
 
 fn request(ws: &Workspace, body: &str, protocol: &str, roles: &[&str]) -> std::path::PathBuf {
-    let mut documents = crate::fill::Documents::new();
+    let mut documents = crate::fill::documents();
     documents.start("s0", &[("c", 0)]);
     let roles = roles
         .iter()
@@ -109,9 +110,14 @@ pub(crate) fn with_routes<'c>(
             )
         })
         .collect::<Vec<_>>();
-    let emission =
-        fsl_package::emit_checked_with_temporal_selections(checked, &clocks, EmitLimits::fixture())
-            .expect("the checked protocol emits");
+    let emission = fsl_package::emit(
+        checked,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&clocks),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
+    )
+    .expect("the checked protocol emits");
     let mut evidence = emission.evidence().clone();
     for (identity, document) in source.model.simulation.packages.iter() {
         evidence
@@ -1135,7 +1141,7 @@ fn quorum_two_cancels_or_continues_the_outstanding_third_branch() {
 #[test]
 #[trace("TC-3215", "FR-1048-AC-7")]
 fn quorum_joins_at_the_second_distinct_completion_and_applies_its_outstanding_rule() {
-    use fsl_eval::simulation::protocol::{Disposition, ThreadPath};
+    use fsl_eval::simulation::protocol::{ProtocolThreadDisposition, ThreadPath};
     for outstanding in ["cancel", "continue"] {
         let run = format!(
             "parallel Main {{ branch a {} branch b {} branch c {} }}
@@ -1153,7 +1159,7 @@ fn quorum_joins_at_the_second_distinct_completion_and_applies_its_outstanding_ru
                     .iter()
                     .filter(|thread| {
                         thread.path != ThreadPath::root(0)
-                            && thread.disposition == Disposition::Completed
+                            && thread.disposition == ProtocolThreadDisposition::Completed
                     })
                     .count();
                 if completed < 2 {
@@ -1179,7 +1185,7 @@ fn quorum_joins_at_the_second_distinct_completion_and_applies_its_outstanding_ru
                         .iter()
                         .filter(|thread| {
                             thread.path != ThreadPath::root(0)
-                                && thread.disposition == Disposition::Running
+                                && thread.disposition == ProtocolThreadDisposition::Running
                         })
                         .count();
                     let can_attempt = states[*next]

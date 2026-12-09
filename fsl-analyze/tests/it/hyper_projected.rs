@@ -20,7 +20,7 @@ use fsl_analyze::model_check::{
 };
 use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, StepMatch};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{
     BoundCovers, Code, HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome,
@@ -282,7 +282,7 @@ fn from_idle_starts_the_leak_is_one_visible_step_away() {
 #[test]
 fn the_horizon_counts_a_skip_move_and_the_run_is_deterministic() {
     let mut world = World::busy(Vault::BusyLeaky, &MID_OPERATION, &aligned(&[]));
-    world.max_depth = Some(1);
+    world.extra.max_depth = Some(1);
     let HyperOutcome::BoundReached {
         depth,
         covers,
@@ -295,9 +295,9 @@ fn the_horizon_counts_a_skip_move_and_the_run_is_deterministic() {
     // The initial pairs and the states one move away.
     assert!(stats.depth <= 1, "{stats:?}");
 
-    world.max_depth = Some(2);
+    world.extra.max_depth = Some(2);
     let within = refuted(run(&world));
-    world.max_depth = None;
+    world.extra.max_depth = None;
     let first = refuted(run(&world));
     let second = refuted(run(&world));
     assert_eq!(within, first);
@@ -312,10 +312,10 @@ fn the_horizon_counts_a_skip_move_and_the_run_is_deterministic() {
 #[test]
 fn a_counterexample_at_the_horizon_is_found_and_one_beyond_it_is_not() {
     let mut world = World::busy(Vault::BusyLeaky, &IDLE, &aligned(&[]));
-    world.max_depth = Some(1);
+    world.extra.max_depth = Some(1);
     let at = refuted(run(&world));
     assert_eq!(at.kind, HyperCounterexampleKind::Projected);
-    world.max_depth = Some(0);
+    world.extra.max_depth = Some(0);
     let HyperOutcome::BoundReached { depth, .. } = run(&world) else {
         panic!("expected the horizon to be reached");
     };
@@ -327,9 +327,9 @@ fn a_counterexample_at_the_horizon_is_found_and_one_beyond_it_is_not() {
 #[test]
 fn a_run_that_completes_inside_its_horizon_holds() {
     let mut world = World::busy(Vault::Busy, &IDLE, &aligned(&[]));
-    world.max_depth = Some(64);
+    world.extra.max_depth = Some(64);
     assert!(matches!(run(&world), HyperOutcome::Holds { .. }));
-    world.max_depth = Some(1);
+    world.extra.max_depth = Some(1);
     let HyperOutcome::BoundReached { depth, .. } = run(&world) else {
         panic!("expected the horizon to be reached");
     };
@@ -766,7 +766,7 @@ fn the_first_refuted_instance_ends_the_search_whatever_its_depth() {
     assert_eq!(states, 174);
     let world = both((1, 1), (1, 0), &["k1", "k2"]);
     let budget = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 174,
             max_transitions: usize::MAX,
         },

@@ -14,7 +14,8 @@ use fsl_eval::execution::{
     ExecutionBackend, Interpreter, PrepareFailure, PrepareLimits, PreparedEntries,
     SuppliedBackends,
 };
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_semantics::model::observation::{AdmittedObservations, ObservationLimits, Provisions};
 use ix_trace_rs::trace;
 

@@ -9,7 +9,6 @@ use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use ix_trace_rs::implements;
 use provenance::{RawSourceRef, SourceRegion, SourceRegionRef};
 
-pub mod node_table;
 pub mod provenance;
 
 /// FR-001: the two labels a caller names a source by, separate from the

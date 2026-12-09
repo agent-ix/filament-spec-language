@@ -12,7 +12,7 @@ use fsl_route::{Candidate, EvidenceKind};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
-use super::Diagnostic;
+use super::DispositionDiagnostic;
 
 /// Source bytes keyed only by the package's declared source labels.
 #[derive(Clone, Default, Eq, PartialEq)]
@@ -613,9 +613,9 @@ pub struct NegotiatedItem {
     /// The typed requested item.
     pub item: ClaimItem,
     /// The caller's negotiated disposition.
-    pub disposition: fsl_route::routing::Disposition,
+    pub disposition: fsl_route::routing::RouteDisposition,
     /// The disposition's catalog diagnostic.
-    pub diagnostic: Option<Diagnostic>,
+    pub diagnostic: Option<DispositionDiagnostic>,
 }
 
 /// Analyze negotiated items using only the admitted package, subject and supplied bytes.
@@ -680,8 +680,10 @@ pub(crate) fn analyze_bound<'a>(
 
 #[implements("FR-620-AC-21")]
 #[implements("FR-620-AC-19")]
+#[implements("FR-620-AC-22")]
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
 #[implements("FR-621-AC-17", "FR-621-AC-42")]
+#[implements("FR-507-AC-1", "FR-627-AC-4")]
 pub(crate) fn with_analyze_bound<'a, R>(
     mut analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
@@ -708,9 +710,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
         source_read,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
-    let needs_invocation = requested
-        .iter()
-        .any(|requested| super::claim_requires_function_invocation(&requested.item));
+    let needs_invocation = requested.iter().any(|requested| {
+        let family = super::claim_item_family(analysis.package, &requested.item);
+        super::claim_requires_function_invocation(&analysis.model, binding, &requested.item, family)
+    });
     match (needs_invocation, analysis.invocation.as_ref()) {
         (true, None) => {
             return Err(StageFailure::Refused(
@@ -720,6 +723,21 @@ pub(crate) fn with_analyze_bound<'a, R>(
         (true, Some(reference)) if !reference.is_named() => {
             return Err(StageFailure::Refused(
                 super::AnalyzeRefusal::InvocationInvalid,
+            ));
+        }
+        _ => {}
+    }
+    match (needs_invocation, analysis.source_observation.as_ref()) {
+        (true, None) => {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::SourceObservationRequired,
+            ));
+        }
+        (true, Some(reference))
+            if reference.authority.is_empty() || reference.identity.is_empty() =>
+        {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::SourceObservationInvalid,
             ));
         }
         _ => {}
@@ -948,7 +966,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
             })
             .collect();
         let diagnostic_items = if limits.diagnostics.is_some() {
-            settled.iter().map(super::AnalyzeRecord::diagnostic_context).collect()
+            settled
+                .iter()
+                .map(super::AnalyzeRecord::diagnostic_context)
+                .collect()
         } else {
             Vec::new()
         };
@@ -1063,7 +1084,8 @@ fn add_dependencies(
         let Some((_, Some(identity))) = open.pop() else {
             continue;
         };
-        let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
+        let emission =
+            fsl_package::emit(root, &fsl_package::EmitRequest::new(emit).linked(identity))?.ok()?;
         closure.push(fsl_replay::HybridProcessDependency {
             identity: identity.to_string(),
             package: emission.package().bytes().to_vec(),
@@ -1737,7 +1759,7 @@ fn work<'a>(
                     )
                     .ok()
                 })
-                .ok_or(fsl_replay::value_check::Selection::NoForm)
+                .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm)
                 .map(|target| target.with_limits(fsl_replay::AccountingLimits(limits.accounting)));
             if let Some(backend) = negotiated.disposition.target().filter(|backend| {
                 engines
@@ -1835,17 +1857,13 @@ fn work<'a>(
             )
             .unwrap_or_else(absent)
         }
-        None if item.kind == Capability::OperationContract
-            && negotiated.disposition.target().is_some_and(|backend| {
-                engines
+        None if let Some(backend) = negotiated.disposition.target().filter(|backend| {
+            item.kind == Capability::OperationContract
+                && engines
                     .get(backend.id())
                     .is_some_and(|engine| engine.provider().is_some())
-            }) =>
+        }) =>
         {
-            let backend = negotiated
-                .disposition
-                .target()
-                .expect("the provider target");
             let routed = crate::provider::routed_contract_item(
                 package,
                 engines.registrations(),
@@ -2050,7 +2068,7 @@ fn work<'a>(
         }
         None => None,
     };
-    if let (Some(expected), fsl_route::routing::Disposition::Supported(candidate)) =
+    if let (Some(expected), fsl_route::routing::RouteDisposition::Supported(candidate)) =
         (expected, &negotiated.disposition)
     {
         if candidate.id().as_str() != expected {
@@ -2112,7 +2130,7 @@ fn work<'a>(
 pub(super) fn contract_checker_bound<'a>(
     mut built: super::AnalyzeItem<'a>,
     item: &ClaimItem,
-    disposition: &fsl_route::routing::Disposition,
+    disposition: &fsl_route::routing::RouteDisposition,
 ) -> super::AnalyzeItem<'a> {
     let target = item.kind == Capability::OperationContract
         && disposition.target().is_some_and(|backend| {
@@ -2203,11 +2221,13 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            "probability-default".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "probability-default".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the Link claim checks")
         .into_value();
@@ -2335,11 +2355,13 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            "operation-contract-extent".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "operation-contract-extent".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the Link package checks")
         .into_value();
@@ -2389,7 +2411,7 @@ mod tests {
                         options: super::ItemOptions::default(),
                         form: None,
                     },
-                    disposition: fsl_route::routing::Disposition::Supported(candidate.clone()),
+                    disposition: fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                     diagnostic: None,
                 };
                 let built = super::work(
@@ -2603,7 +2625,9 @@ mod dependency_walk_tests {
                 continue;
             }
             add_dependencies_recursive(root, dependency, emit, seen, closure)?;
-            let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
+            let emission =
+                fsl_package::emit(root, &fsl_package::EmitRequest::new(emit).linked(identity))?
+                    .ok()?;
             closure.push(fsl_replay::HybridProcessDependency {
                 identity: identity.to_string(),
                 package: emission.package().bytes().to_vec(),

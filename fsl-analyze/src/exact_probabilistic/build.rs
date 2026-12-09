@@ -8,7 +8,7 @@ use fsl_eval::simulation::model::{
     ModelKeyBudget, ModelKeyError, ModelKeyExpansionError, UndecidedSuccessor,
 };
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use filament_checked::model::task::Workload;
 use filament_exact::{
@@ -29,7 +29,9 @@ use fsl_replay::ModelCheckLimit;
 use fsl_semantics::check::CheckedPredicate;
 use ix_trace_rs::implements;
 
+use super::digital::source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
 use super::plan::{Plan, PlanFault, Reads};
+use super::store::ProductStateStore;
 use super::{
     Accumulator, FairnessOperationIdentity, PathStep, Pending, ProbBuild, ProbEdge, ProbKey,
     ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal, ProductRequest,
@@ -91,7 +93,7 @@ pub fn build_product_with_region_route(
         Ok((build, _)) => Ok(build),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
-            crate::fault::exact_probability("legacy-builder-does-not-use-key-admission"),
+            crate::exact_probabilistic::product_fault("legacy-builder-does-not-use-key-admission"),
         ),
     }
 }
@@ -118,7 +120,7 @@ pub(crate) fn build_retaining_monitor_in_scope(
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
-            crate::fault::exact_probability("legacy-builder-does-not-use-key-admission"),
+            crate::exact_probabilistic::product_fault("legacy-builder-does-not-use-key-admission"),
         ),
     }
 }
@@ -136,7 +138,7 @@ pub(crate) fn build_retaining_monitor_routed(
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
-            crate::fault::exact_probability("legacy-builder-does-not-use-key-admission"),
+            crate::exact_probabilistic::product_fault("legacy-builder-does-not-use-key-admission"),
         ),
     }
 }
@@ -262,28 +264,29 @@ fn build_configured(
             return Err(ProductRefusal::NotSimulated(refusal).into());
         }
         Err(TimedSubjectRefusal::ParameterizedGuard { .. }) => {
-            return Err(crate::fault::exact_probability(
+            return Err(crate::exact_probabilistic::product_fault(
                 "timed-guard-reads-no-operation-parameter",
             )
             .into());
         }
         Err(TimedSubjectRefusal::NestedUnboundedCollection { .. }) => {
-            return Err(crate::fault::exact_probability(
+            return Err(crate::exact_probabilistic::product_fault(
                 "timed-clocks-nest-no-unbounded-collections",
             )
             .into());
         }
         Err(TimedSubjectRefusal::Unbounded { .. }) => {
-            return Err(
-                crate::fault::exact_probability("timed-clock-owners-have-universes").into(),
-            );
+            return Err(crate::exact_probabilistic::product_fault(
+                "timed-clock-owners-have-universes",
+            )
+            .into());
         }
     }
     let (kind, workload) = match &claim.scheduler {
         fsl_semantics::check::ProbScheduler::Workload(name) => {
-            let workload = probabilistic
-                .workload(name)
-                .ok_or_else(|| crate::fault::exact_probability("claim-workload-is-declared"))?;
+            let workload = probabilistic.workload(name).ok_or_else(|| {
+                crate::exact_probabilistic::product_fault("claim-workload-is-declared")
+            })?;
             (ProductKind::Dtmc, Some(workload))
         }
         fsl_semantics::check::ProbScheduler::Every => (ProductKind::Mdp, None),
@@ -294,7 +297,9 @@ fn build_configured(
         None => vec![(None, None)],
         Some(over) => {
             let ValueType::Reference(object) = &over.value_type else {
-                return Err(crate::fault::exact_probability("over-is-an-object-type").into());
+                return Err(
+                    crate::exact_probabilistic::product_fault("over-is-an-object-type").into(),
+                );
             };
             // FR-125-AC-13: the empty claim (no initial state, no instance)
             // is settled by the caller before this build reads a product,
@@ -353,8 +358,8 @@ fn build_configured(
         max_transitions: limits.limits.max_transitions,
         cancel,
         nodes: Product::default(),
-        index: BTreeMap::new(),
-        pending_keys: BTreeSet::new(),
+        index: SourceMap::new(false),
+        pending_keys: SourceSet::new(false),
         readings: BTreeMap::new(),
         queue: VecDeque::new(),
         fairness_operations: claim
@@ -403,7 +408,7 @@ fn plan_refusal(
         }
         PlanFault::Broken(invariant)
         | PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Broken(invariant)) => {
-            crate::fault::exact_probability(invariant)
+            crate::exact_probabilistic::product_fault(invariant)
         }
     }
 }
@@ -429,7 +434,10 @@ pub(crate) fn automaton_refusal(error: AutomatonError) -> ProductRefusal {
 
 #[cfg(test)]
 mod tests {
-    use super::{lower_completion, plan_refusal, OmittedEdge, PlanFault, ProductRefusal};
+    use super::{
+        lower_completion, plan_refusal, Node, OmittedEdge, PlanFault, Product, ProductRefusal,
+        ProductStateStore,
+    };
     use crate::exact_probabilistic::{
         ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind,
     };
@@ -464,6 +472,16 @@ mod tests {
             panic!("a timed form shape refusal");
         };
         assert_eq!(claim, Some(key));
+    }
+
+    #[test]
+    #[trace("FR-196-AC-1")]
+    fn untimed_store_keeps_the_original_node_slot_charge() {
+        let store = Product::default();
+        assert_eq!(
+            ProductStateStore::reserved_bytes_per_state(&store),
+            std::mem::size_of::<Node>()
+        );
     }
 
     #[trace("FSpec-FR-412-AC-5")]
@@ -683,6 +701,20 @@ impl std::ops::IndexMut<usize> for Product {
     }
 }
 
+impl ProductStateStore<Node> for Product {
+    fn state_count(&self) -> usize {
+        self.len()
+    }
+
+    fn push_state(&mut self, node: Node) {
+        self.push(node);
+    }
+
+    fn reserved_bytes_per_state(&self) -> usize {
+        std::mem::size_of::<Node>()
+    }
+}
+
 /// A target of a model step, before it is a product state.
 struct Target {
     key: ProbKey,
@@ -774,9 +806,9 @@ struct Builder<'r, 'c, 'p, 'k> {
     max_transitions: usize,
     cancel: &'r Cancel,
     nodes: Product,
-    index: BTreeMap<ProbKey, usize>,
+    index: SourceMap<ProbKey, usize>,
     /// Distinct new keys already reserved by this expansion's planned edges.
-    pending_keys: BTreeSet<ProbKey>,
+    pending_keys: SourceSet<ProbKey>,
     /// The predicates' truths at a model state, by binding and state key.
     readings: BTreeMap<usize, BTreeMap<Vec<u8>, Vec<bool>>>,
     queue: VecDeque<usize>,
@@ -948,7 +980,7 @@ impl Builder<'_, '_, '_, '_> {
             .enumerate()
         {
             let at = u32::try_from(position)
-                .map_err(|_| crate::fault::exact_probability("initial-states-count"))?;
+                .map_err(|_| crate::exact_probabilistic::product_fault("initial-states-count"))?;
             for binding in 0..self.bindings.len() {
                 let truths = match self.truths(&state, binding)? {
                     Ok(truths) => truths,
@@ -1070,7 +1102,7 @@ impl Builder<'_, '_, '_, '_> {
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
                 .map(|(bytes, _)| bytes)
-                .map_err(|_| crate::fault::exact_probability("state-key-encodes").into()),
+                .map_err(|_| crate::exact_probabilistic::product_fault("state-key-encodes").into()),
         }
     }
 
@@ -1104,7 +1136,7 @@ impl Builder<'_, '_, '_, '_> {
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
-                .map_err(|_| crate::fault::exact_probability("state-key-encodes"))?;
+                .map_err(|_| crate::exact_probabilistic::product_fault("state-key-encodes"))?;
             (model, Some(key))
         };
         if let Some(known) = self
@@ -1135,7 +1167,9 @@ impl Builder<'_, '_, '_, '_> {
                         return Err(Halt::UndefinedReading(cause));
                     }
                     let state_key = state_key.ok_or_else(|| {
-                        crate::fault::exact_probability("legacy-reading-retains-state-key")
+                        crate::exact_probabilistic::product_fault(
+                            "legacy-reading-retains-state-key",
+                        )
                     })?;
                     return Ok(Err(Hit {
                         read: read.clone(),
@@ -1191,14 +1225,23 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn admit_state(&mut self, key: &ProbKey) -> Step<()> {
-        if !self.index.contains_key(key) && !self.pending_keys.contains(key) {
-            if self.nodes.len().saturating_add(self.pending_keys.len()) >= self.max_states {
+        match state_admission(
+            self.index.contains(key),
+            self.pending_keys.contains(key),
+            ProductStateStore::state_count(&self.nodes),
+            self.pending_keys.len(),
+            self.max_states,
+        ) {
+            StateAdmission::Existing | StateAdmission::Pending => {}
+            StateAdmission::AtLimit => {
                 return Err(Self::stopped(
                     ModelCheckLimit::ExactProbMaxStates,
                     self.max_states,
                 ));
             }
-            self.pending_keys.insert(key.clone());
+            StateAdmission::New => {
+                self.pending_keys.insert_plain(key.clone(), ());
+            }
         }
         Ok(())
     }
@@ -1231,14 +1274,21 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn admit_partial_state(&mut self, key: &ProbKey) -> Step<bool> {
-        if self.index.contains_key(key) || self.pending_keys.contains(key) {
-            return Ok(true);
+        match state_admission(
+            self.index.contains(key),
+            self.pending_keys.contains(key),
+            ProductStateStore::state_count(&self.nodes),
+            self.pending_keys.len(),
+            self.max_states,
+        ) {
+            StateAdmission::Existing | StateAdmission::Pending => return Ok(true),
+            StateAdmission::AtLimit => {
+                self.partial = true;
+                return Ok(false);
+            }
+            StateAdmission::New => {}
         }
-        if self.nodes.len().saturating_add(self.pending_keys.len()) >= self.max_states {
-            self.partial = true;
-            return Ok(false);
-        }
-        self.pending_keys.insert(key.clone());
+        self.pending_keys.insert_plain(key.clone(), ());
         Ok(true)
     }
 
@@ -1264,13 +1314,13 @@ impl Builder<'_, '_, '_, '_> {
         if let Some(known) = self.index.get(&key) {
             return Ok(*known);
         }
-        if self.nodes.len() >= self.max_states {
+        if ProductStateStore::state_count(&self.nodes) >= self.max_states {
             return Err(Self::stopped(
                 ModelCheckLimit::ExactProbMaxStates,
                 self.max_states,
             ));
         }
-        let id = self.nodes.len();
+        let id = ProductStateStore::state_count(&self.nodes);
         let initial = parent
             .map(|parent| self.nodes[parent].initial)
             .unwrap_or(initial);
@@ -1278,19 +1328,22 @@ impl Builder<'_, '_, '_, '_> {
             key.model
                 .len()
                 .saturating_add(std::mem::size_of::<ProbKey>())
-                .saturating_add(std::mem::size_of::<Node>())
+                .saturating_add(ProductStateStore::reserved_bytes_per_state(&self.nodes))
                 .saturating_add(std::mem::size_of::<usize>()),
         )?;
-        self.index.insert(key.clone(), id);
-        self.pending_keys.remove(&key);
-        self.nodes.push(Node {
-            key,
-            model: target.model,
-            truths: target.truths,
-            parent: parent.map(|parent| (parent, step)),
-            initial,
-            resolution: target.resolution,
-        });
+        self.index.insert_plain(key.clone(), id);
+        self.pending_keys.remove_plain(&key);
+        ProductStateStore::push_state(
+            &mut self.nodes,
+            Node {
+                key,
+                model: target.model,
+                truths: target.truths,
+                parent: parent.map(|parent| (parent, step)),
+                initial,
+                resolution: target.resolution,
+            },
+        );
         if !self.is_decided(id) {
             self.queue.push_back(id);
         }
@@ -1390,7 +1443,9 @@ impl Builder<'_, '_, '_, '_> {
         self.bindings
             .iter()
             .position(|(instance, _)| *instance == self.nodes[at].key.binding)
-            .ok_or_else(|| crate::fault::exact_probability("node-binding-is-a-binding").into())
+            .ok_or_else(|| {
+                crate::exact_probabilistic::product_fault("node-binding-is-a-binding").into()
+            })
     }
 
     /// The state reached from node `at` by a model step to `post` with
@@ -1524,7 +1579,9 @@ impl Builder<'_, '_, '_, '_> {
         let horizon = match &self.plan {
             Plan::Labels if self.key_policy.is_some() => None,
             Plan::Formula(_) => Some(self.event_horizon.ok_or_else(|| {
-                Halt::from(crate::fault::exact_probability("an-event-has-a-horizon"))
+                Halt::from(crate::exact_probabilistic::product_fault(
+                    "an-event-has-a-horizon",
+                ))
             })?),
             _ => return Ok(()),
         };
@@ -1628,7 +1685,7 @@ impl Builder<'_, '_, '_, '_> {
     ) -> Halt {
         let node = &self.nodes[root];
         let Some(last_key) = swept[last].key.clone() else {
-            return crate::fault::exact_probability("a-swept-path-has-keys").into();
+            return crate::exact_probabilistic::product_fault("a-swept-path-has-keys").into();
         };
         let hit = Hit {
             cause: contract.cause.clone(),
@@ -1639,17 +1696,18 @@ impl Builder<'_, '_, '_, '_> {
         let Halt::Undefined(mut path) =
             self.undefined(Some(root), None, None, node.initial, node.key.clone(), hit)
         else {
-            return crate::fault::exact_probability("an-undefined-path-is-undefined").into();
+            return crate::exact_probabilistic::product_fault("an-undefined-path-is-undefined")
+                .into();
         };
         let mut trail = Vec::new();
         let mut cursor = last;
         while let (Some(parent), Some(taken)) = (swept[cursor].parent, swept[cursor].step.clone()) {
             let Some(target) = swept[cursor].key.clone() else {
-                return crate::fault::exact_probability("a-swept-path-has-keys").into();
+                return crate::exact_probabilistic::product_fault("a-swept-path-has-keys").into();
             };
             let choice_source = if self.workload.is_none() {
                 let Some(source) = swept[parent].key.clone() else {
-                    return crate::fault::exact_probability(
+                    return crate::exact_probabilistic::product_fault(
                         "a-swept-choice-has-its-original-source-key",
                     )
                     .into();
@@ -1716,7 +1774,9 @@ impl Builder<'_, '_, '_, '_> {
         match self.kind {
             ProductKind::Dtmc => {
                 let workload = self.workload.ok_or_else(|| {
-                    SweptStop::Halt(crate::fault::exact_probability("a-dtmc-has-a-workload").into())
+                    SweptStop::Halt(
+                        crate::exact_probabilistic::product_fault("a-dtmc-has-a-workload").into(),
+                    )
                 })?;
                 let result = match self.key_policy {
                     Some(policy) => self
@@ -1804,7 +1864,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn expand(&mut self, at: usize) -> Step<()> {
-        self.pending_keys.clear();
+        self.pending_keys.clear_plain();
         // A full transition prefix never constructs another successor relation.
         self.admit_edge(0)?;
         let planned = match self.nodes[at].resolution.take() {
@@ -1885,7 +1945,7 @@ impl Builder<'_, '_, '_, '_> {
         super::observe_relation_construction();
         let workload = self
             .workload
-            .ok_or_else(|| crate::fault::exact_probability("a-dtmc-has-a-workload"))?;
+            .ok_or_else(|| crate::exact_probabilistic::product_fault("a-dtmc-has-a-workload"))?;
         let result = match self.key_policy {
             Some(policy) => self
                 .system
@@ -2046,10 +2106,10 @@ impl Builder<'_, '_, '_, '_> {
                     });
                 }
                 _ => {
-                    let identity_bytes = self
-                        .system
-                        .transition_key(&successors[0].0)
-                        .map_err(|_| crate::fault::exact_probability("transition-key-encodes"))?;
+                    let identity_bytes =
+                        self.system.transition_key(&successors[0].0).map_err(|_| {
+                            crate::exact_probabilistic::product_fault("transition-key-encodes")
+                        })?;
                     let (monitor, accumulator) = {
                         let source = &self.nodes[at].key;
                         (source.monitor, source.accumulator.clone())
@@ -2118,9 +2178,10 @@ impl Builder<'_, '_, '_, '_> {
             let Some(MonitorState::Formula(FormulaState::Running(running))) =
                 self.nodes[at].key.monitor
             else {
-                return Err(
-                    crate::fault::exact_probability("a-terminal-event-state-is-undecided").into(),
-                );
+                return Err(crate::exact_probabilistic::product_fault(
+                    "a-terminal-event-state-is-undecided",
+                )
+                .into());
             };
             let verdict = self.plan.close(running)?;
             let binding = self.binding_of(at)?;
@@ -2178,6 +2239,6 @@ pub fn probe_deep_window_keys(
     let work = WorkScope::new(subject.simulation.meter);
     let system = admit_in_scope(subject.simulation, work, cancel)?;
     let timed = TimedSystem::for_subject(&system, &claim.subject)
-        .map_err(|_| crate::fault::exact_probability("a-key-probe-subject-is-timed"))?;
+        .map_err(|_| crate::exact_probabilistic::product_fault("a-key-probe-subject-is-timed"))?;
     super::digital::probe_window_keys(&system, timed, claim, &limits, cancel, depth, sorted)
 }

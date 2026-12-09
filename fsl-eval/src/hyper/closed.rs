@@ -253,7 +253,7 @@ pub fn closed_executions(
                         // The shortest prefix with such a state is the first refuting
                         // evidence (ADR-018 UE-4), not the first the depth-first walk meets.
                         let (prefix, contract) =
-                            shortest_undefined(system, depth, limit, skips, cancel, &execution)?
+                            shortest_undefined_impl(system, depth, limit, skips, cancel, &execution)?
                                 .unwrap_or((execution, contract));
                         return Err(ClosedStop::Undefined {
                             prefix: Box::new(prefix),
@@ -326,7 +326,7 @@ pub fn closed_executions(
 /// [`ClosedStop::Executions`] when the search expands more than `limit`
 /// states (each is charged as the walk charges an execution), and the walk's
 /// own stops for a state it cannot expand or encode or a cancelled run.
-pub fn shortest_undefined(
+fn shortest_undefined_impl(
     system: &ModelSystem<'_>,
     depth: usize,
     limit: usize,
@@ -464,6 +464,19 @@ pub fn shortest_undefined(
         }
     }
     Ok(None)
+}
+
+/// Test-support access to the shortest-undefined search used by hyper checks.
+#[cfg(feature = "test-support")]
+pub fn shortest_undefined(
+    system: &ModelSystem<'_>,
+    depth: usize,
+    limit: usize,
+    skips: &BTreeSet<String>,
+    cancel: &Cancel,
+    found: &ClosedExecution,
+) -> Result<Option<(ClosedExecution, crate::simulation::model::UndefinedContract)>, ClosedStop> {
+    shortest_undefined_impl(system, depth, limit, skips, cancel, found)
 }
 
 /// What reading a tuple of closed executions settles (FR-173 "Event-position

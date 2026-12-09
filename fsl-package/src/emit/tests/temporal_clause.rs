@@ -31,9 +31,9 @@ fn a_reference_literal_emits_its_kind_and_canonical_identity() {
          function same_config using v(): Reference<Config::ConfigVersion> pure { Config::ConfigVersion#\"a\" }\n\
          function same_alias using v(): Reference<Alias::ConfigVersion> pure { Alias::ConfigVersion#\"a\" }",
     ));
-    let emission = crate::emit::emit_checked(
+    let emission = crate::emit(
         &CheckedPackage::link(graph),
-        crate::emit::EmitLimits::fixture(),
+        &crate::EmitRequest::new(crate::emit::EmitLimits::fixture()),
     )
     .expect("the package emits the reference literal");
     let wire = wire(&emission);
@@ -265,9 +265,18 @@ pub(super) fn emit_selected(
     if package.has_original_source_operation() {
         package
             .original_source_operation()?
-            .emit_with_temporal_selections(selections, limits)
+            .emit(&crate::EmitRequest {
+                temporal_selections: Some(selections),
+                ..crate::EmitRequest::new(limits)
+            })
     } else {
-        crate::emit::emit_checked_with_temporal_selections(package, selections, limits)
+        crate::emit(
+            package,
+            &crate::EmitRequest {
+                temporal_selections: Some(selections),
+                ..crate::EmitRequest::new(limits)
+            },
+        )
     }
 }
 
@@ -278,7 +287,13 @@ fn emit_analysis(
     limits: EmitLimits,
 ) -> crate::AnalysisEmission {
     match package.original_source_operation() {
-        Ok(mut operation) => operation.emit_for_analysis(selections, limits),
+        Ok(mut operation) => operation.emit(
+            &crate::EmitRequest {
+                temporal_selections: Some(selections),
+                ..crate::EmitRequest::new(limits)
+            }
+            .analysis(),
+        ),
         Err(refusal) => crate::AnalysisEmission::Refused(refusal),
     }
 }
@@ -604,7 +619,7 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let refusal = package
         .original_source_operation()
-        .and_then(|mut operation| operation.emit_checked(ceiling()))
+        .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(ceiling())))
         .expect_err("configured temporal clauses require explicit clock selection");
     assert!(matches!(
         &refusal,
@@ -623,7 +638,10 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
     let refusal = package
         .original_source_operation()
         .and_then(|mut operation| {
-            operation.emit_checked_with_cancel(&cancel, crate::EmitLimits::fixture())
+            operation.emit(&crate::EmitRequest {
+                cancel: Some(&cancel),
+                ..crate::EmitRequest::new(crate::EmitLimits::fixture())
+            })
         })
         .expect_err("the cancelable default also refuses to invent a clock configuration");
     assert!(matches!(
@@ -634,8 +652,8 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
     let refusal = package
         .original_source_operation()
         .and_then(|mut operation| {
-            operation.emit_package(
-                move |_| {
+            operation.emit(
+                &crate::EmitRequest::new(crate::EmitLimits::fixture()).regions(&move |_| {
                     Some(
                         fsl_foundation::source::provenance::SourceRegion::new(
                             source.clone(),
@@ -644,8 +662,7 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
                         )
                         .unwrap(),
                     )
-                },
-                crate::EmitLimits::fixture(),
+                }),
             )
         })
         .expect_err("caller-placed emission also requires an explicit clock configuration");
@@ -717,7 +734,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     let emission = emit_selected(&package, &selections, crate::EmitLimits::fixture())
         .expect("all explicit clock configurations permit ordinary emission");
     let complete =
-        fsl_semantics::check::wire_id::WireGraph::of_package_bytes(emission.package().bytes())
+        fsl_semantics::check::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
             .expect("full graph");
     assert_eq!(
         partial.graph().keys(),
@@ -795,10 +812,13 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     cancelled.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
         match cancelled_package.original_source_operation() {
-            Ok(mut operation) => operation.emit_for_analysis_with_cancel(
-                &[],
-                &cancelled,
-                crate::EmitLimits::fixture()
+            Ok(mut operation) => operation.emit(
+                &crate::EmitRequest {
+                    temporal_selections: Some(&[]),
+                    cancel: Some(&cancelled),
+                    ..crate::EmitRequest::new(crate::EmitLimits::fixture())
+                }
+                .analysis()
             ),
             Err(refusal) => crate::AnalysisEmission::Refused(refusal),
         },

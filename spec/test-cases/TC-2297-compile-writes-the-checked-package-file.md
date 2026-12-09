@@ -18,7 +18,7 @@ file, and every refusal writes none. Scope: FR-810-AC-1 to FR-810-AC-5; AC-4 is 
 
 1. Compile `tests/fixtures/spine-compile.native` with `output` `{"package": "spine.package.json"}`; compile it again.
 2. Compile a program that does not check with `output`; compile with `output` `{"package": ""}`, `{"path": "x"}`, `{"package": 3}` and a path under a missing directory.
-3. Call `compile_outcome_with_overrides` with `RequestOverrides::output` `Some("cli.package.json")` over the request without `output`, and over step 1's request.
+3. Call `compile` with `RequestOverrides::output` `Some("cli.package.json")` over the request without `output`, and over step 1's request.
 4. Through the driver, run `fsl compile <request> --output <file>`, and `fsl run` with `--output` (filament-driver).
 5. Compile with FR-665-AC-1's `handoff` and `output` `{"package": "spine.package.json"}`, then with `output` `{"package": "handoff/pkg.json"}`.
 

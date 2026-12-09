@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+model M = "agent-ix/checked-handoff";
+dimension Money;
+unit U : Money = rational(1, 1);
+
+predicate Ready using v (ready: Boolean): Boolean {
+    ready
+}

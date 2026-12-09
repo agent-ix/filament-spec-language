@@ -286,8 +286,11 @@ fn read_with_context(
     Ok(())
 }
 
+#[implements("FR-990-AC-20", "FR-621-AC-38", "FR-621-AC-42")]
 pub(crate) fn is_recording_result_entry(entry: &Map<String, Value>) -> bool {
-    entry.contains_key("recording")
+    entry
+        .keys()
+        .any(|member| member != "recording" && is_recording_result_member(member))
         || entry
             .get("closure")
             .and_then(|closure| closure.get("producer"))
@@ -304,7 +307,6 @@ pub(crate) fn is_recording_result_member(name: &str) -> bool {
             | "max_messages"
             | "projections"
             | "recording"
-            | "replay"
             | "prefixes"
             | "instance_recovery"
     )
@@ -340,6 +342,13 @@ fn read_payload(
         )?;
     }
     let partial = classify_payload(entry, pointer, prefix, carrying, failure_document)?;
+    // An incremental aggregate is represented by its ordered prefix list.
+    // It has no whole-record global/recovery summary until a complete
+    // assessment exists; each prefix is validated separately below.
+    let prefix_aggregate = !prefix
+        && entry.contains_key("prefixes")
+        && !entry.contains_key("global")
+        && !entry.contains_key("instance_recovery");
     if partial {
         let (terminal, terminal_pointer) = terminal(entry, pointer, prefix);
         for member in [
@@ -363,13 +372,13 @@ fn read_payload(
         }
     } else if let Some(summaries) = entry.get("instance_recovery") {
         read_summaries(summaries, &child(pointer, "instance_recovery"))?;
-    } else {
+    } else if !prefix && !prefix_aggregate {
         return Err(failure(
             RecordingResultCause::MissingMember,
             &child(pointer, "instance_recovery"),
         ));
     }
-    if !prefix && !partial {
+    if !prefix && !partial && !prefix_aggregate {
         let global_pointer = child(pointer, "global");
         let global = object(required(entry, "global", pointer)?, &global_pointer)?;
         closed(
@@ -1113,6 +1122,14 @@ mod tests {
         terminal: &mut crate::TerminalRecord,
         diagnostics: Vec<crate::OutcomeDiagnostic>,
     ) -> Value {
+        typed_item(terminal, diagnostics, true)
+    }
+
+    fn typed_item(
+        terminal: &mut crate::TerminalRecord,
+        diagnostics: Vec<crate::OutcomeDiagnostic>,
+        nest_terminal_members: bool,
+    ) -> Value {
         use crate::outcome::{
             ConformanceClosureOutput, ConformanceRecordingIdentity, OutcomeItem,
             ProtocolConformanceOutput,
@@ -1138,17 +1155,19 @@ mod tests {
                 prefixes: None,
             });
         let mut value = serde_json::to_value(item).expect("original typed item writes");
-        // FR-621's native writer places these same terminal members in record.
-        let mut record = value["record"]
-            .as_object()
-            .expect("typed settlement")
-            .clone();
-        for member in ["result", "cause", "diagnostic", "backend"] {
-            if let Some(value) = value.as_object_mut().expect("typed item").remove(member) {
-                record.insert(member.into(), value);
+        if nest_terminal_members {
+            // FR-621's native writer places these same terminal members in record.
+            let mut record = value["record"]
+                .as_object()
+                .expect("typed settlement")
+                .clone();
+            for member in ["result", "cause", "diagnostic", "backend"] {
+                if let Some(value) = value.as_object_mut().expect("typed item").remove(member) {
+                    record.insert(member.into(), value);
+                }
             }
+            value["record"] = Value::Object(record);
         }
-        value["record"] = Value::Object(record);
         value
     }
 
@@ -1156,6 +1175,72 @@ mod tests {
         json!({"format":"filament-outcome/1","operation":"analyze","last_stage":null,
             "category":item["category"],"items":[item],"diagnostics":[],"artifacts":[],"result":null,
             "aggregate":{"status":"incomplete","gaps":[]},"registry":[]})
+    }
+
+    #[trace("FR-990-AC-20", "FR-621-AC-42")]
+    #[test]
+    fn recording_identity_echo_without_result_payload_is_not_a_result_entry() {
+        use crate::{
+            BackendId, DeclineCode, OutcomeDiagnostic, ProofRefusalCause, RequestIndex,
+            TerminalRecord,
+        };
+        use fsl_foundation::diagnostic::CatalogCode;
+
+        let identity = json!({
+            "recording": {"authority": "test", "identity": "recording"}
+        });
+        let mut terminal = TerminalRecord::declined_with(
+            RequestIndex::new(0),
+            BackendId::new("fsl-analyze"),
+            ProofRefusalCause::InvalidInput,
+            DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            CatalogCode::new("invalid_runtime_input", "invalid-value"),
+        )
+        .with_diagnostic_detail(serde_json::Map::new());
+        let diagnostic = OutcomeDiagnostic::new(
+            Some("invalid-value"),
+            "invalid_runtime_input",
+            None,
+            "original request refused after recording identity admission",
+        );
+        let mut identity_item = native_item(&mut terminal, vec![diagnostic]);
+        identity_item["recording"] = identity["recording"].clone();
+        for member in [
+            "obligations",
+            "closure",
+            "global",
+            "max_messages",
+            "projections",
+            "replay",
+            "prefixes",
+            "instance_recovery",
+        ] {
+            identity_item
+                .as_object_mut()
+                .expect("native item")
+                .remove(member);
+        }
+        read_recording_result_entry(&identity)
+            .expect("identity-only refusal echo does not require result payload");
+        let schema = crate::outcome::outcome_schema().expect("published outcome schema compiles");
+        assert!(schema.is_valid(&analyze_document(identity_item)));
+
+        let mut partial = identity;
+        partial["obligations"] = json!([]);
+        match read_recording_result_entry(&partial)
+            .expect_err("any result payload requires the complete recording shape")
+        {
+            OutcomeReadError::Recording {
+                cause,
+                pointer,
+                locus,
+            } => {
+                assert_eq!(cause, RecordingResultCause::MissingMember);
+                assert_eq!(pointer, "/closure");
+                assert!(locus.is_empty());
+            }
+            error => panic!("expected recording shape error, got {error}"),
+        }
     }
 
     fn evidence_item(selection: bool) -> Value {
@@ -1368,6 +1453,46 @@ mod tests {
                 error => panic!("typed recording error expected: {error}"),
             }
         }
+    }
+
+    #[trace("FR-990-AC-20", "FR-621-AC-42")]
+    #[test]
+    fn recording_disposition_serializes_its_diagnostic_in_the_record_and_reads_back() {
+        use crate::OutcomeLocus;
+        let pointer = "/request/items/0/recording/selection";
+        let mut terminal = crate::TerminalRecord::disposition_invalid_request(
+            crate::RequestIndex::new(0),
+            fsl_foundation::diagnostic::CatalogCode::new("invalid-request", "invalid-value"),
+            [("member".to_owned(), json!(pointer))]
+                .into_iter()
+                .collect(),
+        );
+        let diagnostic = crate::OutcomeDiagnostic::new(
+            Some("invalid-value"),
+            "invalid-request",
+            Some(OutcomeLocus::Document {
+                document: None,
+                path: Some("invocation.json".into()),
+                pointer: pointer.into(),
+                object: None,
+                member: None,
+            }),
+            "recording selection refused",
+        )
+        .with_details(Some(
+            json!({"member":pointer})
+                .as_object()
+                .expect("diagnostic details")
+                .clone(),
+        ));
+        let mut item = typed_item(&mut terminal, vec![diagnostic], false);
+        assert_eq!(
+            item.pointer("/record/diagnostic/code"),
+            Some(&json!("invalid-request")),
+            "the record's terminal diagnostic must match the item projection"
+        );
+        read_recording_result_entry(&item)
+            .expect("the exact producer-shaped recording disposition parses");
     }
 
     #[trace("FR-990-AC-19", "FR-990-AC-20", "FR-621-AC-38")]

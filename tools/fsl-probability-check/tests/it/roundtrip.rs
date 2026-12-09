@@ -12,7 +12,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-use fsl_analyze::analyze::{ClaimItem, Diagnostic};
+use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
@@ -41,17 +41,20 @@ impl Negotiate for SupportedCandidate {
         &self,
         _item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (fsl_route::routing::Disposition, Option<Diagnostic>) {
+    ) -> (
+        fsl_route::routing::RouteDisposition,
+        Option<DispositionDiagnostic>,
+    ) {
         match candidates {
             fsl_route::CandidateOutcome::Candidates(set) => match set.candidates() {
                 [candidate] => (
-                    fsl_route::routing::Disposition::Supported(candidate.clone()),
+                    fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                     None,
                 ),
-                _ => (fsl_route::routing::Disposition::Unsupported, None),
+                _ => (fsl_route::routing::RouteDisposition::Unsupported, None),
             },
             fsl_route::CandidateOutcome::UnknownBackend(_) => {
-                (fsl_route::routing::Disposition::Unsupported, None)
+                (fsl_route::routing::RouteDisposition::Unsupported, None)
             }
         }
     }
@@ -89,11 +92,13 @@ fn compile_source(
         .into_value();
     let checked = spine::check(
         &parsed,
-        "certificate-fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "certificate-fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .unwrap()
     .into_value();

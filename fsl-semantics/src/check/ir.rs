@@ -168,7 +168,7 @@ pub struct EqualityProducerIdentity {
 
 /// Exact selected enum identities: source declaration, lowered declaration,
 /// lowered member, case, ordinal, and ordering flag.
-pub type EqualityEnumMemberFact = (NodeKey, NodeKey, NodeKey, Box<str>, usize, bool);
+pub(crate) type EqualityEnumMemberFact = (NodeKey, NodeKey, NodeKey, Box<str>, usize, bool);
 
 /// The role of a typed quantity operand within equality.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -288,7 +288,7 @@ pub struct EqualityUnitIdentityFact {
 }
 
 /// Type-related identity facts retained for an equality occurrence.
-pub struct EqualityTypeIdentityFacts {
+pub(crate) struct EqualityTypeIdentityFacts {
     text_plan_type_nodes: Vec<(usize, NodeKey)>,
     enum_member_facts: Vec<EqualityEnumMemberFact>,
     unit_facts: Vec<EqualityUnitIdentityFact>,
@@ -749,8 +749,11 @@ impl CheckedBody {
                 )
             })
             .collect();
-        filament_checked::construct::checked_body(nodes)
-            .expect("a checked body contains its root node")
+        filament_checked::construct::checked_body(
+            filament_checked::construct::body_identity(),
+            nodes,
+        )
+        .expect("a checked body contains its root node")
     }
 
     /// Whether a node of the body reads the local slot `slot`: for a slot

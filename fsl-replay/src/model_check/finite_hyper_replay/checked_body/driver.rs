@@ -23,7 +23,7 @@ use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::quantity::{evaluate_quantity_unit, QuantityOperation};
 use filament_semantic_value::stop::outcome_from_stop;
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
-use fsl_eval::value::collections::Halt as CollectionHalt;
+use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Sequence, Shape, Spec};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::source::CheckedNode;

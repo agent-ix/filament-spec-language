@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `cargo xtask seam-probe` / `cargo xtask string-edge` / `cargo xtask
-//! route-lint` / `cargo xtask checked-input` / `cargo xtask test-suites
+//! `cargo xtask seam-probe` / `cargo xtask test-suites
 //! <lane> [<cargo test args>]` and `cargo xtask refinement versioning
 //! <corpus>` / `cargo xtask refinement layering <corpus>`: refinement gates.
-//! `cargo xtask limit-literals` reports literal limits.
-//! `cargo xtask trace-ids` fails on a cited AC id no spec row defines.
-//! `cargo xtask function-size [<crate-dir>...]` fails on a non-test function over 1,000 lines.
-//! `cargo xtask
-//! canonical-types [<workspace>]` runs on demand, over this workspace or the
-//! one named. `cargo xtask pin-check` checks Agent-IX git dependency pins;
+//! `cargo xtask pin-check` checks Agent-IX git dependency pins;
 //! `cargo xtask merge-gate-recipe --workspace <path> [--preflight]
 //! <changed-path>...` prints test commands for that workspace.
 #![forbid(unsafe_code)]
@@ -16,19 +10,37 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ix_trace_rs::implements;
 use xtask::{
-    backend_agreement, canonical_types, checked_input, clean_clone, conformance, consumer_facades,
+    backend_agreement, clean_clone, conformance, consumer_facades,
     error::{Error, Result},
-    examples_check, facade_tests, function_size, limit_literals, merge_gate_recipe, parity,
-    pin_check, proofs, qualification, refinement, release, route_lint, seam_probe, string_edge,
-    test_suites, trace_ids, Outcome,
+    examples_check, facade_tests, merge_gate_recipe, parity, pin_check, proofs, refinement,
+    release, seam_probe, test_suites, Outcome,
 };
 
-const USAGE: &str = "usage: cargo xtask seam-probe\n       cargo xtask string-edge\n       \
-                     cargo xtask route-lint\n       cargo xtask limit-literals\n       cargo xtask trace-ids\n       cargo xtask function-size [<crate-dir>...]\n       cargo xtask checked-input\n       \
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11")]
+fn run_qualification(operands: &[OsString]) -> Result<Outcome> {
+    let fspec = xtask::published_fspec::directory("proposals/");
+    let backends: [fsl_qualification::BackendEntry<'_>; 1] = [(
+        filament_eval::ExecutionBackendChoice::Jit,
+        &fsl_jit::Jit,
+        Some(fsl_jit::coverage()),
+    )];
+    let inputs = fsl_qualification::qualify::QualifyInputs::new(
+        PathBuf::from(fspec.path()),
+        operands.to_vec(),
+    );
+    let execution = fsl_qualification::qualify::execute_with_backends(&inputs, &backends)?;
+    Ok(Outcome {
+        stdout: execution.outcome.stdout,
+        code: execution.outcome.code,
+    })
+}
+
+const USAGE: &str = "usage: cargo xtask seam-probe\n       \
                      cargo xtask test-suites <lane> [<cargo test args>]\n       \
                      cargo xtask conformance\n       cargo xtask backend-agreement --corpus <dir> [--capability <id>]... [--limit <setting>=<value>]... [--text]\n       \
                      cargo xtask ci\n       cargo xtask examples-check\n       cargo xtask refinement versioning <corpus>\n       \
@@ -36,7 +48,6 @@ const USAGE: &str = "usage: cargo xtask seam-probe\n       cargo xtask string-ed
                      cargo xtask refinement layering <corpus>\n       \
                      cargo xtask qualify [--corpus <dir>] [--capability <id>]... [--limit <setting>=<value>]... [--text]\n       \
                      cargo xtask parity [--corpus <dir>]\n       \
-                     cargo xtask canonical-types [<workspace>]\n       \
                      cargo xtask facade-tests [--tests <dir>] [--inventory <file>]\n       \
                      cargo xtask consumer-facades [--bindings <file>] [--inventory <file>]\n       \
                      cargo xtask merge-gate-recipe --workspace <path> [--preflight] <changed-path>...\n       \\
@@ -63,7 +74,7 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
         return refinement::run(&workspace_root, operands);
     }
     if command == "qualify" {
-        return qualification::run(operands);
+        return run_qualification(operands);
     }
     if command == "parity" {
         return parity::run(operands);
@@ -79,14 +90,6 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
     }
     if command == "consumer-facades" {
         return consumer_facades::run(&workspace_root, operands);
-    }
-    if command == "function-size" {
-        let crates: Option<Vec<String>> = operands
-            .iter()
-            .map(|operand| operand.to_str().map(str::to_owned))
-            .collect();
-        let crates = crates.ok_or(Error::Usage(USAGE))?;
-        return function_size::run(&workspace_root, &crates).map(Outcome::success);
     }
     if command == "merge-gate-recipe" {
         return merge_gate_recipe::run(&workspace_root, operands).map(Outcome::success);
@@ -111,21 +114,11 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
         let tag = std::env::var("TAG").map_err(|_| Error::Usage(USAGE))?;
         return Ok(release::tag_release(&workspace_root, &tag));
     }
-    let workspace_operand = match (command, operands) {
-        (_, []) => None,
-        ("canonical-types", [workspace]) => Some(Path::new(workspace).to_path_buf()),
-        _ => return Err(Error::Usage(USAGE)),
-    };
+    if !operands.is_empty() {
+        return Err(Error::Usage(USAGE));
+    }
     let summary = match command {
         "seam-probe" => seam_probe::run(&workspace_root),
-        "string-edge" => string_edge::run(&workspace_root),
-        "route-lint" => route_lint::run(&workspace_root),
-        "limit-literals" => limit_literals::run(&workspace_root),
-        "trace-ids" => trace_ids::run(&workspace_root),
-        "checked-input" => checked_input::run(&workspace_root),
-        "canonical-types" => {
-            canonical_types::run(workspace_operand.as_deref().unwrap_or(&workspace_root))
-        }
         "conformance" => conformance::run(&workspace_root),
         "ci" => conformance::run_ci(&workspace_root),
         "examples-check" => examples_check::run(&workspace_root),

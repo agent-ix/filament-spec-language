@@ -14,7 +14,7 @@ use fsl_analyze::analyze::{
     exact_work_checkpoints, reset_exact_work_checkpoints, ExactWorkCheckpoint, ExactWorkPhase,
 };
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::{Limits, TransitionSystem};
+use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
 use fsl_foundation::RequestIndex;
 use fsl_replay::InconclusiveCause;
 use fsl_replay::ProbabilityCertificateDocument;
@@ -524,9 +524,11 @@ fn witness_replay_spends_the_remainder_after_production() {
     use fsl_package::{BarePackage, BareSupply};
 
     let simulation = package_world.subject().simulation;
-    let emission =
-        fsl_package::emit_checked(&package_world.package, fsl_package::EmitLimits::fixture())
-            .expect("the checked Link package emits");
+    let emission = fsl_package::emit(
+        &package_world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked Link package emits");
     let package_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
@@ -810,7 +812,7 @@ fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
             world,
             claim,
             ModelCheckLimits {
-                limits: Limits::default().with_max_states(1),
+                limits: ExplorationLimits::default().with_max_states(1),
                 ..ModelCheckLimits::default()
             },
         );
@@ -834,7 +836,7 @@ fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
 fn a_state_budget_of_one_settles_incomplete() {
     let world = World::new(&prob_world::link(CLAIMS));
     let limits = ModelCheckLimits {
-        limits: Limits::default().with_max_states(1),
+        limits: ExplorationLimits::default().with_max_states(1),
         ..ModelCheckLimits::default()
     };
     let record = settle(&world, "Likely", limits);

@@ -236,11 +236,13 @@ impl Input {
         let models = select(&parsed, inputs, limits.model, &cancel)?.into_value();
         Ok(check(
             &parsed,
-            "protocol-source".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "protocol-source".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )?
         .into_value())
     }

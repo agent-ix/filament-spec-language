@@ -29,12 +29,12 @@ use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
     CertificateChecker, CertificateRule, CertifiedItem, Combined, GraphEvidence,
-    GraphEvidenceEnvelope, GraphReplayResult, GraphReplaySettlement, InstanceFold, InstanceVerdict,
-    ModelTraceSubject, ProfileSelection, ReplayRefusal, ReplayRequestWire, ReplayResult,
-    ReplaySource, RequestTargetWire, StateGraphCertificateDecision, StateGraphCertificateForm,
-    StateGraphInstanceOutcome, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, Step,
-    SubjectIdentity, TerminalValue, TrapClosure, WitnessPath, ZoneCertificateRequest,
-    ZoneCertificateVerdict,
+    GraphEvidenceEnvelope, GraphReplayResult, GraphReplaySettlement, InstanceFold,
+    InstanceRecordStep, InstanceVerdict, ModelTraceSubject, ProfileSelection, ReplayRefusal,
+    ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
+    StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphInstanceOutcome,
+    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, SubjectIdentity, TerminalValue,
+    TrapClosure, WitnessPath, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
@@ -747,7 +747,7 @@ fn run_digital(
             certificate_document: None,
             checker: None,
         };
-        if fold.push(instance_report(report, held)) == Step::Stop {
+        if fold.push(instance_report(report, held)) == InstanceRecordStep::Stop {
             break;
         }
     }
@@ -1638,7 +1638,7 @@ fn run_timed(
             certificate_document: Some(certificate_document),
             checker: Some(CertificateChecker::Zone),
         };
-        if fold.push(instance_report(report, held)) == Step::Stop {
+        if fold.push(instance_report(report, held)) == InstanceRecordStep::Stop {
             break;
         }
     }
@@ -2070,7 +2070,7 @@ fn replay_instance(
         .flatten()
         .map(|model| fsl_replay::TimedReplay {
             model,
-            exploration: fsl_eval::simulation::Limits::default(),
+            exploration: fsl_eval::simulation::ExplorationLimits::default(),
             max_clocks: read
                 .form
                 .max_clocks

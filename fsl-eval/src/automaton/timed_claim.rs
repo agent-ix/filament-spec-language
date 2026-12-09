@@ -104,9 +104,8 @@ use filament_checked::model::temporal::{
 };
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use filament_semantic_value::bound::TimedInterval;
-use fsl_foundation::walk::{
-    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids,
-};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids};
 use ix_trace_rs::implements;
 
 use crate::automaton::error::AutomatonError;
@@ -334,17 +333,17 @@ impl Lowering<'_> {
     fn lower(
         &mut self,
         id: FormulaNodeId,
-        positive: bool,
-        many: bool,
-        deep: bool,
+        polarity: Polarity,
+        occurrences: OccurrenceCount,
+        depth: NestingDepth,
     ) -> Result<usize, AutomatonError> {
         fold(
             &mut Lower(self),
             LowerNode {
                 id,
-                positive,
-                many,
-                deep,
+                positive: matches!(polarity, Polarity::Positive),
+                many: matches!(occurrences, OccurrenceCount::Many),
+                deep: matches!(depth, NestingDepth::Deep),
             },
         )
     }
@@ -398,6 +397,24 @@ struct LowerNode {
     positive: bool,
     many: bool,
     deep: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Polarity {
+    Positive,
+    Negative,
+}
+
+#[derive(Clone, Copy)]
+enum OccurrenceCount {
+    One,
+    Many,
+}
+
+#[derive(Clone, Copy)]
+enum NestingDepth {
+    Shallow,
+    Deep,
 }
 
 /// What a lowered node does once its operands are lowered.
@@ -1109,7 +1126,16 @@ impl TimedClaim {
         let each = matches!(clause.activation(), Activation::Each { .. });
         // Under `on each` the negation is read once, at the activating
         // position the `until` below chooses, which is not position 0.
-        let negation = lowering.lower(formula.root(), false, false, each)?;
+        let negation = lowering.lower(
+            formula.root(),
+            Polarity::Negative,
+            OccurrenceCount::One,
+            if each {
+                NestingDepth::Deep
+            } else {
+                NestingDepth::Shallow
+            },
+        )?;
         let when = match clause.activation() {
             Activation::Each { guarded: true } => Some(Atom::new(lowering.atoms.len())?),
             _ => None,
@@ -2759,7 +2785,24 @@ mod tests {
 
             let mut walk = lowering(&formula);
             let mut oracle = lowering(&formula);
-            let got = walk.lower(root, positive, many, deep);
+            let got = walk.lower(
+                root,
+                if positive {
+                    Polarity::Positive
+                } else {
+                    Polarity::Negative
+                },
+                if many {
+                    OccurrenceCount::Many
+                } else {
+                    OccurrenceCount::One
+                },
+                if deep {
+                    NestingDepth::Deep
+                } else {
+                    NestingDepth::Shallow
+                },
+            );
             let expected = oracle.lower_recursive(root, positive, many, deep);
             assert_eq!(got, expected);
             assert_eq!(built(&walk), built(&oracle));

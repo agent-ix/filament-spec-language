@@ -9,10 +9,10 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 
+use fsl_qualification::qualification::{subject_scope, SubjectScope};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use xtask::qualification::{subject_scope, SubjectScope};
 
 fn published_corpus() -> (TempDir, TempDir) {
     let fspec = xtask::published_fspec::directory("proposals/");
@@ -66,15 +66,15 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         use fsl_semantics::check::Capability;
         if let fsl_route::CandidateOutcome::Candidates(set) = candidates {
             if set.candidates().is_empty() {
                 return (
-                    fsl_route::routing::Disposition::Unsupported,
-                    Some(fsl_analyze::analyze::Diagnostic {
+                    fsl_route::routing::RouteDisposition::Unsupported,
+                    Some(fsl_analyze::analyze::DispositionDiagnostic {
                         code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: fsl_analyze::analyze::Payload::Kind(item.kind),
                     }),
@@ -97,19 +97,19 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
                 "the singleton is the public native protocol-analysis engine"
             );
             return (
-                fsl_route::routing::Disposition::Supported(candidate.clone()),
+                fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                 None,
             );
         }
-        (fsl_route::routing::Disposition::InvalidRequest, None)
+        (fsl_route::routing::RouteDisposition::InvalidRequest, None)
     }
 }
 
-impl xtask::qualify::NativeAnalysis for Host {
+impl fsl_qualification::qualify::NativeAnalysis for Host {
     fn classify_expected(
         &self,
-        _subject: &xtask::qualification::Subject,
-        _expected: &xtask::qualification::Expected,
+        _subject: &fsl_qualification::qualification::Subject,
+        _expected: &fsl_qualification::qualification::Expected,
     ) -> Option<bool> {
         // Driver owns policy preflight; this host only exercises public commands.
         None
@@ -156,7 +156,7 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
 }
 
 #[test]
-#[ignore = "needs the FSpec fixtures directory named by FSPEC_CORPUS_DIR"]
+#[ignore = "QSL-4360: needs the FSpec fixtures directory named by FSPEC_CORPUS_DIR"]
 #[trace(
     "FR-964-AC-5",
     "FR-964-AC-6",
@@ -199,8 +199,8 @@ fn qualify_with_host(fspec: &Path, corpus: &Path, capabilities: &[&str], host: &
         operands.push("--capability".into());
         operands.push((*capability).into());
     }
-    let execution = xtask::qualify::execute_with_analysis(
-        &xtask::qualify::QualifyInputs {
+    let execution = fsl_qualification::qualify::execute_with_analysis(
+        &fsl_qualification::qualify::QualifyInputs {
             fspec: fspec.to_path_buf(),
             operands,
             matrix: None,
@@ -830,7 +830,7 @@ fn protocol_analysis_subject_requires_host_before_input_io() {
         .find(|file| file["kind"] == "source")
         .expect("source input");
     fs::remove_file(corpus.path().join(source["path"].as_str().unwrap())).unwrap();
-    let result = xtask::qualification::execute_with_fspec(
+    let result = fsl_qualification::qualification::execute_with_fspec(
         fspec.path(),
         &[
             OsString::from("--corpus"),
@@ -842,9 +842,9 @@ fn protocol_analysis_subject_requires_host_before_input_io() {
     assert!(
         matches!(
             result,
-            Err(xtask::error::Error::QualificationHostRefusal {
-                cause: xtask::error::QualificationCause::MissingAnalysisHost,
-                locus: xtask::error::QualificationLocus::AnalysisHost,
+            Err(fsl_qualification::error::Error::QualificationHostRefusal {
+                cause: fsl_qualification::error::QualificationCause::MissingAnalysisHost,
+                locus: fsl_qualification::error::QualificationLocus::AnalysisHost,
             })
         ),
         "missing host must refuse before the removed source is read"

@@ -190,7 +190,9 @@ fn fresh_native_family_keeps_semantic_first_stop_when_projection_work_is_denied(
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn public_fixed_and_real_source_bare_complete_paths_do_not_invoke_family_projection() {
-    super::super::factory_tests::with_systems(|source, bare| {
+    // A bounded finite model exercises the same actual factory routes without
+    // making completion depend on the example's 1001-value universe.
+    super::super::factory_tests::with_boolean_order_systems("true", |source, bare| {
         for system in [source, bare] {
             let session = system.model.native_protocol_session_policy();
             let request = Cancel::new();
@@ -205,7 +207,12 @@ fn public_fixed_and_real_source_bare_complete_paths_do_not_invoke_family_project
                 &mut |_| Ok(()),
             );
             assert!(output.is_some());
-            assert!(stream.is_complete());
+            assert!(
+                stream.is_complete(),
+                "real Source/Bare completion: budget={:?}, native={:?}",
+                stream.budget_stop(),
+                stream.native_evaluation()
+            );
             assert!(!stream.has_family_projection_failure());
             assert!(stream.try_into_complete::<()>().is_ok());
         }

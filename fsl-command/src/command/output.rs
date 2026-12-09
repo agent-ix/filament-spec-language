@@ -3,7 +3,7 @@
 
 mod types;
 
-use super::{LimitKind, RunCause, RunError, RunResult};
+use super::{IntakeLimitKind, RunCause, RunError, RunResult};
 use crate::formal_source::FormalSource;
 use fsl_foundation::source::SourceReadCause;
 use fsl_foundation::Diagnostic;
@@ -404,28 +404,28 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         RunCause::Limit(kind) => (
             types::Stage::Intake,
             match kind {
-                LimitKind::FileBytes => types::Details::FileBytes {
+                IntakeLimitKind::FileBytes => types::Details::FileBytes {
                     limit: kind.as_str(),
                 },
-                LimitKind::RequestBytes { maximum } => types::Details::ConfiguredBytes {
+                IntakeLimitKind::RequestBytes { maximum } => types::Details::ConfiguredBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                     option: "--request-bytes",
                 },
-                LimitKind::FixedRequestBytes { maximum } => types::Details::FixedBytes {
+                IntakeLimitKind::FixedRequestBytes { maximum } => types::Details::FixedBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                 },
-                LimitKind::DependentBytes { maximum } => types::Details::ConfiguredBytes {
+                IntakeLimitKind::DependentBytes { maximum } => types::Details::ConfiguredBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                     option: "--dependent-bytes",
                 },
-                LimitKind::FixedDependentBytes { maximum } => types::Details::FixedBytes {
+                IntakeLimitKind::FixedDependentBytes { maximum } => types::Details::FixedBytes {
                     limit: kind.as_str(),
                     maximum: *maximum,
                 },
-                LimitKind::SelectedFiles {
+                IntakeLimitKind::SelectedFiles {
                     category,
                     requested,
                     remaining,
@@ -1332,12 +1332,12 @@ mod extraction_tests {
         fsl_source::extract(
             original,
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: "valid_clause".to_owned(),
                 package: "agent-ix/spec".to_owned(),
                 body: SourceIdentity::new("agent-ix", "body"),
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         )
         .unwrap()
         .map()
@@ -2546,28 +2546,28 @@ mod tests {
                 }),
             )));
         let replay_unknown_edition = || {
-            let source = SourceIdentity::new("agent-ix", "ix://agent-ix/replay-source");
-            let bytes = b"language \"ix:native\" edition \"future\";\n";
-            let packages = fsl_semantics::model::intake::ModelPackageInput::default();
-            let dependencies = fsl_replay::spine::DependencyInput::default();
-            let call = fsl_replay::spine::Call::new(
+            use fsl_replay::spine;
+            let dependencies = spine::DependencyInput::default();
+            let call = spine::Call::new(
                 "never-called".to_owned(),
                 Vec::new(),
-                fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
+                spine::default_accounting(spine::DEFAULT_WORK_UNITS),
                 filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             );
-            let fsl_replay::spine::RunRefusal::Compile(refusal) = *fsl_replay::spine::run(
-                source,
-                "agent-ix/replay-source".to_owned(),
-                "program.native",
-                bytes,
-                &packages,
+            let spine::RunRefusal::Compile(refusal) = *spine::run(fsl_replay::RunRequest::new(
+                fsl_replay::CompileUnit {
+                    source: SourceIdentity::new("agent-ix", "ix://agent-ix/replay-source"),
+                    package_name: "agent-ix/replay-source".to_owned(),
+                    path: "program.native",
+                    bytes: b"language \"ix:native\" edition \"future\";\n",
+                },
+                &fsl_semantics::model::intake::ModelPackageInput::default(),
                 &dependencies,
-                fsl_replay::spine::SpineLimits::default(),
+                spine::SpineLimits::default(),
                 &call,
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &filament_exact::Cancel::new(),
-            )
+            ))
             .expect_err("the unknown edition refuses during recompile") else {
                 panic!("unknown edition returns a compile refusal");
             };

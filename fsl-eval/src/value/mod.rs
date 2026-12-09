@@ -27,6 +27,7 @@ pub(crate) use expression::native_protocol_session_policy;
 pub(crate) use expression::package_node_reads_diagnostic;
 pub(crate) use expression::package_operation_footprint_diagnostic;
 pub(crate) use expression::package_operation_footprint_diagnostic_selecting;
+pub(crate) use expression::PreparedDiagnosticPointOwner;
 pub use expression::PreparedDiagnosticPoints;
 pub(crate) use expression::PreparedDiagnosticSelection;
 pub use expression::{
@@ -134,13 +135,12 @@ pub use expression::{
     AdmittedEvaluationViewEvaluation, ApplicationObservation, ApplicationObservationOptions,
     BareSourceOperationEvaluationFailure, BareValueInvariantFailure, BinderCharges, ChargeAmounts,
     CheckedPackageEvaluation, ClauseEvaluation, ClauseRead, ClauseSetEntry, ClauseSetEvaluation,
-    ClauseSetOutcome, ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders,
-    InvalidQualifiedName, OperationCharge, OperationLedger, PackageClosure, PackageTask,
-    ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue,
-    ProtocolSupply, QualifiedName, Separation, SeparationStep, StopReport, SuppliedValue,
-    TemporalUseFailure, TruncatedOperationLedger, ValueInvariantEvaluation,
-    ValueInvariantEvaluationFailure, ValueInvariantOutcome, ValueInvariantResult, WitnessClaim,
-    BINDER_ACCOUNTING_VERSION,
+    ClauseSetOutcome, ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders, OperationCharge,
+    OperationLedger, PackageClosure, PackageTask, ProtocolReferenceOccurrence, ProtocolSlot,
+    ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, Separation, SeparationStep,
+    StopReport, SuppliedValue, TemporalUseFailure, TruncatedOperationLedger,
+    ValueInvariantEvaluation, ValueInvariantEvaluationFailure, ValueInvariantOutcome,
+    ValueInvariantResult, WitnessClaim, BINDER_ACCOUNTING_VERSION,
 };
 pub use expression::{bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub use expression::{

@@ -2413,15 +2413,31 @@ mod tests {
                 .expect("borrowed original reference");
             assert_eq!(index.0, expected_index);
             assert_eq!(actual.values.len(), expected_index + 1);
+            let cumulative_dispatch_savings =
+                u64::try_from(expected_index + 1).expect("two reference roots");
             assert_eq!(
-                owner.usage(),
-                legacy_owner.usage(),
-                "the same original ledger schedule"
+                owner.usage().retained_bytes,
+                legacy_owner.usage().retained_bytes,
+                "both routes retain the same original reference payload"
+            );
+            assert_eq!(
+                owner.usage().work_units + cumulative_dispatch_savings,
+                legacy_owner.usage().work_units,
+                "direct native reference copy saves one Value dispatch per root"
             );
             assert_original_reference(actual.value(index).unwrap().unwrap(), &reference);
             // Borrowing the value itself is one paid work step on each route.
             legacy.value(ValueIndex(expected_index)).unwrap().unwrap();
-            assert_eq!(owner.usage(), legacy_owner.usage());
+            assert_eq!(
+                owner.usage().retained_bytes,
+                legacy_owner.usage().retained_bytes,
+                "both borrowed values preserve the same retained payload"
+            );
+            assert_eq!(
+                owner.usage().work_units + cumulative_dispatch_savings,
+                legacy_owner.usage().work_units,
+                "borrowing both values preserves the cumulative dispatch saving"
+            );
         }
         let before = owner.usage().retained_bytes;
         let first = actual.reference(ValueIndex(0)).unwrap().unwrap();
@@ -3257,7 +3273,7 @@ mod tests {
 
     #[trace("FR-226-AC-13", "FR-226-AC-16")]
     #[test]
-    fn diagnostic_continuation_reuses_the_original_cached_first_observation_by_identity() {
+    fn diagnostic_continuation_reuses_cached_first_observation_after_root_validation() {
         use crate::simulation::sampled::world::{self, World};
         let input = world::gate("self.up", "self.up = x", "");
         let world = World::new(&input);
@@ -3276,33 +3292,45 @@ mod tests {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(100_000_000, reference_copy_limits(), &request);
         let mut producers = super::super::producer::Producers::new(&owner);
+        let before_first = owner.usage();
         super::super::native::prepare_precheck_observation(
             &mut system,
             &mut producers,
             CONSTRUCTION_SESSION,
         )
         .unwrap_or_else(|_| panic!("existing O requires no new observation"));
+        let after_first = owner.usage();
+        assert_eq!(
+            after_first.work_units - before_first.work_units,
+            40,
+            "the first registration validates and retains the original custody roots"
+        );
         let Some(Ok(Some((_, retained)))) = system.prepared_precheck_context() else {
             panic!("the same original retained context");
         };
         assert_eq!(retained as *const _ as usize, original);
         let registered = owner.usage().retained_bytes;
+        let before_second = owner.usage();
         super::super::native::prepare_precheck_observation(
             &mut system,
             &mut producers,
             CONSTRUCTION_SESSION,
         )
         .unwrap_or_else(|_| panic!("known original custody and O are reused"));
+        let after_second = owner.usage();
+        assert_eq!(
+            after_second.work_units - before_second.work_units,
+            5,
+            "the repeated registration checks the already-known custody root identities"
+        );
         let Some(Ok(Some((_, retained)))) = system.prepared_precheck_context() else {
             panic!("the same original retained context");
         };
         assert_eq!(retained as *const _ as usize, original);
         assert_eq!(
-            owner.usage().retained_bytes,
-            registered,
+            after_second.retained_bytes, registered,
             "known custody roots and existing O incur no new retained payload fee"
         );
-        assert_eq!(owner.usage().work_units, 0);
         assert_eq!(request.tripped(), None);
     }
 
@@ -3400,7 +3428,7 @@ mod tests {
             // error from the fixed Clock encoder grammar.
             let original = PlaceIdentity::decode("not-json", filament_canonical::Limits::new(4096))
                 .expect_err("the actual complete Clock decoder rejects invalid JSON");
-            assert!(matches!(&original, IdentityError::Read(_)));
+            assert!(matches!(&original, IdentityError::Malformed));
             let mut original = Some(original);
             let request = Cancel::new();
             let owner = DiagnosticBudget::new(
@@ -3433,7 +3461,7 @@ mod tests {
                 assert!(matches!(
                     result,
                     Err(ValueConstructionStop::Projection(
-                        ProjectionStop::ClockIdentity(IdentityError::Read(_))
+                        ProjectionStop::ClockIdentity(IdentityError::Malformed)
                     ))
                 ));
             }

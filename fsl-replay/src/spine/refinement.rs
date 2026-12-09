@@ -168,8 +168,7 @@ impl CompileRefusal {
             ),
             Self::Assembly { refusal, .. } => or_invariant(
                 refusal
-                    .errors
-                    .iter()
+                    .errors()
                     .map(|error| {
                         RefusalCause::new(
                             error.cause.code(),
@@ -211,6 +210,10 @@ impl CompileRefusal {
             Self::Dependency { refusal, .. } => refusal.causes(),
             Self::Link(refusal) => vec![RefusalCause::new(refusal.code(), refusal.cause())],
             Self::Emit(refusal, _) => vec![RefusalCause::new(refusal.code(), refusal.cause())],
+            Self::CanonicalIdentity(_) => vec![RefusalCause::new(
+                Code::RuntimeInvariant,
+                Some("canonical-identity-encoding-failed"),
+            )],
             Self::Limit(limit) => vec![RefusalCause::new(
                 Code::StageLimitExceeded,
                 Some(limit.kind().catalog_cause()),
@@ -472,7 +475,8 @@ fn group(refusal: &CompileRefusal) -> Group {
         | CompileRefusal::Extension(_)
         | CompileRefusal::UnitList(_)
         | CompileRefusal::DependencyInput(_)
-        | CompileRefusal::Dependency { .. } => Group::Setup,
+        | CompileRefusal::Dependency { .. }
+        | CompileRefusal::CanonicalIdentity(_) => Group::Setup,
         CompileRefusal::Import { refusal, .. } => match refusal {
             ImportRefusal::Limit(_) => Group::Limit,
             ImportRefusal::View { refusal, .. } => match refusal.as_ref() {

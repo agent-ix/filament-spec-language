@@ -498,7 +498,7 @@ fn a_guard_reads_no_model_state_and_partitions_its_facts() {
     };
     // `attempted.n > 0` and `attempted.n > 1` are two independent atoms.
     assert_eq!(
-        failed,
+        failed.as_slice(),
         &[
             crate::check::ArmFault::MissingArm,
             crate::check::ArmFault::DuplicateArm

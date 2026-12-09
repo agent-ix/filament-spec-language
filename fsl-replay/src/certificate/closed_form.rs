@@ -6,8 +6,8 @@
 //! verdict it settles as ([`settle`]). It names nothing of `fsl-analyze`,
 //! which depends on these types and not the reverse.
 
-pub mod check;
-pub mod outcome;
-pub mod recompute;
-pub mod settle;
-pub mod task_set;
+pub(crate) mod check;
+pub(crate) mod outcome;
+pub(crate) mod recompute;
+pub(crate) mod settle;
+pub(crate) mod task_set;

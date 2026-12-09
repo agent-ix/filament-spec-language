@@ -350,8 +350,8 @@ fn result_value(
                 let domains: Vec<_> = bounds.domains.iter().flat_map(|domains| domains.iter()).map(|(key, kind)| {
                     use filament_semantic_value::bound::DomainKey;
                     let key = match key {
-                        DomainKey::Node { node, path } => json!({"kind":"node", "node":fsl_foundation::node_wire::NodeId(node.clone()), "path":path}),
-                        DomainKey::Population { member_type, ordinal } => json!({"kind":"population", "member_type":fsl_foundation::node_wire::NodeId(member_type.clone()), "ordinal":ordinal}),
+                        DomainKey::Node { node, path } => json!({"kind":"node", "node":fsl_foundation::node_wire::WireNodeId(node.clone()), "path":path}),
+                        DomainKey::Population { member_type, ordinal } => json!({"kind":"population", "member_type":fsl_foundation::node_wire::WireNodeId(member_type.clone()), "ordinal":ordinal}),
                     };
                     json!({"key":key, "kind":kind.to_wire()})
                 }).collect();

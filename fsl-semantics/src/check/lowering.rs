@@ -29,7 +29,7 @@
 //! `clause` binding, and quantity type nodes. `check` records each model
 //! declaration node it keys in the model correspondence.
 
-use crate::fault::semantic_key as fault;
+use super::refusal::internal::semantic_key as fault;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{
     Arithmetic, AuthoredBound, CaseArm, CheckedLiteral, Connective, EndSide,
@@ -40,7 +40,7 @@ use std::collections::{hash_map, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::ops::ControlFlow;
 
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 
@@ -8626,7 +8626,9 @@ pub(crate) fn dependency_order(
 /// algorithm, with an explicit stack), each component after every
 /// component it has an edge to.
 pub(super) fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    strongly_connected_metered(edges, |_| Ok(())).expect("unmetered SCC discovery succeeds")
+    let mut meter = super::scc::Unmetered;
+    super::scc::components(edges, &mut meter)
+        .expect("unmetered SCC discovery has no failure source")
 }
 
 /// The strongly-connected components of `edges`, charging one unit for
@@ -8636,56 +8638,38 @@ fn strongly_connected_metered(
     edges: &[Vec<usize>],
     mut charge: impl FnMut(usize) -> Result<(), SemanticCheckRefusal>,
 ) -> Result<Vec<Vec<usize>>, SemanticCheckRefusal> {
-    const UNVISITED: usize = usize::MAX;
-    let count = edges.len();
-    let mut index = vec![UNVISITED; count];
-    let mut low = vec![0; count];
-    let mut on_stack = vec![false; count];
-    let mut stack = Vec::new();
-    let mut next = 0;
-    let mut components = Vec::new();
-    for root in 0..count {
-        if index[root] != UNVISITED {
-            continue;
-        }
-        charge(root)?;
-        let mut work = vec![(root, 0_usize)];
-        while let Some((node, edge)) = work.pop() {
-            if edge == 0 && index[node] == UNVISITED {
-                index[node] = next;
-                low[node] = next;
-                next += 1;
-                stack.push(node);
-                on_stack[node] = true;
-            }
-            if let Some(&target) = edges[node].get(edge) {
-                charge(node)?;
-                work.push((node, edge + 1));
-                if index[target] == UNVISITED {
-                    work.push((target, 0));
-                } else if on_stack[target] {
-                    low[node] = low[node].min(index[target]);
+    struct LoweringMeter<F>(F);
+
+    impl<F> super::scc::Meter for LoweringMeter<F>
+    where
+        F: FnMut(usize) -> Result<(), SemanticCheckRefusal>,
+    {
+        type Error = SemanticCheckRefusal;
+
+        fn charge(
+            &mut self,
+            kind: super::scc::ChargeKind,
+            amount: u128,
+            row: Option<usize>,
+        ) -> Result<(), Self::Error> {
+            if matches!(
+                kind,
+                super::scc::ChargeKind::WorkRootVisit | super::scc::ChargeKind::WorkEdge
+            ) {
+                let row = row.unwrap_or(0);
+                for _ in 0..amount {
+                    (self.0)(row)?;
                 }
-                continue;
             }
-            if low[node] == index[node] {
-                let mut component = Vec::new();
-                while let Some(member) = stack.pop() {
-                    on_stack[member] = false;
-                    component.push(member);
-                    if member == node {
-                        break;
-                    }
-                }
-                components.push(component);
-            }
-            if let Some((parent, _)) = work.last() {
-                low[*parent] = low[*parent].min(low[node]);
-            }
+            Ok(())
         }
     }
-    Ok(components)
+
+    let mut meter = LoweringMeter(&mut charge);
+    super::scc::components(edges, &mut meter).map_err(lowering_scc_error)
 }
+
+include!("lowering/scc_error.rs");
 
 /// Whether `content` is a `compound_unit` scalar type. The form is the FR-322
 /// wire spelling the node was built with.
@@ -9775,6 +9759,9 @@ fn under_pre(mut node: CheckedNode<'_>) -> CheckedNode<'_> {
     }
     node
 }
+
+#[cfg(test)]
+include!("lowering/scc_allocation_tests.rs");
 
 /// The bare scalar form the model package types `node` at, where `node` reads
 /// a floating model member.

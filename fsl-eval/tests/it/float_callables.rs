@@ -15,8 +15,9 @@ use filament_exact::{
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
-use fsl_package::{emit_checked, CheckedPackage, EmitLimits};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
+use fsl_package::{emit, CheckedPackage, EmitLimits};
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
@@ -221,8 +222,11 @@ fn assert_ieee_operation_has_selected_law(wire: &serde_json::Value, identity: &s
 }
 
 fn emitted_wire(package: &CheckedPackage) -> serde_json::Value {
-    let emission =
-        emit_checked(package, EmitLimits::new(16 * 1024 * 1024)).expect("the package emits");
+    let emission = emit(
+        package,
+        &fsl_package::EmitRequest::new(EmitLimits::new(16 * 1024 * 1024)),
+    )
+    .expect("the package emits");
     serde_json::from_slice(emission.package().bytes()).expect("the package JSON parses")
 }
 

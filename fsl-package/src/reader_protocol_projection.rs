@@ -901,7 +901,7 @@ pub enum ReaderSlot {
 
 /// Every protocol slot of one reader-backed package, keyed by the slot's root
 /// node and its type-declaration origin name (FR-383's site name).
-pub struct ReaderProtocolSlots {
+pub(crate) struct ReaderProtocolSlots {
     slots: BTreeMap<(NodeKey, String), ReaderSlot>,
 }
 
@@ -3595,16 +3595,16 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .as_ref()
                 .is_some_and(|frame| frame.finished.contains_key(&ordinal));
             if !known {
-                if shared.is_none() {
-                    let copied = locals
-                        .copy(self.preparation)
-                        .map_err(|_| BuildError::Preparation)?;
-                    self.storage(256 + 8)?;
-                    shared = Some(std::rc::Rc::new(copied));
-                }
-                let locals = shared
-                    .as_ref()
-                    .expect("the same actual frame was retained above");
+                let locals = match &mut shared {
+                    Some(retained) => retained,
+                    empty => {
+                        let copied = locals
+                            .copy(self.preparation)
+                            .map_err(|_| BuildError::Preparation)?;
+                        self.storage(256 + 8)?;
+                        empty.insert(std::rc::Rc::new(copied))
+                    }
+                };
                 let target = self.copy_id(target)?;
                 self.work(1)?;
                 self.storage(8)?;
@@ -7903,7 +7903,7 @@ mod order_tests {
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+            .emit(&crate::EmitRequest::fixture().selections(&selections))
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
@@ -8086,7 +8086,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+            .emit(&crate::EmitRequest::fixture().selections(&selections))
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
@@ -8249,7 +8249,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit_with_temporal_selections(&clocks, crate::EmitLimits::fixture())
+            .emit(&crate::EmitRequest::fixture().selections(&clocks))
             .unwrap();
         let mut evidence = emission.evidence().clone();
         evidence
@@ -8435,8 +8435,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let (_, checked) = crate::emit::tests::package_from_text(
             "function f using v(x: Integer): Integer pure { (x + 1) * (x - 2) }\n",
         );
-        let emission =
-            crate::emit::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20)).unwrap();
+        let request = crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20));
+        let emission = crate::emit(&checked, &request).unwrap();
         let package = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -8483,8 +8483,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let (_, checked) = crate::emit::tests::package_from_text(
             "function f using v(x: Integer): Integer pure { x + 1 }\n",
         );
-        let emission =
-            crate::emit::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20)).unwrap();
+        let request = crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20));
+        let emission = crate::emit(&checked, &request).unwrap();
         let mut wire: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).unwrap();
         wire["checked_term_data"]["body_locations"][0]["location"]["down"] =

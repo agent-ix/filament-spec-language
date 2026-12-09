@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! `fsl-analyze`: the ADR-011 §6.1 layer **A** crate (ADR-011 §7.3 X-12,
 //! ADR-029 CB-3) -- the in-process analysis engines, above the qualified
 //! core. Nothing in layers K to 6, R or tool depends on it.
@@ -22,9 +23,11 @@
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
-pub(crate) mod test_support;
+#[path = "../tests/support/world.rs"]
+mod shared_world;
 
-mod fault;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 #[cfg(test)]
 #[path = "../../tests/support/ring_queue.rs"]

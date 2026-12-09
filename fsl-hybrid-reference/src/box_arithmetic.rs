@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned exact enclosure arithmetic for FR-1019's Picard steps.
 
-use ix_trace_rs::implements;
 use filament_exact::{Integer, Rational};
 use fsl_replay::{HybridBox, HybridInterval};
+use ix_trace_rs::implements;
 
 /// Enclose each paired coordinate of `bx + [0, h] * rates`.
 #[implements("FSpec-FR-652-AC-10")]

@@ -60,11 +60,13 @@ fn check(text: &str, packages: &ModelPackageInput) -> spine::FrontEndFailure {
     };
     spine::check(
         &parsed,
-        "refused-model".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "refused-model".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect_err("the unit refuses")
 }
@@ -226,7 +228,7 @@ fn assembly_errors_each_have_an_entry_and_message_line() {
     else {
         panic!("expected assembly errors: {refusal:?}");
     };
-    assert_eq!(assembly.errors.len(), 2);
+    assert_eq!(assembly.errors().len(), 2);
     let entries = value["diagnostics"].as_array().unwrap();
     assert_eq!(entries.len(), 2);
     assert_eq!(refusal.to_string().lines().count(), 2);

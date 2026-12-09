@@ -372,7 +372,7 @@ fn read_clock_selections(path: &Path) -> Result<Vec<ClockSelection>, Error> {
 /// What one compile read and produced: the exact bytes of every input, the
 /// in-process checked unit and its emitted package.
 #[derive(Debug)]
-pub(crate) struct Compiled {
+pub(crate) struct EmittedCheckedV2 {
     /// The unit's source bytes.
     pub(crate) source: Vec<u8>,
     /// The domain package documents, in request order.
@@ -526,7 +526,7 @@ fn read_inputs(request: &Request) -> Result<Inputs, Error> {
 pub(crate) fn compile(
     parser: &fsl_cst::ParserContext,
     request: &Request,
-) -> Result<Compiled, Error> {
+) -> Result<EmittedCheckedV2, Error> {
     compile_inputs(parser, read_inputs(request)?)
 }
 
@@ -542,7 +542,7 @@ pub(crate) fn compile(
 pub(crate) fn compile_inputs(
     parser: &fsl_cst::ParserContext,
     inputs: Inputs,
-) -> Result<Compiled, Error> {
+) -> Result<EmittedCheckedV2, Error> {
     let Inputs {
         source_path,
         source_identity,
@@ -579,17 +579,22 @@ pub(crate) fn compile_inputs(
     let admitted = spine::select(&parsed, &packages, limits.model, &cancel)
         .map_err(refusal)?
         .into_value();
-    let outcome: Result<_, spine::FrontEndFailure> =
-        spine::check_with_temporal_selections_and_execution_points(
-            &parsed,
-            package.as_str().to_owned(),
-            &points,
-            &clause_clock_selections(&parsed, &temporal_selections),
-            &admitted,
-            &dependencies,
-            limits,
-            &cancel,
-        );
+    let outcome: Result<_, spine::FrontEndFailure> = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&points),
+        },
+        fsl_replay::spine::UnitCheckOptions {
+            temporal_selections: &clause_clock_selections(&parsed, &temporal_selections),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                package.as_str().to_owned(),
+                &admitted,
+                &dependencies,
+                limits,
+                &cancel,
+            )
+        },
+    );
     let inventory = formal_identity(&source_path).and_then(|formal| {
         fsl_replay::source_inventory::fsl_inventory(Some(&parsed), &outcome, &formal)
             .map_err(InventoryError::Refused)
@@ -600,7 +605,7 @@ pub(crate) fn compile_inputs(
         spine::package_with_temporal_selections(&checked, &selections, limits.package, &cancel)
             .map_err(refusal)?
             .into_value();
-    Ok(Compiled {
+    Ok(EmittedCheckedV2 {
         source,
         models,
         libraries,

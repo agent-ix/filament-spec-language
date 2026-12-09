@@ -13,7 +13,7 @@ const HEADER: &str =
 const UNITS: &str = "dimension Length;\nunit m : Length = rational(1, 1);\n";
 
 fn admit(body: &str) -> Result<(), AdmittedRefusal> {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
             package_name: "fixture".to_owned(),
@@ -24,7 +24,7 @@ fn admit(body: &str) -> Result<(), AdmittedRefusal> {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .map(drop)
 }
 

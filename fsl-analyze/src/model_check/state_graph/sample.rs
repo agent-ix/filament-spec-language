@@ -606,7 +606,7 @@ mod tests {
             }
             Ok(Expansion {
                 successors: vec![(17, 1)],
-                findings: vec!["expanded-zero"],
+                findings: fsl_foundation::NonEmptyVec::new("expanded-zero", []),
             })
         }
 
@@ -763,7 +763,7 @@ mod tests {
         assert_eq!(prefix.initial, initial);
         assert_eq!(
             prefix.steps,
-            vec![fsl_eval::simulation::Step {
+            vec![fsl_eval::simulation::SimulationTraceStep {
                 transition: 17,
                 ordinal: 0,
                 key: stopped.clone(),
@@ -778,7 +778,7 @@ mod tests {
             fsl_eval::simulation::StateFindings {
                 state: stopped,
                 depth: 1,
-                findings: vec!["stopped-one"],
+                findings: fsl_foundation::NonEmptyVec::new("stopped-one", []),
             },
         ];
         assert_eq!(prefix.findings.len(), expected_findings.len());

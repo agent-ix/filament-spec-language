@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared bounded-lasso fixture constructors.
 
-use crate::counter::{document, unit_text, Documents, CONTRACT};
+use crate::counter::CounterStarts as _;
+use crate::counter::{document, unit_text, CONTRACT};
 use crate::liveness_support::Fixture;
+use crate::shared_world::ModelDocuments;
 use filament_semantic_value::checking::CheckMode;
 
 /// A `Counter` fixture whose one clause `formula` is under the event-position
@@ -50,7 +52,7 @@ pub(crate) fn bounded_fixture_over_with_mode(
         .iter()
         .map(|node| node.clause().clone())
         .collect();
-    let mut documents = Documents::new(doc);
+    let mut documents = ModelDocuments::new(doc);
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&package);
     let claims = crate::liveness_support::claims_of(&package);

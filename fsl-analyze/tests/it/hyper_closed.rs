@@ -73,10 +73,10 @@ const FORALL_EXISTS: &str = "forall trace a of V exists trace b of N";
 fn an_event_position_universal_clause_is_refuted_by_closed_traces() {
     let world = two_models(FORALL_FORALL, "always [0, 3] holds(v.l @ a = w.l @ b)");
     assert_eq!(
-        world.clause.profile(),
+        world.extra.clause.profile(),
         TemporalProfile::EventPositionFalseExtension
     );
-    assert_eq!(world.clause.form(), Some(&HyperForm::Universal));
+    assert_eq!(world.extra.clause.form(), Some(&HyperForm::Universal));
     let outcome = run(&world);
     let counterexample = counterexample(&outcome);
     assert_eq!(counterexample.kind, HyperCounterexampleKind::Closed);
@@ -125,7 +125,10 @@ fn an_event_position_universal_clause_that_holds_settles_proved() {
 #[test]
 fn an_event_position_forall_exists_clause_settles_by_its_witness_search() {
     let held = two_models(FORALL_EXISTS, "always [0, 3] holds(v.l @ a = w.l @ b)");
-    assert_eq!(held.clause.form(), Some(&HyperForm::ForallExistsSafety));
+    assert_eq!(
+        held.extra.clause.form(),
+        Some(&HyperForm::ForallExistsSafety)
+    );
     let outcome = run(&held);
     assert!(
         matches!(outcome, HyperOutcome::HoldsClosed { .. }),
@@ -190,7 +193,10 @@ fn an_event_position_projection_aligned_clause_reaches_a_verdict() {
         &crate::hyper_projected_support::IDLE,
         &aligned(body),
     );
-    assert_eq!(held.clause.form(), Some(&HyperForm::ProjectionAligned));
+    assert_eq!(
+        held.extra.clause.form(),
+        Some(&HyperForm::ProjectionAligned)
+    );
     let outcome = held
         .run(ModelCheckLimits::default(), &Cancel::new())
         .expect("the run is not refused");
@@ -241,7 +247,10 @@ fn an_event_position_single_existential_clause_is_witnessed_or_trapped() {
         World::new(Vault::Secure, false, &[(1, 0)], &declaration)
     };
     let witnessed = single("eventually [0, 2] holds(v.l @ b = 1)");
-    assert_eq!(witnessed.clause.form(), Some(&HyperForm::SingleExistential));
+    assert_eq!(
+        witnessed.extra.clause.form(),
+        Some(&HyperForm::SingleExistential)
+    );
     let run = witnessed
         .run_single(ModelCheckLimits::default(), None, &Cancel::new())
         .expect("the run is not refused");
@@ -345,7 +354,7 @@ fn a_match_conjunct_over_two_traces_still_holds_after_a_third_has_ended() {
     );
 }
 
-/// FR-176 "Limits": a state budget the closed enumeration passes stops the
+/// FR-176 "ExplorationLimits": a state budget the closed enumeration passes stops the
 /// run `ResourceExhausted`, never a verdict; a cancelled run stops
 /// `Cancelled` for both the HP-2 and the HP-3 search.
 #[trace("TC-2243", "FR-173-AC-6")]
@@ -447,8 +456,9 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
     // An alias system reads its own model's part of the snapshots.
     let alias_of = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,
                     alias: &str| {
-        let provisions = alias_provisions(simulation, &world.clause);
+        let provisions = alias_provisions(simulation, &world.extra.clause);
         let slot = world
+            .extra
             .clause
             .aliases()
             .iter()
@@ -473,8 +483,9 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
         use filament_semantic_value::identity_limits::IdentityLimits;
         use fsl_eval::simulation::TransitionSystem;
 
-        let provisions = alias_provisions(&subject.simulation, &world.clause);
+        let provisions = alias_provisions(&subject.simulation, &world.extra.clause);
         let slot = world
+            .extra
             .clause
             .aliases()
             .iter()

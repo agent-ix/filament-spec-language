@@ -311,15 +311,21 @@ fn compile(scenario: &Scenario) -> Result<Compiled, String> {
     let models = spine::select(&parsed, &packages, limits.model, &cancel)
         .map_err(|error| format!("{id}: select: {error:?}"))?
         .into_value();
-    let unit = spine::check_with_temporal_selections_and_execution_points(
-        &parsed,
-        id.clone(),
-        &StateClauseExecutionPoints::new(),
-        &selections,
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+    let unit = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&StateClauseExecutionPoints::new()),
+        },
+        fsl_replay::spine::UnitCheckOptions {
+            temporal_selections: &selections,
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                id.clone(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
+        },
     )
     .map_err(|error| format!("{id}: check: {error:?}"))?
     .into_value();
@@ -401,6 +407,7 @@ fn run(scenario: &Scenario) -> Result<spine::ClauseRunReport, String> {
         }),
     };
     Ok(spine::run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
         package: compiled.unit.package(),
         packages: &compiled.packages,
         model_limits: ModelNormalizationLimits::default(),
@@ -559,7 +566,9 @@ fn compare(case: &Window, report: &spine::ClauseRunReport) -> Result<(), String>
     if let Some(expected) = &expected.support {
         let actual_len = match window {
             spine::FiniteWindowReportView::Owned(window) => window.support.len(),
-            spine::FiniteWindowReportView::Shared(window) => window.evaluation.support.len(),
+            spine::FiniteWindowReportView::Shared(window) => {
+                window.evaluation.support_positions().len()
+            }
         };
         if actual_len != expected.len() {
             return mismatch("support length", &expected.len(), &actual_len);
@@ -577,13 +586,16 @@ fn compare(case: &Window, report: &spine::ClauseRunReport) -> Result<(), String>
                     (item.position, item.atom.as_str())
                 }
                 spine::FiniteWindowReportView::Shared(window) => {
-                    let item = &window.evaluation.support[index];
-                    let atom =
-                        fsl_semantics::check::FormulaNodeId::from_arena_index(item.atom.index());
+                    let (position, atom_index) = window
+                        .evaluation
+                        .support_positions()
+                        .nth(index)
+                        .expect("support length was checked");
+                    let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom_index);
                     let name = window.atom_names.get(&atom).ok_or_else(|| {
                         format!("{}: support {index} has no resolved atom name", case.id)
                     })?;
-                    (item.position.index(), name.as_str())
+                    (position, name.as_str())
                 }
             };
             if actual_position != *expected_position {

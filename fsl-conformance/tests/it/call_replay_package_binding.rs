@@ -54,24 +54,32 @@ fn call() -> Call {
 }
 
 fn run(source: &str) -> fsl_replay::RunWithReplayContext {
-    run_with_replay_context(
-        SourceIdentity::new("agent-ix", "fr404:fixture"),
-        "fixture".to_owned(),
-        "unit.native",
-        source.as_bytes(),
-        &ModelPackageInput::new(),
-        &DependencyInput::default(),
-        CallerLimits::default(),
-        invocation_ref("source"),
-        invocation_ref("product"),
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "selected-observation".to_owned(),
+    let source_invocation = invocation_ref("source");
+    let invocation = invocation_ref("product");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "selected-observation".to_owned(),
+    };
+    let source_documents =
+        crate::replay_source_documents::function_source_documents(&source_invocation, &observation);
+    run_with_replay_context(fsl_replay::ReplayContextRun {
+        unit: fsl_replay::CompileUnit {
+            source: SourceIdentity::new("agent-ix", "fr404:fixture"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: source.as_bytes(),
         },
-        &call(),
-        &ObjectEnvironment::default(),
-        &Cancel::new(),
-    )
+        packages: &ModelPackageInput::new(),
+        dependencies: &DependencyInput::default(),
+        limits: CallerLimits::default(),
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
+        call: &call(),
+        objects: &ObjectEnvironment::default(),
+        cancel: &Cancel::new(),
+    })
     .expect("fixture call compiles and runs")
 }
 

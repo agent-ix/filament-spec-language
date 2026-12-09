@@ -32,7 +32,7 @@ fn config(body: &str) -> Verdict {
         Ok(declarations) => declarations,
         Err(refusal) => {
             return Err(refusal
-                .errors
+                .errors()
                 .iter()
                 .map(|error| (error.cause.code(), Some(error.cause.catalog_code().cause())))
                 .collect())

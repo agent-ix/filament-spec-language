@@ -19,6 +19,101 @@ use filament_walk::{walk, Children, Walk};
 use ix_trace_rs::implements;
 use proc_macro2::{TokenStream, TokenTree};
 
+/// Whether `attrs` excludes an item from production code via `#[cfg(test)]`.
+#[implements("FR-356-AC-10", "FR-068-AC-6", "FR-272-AC-6")]
+pub fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        if !attr.path().is_ident("cfg") {
+            return false;
+        }
+        fn is_test_only(meta: &syn::Meta) -> bool {
+            match meta {
+                syn::Meta::Path(path) => path.is_ident("test"),
+                syn::Meta::List(list) => {
+                    let Ok(nested) = list.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                    ) else {
+                        return false;
+                    };
+                    if list.path.is_ident("cfg") {
+                        nested.len() == 1 && nested.first().is_some_and(is_test_only)
+                    } else if list.path.is_ident("all") {
+                        nested.iter().any(is_test_only)
+                    } else if list.path.is_ident("any") {
+                        !nested.is_empty() && nested.iter().all(is_test_only)
+                    } else {
+                        false
+                    }
+                }
+                syn::Meta::NameValue(_) => false,
+            }
+        }
+        is_test_only(&attr.meta)
+    })
+}
+
+/// Whether the `cfg` atom is `test`.
+#[must_use]
+pub fn is_test_atom(atom: &syn::Meta) -> bool {
+    matches!(atom, syn::Meta::Path(path) if path.is_ident("test"))
+}
+
+/// The `cfg` predicate walk of [`cfg_implies`]: one value per finished
+/// member, joined where its `all` or `any` closes.
+struct Implies<F> {
+    atom: F,
+    values: Vec<bool>,
+}
+
+impl<F: Fn(&syn::Meta) -> bool> Walk for Implies<F> {
+    type Node = syn::Meta;
+    /// For `all` (`true`) or `any`, where its members' values start.
+    type Frame = Option<(bool, usize)>;
+    type Stop = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        meta: syn::Meta,
+        children: &mut Children<'_, syn::Meta>,
+    ) -> ControlFlow<Self::Stop, Self::Frame> {
+        if let syn::Meta::List(list) = &meta {
+            let all = list.path.is_ident("all");
+            if all || list.path.is_ident("any") {
+                children.extend(meta_members(&list.tokens).unwrap_or_default());
+                return ControlFlow::Continue(Some((all, self.values.len())));
+            }
+        }
+        self.values.push((self.atom)(&meta));
+        ControlFlow::Continue(None)
+    }
+
+    fn exit(&mut self, junction: Self::Frame) -> ControlFlow<Self::Stop> {
+        if let Some((all, start)) = junction {
+            let members = self.values.split_off(start.min(self.values.len()));
+            self.values.push(if all {
+                members.contains(&true)
+            } else {
+                !members.is_empty() && !members.contains(&false)
+            });
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// Whether the `cfg` predicate holds only where an atom `atom` admits holds:
+/// such an atom, an `all` with one that implies it, or a non-empty `any`
+/// whose members all do.
+#[implements("FR-356-AC-10")]
+#[must_use]
+pub fn cfg_implies(predicate: &syn::Meta, atom: impl Fn(&syn::Meta) -> bool) -> bool {
+    let mut implies = Implies {
+        atom,
+        values: Vec::new(),
+    };
+    let ControlFlow::Continue(()) = walk(&mut implies, predicate.clone());
+    implies.values.pop().unwrap_or(false)
+}
+
 /// What one leaf of a `use` tree binds.
 #[derive(Clone, Copy)]
 pub enum UseLeafKind<'a> {
@@ -638,6 +733,21 @@ mod tests {
             });
         }
         tree
+    }
+
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn cfg_implies_walks_a_100000_deep_predicate_on_a_small_stack() {
+        let found = on_stack(512 * 1024, || {
+            let source = format!("{}test{}", "all(".repeat(DEEP), ")".repeat(DEEP));
+            let stream = TokenStream::from_str(&source).expect("lex the nested predicate");
+            let predicate = meta_members(&stream).expect("one member").remove(0);
+            (
+                cfg_implies(&predicate, is_test_atom),
+                cfg_implies(&predicate, |_| false),
+            )
+        });
+        assert_eq!(found, (true, false));
     }
 
     #[test]

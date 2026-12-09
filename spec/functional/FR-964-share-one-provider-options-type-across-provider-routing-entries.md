@@ -25,7 +25,7 @@ relationships:
 The FSpec FR-462 limits of a run's providers SHALL be carried by one public
 type, `fsl_analyze::provider::ProviderOptions`, which every provider-routing
 entry takes as its `options` parameter: `analyze_with_providers`,
-`analyze_with_providers_and_limits`, `run_with_providers` (FR-961), the
+`analyze_with_providers_and_limits`, `run` (FR-961), the
 provider entry of `command::monitor` (FR-644) and the FR-280 entries the
 driver's `prove`, `replay` and `generate` call.
 
@@ -107,7 +107,7 @@ One `ProviderOptions` value per entry call.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-964-AC-1 | `analyze_with_providers` and `run_with_providers`, each given a recording provider and `ProviderOptions { provider_limits: ProviderLimits { deadline_ms: 250, max_frame_bytes: 1048576, ..Default::default() }, ..Default::default() }`, send that provider a `ProviderRequest` whose `deadline_ms()` is 250 and whose limits hold `max_frame_bytes` 1048576 and FR-287's defaults for the other five; both entries given `ProviderOptions::default()` send `deadline_ms` 600000. | Test (TC-2704) |
+| FR-964-AC-1 | `analyze_with_providers` and `run`, each given a recording provider and `ProviderOptions { provider_limits: ProviderLimits { deadline_ms: 250, max_frame_bytes: 1048576, ..Default::default() }, ..Default::default() }`, send that provider a `ProviderRequest` whose `deadline_ms()` is 250 and whose limits hold `max_frame_bytes` 1048576 and FR-287's defaults for the other five; both entries given `ProviderOptions::default()` send `deadline_ms` 600000. | Test (TC-2704) |
 | FR-964-AC-2 | `Engine::external` takes a descriptor, a tool and a provider and no limits, and two recording providers of one run receive requests with equal limits, the run's. | Test (TC-2704) |
 | FR-964-AC-3 | `analyze_with_providers` given `ProviderOptions { engine_set: EngineSet::Empty, .. }` and no provider, over a request whose item is an infinite-trace `always holds(..)` clause, settles the item `unsupported` with a diagnostic naming `temporal-satisfaction` and exit 21; the same request given `ProviderOptions::default()` settles it by EN-1. | Test (TC-2704) |
 | FR-964-AC-4 | For AC-3's request with `EngineSet::Empty` and EN-1 supplied by the caller, the registry contains only EN-1 and EN-1 settles the item. With EN-1 supplied twice, `analyze_with_providers` refuses `invalid-request` naming `providers`, exit 20. | Test (TC-2704) |

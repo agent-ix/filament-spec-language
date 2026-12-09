@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1391: the `analyze` row.
 
-use fsl_conformance::{OutcomeKind, Verb};
+use fsl_qualification::{OutcomeKind, Verb};
 use ix_trace_rs::trace;
 
 use crate::support::{
@@ -9,7 +9,7 @@ use crate::support::{
 };
 
 /// The one backend the case's one record names.
-fn backend_of(outcome: &fsl_conformance::CaseOutcome) -> String {
+fn backend_of(outcome: &fsl_qualification::CaseOutcome) -> String {
     let [record] = outcome.records() else {
         panic!("one record: {:?}", outcome.records());
     };
@@ -105,18 +105,19 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
-        use fsl_analyze::analyze::{Diagnostic, Payload};
-        use fsl_route::routing::Disposition;
+        use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
+        use fsl_route::routing::RouteDisposition;
         match candidates {
-            fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => {
-                (Disposition::Supported(set.candidates()[0].clone()), None)
-            }
+            fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
+                RouteDisposition::Supported(set.candidates()[0].clone()),
+                None,
+            ),
             _ => (
-                Disposition::Unsupported,
-                Some(Diagnostic {
+                RouteDisposition::Unsupported,
+                Some(DispositionDiagnostic {
                     code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     payload: Payload::Kind(item.kind),
                 }),
@@ -677,8 +678,8 @@ fn analyze_wire_cells_return_each_kind() {
 #[trace("TC-1580", "FR-281-AC-23")]
 #[test]
 fn analyze_cell_over_a_task_set_proves_on_en7() {
-    let case = fsl_conformance::task_set_case();
-    let outcome = fsl_conformance::run_case(&case).expect("the task-set case runs");
+    let case = fsl_qualification::task_set_case();
+    let outcome = fsl_qualification::run_case(&case).expect("the task-set case runs");
     assert_eq!(outcome.exit_code(), case.expected_exit);
     assert_eq!(backend_of(&outcome), "en-7");
     let [record] = outcome.records() else {
