@@ -1750,18 +1750,6 @@ pub(crate) fn scalar_conversion_target<'t>(
     (target != operand).then_some(target)
 }
 
-pub(crate) fn node_children(kind: &NodeKind<NodeId>) -> Vec<NodeId> {
-    let mut children = Vec::new();
-    let result = try_for_each_node_child(kind, &mut |child| {
-        children.push(child);
-        Ok::<(), std::convert::Infallible>(())
-    });
-    match result {
-        Ok(()) => children,
-        Err(never) => match never {},
-    }
-}
-
 #[implements("FR-226-AC-13")]
 pub(crate) fn try_for_each_node_child<C: Copy, L, E>(
     kind: &NodeKind<C, L>,

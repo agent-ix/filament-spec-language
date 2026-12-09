@@ -407,20 +407,6 @@ fn is_text(text: &str, expected: &str) -> bool {
 /// A named FR-390 fault where the admitted node is not a float-rounding
 /// domain, binds no catalogued `rounding` mode, or has a semantic type other
 /// than `Float32` or `Float64`.
-#[implements("FR-226-AC-13")]
-pub(crate) fn float_rounding_type(
-    package: &CheckedPackageV2,
-    id: &CheckedNodeId,
-) -> Result<ValueType, InternalFault> {
-    match float_rounding_type_using(package, id, None) {
-        Ok(value) => Ok(value),
-        Err(crate::reader_protocol_projection::TypeError::Fault(original)) => Err(original),
-        Err(_) => unreachable!(
-            "ordinary scalar type reading has no caller admission or unsupported branch"
-        ),
-    }
-}
-
 /// Original scalar-domain policy with the actual reader caller attached.
 #[implements("FR-226-AC-13")]
 pub(crate) fn float_rounding_type_using(

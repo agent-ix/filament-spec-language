@@ -106,7 +106,7 @@ pub struct DiagnosticCause<Where>(DiagnosticSource<Where>);
 #[derive(Debug)]
 enum DiagnosticSource<Where> {
     Native {
-        stop: DiagnosticStop,
+        stop: Box<DiagnosticStop>,
         at: Option<Where>,
         grant: DiagnosticGrant,
     },
@@ -136,14 +136,7 @@ impl<Where: Serialize> Serialize for DiagnosticCause<Where> {
     bound(deserialize = "Where: Deserialize<'de>")
 )]
 enum Cause<Where> {
-    SemanticIncomplete(
-        SemanticIncompleteWire<
-            Option<BTreeMap<String, String>>,
-            crate::expression_location_wire::ExpressionLocationWire,
-            crate::runtime_value_path_wire::RuntimeValuePathWire,
-            Where,
-        >,
-    ),
+    SemanticIncomplete(Box<SemanticIncompletePayload<Where>>),
     LimitReached {
         limit: DiagnosticLimit,
         value: U64String,
@@ -211,6 +204,13 @@ enum Cause<Where> {
         at: Option<Where>,
     },
 }
+
+type SemanticIncompletePayload<Where> = SemanticIncompleteWire<
+    Option<BTreeMap<String, String>>,
+    crate::expression_location_wire::ExpressionLocationWire,
+    crate::runtime_value_path_wire::RuntimeValuePathWire,
+    Where,
+>;
 
 /// The one semantic-incomplete payload used by borrowed native writing and owned reading.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -626,10 +626,6 @@ impl<Where> DiagnosticCause<Where> {
     /// Missing genuine point data and malformed native payloads remain exact
     /// typed representability errors. Returning the moved original stop and
     /// point requires no new allocation after the diagnostic owner has stopped.
-    #[expect(
-        clippy::result_large_err,
-        reason = "return the moved original stopped data without allocating after diagnostic exhaustion"
-    )]
     #[implements("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
     pub fn from_native_preserving(
         stop: DiagnosticStop,
@@ -668,7 +664,7 @@ impl<Where> DiagnosticCause<Where> {
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
     fn native(stop: DiagnosticStop, at: Option<Where>, grant: &DiagnosticGrant) -> Self {
         Self(DiagnosticSource::Native {
-            stop,
+            stop: Box::new(stop),
             at,
             grant: *grant,
         })
@@ -751,7 +747,7 @@ impl<Where> DiagnosticCause<Where> {
     #[implements("FSpec-FR-331-AC-80")]
     pub fn native_stop(&self) -> Option<&DiagnosticStop> {
         match &self.0 {
-            DiagnosticSource::Native { stop, .. } => Some(stop),
+            DiagnosticSource::Native { stop, .. } => Some(stop.as_ref()),
             DiagnosticSource::Read(_) => None,
         }
     }
@@ -762,7 +758,7 @@ impl<Where> DiagnosticCause<Where> {
     pub fn catalog_pair(&self) -> Option<(&str, &str)> {
         match &self.0 {
             DiagnosticSource::Native { stop, .. } => {
-                let pair = match stop {
+                let pair = match stop.as_ref() {
                     DiagnosticStop::Refused(record) => record.code(),
                     DiagnosticStop::KernelRefused(record) => {
                         return Some((record.code()?, record.cause()?))
@@ -807,7 +803,7 @@ impl<Where> DiagnosticCause<Where> {
             DiagnosticSource::Read(
                 Cause::Refused { diagnostic } | Cause::NativeStopped { diagnostic, .. },
             ) => matches!(diagnostic.detail.get(name), Some(DiagnosticField::Text(_))),
-            DiagnosticSource::Native { stop, .. } => match stop {
+            DiagnosticSource::Native { stop, .. } => match stop.as_ref() {
                 DiagnosticStop::Refused(record) => record.fields().contains_key(name),
                 DiagnosticStop::KernelRefused(_) => true,
                 DiagnosticStop::FamilyRefused { fields, .. } => fields
@@ -817,7 +813,7 @@ impl<Where> DiagnosticCause<Where> {
                     .as_ref()
                     .is_some_and(|fields| fields.iter().any(|(key, _)| key == name)),
                 DiagnosticStop::ProjectedFamilyIncomplete { fields, .. } => fields
-                    .as_ref()
+                    .as_deref()
                     .is_some_and(|fields| fields.iter().any(|(key, _)| key == name)),
                 DiagnosticStop::AdmissionRefused(record)
                 | DiagnosticStop::AdmissionIncomplete(record) => record.fields.contains_key(name),
@@ -844,7 +840,7 @@ impl<Where> DiagnosticCause<Where> {
     #[implements("FR-226-AC-13")]
     pub fn is_fixed_storage(&self) -> bool {
         match &self.0 {
-            DiagnosticSource::Native { stop, at: None, .. } => match stop {
+            DiagnosticSource::Native { stop, at: None, .. } => match stop.as_ref() {
                 DiagnosticStop::Budget(BudgetStop::Limit(limit)) => limit.locus().is_none(),
                 DiagnosticStop::NativeLimit(limit) => limit.locus().is_none(),
                 DiagnosticStop::Budget(BudgetStop::Cancelled(_))
@@ -862,7 +858,7 @@ impl<Where> DiagnosticCause<Where> {
                     fields.as_ref().is_none_or(BTreeMap::is_empty)
                 }
                 DiagnosticStop::ProjectedFamilyRefused { fields, .. } => {
-                    fields.as_ref().is_none_or(ProjectedFields::is_empty)
+                    fields.as_ref().is_none_or(|fields| fields.is_empty())
                 }
                 DiagnosticStop::ProjectedFamilyIncomplete { .. } => false,
                 _ => false,
@@ -1018,9 +1014,7 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
                 true,
             )
         }
-        DiagnosticStop::ProjectedFamilyIncomplete {
-            code, value_path, ..
-        } => {
+        DiagnosticStop::ProjectedFamilyIncomplete { code, value_path, .. } => {
             code.code() == "unavailable_observation"
                 && code.cause() == "missing-required-valuation"
                 && value_path.validate_semantic_incomplete().is_ok()
@@ -1205,7 +1199,7 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                 serializer,
                 CatalogRef {
                     code: *code,
-                    detail: DetailRef::ProjectedFields(fields.as_ref()),
+                    detail: DetailRef::ProjectedFields(fields.as_deref()),
                 },
             ),
             DiagnosticStop::ProjectedFamilyIncomplete {
@@ -1217,7 +1211,7 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
             } => serialize_family_incomplete(
                 serializer,
                 *code,
-                fields.as_ref(),
+                fields.as_deref(),
                 location,
                 value_path,
                 self.at,
@@ -1725,8 +1719,8 @@ fn native_payload_bytes<E>(
         | DiagnosticStop::TransitionIdentity(_)
         | DiagnosticStop::SizeOverflow
         | DiagnosticStop::NativeLimit(_) => 0,
-        DiagnosticStop::Budget(BudgetStop::Accounting(record))
-        | DiagnosticStop::KernelAccounting { record, .. } => integer_bytes(&record.next_charge),
+        DiagnosticStop::Budget(BudgetStop::Accounting(record)) => integer_bytes(&record.next_charge),
+        DiagnosticStop::KernelAccounting { record, .. } => integer_bytes(&record.next_charge),
         DiagnosticStop::Refused(record) => text_fields_bytes(
             record
                 .fields()
@@ -1738,7 +1732,7 @@ fn native_payload_bytes<E>(
             text_fields_bytes(fields.iter().map(|(&name, value)| (name, value.as_str())))
         }),
         DiagnosticStop::ProjectedFamilyRefused { fields, .. } => {
-            fields.as_ref().map_or(0, projected_fields_bytes)
+            fields.as_deref().map_or(0, projected_fields_bytes)
         }
         DiagnosticStop::AdmissionRefused(record) | DiagnosticStop::AdmissionIncomplete(record) => {
             admission_bytes(record)
@@ -1763,7 +1757,7 @@ fn native_payload_bytes<E>(
             location,
             ..
         } => fields
-            .as_ref()
+            .as_deref()
             .map_or(0, projected_fields_bytes)
             .saturating_add(value_path.retained_bytes())
             .saturating_add(location.retained_bytes()),

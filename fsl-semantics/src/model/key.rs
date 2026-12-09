@@ -447,6 +447,10 @@ pub(crate) fn text_equal_with_work<E>(
         }
     }
 }
+/// Compare declaration-key text while charging each unit of caller work.
+///
+/// # Errors
+/// Returns the caller's first work-admission failure.
 pub fn declaration_equal_with_work<E>(
     left: &DeclarationKey,
     right: &DeclarationKey,

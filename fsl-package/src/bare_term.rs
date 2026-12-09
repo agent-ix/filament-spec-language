@@ -25,6 +25,11 @@ use filament_semantic_value::fairness::{
 };
 use ix_trace_rs::implements;
 
+type ClauseProtocolFairness = (
+    Vec<(fsl_semantics::check::CheckedProtocolFairness, fsl_foundation::Span)>,
+    Vec<fsl_semantics::check::PackageFairnessMember>,
+);
+
 use crate::analysis_view::AnalysisView;
 use crate::bare::BarePackage;
 use crate::bare_slot::{
@@ -584,16 +589,7 @@ impl<'p> BarePackage<'p> {
         term: &CheckedTerm,
         span: fsl_foundation::Span,
         work: &mut W,
-    ) -> Result<
-        (
-            Vec<(
-                fsl_semantics::check::CheckedProtocolFairness,
-                fsl_foundation::Span,
-            )>,
-            Vec<fsl_semantics::check::PackageFairnessMember>,
-        ),
-        W::Error,
-    > {
+    ) -> Result<ClauseProtocolFairness, W::Error> {
         use fsl_semantics::check::{
             CheckedProtocolFairness, CheckedProtocolTarget, PackageFairnessMember,
         };
@@ -635,8 +631,8 @@ impl<'p> BarePackage<'p> {
                     operations += 1;
                 }
                 CheckedFairnessTarget::ParallelBranch { parallel, branch } => {
-                    work.node(&parallel)?;
-                    work.text(&branch)?;
+                    work.node(parallel)?;
+                    work.text(branch)?;
                     protocol_targets.insert(parallel.clone());
                     let index = pending_protocols.len();
                     pending_protocols.push((target, fairness_kind, granularity));
@@ -1805,7 +1801,7 @@ impl<'p> BarePackage<'p> {
         }
         .ok_or_else(malformed)?;
         let walker = admission
-            .from_projection(make_walker())?
+            .map_projection_result(make_walker())?
             .with_populations(self);
         let root = match admission.0 {
             Some(caller) => caller.key(graph, body)?,
@@ -1819,7 +1815,7 @@ impl<'p> BarePackage<'p> {
         };
         let mut projection = match admission.0 {
             Some(caller) => admission
-                .from_projection(walker.project_term_with(&root, &keys, 0, owner, caller))?,
+                .map_projection_result(walker.project_term_with(&root, &keys, 0, owner, caller))?,
             None => walker
                 .project_term(&root, &keys, owner)
                 .map_err(|original| SlotFailure::Selection(walk_failure(original)))?,

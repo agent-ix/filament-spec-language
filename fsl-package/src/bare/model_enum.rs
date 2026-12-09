@@ -181,11 +181,11 @@ impl ShapeJson {
                         case: case.case.to_string(),
                         structural_node: case.structural_node.clone(),
                         member_key: OriginalNodeKey::of(&case.member_key)
-                            .map_err(|error| malformed(IdentityMember::ModelEnums))?,
+                            .map_err(|_| malformed(IdentityMember::ModelEnums))?,
                         member_original_identity: case.member_original_identity.to_string(),
                         variant: VariantJson {
                             owner: OriginalNodeKey::of(case.variant.owner())
-                                .map_err(|error| malformed(IdentityMember::ModelEnums))?,
+                                .map_err(|_| malformed(IdentityMember::ModelEnums))?,
                             case: case.variant.case().to_owned(),
                         },
                     })
@@ -222,16 +222,16 @@ impl ShapeJson {
                         member_key: case
                             .member_key
                             .key()
-                            .map_err(|error| malformed(IdentityMember::ModelEnums))?,
+                            .map_err(|_| malformed(IdentityMember::ModelEnums))?,
                         member_original_identity: case.member_original_identity.into(),
                         variant: VariantId::new(
                             case.variant
                                 .owner
                                 .key()
-                                .map_err(|error| malformed(IdentityMember::ModelEnums))?,
+                                .map_err(|_| malformed(IdentityMember::ModelEnums))?,
                             case.variant.case,
                         )
-                        .map_err(|error| malformed(IdentityMember::ModelEnums))?,
+                        .map_err(|_| malformed(IdentityMember::ModelEnums))?,
                     })
                 })
                 .collect::<Result<_, IdentityFileRefusal>>()?,

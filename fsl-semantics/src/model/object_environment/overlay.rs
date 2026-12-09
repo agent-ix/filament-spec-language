@@ -4,6 +4,8 @@
 use std::convert::Infallible;
 use std::sync::Arc;
 
+type OptionalIndexes = (Option<Arc<FieldOriginIndex>>, Option<Arc<FieldOriginIndex>>);
+
 use filament_exact::{EffectiveId, IdentityCopyError, IntegerDecimalBudget, NodeKey};
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::budget::DiagnosticPreparationBudget;
@@ -138,7 +140,7 @@ fn delta_using<P: Provision>(
     previous: &Option<Arc<FieldOriginIndex>>,
     rows: Vec<(NodeKey, String, FieldRef, ReferenceOrigins)>,
     provision: &mut P,
-) -> Result<(Option<Arc<FieldOriginIndex>>, Option<Arc<FieldOriginIndex>>), P::Error> {
+) -> Result<OptionalIndexes, P::Error> {
     provision.items(rows.len())?;
     if base.is_some() {
         provision.reference()?;
