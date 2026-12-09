@@ -520,13 +520,6 @@ pub enum ModelCheckRefusal {
         /// The request's constraint name.
         name: String,
     },
-    /// A liveness clause over a protocol subject with an `ra` `parallel`,
-    /// whose visibility fairness (FR-228) the liveness engine does not read
-    /// yet (`unsupported_construct`/`not-yet-implemented`).
-    #[error(
-        "unsupported_construct/not-yet-implemented: EN-1 does not decide a liveness clause over an `ra` `parallel` yet"
-    )]
-    WeakLiveness,
     /// FR-155: partial-order reduction needs a footprint of an atom or a
     /// state constraint that reads through a form FSpec FR-383 gives no
     /// rule for.

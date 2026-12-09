@@ -77,8 +77,11 @@ fn over_package<T>(
     name: &str,
     body: impl FnOnce(&RingWorld, &PackageModelInput<'_>, &PackageRefinement<'_>) -> T,
 ) -> T {
-    let emitted = fsl_package::emit_checked(world.package(), fsl_package::EmitLimits::fixture())
-        .expect("the unit emits");
+    let emitted = fsl_package::emit(
+        world.package(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the unit emits");
     let read = fsl_package::read_evaluation_emission(
         world.package(),
         &emitted,

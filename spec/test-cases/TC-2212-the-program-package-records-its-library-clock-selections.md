@@ -26,8 +26,8 @@ Scope: FR-640-AC-10, FR-640-AC-16, FR-640-AC-17.
    `timestamp_unit` `s`.
 2. Compile the program against a `test/plant` with no clause and no `clocks`.
 3. Emit one package with a bounded event-position clause through
-   `emit_dependency_with_temporal_selections_and_cancel` twice, under two
-   sequence authorities, then call `emit_checked` on it.
+   a `Dependency` `emit` twice, under two
+   sequence authorities, then call `emit` on it.
 4. Emit a library with a bounded event-position clause under one sequence
    authority, link an importer, emit the library again under a second, and
    emit the importer. Link one package over two importers of the library that
@@ -48,9 +48,9 @@ Step 4: the same file,
 - Step 1: exit 0; the lock holds the one `lib-ms` entry with the `ms`
   configuration; the `s` compile gives different package bytes.
 - Step 2: exit 0 and no `dependency_clock_selections` member.
-- Step 3: the two emissions differ, and `emit_checked` returns the second,
+- Step 3: the two emissions differ, and `emit` returns the second,
   whose `temporal_bindings` clock holds the second authority.
 - Step 4: the importer's lock `dependency_clock_selections` and the library
-  emission it holds name the first authority, while `emit_checked` of the
+  emission it holds name the first authority, while `emit` of the
   library names the second; the two-importer link refuses
   `invalid_package`/`conflicting-definition` naming the library.

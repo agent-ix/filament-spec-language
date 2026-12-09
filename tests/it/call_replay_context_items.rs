@@ -56,22 +56,24 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let result = run_with_replay_context(
-        SourceIdentity::new("a", "u"),
-        "fixture".to_owned(),
-        "unit.native",
-        SOURCE.as_bytes(),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        CallerLimits::default(),
-        invocation.clone(),
-        invocation.clone(),
+    let result = run_with_replay_context(fsl_replay::ReplayContextRun {
+        unit: fsl_replay::CompileUnit {
+            source: SourceIdentity::new("a", "u"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: SOURCE.as_bytes(),
+        },
+        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+        dependencies: &DependencyInput::default(),
+        limits: CallerLimits::default(),
+        source_invocation: invocation.clone(),
+        invocation: invocation.clone(),
         observation,
         source_documents,
-        &call,
-        &ObjectEnvironment::default(),
-        &Cancel::new(),
-    )
+        call: &call,
+        objects: &ObjectEnvironment::default(),
+        cancel: &Cancel::new(),
+    })
     .expect("the call runs");
 
     let parsed = fsl_cst::parse(

@@ -42,7 +42,7 @@ impl Requirements {
     /// The backend and options of the item whose claim spells `claim`: its
     /// entry's when the entry names a backend, else the call-level ones
     /// (FR-960 "Precedence").
-    pub fn named_for(&self, claim: &Value) -> &Named {
+    pub(super) fn named_for(&self, claim: &Value) -> &Named {
         self.items
             .iter()
             .find(|entry| &entry.claim == claim)

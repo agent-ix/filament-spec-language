@@ -448,7 +448,10 @@ fn run_pair_over(
                 .to_string()
                 .as_bytes(),
         );
-        match fsl_command::command::run(&path, &crate::analyze_cli_support::Fr290) {
+        match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            &path,
+            &crate::analyze_cli_support::Fr290,
+        )) {
             Ok(result) => Run {
                 exit: i32::from(result.exit_code),
                 stdout: result.value.to_string().into_bytes(),

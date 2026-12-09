@@ -288,13 +288,11 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         }
         OpKind::Literal(value) => store_value(values, value.clone()),
         OpKind::MaterializeInteger => store_integer(values, integer_operand(op, values, a, 0)?),
-        OpKind::FrameStart => {
-            let index = call_arguments.len();
-            call_arguments.push(Vec::new());
-            call_argument_occurrences.push(Vec::new());
-            call_slots.push(Vec::new());
-            Ok(i64::try_from(index).unwrap_or(i64::MAX))
-        }
+        OpKind::FrameStart => Ok(start_frame(
+            call_arguments,
+            call_argument_occurrences,
+            call_slots,
+        )),
         OpKind::FrameArgument {
             boolean,
             integer: is_integer,
@@ -1176,4 +1174,17 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             }
         }
     }
+}
+
+#[implements("FR-560-AC-2")]
+fn start_frame(
+    call_arguments: &mut Vec<Vec<Value>>,
+    call_argument_occurrences: &mut Vec<Vec<Integer>>,
+    call_slots: &mut Vec<Vec<i64>>,
+) -> i64 {
+    let index = call_arguments.len();
+    call_arguments.push(Vec::new());
+    call_argument_occurrences.push(Vec::new());
+    call_slots.push(Vec::new());
+    i64::try_from(index).unwrap_or(i64::MAX)
 }

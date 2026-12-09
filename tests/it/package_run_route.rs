@@ -43,7 +43,9 @@ fn compile(directory: &Path, unit: &str, members: Value) {
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&path).expect("the unit compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the unit compiles");
     std::fs::remove_file(directory.join("unit.native")).unwrap();
 }
 
@@ -55,7 +57,10 @@ fn run(directory: &Path, request: Value) -> (u8, Value) {
         serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
     )
     .unwrap();
-    match fsl_command::command::run(&path, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    )) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),

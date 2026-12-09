@@ -25,7 +25,7 @@ type `Phase` with cases `Armed` (`payloadType` `ix://filament/native/Clock`)
 and `Idle`, and fields `s: Slot` and `p: Phase` on `ConfigVersion`), selected
 by a unit under a dense time source on `ConfigVersion`.
 
-1. Check and `emit_checked` the unit.
+1. Check and `emit` the unit.
 2. Read the `Slot` and `Phase` nodes' occurrences and `source_map` entries and
    the `model_root` entry of the selected identity.
 3. Read the bytes strictly with the domain document as evidence and list the

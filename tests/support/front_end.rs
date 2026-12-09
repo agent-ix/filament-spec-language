@@ -427,13 +427,15 @@ fn checked_once(
         .into_value();
     Ok(check(
         &parsed,
-        source
-            .label(fsl_foundation::source::SourceLabel::Identity)
-            .to_owned(),
-        &models,
-        dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            source
+                .label(fsl_foundation::source::SourceLabel::Identity)
+                .to_owned(),
+            &models,
+            dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .map_err(refusal)?
     .into_value())
@@ -539,17 +541,23 @@ pub fn dependency_fixture_identity(
     let mut pending = vec![(original.package(), formatted.package())];
     let mut visited = std::collections::BTreeSet::new();
     while let Some((original, formatted)) = pending.pop() {
-        let original_emission =
-            fsl_package::emit_checked_for_fixture(original, fsl_package::EmitLimits::fixture())
-                .unwrap();
+        let original_emission = fsl_package::emit(
+            original,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+                .through_original_operation(),
+        )
+        .unwrap();
         assert!(
             original_emission.omitted().is_empty(),
             "{path}: original dependency emission omitted {:?}",
             original_emission.omitted()
         );
-        let formatted_emission =
-            fsl_package::emit_checked_for_fixture(formatted, fsl_package::EmitLimits::fixture())
-                .unwrap();
+        let formatted_emission = fsl_package::emit(
+            formatted,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+                .through_original_operation(),
+        )
+        .unwrap();
         assert!(
             formatted_emission.omitted().is_empty(),
             "{path}: formatted dependency emission omitted {:?}",

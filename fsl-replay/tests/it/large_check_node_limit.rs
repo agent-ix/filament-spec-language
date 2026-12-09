@@ -73,11 +73,13 @@ fn a_100000_term_sum_checks_at_its_node_count_on_the_default_stack() {
             };
             spine::check(
                 &parsed,
-                "fixture".to_owned(),
-                &models,
-                &DependencyInput::default(),
-                limits,
-                &Cancel::new(),
+                fsl_replay::spine::UnitCheckOptions::new(
+                    "fixture".to_owned(),
+                    &models,
+                    &DependencyInput::default(),
+                    limits,
+                    &Cancel::new(),
+                ),
             )
         };
         {
@@ -153,11 +155,13 @@ fn a_100000_term_package_and_node_keys_match_on_512kib_and_8mib_stacks() {
                         .into_value();
                 let checked = spine::check(
                     &parsed,
-                    "fixture".to_owned(),
-                    &models,
-                    &DependencyInput::default(),
-                    limits,
-                    &Cancel::new(),
+                    fsl_replay::spine::UnitCheckOptions::new(
+                        "fixture".to_owned(),
+                        &models,
+                        &DependencyInput::default(),
+                        limits,
+                        &Cancel::new(),
+                    ),
                 )
                 .expect("the 100,000-term source checks")
                 .into_value();

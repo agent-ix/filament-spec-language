@@ -294,7 +294,7 @@ pub(super) fn closure_of_initial(
 }
 
 /// Check closure without first generating an over-budget initial set.
-pub fn closure_under_limit(
+pub(crate) fn closure_under_limit(
     system: &ModelSystem<'_>,
     group: &SymmetryGroup,
     max_states: usize,

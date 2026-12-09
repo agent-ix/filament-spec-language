@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 
 use filament_exact::Cancel;
 use fsl_eval::fairness::{
-    analyze, Analysis, Constraint, EdgeLabel, Graph, Identity, Outcome, Step,
+    analyze, Analysis, Constraint, EdgeLabel, FairnessRefinementStep, Graph, Identity, Outcome,
 };
 use ix_trace_rs::trace;
 
@@ -77,7 +77,7 @@ fn refining_chain(levels: usize) -> (Graph, Vec<Constraint>) {
 fn assert_refines_one_vertex_per_level(analyses: &[Analysis], levels: usize) {
     let mut depth = 0;
     for step in Analysis::steps(analyses) {
-        let Step::Enter(analysis) = step else {
+        let FairnessRefinementStep::Enter(analysis) = step else {
             continue;
         };
         let first = analysis.vertices().first().map(|vertex| vertex.index());

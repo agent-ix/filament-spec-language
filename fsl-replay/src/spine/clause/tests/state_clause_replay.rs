@@ -339,7 +339,7 @@ fn case_targeting_with_witness(
     adjust: impl FnOnce(&mut ReplayRequestWire, &mut (NodeKey, OccurrenceKey)),
 ) -> Case {
     let mut identity = clause_identity(&unit, clause);
-    let function_target = request_target.member() == crate::TargetMember::Function;
+    let function_target = request_target.member() == Ok(crate::TargetMember::Function);
     let mut wire = request(
         &unit.bytes,
         &unit.domain_document,
@@ -1105,7 +1105,7 @@ fn a_replay_target_the_entry_does_not_read_refuses_before_the_recompile() {
                     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);
                     assert_eq!(refusal.cause(), Some("unknown-member"));
                     assert_eq!(
-                        target.member().pointer(),
+                        target.member_pointer(),
                         match request_target {
                             ReplayTarget::Declaration { .. } => "/replay/function",
                             _ => "/replay/frame_operation",

@@ -139,6 +139,26 @@ pub struct QualifyInputs<'a> {
     pub _marker: std::marker::PhantomData<&'a ()>,
 }
 
+impl QualifyInputs<'_> {
+    /// Inputs for `fspec` and `operands`, with no test-only replacement. A
+    /// consumer outside this crate cannot tell which fields feature
+    /// unification compiled in, so it builds the inputs here.
+    pub fn new(fspec: PathBuf, operands: Vec<OsString>) -> Self {
+        Self {
+            fspec,
+            operands,
+            #[cfg(feature = "test-support")]
+            matrix: None,
+            #[cfg(feature = "test-support")]
+            parity: None,
+            #[cfg(feature = "test-support")]
+            parity_count: None,
+            #[cfg(not(feature = "test-support"))]
+            _marker: std::marker::PhantomData,
+        }
+    }
+}
+
 /// Production native-analysis operation supplied by the Driver host.
 ///
 /// This port does not select a parity reference or backend. Its types are

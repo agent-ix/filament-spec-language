@@ -141,6 +141,9 @@ fn show(f: &mut fmt::Formatter<'_>, root: Shown<'_>) -> fmt::Result {
                 "Emit",
                 [DebugField::Value(value), DebugField::Value(region)],
             ),
+            CompileRefusal::CanonicalIdentity(value) => {
+                DebugNode::tuple("CanonicalIdentity", [DebugField::Value(value)])
+            }
             CompileRefusal::Limit(value) => DebugNode::tuple("Limit", [DebugField::Value(value)]),
             CompileRefusal::Omitted(value) => {
                 DebugNode::tuple("Omitted", [DebugField::Value(value)])

@@ -936,7 +936,7 @@ pub(crate) fn measure_declaration(
 /// `work_budget` is charged against the shared kernel meter instead (PR
 /// #302 review finding 3) -- see `StageLimits`'s own doc.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DeclarationMetrics {
+pub(super) struct DeclarationMetrics {
     /// The measured encoding's logical byte length.
     pub(crate) input_bytes: u64,
     /// The number of base writes performed.
@@ -2485,9 +2485,9 @@ mod tests {
 /// the `fsl-semantics` crate boundary through `test-support`. Never compiled into a
 /// production build.
 #[cfg(any(test, feature = "test-support"))]
-pub mod fixtures {
+pub(super) mod fixtures {
     #[cfg(all(test, not(feature = "test-heavy")))]
-    pub fn fill_key(fill: u8) -> filament_exact::NodeKey {
+    pub(crate) fn fill_key(fill: u8) -> filament_exact::NodeKey {
         filament_exact::NodeKey::new(
             "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text(format!("node-{fill}"))],
@@ -2598,7 +2598,7 @@ pub mod fixtures {
         super::SCALAR_LIMITS_UNLIMITED;
 
     /// A family check context, through `CheckContext::new` (`pub(crate)`).
-    pub fn check_context<'a, D>(
+    pub(in crate::check) fn check_context<'a, D>(
         declarations: &'a D,
         limits: StageLimits,
         meter: &'a mut Meter,
@@ -2634,7 +2634,7 @@ pub mod fixtures {
     pub fn root_location() -> CheckLocation {
         CheckLocation::root(CheckOrigin::Expression)
     }
-    pub fn boolean_signature(name: &str, parameter_count: usize) -> Signature {
+    pub(crate) fn boolean_signature(name: &str, parameter_count: usize) -> Signature {
         Signature {
             name: name.to_owned(),
             parameters: (0..parameter_count)
@@ -2645,7 +2645,7 @@ pub mod fixtures {
         }
     }
     /// A bare `Boolean` type form.
-    pub fn boolean_type_form() -> fsl_forms::TypeForm {
+    pub(crate) fn boolean_type_form() -> fsl_forms::TypeForm {
         fsl_forms::TypeForm::builtin(
             fsl_forms::BuiltinType::Boolean,
             fsl_foundation::Span { start: 0, end: 0 },
@@ -2684,7 +2684,7 @@ pub mod fixtures {
     /// `nodes_used` always starts at `0`: every test using this helper
     /// exercises one declaration in isolation, not `check::mod`'s own
     /// running package total.
-    pub fn declarations_for<'a>(
+    pub(in crate::check) fn declarations_for<'a>(
         scope: &'a Scope,
         signatures: &'a Signatures,
         own_signature: &'a Signature,
@@ -2712,7 +2712,7 @@ pub mod fixtures {
     }
     /// The contract-level stage limits these tests check under: nothing
     /// is bounded except where a test tightens one field.
-    pub fn limits() -> StageLimits {
+    pub(in crate::check) fn limits() -> StageLimits {
         StageLimits {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
@@ -2724,7 +2724,7 @@ pub mod fixtures {
     }
     /// The resolved signature of a [`declaration`] fixture (no parameters,
     /// `Boolean` result), for `declarations_for`'s `own_signature`.
-    pub fn declaration_signature(name: &str) -> Signature {
+    pub(in crate::check) fn declaration_signature(name: &str) -> Signature {
         boolean_signature(name, 0)
     }
 }

@@ -1,12 +1,12 @@
 ---
 id: TC-2701
-title: "run_with_providers settles a call's requirement items"
+title: "run settles a call's requirement items"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-961
     type: verifies
 ---
-# TC-2701: run_with_providers settles a call's requirement items
+# TC-2701: run settles a call's requirement items
 
 ## Description
 
@@ -14,12 +14,12 @@ Verify the run-side provider entry: the negotiator parameter, the order of work,
 
 ## Test Procedure
 
-1. Call `run_with_providers` over the `Even` run naming the recording provider, with `deadline_ms` 250.
+1. Call `run` over the `Even` run naming the recording provider, with `deadline_ms` 250.
 2. Call `command::run` over the same request, and over the call with `requirements` `{}`.
-3. Call `run_with_providers` over a run without `requirements`.
+3. Call `run` over a run without `requirements`.
 4. Register two providers with one `BackendId`; run a call whose compile refuses.
 5. Have the provider report a counterexample the evaluator does not reproduce; run with a cancelled handle.
-6. Run the `Even` request through `run_with_providers_and_limits_and_overrides` and through `run_with_limits_and_overrides` with `overrides.limits` holding `s1.nodes` 1, then with that bound at its default; run it with accounting `work_units` 0 through both entries.
+6. Run the `Even` request through `run` with and without providers, with `overrides.limits` holding `s1.nodes` 1, then with that bound at its default; run it with accounting `work_units` 0 through both entries.
 
 Test: `fsl-command/tests/it/run_requirement_items.rs` `run_with_providers_settles_the_call_s_items_after_negotiation`, `plain_run_settles_with_the_linked_engines_only`, `run_with_providers_refuses_and_settles_the_negative_cases`.
 

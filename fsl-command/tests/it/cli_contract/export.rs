@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2474: `fsl export <request>` at the command surface the driver calls
-//! (`run_with_overrides` with `--output` and `--limit` as request overrides):
+//! (`command::run` with `--output` and `--limit` as request overrides):
 //! an assembled export, a below-floor refusal, an exhausted output budget,
 //! output protection, limit refusals, and odd input.
 
@@ -153,7 +153,7 @@ fn source_export_honors_exact_strict_read_storage_bounds() {
 #[test]
 #[trace("FR-1022-AC-3", "FR-1022-AC-8")]
 fn an_assembled_package_reaches_the_typed_evidence_result() {
-    use fsl_command::command::{export_with_limits_and_overrides, ExportSelection, RunLimits};
+    use fsl_command::command::{run, ExportSelection, RunLimits};
 
     let (case, path) = braking(COUNTER.as_bytes(), member());
     let ordinary = plain(&path);
@@ -173,12 +173,12 @@ fn an_assembled_package_reaches_the_typed_evidence_result() {
             .all(|name| std::env::var_os(name).is_none()),
         "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
     );
-    let result = export_with_limits_and_overrides(
-        &path,
-        ExportSelection::Evidence,
-        RunLimits::default(),
-        &RequestOverrides::default(),
-    )
+    let result = run(&fsl_command::command::RunRequest {
+        export: Some(ExportSelection::Evidence),
+        limits: RunLimits::default(),
+        overrides: RequestOverrides::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .unwrap();
     assert_eq!(result.exit_code, 21);
     assert!(result.outcome.is_none(), "no outcome document");
@@ -195,7 +195,11 @@ fn an_assembled_package_reaches_the_typed_evidence_result() {
         "{document}"
     );
 
-    let generic = fsl_command::command::run(&path, &crate::negotiation::Fr290).unwrap();
+    let generic = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .unwrap();
     assert_eq!(generic.exit_code, 21);
     assert_eq!(generic.value.as_value(), result.value.as_value());
 }
@@ -204,7 +208,7 @@ fn an_assembled_package_reaches_the_typed_evidence_result() {
 #[test]
 #[trace("TC-104")]
 fn explicit_export_selection_preserves_bounds_and_output_overrides() {
-    use fsl_command::command::{export_with_limits_and_overrides, ExportSelection, RunLimits};
+    use fsl_command::command::{run, ExportSelection, RunLimits};
 
     let (case, path) = braking(COUNTER.as_bytes(), member());
     let target = case.path("selected.tla");
@@ -212,39 +216,39 @@ fn explicit_export_selection_preserves_bounds_and_output_overrides() {
         output: Some(&target),
         ..RequestOverrides::default()
     };
-    let limited = export_with_limits_and_overrides(
-        &path,
-        ExportSelection::Ordinary,
-        RunLimits {
+    let limited = run(&fsl_command::command::RunRequest {
+        export: Some(ExportSelection::Ordinary),
+        limits: RunLimits {
             dependent_bytes: 1,
             ..RunLimits::default()
         },
-        &overrides,
-    )
+        overrides,
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .unwrap_err();
     assert_eq!(limited.category().exit_code(), 22);
     assert!(!target.exists());
 
     let spine = std::collections::BTreeMap::from([(fsl_foundation::Setting::ExportOutputBytes, 1)]);
-    let exhausted = export_with_limits_and_overrides(
-        &path,
-        ExportSelection::Ordinary,
-        RunLimits::default(),
-        &RequestOverrides {
+    let exhausted = run(&fsl_command::command::RunRequest {
+        export: Some(ExportSelection::Ordinary),
+        limits: RunLimits::default(),
+        overrides: RequestOverrides {
             limits: Some(&spine),
             ..overrides
         },
-    )
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .unwrap();
     assert_eq!(exhausted.exit_code, 22);
     assert!(!target.exists());
 
-    let result = export_with_limits_and_overrides(
-        &path,
-        ExportSelection::Ordinary,
-        RunLimits::default(),
-        &overrides,
-    )
+    let result = run(&fsl_command::command::RunRequest {
+        export: Some(ExportSelection::Ordinary),
+        limits: RunLimits::default(),
+        overrides,
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .unwrap();
     assert_eq!(result.exit_code, 0);
     let document = serde_json::to_value(result.outcome.unwrap()).unwrap();

@@ -117,7 +117,7 @@ pub use refutation::SubsystemBoundKind;
 mod timed;
 pub(crate) use timed::digital_key_clocks;
 #[cfg(feature = "test-support")]
-pub use timed::timed_certificate_route;
+pub(crate) use timed::timed_certificate_route;
 pub(in crate::probability_certificate) use timed::{
     activation_members, first_free_undefined_race, timed_prefix_without_operation,
 };
@@ -2658,7 +2658,7 @@ pub(crate) fn check_probability_certificate_document_as_with_work_scope(
 /// [`ProbabilityDocumentError::Chain`] naming why the chain is refused, or the
 /// admission, limit and cancellation errors of a value certificate.
 #[implements("FR-922-AC-6", "FR-922-AC-7")]
-pub fn check_timed_chain_refutation(
+pub(crate) fn check_timed_chain_refutation(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2676,7 +2676,7 @@ pub fn check_timed_chain_refutation(
 /// # Errors
 /// As [`check_timed_chain_refutation`].
 #[implements("FR-922-AC-6", "FR-922-AC-7")]
-pub fn reproduce_timed_chain_refutation(
+pub(crate) fn reproduce_timed_chain_refutation(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,

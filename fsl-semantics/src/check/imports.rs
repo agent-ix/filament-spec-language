@@ -24,18 +24,18 @@ use super::refusal::CheckCause;
 /// `ambiguous-name` as a malformed preimage), so a view never carries two
 /// entries with one name.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ImportedNames<'a>(BTreeMap<&'a str, &'a NodeKey>);
+pub(crate) struct ImportedNames<'a>(BTreeMap<&'a str, &'a NodeKey>);
 
 impl<'a> ImportedNames<'a> {
     /// The name index of `view`'s entries.
-    pub fn of(view: &'a ImportView) -> Self {
+    pub(crate) fn of(view: &'a ImportView) -> Self {
         Self(view.exports().collect())
     }
 
     /// The node `name` resolves to among the imported package's exports,
     /// or `missing_declaration` / `missing-name` when it exports no
     /// declaration of that name.
-    pub fn resolve(&self, name: &str) -> Result<NodeKey, CheckCause> {
+    pub(crate) fn resolve(&self, name: &str) -> Result<NodeKey, CheckCause> {
         self.0
             .get(name)
             .map(|node| (*node).clone())

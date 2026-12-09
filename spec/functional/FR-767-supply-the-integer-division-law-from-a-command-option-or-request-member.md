@@ -146,9 +146,8 @@ to compare. The full definition identities stay the header's spelling.
   selection beside its other inputs, and with one SHALL check exactly as
   spine compile does with the same caller-supplied selection; with no caller
   selection it checks under the header law alone. The operation is
-  `spine::check_with_integer_division(parsed, package_name, models,
-  dependencies, &AdmittedIntegerDivision, limits, cancel)`, its multi-unit
-  form `spine::check_units_with_integer_division` takes the same selection for
+  `spine::check` with `UnitCheckOptions::integer_division`, its multi-unit
+  form `spine::check_units` takes the same selection for
   every unit of an admitted unit list, and FR-662's `NativeFenceRequest`
   carries an optional `integer_division` that applies to every fence.
 
@@ -189,7 +188,7 @@ apply to it unchanged:
 | FR-767-AC-8 | A `native-compile/1` request whose `program` is an array of two units declaring `function qa` and `function qb`, each `using v(a: Int[-7, 7], b: Int[1, 3]): Int[-7, 7] pure { a div b }` with no law header, with `"integer_division": "floor"` compiles, every unit's `div` under floor; without the member it refuses `missing_declaration`/`missing-selection`. | Test (TC-2196) |
 | FR-767-AC-9 | A `native-analyze/1` request whose program declares `function half using v(a: Int[0, 9]): Int[0, 9] pure { a div 2 }` beside a temporal claim, with `"integer_division": "floor"`, compiles its program and settles the claim's item; without the member it refuses the whole request `missing_declaration`/`missing-selection` at the `div`, exit 20, with no item settled; with `"integer_division": "ceiling"` it refuses `unknown_profile`/`unsupported-selection` before any file but the request is read. | Test (TC-2196) |
 | FR-767-AC-10 | A `native-monitor/1` request whose program declares the AC-9 `half` function and a temporal clause `always holds(half(r.level) < 5)` over a `Reading` record, with `"integer_division": "floor"`, compiles its program and reports the clause over the observations; without the member it refuses `missing_declaration`/`missing-selection` at the `div`, exit 20, before any observation is read. | Test (TC-2196) |
-| FR-767-AC-11 | `spine::check_with_integer_division` given the floor law over FR-670-AC-1's unit without its law header checks, its `div` and `rem` nodes typed under floor; the same unit through `spine::check` with no selection refuses `missing_declaration`/`missing-selection` at each operator; a Markdown document of two `ix:native` fences, each declaring a `div` function with no law header, checked through `check_native_fences` with the floor law reports both fences checked. | Test (TC-2197) |
+| FR-767-AC-11 | `spine::check` given the floor law over FR-670-AC-1's unit without its law header checks, its `div` and `rem` nodes typed under floor; the same unit through `spine::check` with no selection refuses `missing_declaration`/`missing-selection` at each operator; a Markdown document of two `ix:native` fences, each declaring a `div` function with no law header, checked through `check_native_fences` with the floor law reports both fences checked. | Test (TC-2197) |
 
 ## Dependencies
 

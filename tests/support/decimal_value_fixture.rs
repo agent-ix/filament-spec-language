@@ -3,14 +3,14 @@
 
 use serde_json::{json, Value};
 
-pub const GOLDEN: &[u8] = include_bytes!("../fixtures/decimal-value-types.semantic-ir.json");
+pub(super) const GOLDEN: &[u8] = include_bytes!("../fixtures/decimal-value-types.semantic-ir.json");
 
-pub fn golden() -> Value {
+pub(super) fn golden() -> Value {
     serde_json::from_slice(GOLDEN).expect("golden JSON")
 }
 
 /// The type definition `name` of the golden package.
-pub fn type_mut<'a>(document: &'a mut Value, name: &str) -> &'a mut Value {
+pub(super) fn type_mut<'a>(document: &'a mut Value, name: &str) -> &'a mut Value {
     let identity = format!("ix://test/decimal/{name}");
     document["types"]
         .as_array_mut()
@@ -21,7 +21,7 @@ pub fn type_mut<'a>(document: &'a mut Value, name: &str) -> &'a mut Value {
 }
 
 /// The field `name` of `Meter`.
-pub fn field_mut<'a>(document: &'a mut Value, name: &str) -> &'a mut Value {
+pub(super) fn field_mut<'a>(document: &'a mut Value, name: &str) -> &'a mut Value {
     type_mut(document, "Meter")["fields"]
         .as_array_mut()
         .expect("fields")
@@ -32,7 +32,7 @@ pub fn field_mut<'a>(document: &'a mut Value, name: &str) -> &'a mut Value {
 
 /// Renames the alias `Rate` to `Amount`, and the `rate` field's reference to it,
 /// so the document names no declaration it does not carry.
-pub fn rename_rate_to_amount(document: &mut Value) -> &mut Value {
+pub(super) fn rename_rate_to_amount(document: &mut Value) -> &mut Value {
     let identity = "ix://test/decimal/Amount";
     field_mut(document, "rate")["typeRef"] = identity.into();
     let amount = type_mut(document, "Rate");
@@ -44,7 +44,7 @@ pub fn rename_rate_to_amount(document: &mut Value) -> &mut Value {
 }
 
 /// A bound constraint on the type `owner`, with an identity of its own.
-pub fn bound(owner: &str, tag: &str, keyword: &str, value: Value) -> Value {
+pub(super) fn bound(owner: &str, tag: &str, keyword: &str, value: Value) -> Value {
     let owner = format!("ix://test/decimal/{owner}");
     let identity = format!("{owner}/constraints/{tag}");
     json!({
@@ -57,7 +57,7 @@ pub fn bound(owner: &str, tag: &str, keyword: &str, value: Value) -> Value {
     })
 }
 
-pub fn with_value_alias_construct(document: &mut Value) {
+pub(super) fn with_value_alias_construct(document: &mut Value) {
     document["constructs"]
         .as_array_mut()
         .expect("constructs")
@@ -74,7 +74,7 @@ pub fn with_value_alias_construct(document: &mut Value) {
 /// A `Cash` value type bound to native Decimal by `target`, declared under the
 /// alias-shaped construct, with no policy. It keeps every other member of the
 /// golden `Price` value type it is derived from.
-pub fn cash_value_type(document: &mut Value) -> Value {
+pub(super) fn cash_value_type(document: &mut Value) -> Value {
     let identity = "ix://test/decimal/Cash";
     let mut cash = type_mut(document, "Price").clone();
     let object = cash.as_object_mut().expect("Cash");
@@ -93,7 +93,7 @@ pub fn cash_value_type(document: &mut Value) -> Value {
 }
 
 /// An alias and member with their authored Decimal policy removed.
-pub fn policy_less_cash_alias_document() -> Value {
+pub(super) fn policy_less_cash_alias_document() -> Value {
     let mut document = golden();
     let cash_identity = "ix://test/decimal/Cash";
     let mut cash = type_mut(&mut document, "Rate").clone();
@@ -118,7 +118,7 @@ pub fn policy_less_cash_alias_document() -> Value {
 }
 
 /// The existing independently authored producer and semantic defect rows.
-pub fn policy_defects() -> Vec<(&'static str, Value, &'static str, &'static str, bool)> {
+pub(super) fn policy_defects() -> Vec<(&'static str, Value, &'static str, &'static str, bool)> {
     let mut cases: Vec<(&str, Value, &str, &str, bool)> = Vec::new();
     let mut document = golden();
     type_mut(&mut document, "Soc")

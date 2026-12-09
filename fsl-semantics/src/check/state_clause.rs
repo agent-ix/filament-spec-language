@@ -645,7 +645,7 @@ impl PopulationDomain {
 /// (below)'s field type, which must stay reachable wherever `ClauseClaim`
 /// is (SR-750 FND-012).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ClaimSubject {
+pub(crate) enum ClaimSubject {
     /// The clause itself, keyed by its `claim` occurrence.
     Clause,
     /// The frame of the operation a `pre` or `post` clause names, keyed by

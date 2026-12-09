@@ -54,7 +54,7 @@ use ix_trace_rs::trace;
 
 use super::tests::source_metre_units;
 use super::tests::{nodes, source, whole_unit, wire};
-use super::{emit_checked, emit_package, CheckedPackage, Emission, OmittedNode};
+use super::{emit, CheckedPackage, Emission, OmittedNode};
 
 const LIMIT: u64 = 1_000;
 
@@ -156,8 +156,11 @@ fn emitted() -> (TypeEnvironment, Value, Box<CheckedPackageV2>) {
 /// reader: the wire, IR's package and the emitter's omissions.
 fn emit_and_read(types: TypeEnvironment) -> (Value, Box<CheckedPackageV2>, Vec<OmittedNode>) {
     let package = package_declaring(types);
-    let emission = emit_package(&package, whole_unit, crate::EmitLimits::fixture())
-        .expect("the package emits");
+    let emission = emit(
+        &package,
+        &crate::EmitRequest::new(crate::EmitLimits::fixture()).regions(&whole_unit),
+    )
+    .expect("the package emits");
     let (wire, admitted) = read_emission(&emission);
     (wire, admitted, emission.omitted)
 }
@@ -697,7 +700,11 @@ fn emit_text(declarations: &str) -> (CheckedPackage, Value, Box<CheckedPackageV2
         )
         .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}")),
     );
-    let emission = emit_checked(&package, crate::EmitLimits::fixture()).expect("the package emits");
+    let emission = emit(
+        &package,
+        &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+    )
+    .expect("the package emits");
     let (wire, admitted) = read_emission(&emission);
     (package, wire, admitted)
 }

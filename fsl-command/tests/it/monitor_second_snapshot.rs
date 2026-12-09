@@ -82,12 +82,11 @@ fn batch_with_empty_second_population(
         "records":"records.jsonl"}});
     let file = path.join("monitor.json");
     std::fs::write(&file, serde_json::to_vec(&request).unwrap()).unwrap();
-    command::run_with_limits_and_overrides(
-        &file,
-        command::RunLimits::default(),
-        &command::RequestOverrides::default(),
-        &crate::negotiation::Fr290,
-    )
+    command::run(&fsl_command::command::RunRequest {
+        limits: command::RunLimits::default(),
+        overrides: command::RequestOverrides::default(),
+        ..fsl_command::command::RunRequest::new(&file, &crate::negotiation::Fr290)
+    })
     .expect("the batch run completes")
     .value
     .as_value()
@@ -283,12 +282,11 @@ fn sample_batch(values: &[u8]) -> Vec<Value> {
         "clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"},"records":"records.jsonl"}});
     let file = path.join("monitor.json");
     std::fs::write(&file, serde_json::to_vec(&request).unwrap()).unwrap();
-    let document = command::run_with_limits_and_overrides(
-        &file,
-        command::RunLimits::default(),
-        &command::RequestOverrides::default(),
-        &crate::negotiation::Fr290,
-    )
+    let document = command::run(&fsl_command::command::RunRequest {
+        limits: command::RunLimits::default(),
+        overrides: command::RequestOverrides::default(),
+        ..fsl_command::command::RunRequest::new(&file, &crate::negotiation::Fr290)
+    })
     .expect("the batch run completes")
     .value
     .as_value()

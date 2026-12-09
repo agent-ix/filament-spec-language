@@ -1603,7 +1603,8 @@ mod tests {
              function helper using v(x: Integer): Integer pure { x + 5 }\n",
         );
         let limits = crate::checked::EmitLimits::new(1 << 20);
-        let retained = super::super::emit_checked(&checked, limits).expect("scalar functions emit");
+        let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
+            .expect("scalar functions emit");
         let read_limits = crate::checked_v2::V2ReadLimits::fixture().for_ir();
         let base = match read_checked_package(
             retained.package().bytes(),
@@ -1743,7 +1744,8 @@ mod tests {
     fn rekeyed_final(text: &str) -> Rekeyed {
         let (_, checked) = super::super::tests::package_from_text(text);
         let limits = crate::checked::EmitLimits::new(1 << 20);
-        let retained = super::super::emit_checked(&checked, limits).expect("scalar functions emit");
+        let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
+            .expect("scalar functions emit");
         let read_limits = crate::checked_v2::V2ReadLimits::fixture().for_ir();
         let base = match read_checked_package(
             retained.package().bytes(),

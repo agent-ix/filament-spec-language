@@ -125,7 +125,7 @@ pub struct ModelItem<'a> {
 }
 
 /// The replay of an EN-1 counterexample (FR-128).
-pub type CounterexampleReplayFn<'a> = dyn FnOnce(
+pub(crate) type CounterexampleReplayFn<'a> = dyn FnOnce(
         &TemporalCounterexample,
         &Cancel,
         &mut OutputAdmission,
@@ -371,7 +371,7 @@ fn settle_model_item_inner(
 
 /// An EN-1 item over a protocol subject (FR-215): the run, the certificate
 /// request that re-admits its subject for the protocol closure checker, and the replay of a counterexample
-/// (FR-217), which in production is `replay_protocol_trace` over the same
+/// (FR-217), which in production is `replay_protocol_trace_with_temporal_selections` over the same
 /// source.
 pub struct ProtocolItem<'a> {
     /// The EN-1 run over the protocol subject.
@@ -2185,7 +2185,6 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         // clause over an `ra` `parallel`.
         ModelCheckRefusal::ProtocolRefinement
         | ModelCheckRefusal::FormNotDecided { form: Some(_) }
-        | ModelCheckRefusal::WeakLiveness
         | ModelCheckRefusal::ProtocolAbstractSide
         | ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
             form: Some(fsl_semantics::check::HyperForm::Other { .. }),
@@ -2588,6 +2587,7 @@ mod tests {
             | Refusal::DeclinedWithAdmissionDiagnostic(_, _, code, _, _)
             | Refusal::DeclinedWithOutcomeDiagnostic(_, _, code, _)
             | Refusal::Unsupported(code)
+            | Refusal::InvalidRequest(code)
             | Refusal::UnsupportedWithDetail(code, _)
             | Refusal::FailedWithDetail(code, _)
             | Refusal::Failed(code) => Some(code.to_string()),
@@ -2820,7 +2820,6 @@ mod tests {
         // The forms the spec defines and EN-1 does not build stay unbuilt.
         for unbuilt in [
             ModelCheckRefusal::ProtocolRefinement,
-            ModelCheckRefusal::WeakLiveness,
             ModelCheckRefusal::ProtocolAbstractSide,
             ModelCheckRefusal::FormNotDecided {
                 form: Some(filament_semantic_value::fairness::PropertyForm::Liveness),

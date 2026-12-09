@@ -49,6 +49,7 @@ fn usage() -> Error {
          arch-lint recursion-scan --fsl <path>\n\
          arch-lint crate-split <plan-file> --fsl <path> [--print-surface]\n\
          arch-lint size-ratchet --fsl <path>\n\
+         arch-lint public-surface --fsl <path> [--snapshot]\n\
          arch-lint trace-ids --fsl <path>\n\
          arch-lint route-lint --fsl <path>\n\
          arch-lint limit-literals --fsl <path>\n\
@@ -336,11 +337,18 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             }
             arch_lint::trace_ids::check(&root).map_err(|error| match error {
                 arch_lint::trace_ids::ScanError::Io { path, source } => Error::io(&path, source),
+                arch_lint::trace_ids::ScanError::Model(message) => {
+                    Error::new(Code::InvalidMetadata, message)
+                }
+                arch_lint::trace_ids::ScanError::Source(message) => {
+                    Error::new(Code::SourceParse, message)
+                }
                 arch_lint::trace_ids::ScanError::Dangling { .. } => {
                     unreachable!("check reports findings in its pass flag, not as an error")
                 }
             })
         }
+        "public-surface" => run_public_surface(args),
         "route-lint" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -485,6 +493,22 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     }
 }
 
+#[implements("FR-060-AC-11")]
+fn run_public_surface(mut args: Vec<String>) -> Result<(String, bool)> {
+    let root = require(&mut args, "--fsl")?;
+    let snapshot = take_bool(&mut args, "--snapshot");
+    if !args.is_empty() {
+        return Err(usage());
+    }
+    if snapshot {
+        let snapshot = arch_lint::public_surface::baseline_snapshot(&root)
+            .map_err(|message| Error::new(Code::SourceParse, message))?;
+        return Ok((snapshot.contents, true));
+    }
+    arch_lint::public_surface::check(&root)
+        .map_err(|message| Error::new(Code::InvalidMetadata, message))
+}
+
 #[implements("FR-059-AC-20")]
 fn run_layering(root: &Path) -> Result<(String, bool)> {
     let policy = layering::Policy::load(root)?;
@@ -583,6 +607,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        vec!["public-surface", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         vec!["trace-ids", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
@@ -617,7 +645,12 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
         );
     }
 
-    const SLOW_GUARDS: [&str; 3] = ["api-surface", "trusted-base", "size-ratchet"];
+    const SLOW_GUARDS: [&str; 4] = [
+        "api-surface",
+        "trusted-base",
+        "size-ratchet",
+        "public-surface",
+    ];
     commands.retain(|command| {
         let is_slow = command
             .first()

@@ -93,7 +93,7 @@ providers, options, cancel)` for `analyze` (and `prove`, which shares the analyz
 items, FR-280), with `analyze(path, vocabulary, cancel)` the same entry with
 default options and no caller providers; `command::monitor` (FR-644), which routes the monitor request's `items`, never its
 monitored `clauses`, and settles them as `analyze_with_providers` does before
-the first record is read (FR-644 "Provider-routed items"); the `run` entry `run_with_providers` (FR-961), whose provider items
+the first record is read (FR-644 "Provider-routed items"); the `run` entry (FR-961), whose provider items
 go through the same provider request and transport (FR-950); every entry takes
 the run's limits as one `ProviderOptions` (FR-964) and resolves an unnamed
 tied item by FR-962; and the FR-280

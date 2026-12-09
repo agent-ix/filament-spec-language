@@ -193,6 +193,7 @@ path = "tests/it/main.rs"
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unreachable_pub = "deny"
 # QSL#214 (FR-063): `seam_probe` is a `RUSTFLAGS`-set `--cfg`, not a Cargo
 # feature -- `--all-features` activates every real Cargo feature
 # unconditionally, and this probe is designed to fail to compile (`E0004`),

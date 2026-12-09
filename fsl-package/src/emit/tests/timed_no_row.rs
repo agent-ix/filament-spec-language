@@ -116,7 +116,7 @@ pub(super) fn emitted(unit: &str) -> (Emission, Value) {
     let package = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
     let emission = package
         .original_source_operation()
-        .and_then(|mut operation| operation.emit_checked(ceiling()))
+        .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(ceiling())))
         .expect("the package emits");
     assert_eq!(emission.omitted, []);
     let wire = wire(&emission);

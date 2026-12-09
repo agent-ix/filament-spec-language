@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 
 /// One step of a flowpipe or witness certificate.
 #[derive(Clone, Debug)]
-pub struct HybridReferenceWireStep {
+pub(crate) struct HybridReferenceWireStep {
     /// The mode's position.
     pub mode: usize,
     /// The step's `time`.
@@ -26,7 +26,7 @@ pub struct HybridReferenceWireStep {
 }
 
 /// An FSpec FR-331 `Rational`.
-pub fn rational(value: &Rational) -> Value {
+pub(crate) fn rational(value: &Rational) -> Value {
     json!({"numerator": value.numerator().to_string(), "denominator": value.denominator().to_string()})
 }
 
@@ -39,7 +39,7 @@ fn interval(value: &HybridInterval) -> Value {
 }
 
 /// `bx` keyed by the model's variable names.
-pub fn box_value(model: &CheckedHybridModel, bx: &HybridBox) -> Value {
+pub(crate) fn box_value(model: &CheckedHybridModel, bx: &HybridBox) -> Value {
     let mut members = Map::new();
     for (variable, x) in model.variables.iter().zip(bx) {
         members.insert(variable.name.as_str().to_owned(), interval(x));
@@ -67,13 +67,13 @@ fn step_value(model: &CheckedHybridModel, step: &HybridReferenceWireStep) -> Val
 }
 
 /// A `flowpipe` certificate.
-pub fn flowpipe(model: &CheckedHybridModel, steps: &[HybridReferenceWireStep]) -> Value {
+pub(crate) fn flowpipe(model: &CheckedHybridModel, steps: &[HybridReferenceWireStep]) -> Value {
     json!({"type": "flowpipe",
         "steps": steps.iter().map(|step| step_value(model, step)).collect::<Vec<_>>()})
 }
 
 /// A `validated-witness` certificate: one list of steps per trace state.
-pub fn witness(model: &CheckedHybridModel, dwells: &[Vec<HybridReferenceWireStep>]) -> Value {
+pub(crate) fn witness(model: &CheckedHybridModel, dwells: &[Vec<HybridReferenceWireStep>]) -> Value {
     json!({"type": "validated-witness",
         "dwells": dwells.iter()
             .map(|steps| steps.iter().map(|step| step_value(model, step)).collect::<Vec<_>>())
@@ -81,7 +81,7 @@ pub fn witness(model: &CheckedHybridModel, dwells: &[Vec<HybridReferenceWireStep
 }
 
 /// An `inductive-enclosure` certificate, one box per mode.
-pub fn inductive(model: &CheckedHybridModel, boxes: &[HybridBox]) -> Value {
+pub(crate) fn inductive(model: &CheckedHybridModel, boxes: &[HybridBox]) -> Value {
     let mut members = Map::new();
     for (mode, bx) in model.modes.iter().zip(boxes) {
         members.insert(mode.name.as_str().to_owned(), box_value(model, bx));

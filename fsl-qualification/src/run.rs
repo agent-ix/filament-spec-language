@@ -21,9 +21,8 @@ use fsl_eval::simulation::model::PopulationUniverse;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::QualifiedName;
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
-use fsl_replay::backends::run_with_backends;
 use fsl_replay::spine::{
-    check, package, parse, select, AdmittedModels, Call, CallArgument, CheckedUnit,
+    check, package, parse, run, select, AdmittedModels, Call, CallArgument, CheckedUnit,
     DependencyInput, FrontEndFailure, OverObject, PackageLimits, ParseRequest, ParsedUnitSource,
     SpineLimits,
 };
@@ -319,11 +318,13 @@ impl Prepared {
     ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
         check(
             &self.parsed,
-            self.package_name.to_owned(),
-            &self.models,
-            &DependencyInput::default(),
-            limits,
-            cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                self.package_name.to_owned(),
+                &self.models,
+                &DependencyInput::default(),
+                limits,
+                cancel,
+            ),
         )
     }
 
@@ -491,22 +492,31 @@ fn run_execute(
         backend: choice,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let mut result = run_with_backends(
-        SourceIdentity::new(parameters.source_authority, parameters.source_identity),
-        parameters.package_name.to_owned(),
-        input.unit.file_name,
-        input.unit.bytes,
-        &ModelPackageInput::new(),
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &call,
-        &ObjectEnvironment::default(),
-        &backends,
-        &PrepareLimits::default(),
-        None,
-        None,
-        cancel,
-    );
+    let mut result = run(fsl_replay::RunRequest {
+        integer_division: None,
+        profile_catalog: None,
+        execution: Some(fsl_replay::backends::ExecutionSupply {
+            backends: &backends,
+            prepare: &PrepareLimits::default(),
+        }),
+        ..fsl_replay::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new(
+                    parameters.source_authority,
+                    parameters.source_identity,
+                ),
+                package_name: parameters.package_name.to_owned(),
+                path: input.unit.file_name,
+                bytes: input.unit.bytes,
+            },
+            &ModelPackageInput::new(),
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &call,
+            &ObjectEnvironment::default(),
+            cancel,
+        )
+    });
     Ok(Report::Document(Box::new(
         OutcomeDocument::from_run(&mut result, None)
             .map_err(|cause| CaseError::item(OutcomeItemError::CauseProjection(cause)))?,

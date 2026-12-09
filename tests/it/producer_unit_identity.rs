@@ -50,7 +50,7 @@ fn compile_with_limits(
     limits: StageLimits,
 ) -> AdmittedCompilation {
     let source = source(roots, expose_roots);
-    fsl_replay::compile_admitted(
+    fsl_replay::compile_admitted(fsl_replay::CompileRequest::new(
         CompileUnit {
             source: SourceIdentity::new("test", "producer-unit-identity"),
             package_name,
@@ -61,7 +61,7 @@ fn compile_with_limits(
         &fsl_replay::spine::DependencyInput::default(),
         limits,
         ReplayLimits::default(),
-    )
+    ))
     .expect("the authentic root-unit source compiles")
 }
 

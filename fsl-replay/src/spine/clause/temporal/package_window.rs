@@ -419,7 +419,7 @@ impl<'a, 'p> Context<'a, 'p> {
         self.project_at_slot(&filament_contract_model::CheckedUseLocationSlot::ActivationGuard)
     }
 
-    pub fn classes(&self) -> Result<Vec<usize>, PackageSelectionNotRead> {
+    pub(super) fn classes(&self) -> Result<Vec<usize>, PackageSelectionNotRead> {
         let id = self
             .package
             .temporal_clause_node(self.key)
@@ -440,7 +440,7 @@ impl<'a, 'p> Context<'a, 'p> {
     }
 
     #[implements("FR-531-AC-66", "FR-531-AC-69")]
-    pub fn refused(
+    pub(super) fn refused(
         &self,
         evaluation: filament_eval::Evaluation,
         meter: &mut Meter,

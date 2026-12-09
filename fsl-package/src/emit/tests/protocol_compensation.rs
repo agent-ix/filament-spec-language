@@ -251,7 +251,10 @@ fn the_missing_clock_message_names_the_template() {
     let refusal = package
         .original_source_operation()
         .and_then(|mut operation| {
-            operation.emit_with_temporal_selections(&[], crate::EmitLimits::fixture())
+            operation.emit(&crate::EmitRequest {
+                temporal_selections: Some(&[]),
+                ..crate::EmitRequest::new(crate::EmitLimits::fixture())
+            })
         })
         .expect_err("a timed unit requires clock selections");
     assert!(matches!(
@@ -326,7 +329,10 @@ fn a_missing_await_clock_names_the_await() {
     let refusal = package
         .original_source_operation()
         .and_then(|mut operation| {
-            operation.emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+            operation.emit(&crate::EmitRequest {
+                temporal_selections: Some(&selections),
+                ..crate::EmitRequest::new(crate::EmitLimits::fixture())
+            })
         })
         .expect_err("the await has no selected clock");
     let message = refusal.to_string();
@@ -629,10 +635,12 @@ fn a_timed_protocol_clock_selection_is_checked_and_writes_no_row() {
         crate::emit::TemporalClockSelection::new(source.clone(), span, clock.clone())
     };
     let emit_selected = |selections: &[crate::emit::TemporalClockSelection]| {
-        crate::emit::emit_checked_with_temporal_selections(
+        crate::emit(
             &package,
-            selections,
-            crate::EmitLimits::fixture(),
+            &crate::EmitRequest {
+                temporal_selections: Some(selections),
+                ..crate::EmitRequest::new(crate::EmitLimits::fixture())
+            },
         )
     };
     let emit = |clock: Option<filament_contract_model::ClockConfiguration>| {

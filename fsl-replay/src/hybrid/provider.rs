@@ -774,11 +774,13 @@ mod plan_schedule_tests {
             .into_value();
         crate::spine::check(
             &parsed,
-            "plan-checker".to_owned(),
-            &selected,
-            &crate::spine::DependencyInput::default(),
-            limits,
-            &cancel,
+            crate::spine::UnitCheckOptions::new(
+                "plan-checker".to_owned(),
+                &selected,
+                &crate::spine::DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )
         .expect("the actual hybrid and synthesis declarations check")
         .into_value()

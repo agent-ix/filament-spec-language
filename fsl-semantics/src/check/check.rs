@@ -2725,7 +2725,7 @@ pub(crate) fn source_import_key(
 /// functions, with a by-name index built once so resolving a call
 /// is a map lookup, not a scan of every signature.
 #[derive(Clone, Debug, Default)]
-pub struct Signatures {
+pub(crate) struct Signatures {
     entries: Vec<Signature>,
     /// Each declared name's first positions in `entries`.
     names: BTreeMap<String, NamePositions>,
@@ -2742,7 +2742,7 @@ struct NamePositions {
 
 impl Signatures {
     /// Index `entries` by name.
-    pub fn new(entries: Vec<Signature>) -> Self {
+    pub(crate) fn new(entries: Vec<Signature>) -> Self {
         let mut names: BTreeMap<String, NamePositions> = BTreeMap::new();
         for (index, signature) in entries.iter().enumerate() {
             let callable = signature.callable_by_name.then_some(index);
@@ -2778,7 +2778,7 @@ impl Signatures {
     }
 
     /// Every signature, in declaration order.
-    pub fn as_slice(&self) -> &[Signature] {
+    pub(crate) fn as_slice(&self) -> &[Signature] {
         &self.entries
     }
 }
@@ -2800,7 +2800,7 @@ pub(crate) struct SignatureBounds {
 
 /// A function's declared signature.
 #[derive(Clone, Debug)]
-pub struct Signature {
+pub(crate) struct Signature {
     pub(crate) name: String,
     pub(crate) parameters: Vec<(String, ValueType)>,
     pub(crate) result: ValueType,

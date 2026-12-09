@@ -100,11 +100,13 @@ pub(super) fn fixture() -> Fixture {
         .into_value();
     let independently_checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &selected,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &selected,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .unwrap()
     .into_value();

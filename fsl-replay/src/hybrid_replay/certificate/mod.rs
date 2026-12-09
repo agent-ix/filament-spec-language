@@ -27,10 +27,8 @@ mod reader;
 mod wire;
 mod witness;
 
-pub use reader::{
-    box_advance, box_hull, box_tube, box_within, Fired, HybridBox, InitialHull, ModelReader,
-    ReadStop,
-};
+pub(crate) use reader::{box_advance, box_hull, box_tube, box_within};
+pub use reader::{Fired, HybridBox, InitialHull, ModelReader, ReadStop};
 pub use wire::{read_certificate, CertificateRefusal, Expect, HybridCertificate, RefusalCode};
 pub use wire::{
     Body as HybridCertificateBody, WireBox as HybridCertificateBox,
@@ -251,7 +249,7 @@ pub fn check_certificate(
 ///
 /// As [`check_certificate`].
 #[doc(hidden)]
-pub fn probe_flowpipe_claim(
+pub(crate) fn probe_flowpipe_claim(
     graph: &CheckedGraph,
     claim: &CheckedHybridClaim,
     certificate: &HybridCertificate,

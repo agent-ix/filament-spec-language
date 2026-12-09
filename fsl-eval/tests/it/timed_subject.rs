@@ -1423,9 +1423,11 @@ fn clock_reference_enumeration_on_the_source_route() {
             fsl_package::EmitLimits::fixture(),
         )
         .expect("the actual emitted package is admitted");
-        let emission =
-            fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-                .expect("emits");
+        let emission = fsl_package::emit(
+            &world.package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("emits");
         let rows = emission
             .identity_rows(
                 read.admitted(),
@@ -1531,8 +1533,11 @@ fn with_bare_system<R>(
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the actual emitted package is admitted");
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("emits");
     let rows = emission
         .identity_rows(
             read.admitted(),
@@ -5018,8 +5023,10 @@ fn exploration_reaches_every_value_of_a_bounded_clock_collection() {
             "ts": {"sequence": []}}),
     );
     let held = system(&world);
-    let exploration =
-        explore_model(&held, BOUND_POSITIONS, Limits::default(), || false).expect("explores");
+    let exploration = explore_model(&held, BOUND_POSITIONS, ExplorationLimits::default(), || {
+        false
+    })
+    .expect("explores");
     let Outcome::Exhaustive(stats) = &exploration.outcome else {
         panic!("an exhaustive run: {:?}", exploration.outcome);
     };

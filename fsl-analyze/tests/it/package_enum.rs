@@ -286,7 +286,10 @@ fn malformed_enumeration_rows_refuse_invalid_package() {
 fn run_members(ws: &Workspace, name: &str, members: &Value) -> (u8, Value) {
     let document = json!({"format": "native-run/1", "request": members});
     let path = ws.write(name, document.to_string().as_bytes());
-    match fsl_command::command::run(&path, &crate::analyze_cli_support::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::analyze_cli_support::Fr290,
+    )) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (
             error.category().exit_code(),

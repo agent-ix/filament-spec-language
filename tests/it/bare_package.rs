@@ -69,6 +69,7 @@ fn matrix(
     let usage = run(package, clause, &base)
         .0
         .expect("the base request evaluates")
+        .result()
         .usage;
     for (counter, value) in usage.entries() {
         if value == 0 {
@@ -147,21 +148,38 @@ fn the_bare_route_gives_the_results_and_charges_of_the_two_source_routes() {
                     right.unwrap_or_else(|failure| panic!("{what}: {failure:?}")),
                 );
                 for other in [&middle, &right] {
-                    assert_eq!(left.activation, other.activation, "{what}");
-                    assert_eq!(left.truth, other.truth, "{what}");
-                    assert_eq!(left.settlement, other.settlement, "{what}");
-                    assert_eq!(left.non_value, other.non_value, "{what}");
-                    assert_eq!(left.incomplete, other.incomplete, "{what}");
-                    assert_eq!(left.support, other.support, "{what}");
-                    assert_eq!(left.usage, other.usage, "{what}");
-                    assert_eq!(left.result_identity, other.result_identity, "{what}");
+                    assert_eq!(
+                        left.result().activation,
+                        other.result().activation,
+                        "{what}"
+                    );
+                    assert_eq!(left.result().truth, other.result().truth, "{what}");
+                    assert_eq!(
+                        left.result().settlement,
+                        other.result().settlement,
+                        "{what}"
+                    );
+                    assert_eq!(left.result().non_value, other.result().non_value, "{what}");
+                    assert_eq!(
+                        format!("{:?}", left.result().incomplete),
+                        format!("{:?}", other.result().incomplete),
+                        "{what}"
+                    );
+                    assert_eq!(left.result().support, other.result().support, "{what}");
+                    assert_eq!(left.result().usage, other.result().usage, "{what}");
+                    assert_eq!(
+                        left.result().result_identity,
+                        other.result().result_identity,
+                        "{what}"
+                    );
                     assert_eq!(format!("{left:?}"), format!("{other:?}"), "{what}");
                 }
                 assert_eq!(left_charges, middle_charges, "{what}");
                 assert_eq!(left_charges, right_charges, "{what}");
                 seen.insert(format!(
                     "{what:.10}/{:?}/{:?}",
-                    right.activation, right.truth
+                    right.result().activation,
+                    right.result().truth
                 ));
             }
             // The facts the evaluator reads are one value on every route.
@@ -262,9 +280,9 @@ fn a_shared_holds_node_is_one_atom_on_every_route() {
             let asked = evidence_request(package, &clause, None, 4);
             let (result, charges) = run(package, &clause, &asked);
             let result = result.expect("a result, no missing valuation of atom 0");
-            assert_eq!(result.truth, Some(Truth::True));
-            assert!(result.non_value.is_none());
-            outcomes.push((result.usage, charges));
+            assert_eq!(result.result().truth, Some(Truth::True));
+            assert!(result.result().non_value.is_none());
+            outcomes.push((result.result().usage, charges));
         }
         assert_eq!(outcomes[0], outcomes[1]);
         assert_eq!(outcomes[0], outcomes[2]);
@@ -343,8 +361,8 @@ fn a_handoff_directory_gives_a_bare_package_and_an_identity_file() {
     let asked = evidence_request(&evaluation, &due, None, 3);
     let (result, charges) = run(&evaluation, &due, &asked);
     let result = result.expect("a result from the bytes alone");
-    assert_eq!(result.activation, ActivationState::Active);
-    assert_eq!(result.truth, Some(Truth::True));
+    assert_eq!(result.result().activation, ActivationState::Active);
+    assert_eq!(result.result().truth, Some(Truth::True));
     assert!(!charges.is_empty());
 
     let file: Value = serde_json::from_slice(&files["identities.json"]).expect("JSON");
@@ -1006,14 +1024,12 @@ fn a_node_that_is_no_temporal_clause_is_unresolved_over_the_bare_package() {
     absent.ordinal += 1_000;
     for id in [other, absent] {
         let mut meter = super::temporal_package_route::unlimited();
-        let refused = evaluation
-            .evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                &id,
-                &asked,
-                &mut meter,
-            )
-            .map(|issued| issued.result().clone());
+        let refused = evaluation.evaluate_temporal_evidence(
+            &crate::support::observation_producer(),
+            &id,
+            &asked,
+            &mut meter,
+        );
         assert_eq!(
             super::temporal_package_route::cause(&refused.expect_err("refused")),
             "clause-root-unresolved"
@@ -1370,8 +1386,8 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
     let (replaced, _) = run(&package, &clause, &asked);
     let replaced = replaced.expect("the replaced interval evaluates");
     assert_ne!(
-        format!("{:?}", replaced.usage),
-        format!("{:?}", baseline.usage),
+        format!("{:?}", replaced.result().usage),
+        format!("{:?}", baseline.result().usage),
         "the replaced interval changes the work the call charges"
     );
     for source_route in [
@@ -1388,14 +1404,12 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
         .expect("emission"),
     ] {
         let mut meter = super::temporal_package_route::unlimited();
-        let refused = source_route
-            .evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                &clause,
-                &asked,
-                &mut meter,
-            )
-            .map(|issued| issued.result().clone());
+        let refused = source_route.evaluate_temporal_evidence(
+            &crate::support::observation_producer(),
+            &clause,
+            &asked,
+            &mut meter,
+        );
         let refused = refused.expect_err("the source differs from the bytes");
         assert_eq!(
             super::temporal_package_route::cause(&refused),
@@ -1534,7 +1548,7 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
             assert_eq!(middle_charges, right_charges, "{body}");
             outcomes.insert((
                 body.clone(),
-                format!("{:?}/{:?}", right.truth, right.settlement),
+                format!("{:?}/{:?}", right.result().truth, right.result().settlement),
             ));
         }
     }
@@ -1842,21 +1856,47 @@ fn the_view_the_constructors_and_the_writer_refuse_a_budget_one_short() {
     // them, then the retained Exact projection of every node. Measure those
     // steps on one ledger.
     use fsl_package::EvaluationWitnessSupplier;
+    let project_view = |budget: &mut NativeJoinBudget| {
+        let Ok(supplied) = fsl_package::SourceWitnessSupplier::new(&built.emission)
+            .supply(ample.admitted(), budget)
+        else {
+            return false;
+        };
+        let Some(identities) = supplied.identities else {
+            return false;
+        };
+        let Ok(rebound) = identities.validate_and_rebind(ample.admitted(), budget) else {
+            return false;
+        };
+        for node in &ample.admitted().resolved_graph().nodes {
+            let _ = ample
+                .admitted()
+                .project_exact_type(&node.node_id, &rebound, budget);
+            if budget.first_unpaid().is_some() {
+                return false;
+            }
+        }
+        true
+    };
     let mut view_measure = NativeJoinBudget::new(1 << 30, 1 << 30);
-    let rebound = fsl_package::SourceWitnessSupplier::new(&built.emission)
-        .supply(ample.admitted(), &mut view_measure)
-        .expect("the supplier joins its rows")
-        .identities
-        .expect("the source supplier holds identities")
-        .validate_and_rebind(ample.admitted(), &mut view_measure)
-        .expect("the reader validates the supplied identities");
-    for node in &ample.admitted().resolved_graph().nodes {
-        let _ = ample
-            .admitted()
-            .project_exact_type(&node.node_id, &rebound, &mut view_measure);
-    }
+    assert!(project_view(&mut view_measure));
     let view_need = view_measure.consumed();
     assert!(view_need.storage > 1);
+    let mut exact_view = NativeJoinBudget::new(view_need.work, view_need.storage);
+    assert!(
+        project_view(&mut exact_view),
+        "the measured view budget admits"
+    );
+    assert_eq!(exact_view.consumed(), view_need);
+    let mut one_short_work = NativeJoinBudget::new(view_need.work - 1, view_need.storage);
+    assert!(!project_view(&mut one_short_work));
+    assert_eq!(
+        one_short_work
+            .first_unpaid()
+            .expect("one short denies a native work charge")
+            .kind,
+        filament_contract_model::NativeJoinChargeKind::Work
+    );
     let limits = |work: u64, storage: u64| {
         fsl_package::V2ReadLimits::fixture()
             .with_work(work)
@@ -1868,9 +1908,12 @@ fn the_view_the_constructors_and_the_writer_refuse_a_budget_one_short() {
     maximum
         .evaluation_view()
         .expect("u64::MAX native-join bounds admit the evaluation view");
+    // Reader work and native-join work share V2ReadLimits::work. Give the
+    // read ample work so this boundary isolates the view's measured native
+    // storage pass; the work boundary above exercises that pass directly.
     let exact = built
-        .try_read_under(&built.emission, limits(view_need.work, view_need.storage))
-        .expect("the reader admits");
+        .try_read_under(&built.emission, limits(u64::MAX, view_need.storage))
+        .expect("the reader admits before the view uses its exact storage bound");
     assert!(exact.evaluation_view().is_ok());
     let zero_storage = built
         .try_read_under(&built.emission, limits(u64::MAX, 0))
@@ -1901,14 +1944,7 @@ fn the_view_the_constructors_and_the_writer_refuse_a_budget_one_short() {
         Err(other) => panic!("zero storage returned the wrong refusal: {other:?}"),
         Ok(_) => panic!("zero storage admitted the first positive join charge"),
     }
-    for (work, storage, code) in [
-        (view_need.work - 1, view_need.storage, Code::ExhaustedWork),
-        (
-            view_need.work,
-            view_need.storage - 1,
-            Code::ExhaustedStorage,
-        ),
-    ] {
+    for (work, storage, code) in [(u64::MAX, view_need.storage - 1, Code::ExhaustedStorage)] {
         let short = built
             .try_read_under(&built.emission, limits(work, storage))
             .expect("the reader admits before native view admission");

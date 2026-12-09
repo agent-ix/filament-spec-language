@@ -65,11 +65,13 @@ fn compile_with(
         .into_value();
     let checked = check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("the unit checks")
     .into_value();
@@ -269,18 +271,20 @@ const SUB: &str = "function sub using v(a: Int[0, 9], b: Int[0, 9]): Int[-9, 9] 
 
 /// What `run` returns for `call` over `unit`'s source, as the refusal.
 fn run_refusal(unit: &Unit, call: &Call, objects: &ObjectEnvironment) -> Box<RunRefusal> {
-    run(
-        identity(),
-        "fixture".to_owned(),
-        "bind.native",
-        unit.source.as_bytes(),
+    run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: identity(),
+            package_name: "fixture".to_owned(),
+            path: "bind.native",
+            bytes: unit.source.as_bytes(),
+        },
         &unit.packages,
         &unit.dependencies,
         SpineLimits::default(),
         call,
         objects,
         &Cancel::new(),
-    )
+    ))
     .expect_err("run refuses the call")
 }
 
@@ -826,18 +830,20 @@ fn tc_1053_step_7_binding_does_not_evaluate() {
     let occurrence = the_application(&unit, "plus", ScalarOperator::Add);
     let mut starved = call("plus", vec![arg("a", 4)]);
     starved.accounting = default_accounting(0);
-    let evaluated = run(
-        identity(),
-        "fixture".to_owned(),
-        "bind.native",
-        unit.source.as_bytes(),
+    let evaluated = run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: identity(),
+            package_name: "fixture".to_owned(),
+            path: "bind.native",
+            bytes: unit.source.as_bytes(),
+        },
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &unit.dependencies,
         SpineLimits::default(),
         &starved,
         &ObjectEnvironment::default(),
         &Cancel::new(),
-    )
+    ))
     .unwrap();
     let CallOutcome::Incomplete(incomplete) = evaluated else {
         panic!("run is incomplete at work_units, got {evaluated:?}");
@@ -963,18 +969,20 @@ fn tc_1053_step_1_a_unit_importing_a_library_binds() {
     let occurrence = the_application(&unit, "plus", ScalarOperator::Add);
     let request = call("plus", vec![arg("a", 4)]);
     assert_eq!(bound(&unit, &request, &occurrence).values(), [4, 1]);
-    let completed = run(
-        identity(),
-        "fixture".to_owned(),
-        "bind.native",
-        unit.source.as_bytes(),
+    let completed = run(crate::RunRequest::new(
+        crate::CompileUnit {
+            source: identity(),
+            package_name: "fixture".to_owned(),
+            path: "bind.native",
+            bytes: unit.source.as_bytes(),
+        },
         &unit.packages,
         &unit.dependencies,
         SpineLimits::default(),
         &request,
         &ObjectEnvironment::default(),
         &Cancel::new(),
-    );
+    ));
     assert!(completed.is_ok(), "{completed:?}");
 }
 

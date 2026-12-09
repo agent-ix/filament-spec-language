@@ -89,7 +89,7 @@ impl std::fmt::Debug for DeclaredUnit {
 
 /// The time units of one checked package's unit graph.
 #[derive(Clone, Default, Eq, PartialEq)]
-pub struct TimeUnits {
+pub(crate) struct TimeUnits {
     /// The base dimension node named `Time`, if the graph declares one.
     time: Option<NodeKey>,
     /// Base `Time` node of each selected package, keyed by its FSL owner name.
@@ -184,7 +184,7 @@ impl TimeUnits {
     /// declared dimension's spelling is read for FR-230's `Time` base.
     #[ix_trace_rs::string_edge]
     #[implements("FR-230-AC-5")]
-    pub fn new(
+    pub(crate) fn new(
         graph: &UnitGraph,
         spans: &BTreeMap<NodeKey, fsl_foundation::Span>,
         models: &[AdmittedModel],
@@ -349,7 +349,7 @@ impl TimeUnits {
     /// The exact scale from the time unit `name` to its root
     /// (`root = scale × name`), or why `name` is not a time unit, in
     /// FR-230's order.
-    pub fn scale(&self, name: &str) -> Result<&Rational, TimeUnitCause> {
+    pub(crate) fn scale(&self, name: &str) -> Result<&Rational, TimeUnitCause> {
         let owner_time = name
             .split_once("::")
             .and_then(|(owner, _)| self.time_dimensions.get(owner).cloned());
@@ -380,7 +380,7 @@ impl TimeUnits {
 
     /// The exact nominal dimension node for a successfully resolved time
     /// unit, used by the checked timed-model root.
-    pub fn dimension(&self, name: &str) -> Result<NodeKey, TimeUnitCause> {
+    pub(crate) fn dimension(&self, name: &str) -> Result<NodeKey, TimeUnitCause> {
         self.scale(name)?;
         let unit = self
             .units
@@ -398,7 +398,7 @@ impl TimeUnits {
     /// The time unit `name` as a conversion target: the reciprocal of its
     /// root scale. `Ok(None)` only if the scale is zero, which the unit
     /// graph refuses at admission (an invariant, not a refusal).
-    pub fn target(&self, name: &str) -> Result<Option<TimeScale>, TimeUnitCause> {
+    pub(crate) fn target(&self, name: &str) -> Result<Option<TimeScale>, TimeUnitCause> {
         let scale = self.scale(name)?;
         let dimension = self.dimension(name)?;
         let unit = self
@@ -484,7 +484,7 @@ impl TimeUnits {
     /// different owners"). Across an equivalence the value passes through
     /// the class root: `from`'s roots, times the size of its dimension's
     /// root in class roots, divided by the size of `to`'s.
-    pub fn convert(
+    pub(crate) fn convert(
         &self,
         magnitude: &Rational,
         from: &str,
@@ -684,7 +684,7 @@ pub(crate) fn rational(spelling: &str) -> Option<Rational> {
 
 /// A time unit as a conversion target ([`TimeUnits::target`]).
 #[derive(Clone, Eq, PartialEq)]
-pub struct TimeScale {
+pub(crate) struct TimeScale {
     /// `1 / scale` of the unit to its root.
     reciprocal: Rational,
     /// The exact nominal dimension node of this unit.
@@ -699,17 +699,17 @@ filament_semantic_value::debug_with_struct!(TimeScale, "TimeScale" { reciprocal:
 
 impl TimeScale {
     /// The unit's nominal dimension node.
-    pub fn dimension(&self) -> NodeKey {
+    pub(crate) fn dimension(&self) -> NodeKey {
         self.dimension.clone()
     }
 
     /// The unit's nominal node key.
-    pub fn unit(&self) -> NodeKey {
+    pub(crate) fn unit(&self) -> NodeKey {
         self.unit.clone()
     }
 
     /// Nominal dimension/unit nodes needed by this conversion target.
-    pub fn nominal_nodes(&self) -> &[TimeNominalNode] {
+    pub(crate) fn nominal_nodes(&self) -> &[TimeNominalNode] {
         &self.nominal_nodes
     }
 }

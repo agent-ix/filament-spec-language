@@ -1058,9 +1058,11 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
             object_rows,
             ["Q::FastQueue", "Q::SlowQueue"],
         ));
-        let emitted =
-            fsl_package::emit_checked(world.package(), fsl_package::EmitLimits::fixture())
-                .expect("the inherited subtype refinement emits");
+        let emitted = fsl_package::emit(
+            world.package(),
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("the inherited subtype refinement emits");
         let written: serde_json::Value =
             serde_json::from_slice(emitted.package().bytes()).expect("emitted package JSON");
         let nodes = written["semantic_graph"]["nodes"]

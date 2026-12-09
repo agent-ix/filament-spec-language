@@ -9,8 +9,8 @@ use fsl_replay::spine::{
     check, parse, refusal_or_fault, select, DependencyInput, ParseRequest, SpineLimits,
 };
 use fsl_replay::{
-    compile_package, compile_package_with_temporal_selections, CompileUnit, OutcomeDiagnostic,
-    OutcomeDocument, OutcomeLocus, ReplayLimits, ReplayRefusal, StageLimits,
+    compile_package, CompileUnit, OutcomeDiagnostic, OutcomeDocument, OutcomeLocus, ReplayLimits,
+    ReplayRefusal, StageLimits,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -69,11 +69,13 @@ fn checked_document(text: &str) -> (OutcomeDocument, String) {
     .into_value();
     let result = check(
         &parsed,
-        "diagnostics".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "diagnostics".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     );
     let document = OutcomeDocument::from_check(&result);
     let rendered = result
@@ -92,7 +94,7 @@ fn json(document: &OutcomeDocument) -> Value {
 }
 
 fn compile_diagnostic(text: &str, packages: &[&[u8]]) -> OutcomeDiagnostic {
-    let failure = compile_package(
+    let failure = compile_package(fsl_replay::CompileRequest::new(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "test:diagnostic-golden-compile"),
             package_name: "diagnostics".to_owned(),
@@ -104,7 +106,7 @@ fn compile_diagnostic(text: &str, packages: &[&[u8]]) -> OutcomeDiagnostic {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect_err("the targeted declaration refuses emission");
     let ReplayRefusal::Recompile { refusal, .. } = failure else {
         panic!("the source reaches the compiler: {failure:?}");
@@ -184,22 +186,24 @@ fn selecting_a_clock_keeps_the_temporal_declaration_emittable() {
             sequence_authority: "example-sequence".into(),
         },
     );
-    compile_package_with_temporal_selections(
-        CompileUnit {
-            source,
-            package_name: "diagnostics".to_owned(),
-            path: "diagnostics.native",
-            bytes: text.as_bytes(),
-        },
-        &fsl_model_intake::package_input([
-            crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-        ])
-        .expect("fixture model packages admit"),
-        &DependencyInput::default(),
-        &[selection],
-        StageLimits::default(),
-        ReplayLimits::default(),
-    )
+    compile_package(fsl_replay::CompileRequest {
+        temporal_selections: &[selection],
+        ..fsl_replay::CompileRequest::new(
+            CompileUnit {
+                source,
+                package_name: "diagnostics".to_owned(),
+                path: "diagnostics.native",
+                bytes: text.as_bytes(),
+            },
+            &fsl_model_intake::package_input([
+                crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
+            ])
+            .expect("fixture model packages admit"),
+            &DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        )
+    })
     .expect("the configured temporal declaration emits");
 }
 
@@ -383,7 +387,8 @@ fn refused_compile_fixture(name: &str) -> Value {
         serde_json::to_vec(&request).expect("encode request"),
     )
     .expect("write compile request");
-    fsl_command::command::compile(&request_path)
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&request_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
         .expect_err("the diagnostic source refuses")
         .value()
         .expect("the refusal has a structured envelope")

@@ -58,3 +58,28 @@ impl RouteDisposition {
 pub fn route(dispositions: &[RouteDisposition]) -> Vec<Option<&Candidate>> {
     dispositions.iter().map(RouteDisposition::target).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{route, RouteDisposition};
+    use crate::Candidate;
+    use fsl_foundation::BackendId;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-057-AC-6", "TC-155")]
+    fn route_disposition_forwards_only_the_supported_candidate() {
+        let candidate = Candidate::new(BackendId::new("en-1"));
+        let dispositions = [
+            RouteDisposition::Supported(candidate.clone()),
+            RouteDisposition::RequiresBound,
+            RouteDisposition::Unsupported,
+            RouteDisposition::InvalidRequest,
+        ];
+
+        assert_eq!(
+            route(&dispositions),
+            vec![Some(&candidate), None, None, None]
+        );
+    }
+}

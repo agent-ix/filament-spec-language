@@ -280,11 +280,13 @@ mod tests {
             .into_value();
         let checked = spine::check(
             &parsed,
-            "hybrid.native".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits.spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "hybrid.native".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits.spine,
+                &cancel,
+            ),
         )
         .unwrap()
         .into_value();

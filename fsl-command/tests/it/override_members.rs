@@ -125,7 +125,10 @@ fn write(directory: &Path, request: &Value) -> std::path::PathBuf {
 fn run_error(request: &Value, overrides: &RequestOverrides<'_>) -> Box<RunError> {
     let directory = tempfile::tempdir().unwrap();
     let path = write(directory.path(), request);
-    match command::run_with_overrides(&path, overrides, &Fr290) {
+    match command::run(&fsl_command::command::RunRequest {
+        overrides: *overrides,
+        ..fsl_command::command::RunRequest::new(&path, &Fr290)
+    }) {
         Ok(result) => panic!("{request} ran: {}", result.value),
         Err(error) => error,
     }
@@ -306,7 +309,9 @@ fn a_compile_refuses_what_it_never_reads() {
         &json!({"format": "native-compile/1",
             "request": {"models": [], "program": {"source": source()}}}),
     );
-    command::compile(&path).expect("the control compile completes");
+    command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the control compile completes");
     let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 5)]);
     let observation = BTreeMap::from([(Setting::ObservationInputBytes, 1)]);
     for (overrides, member) in [
@@ -325,7 +330,12 @@ fn a_compile_refuses_what_it_never_reads() {
             "observation.input_bytes",
         ),
     ] {
-        let error = command::compile_with_overrides(&path, &overrides).unwrap_err();
+        let error = command::compile(&fsl_command::command::CompileRequest {
+            overrides,
+            ..fsl_command::command::CompileRequest::new(&path)
+        })
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .unwrap_err();
         assert_unapplied(&error, "compile", member);
     }
 }
@@ -377,7 +387,10 @@ fn the_evidence_route_applies_each_evidence_setting() {
             directory.path(),
             &from_source("export_evidence", evidence()),
         );
-        if let Err(error) = command::run_with_overrides(&path, &overrides, &Fr290) {
+        if let Err(error) = command::run(&fsl_command::command::RunRequest {
+            overrides,
+            ..fsl_command::command::RunRequest::new(&path, &Fr290)
+        }) {
             let envelope = error.value().expect("a refusal envelope").to_string();
             assert!(
                 !envelope.contains("override cannot be applied"),
@@ -427,7 +440,10 @@ fn the_evidence_route_applies_the_compile_family_settings() {
             directory.path(),
             &from_source("export_evidence", evidence()),
         );
-        if let Err(error) = command::run_with_overrides(&path, &overrides, &Fr290) {
+        if let Err(error) = command::run(&fsl_command::command::RunRequest {
+            overrides,
+            ..fsl_command::command::RunRequest::new(&path, &Fr290)
+        }) {
             let envelope = error.value().expect("a refusal envelope").to_string();
             assert!(
                 !envelope.contains("override cannot be applied"),

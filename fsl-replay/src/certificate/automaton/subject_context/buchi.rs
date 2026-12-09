@@ -55,7 +55,7 @@ impl BuchiKeys {
     /// clause does not have (`"origin"` is the bounded monitor's);
     /// [`TranslationRefusal::Key`] when the context does not encode.
     #[implements("FR-338-AC-5")]
-    pub fn clause(
+    pub(crate) fn clause(
         clause: &CheckedTemporalClause,
         context: &StateContext,
         subject: SubjectKind,
@@ -64,7 +64,7 @@ impl BuchiKeys {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub fn clause_with_limits(
+    pub(crate) fn clause_with_limits(
         clause: &CheckedTemporalClause,
         context: &StateContext,
         subject: SubjectKind,
@@ -109,7 +109,7 @@ impl BuchiKeys {
     }
 
     /// The maximum canonical state-key byte length for this context.
-    pub fn max_key_bytes(&self) -> u64 {
+    pub(crate) fn max_key_bytes(&self) -> u64 {
         self.max_bytes
     }
 
@@ -123,7 +123,7 @@ impl BuchiKeys {
     /// for a safety branch, are a state this context would refuse.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
     #[implements("FR-259-AC-7")]
-    pub fn key(&self, state: &BuchiState) -> Result<AutomatonStateKey, KeyRefusal> {
+    pub(crate) fn key(&self, state: &BuchiState) -> Result<AutomatonStateKey, KeyRefusal> {
         let (form, phase, branch) = match state {
             BuchiState::Elementary(branch) => (BuchiForm::Origin, None, branch),
             BuchiState::Guarded(phase, branch) => (BuchiForm::Guarded, Some(*phase), branch),
@@ -158,7 +158,7 @@ impl BuchiKeys {
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-338-AC-5")]
     #[implements("FR-259-AC-7")]
-    pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BuchiState), KeyRefusal> {
+    pub(crate) fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BuchiState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
         })

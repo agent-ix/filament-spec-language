@@ -54,7 +54,7 @@ pub(super) fn run_in_scope(
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     let delay_weight = matches!(weight, Some(fsl_semantics::check::Weighting::Delay));
     let weight = match weight {
@@ -69,17 +69,17 @@ pub(super) fn run_in_scope(
                 | fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
         )
     ) {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let every = matches!(claim.scheduler, ProbScheduler::Every);
     if every && weight.is_some() && !claim.fairness.is_empty() {
         // FR-199 covers weighted MECs; weighted fair MECs have a separate
         // objective and are outside this route.
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let simulation = request.subject.simulation.clone();
     let Some(probabilistic) = simulation.input.source_probabilistic else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     let limits = request.limits;
     let subject = SubjectLimits {
@@ -142,7 +142,7 @@ pub(super) fn run_in_scope(
             // long-run form's shape: the form is not yet decided here.
             Ok((ProbBuild::Built(_), _))
             | Ok((ProbBuild::ActivationFrontier { .. }, _))
-            | Err(ProductRefusal::TimedFormShape { .. }) => not_yet(),
+            | Err(ProductRefusal::TimedFormShape { .. }) => not_yet(NOT_YET),
             Err(error) => build_refusal(error, subject),
         };
     }
@@ -164,7 +164,7 @@ pub(super) fn run_in_scope(
         ) {
             Ok((ProbBuild::Built(product), _)) => product,
             Ok((ProbBuild::Partial { .. }, _)) => return max_states_limit(&limits, subject),
-            Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
+            Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(NOT_YET),
             Ok((ProbBuild::Undefined(path), monitor)) => {
                 return undefined::run(
                     simulation.clone(),
@@ -214,7 +214,7 @@ pub(super) fn run_in_scope(
                     Ok((ProbBuild::Partial { .. }, _)) => {
                         return max_states_limit(&limits, subject);
                     }
-                    Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
+                    Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(NOT_YET),
                     Ok((ProbBuild::Built(_), _)) => return broken(),
                     Err(error) => return build_refusal(error, subject),
                 }
@@ -226,7 +226,7 @@ pub(super) fn run_in_scope(
         .iter()
         .any(|state| state.certificate_state.is_some())
     {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let kind = if every {
         ProductKind::Mdp
@@ -238,7 +238,7 @@ pub(super) fn run_in_scope(
             state.monitor.is_some() || state.accumulator.is_some() || state.pending.is_some()
         })
     {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     if let Some(weight) = weight {
         let rewards = product.edges.iter().map(|edge| edge.rewards.as_slice());
@@ -589,14 +589,14 @@ fn every_scheduler(
         cancel,
     } = request;
     let ProbForm::LongRunFraction { bound, .. } = &claim.form else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     let objective = match bound {
         Bound::AtLeast(_) => UnboundedObjective::Min,
         Bound::AtMost(_) => UnboundedObjective::Max,
     };
     let stopped = |error: UnboundedError| match error {
-        UnboundedError::MissingReward => not_yet(),
+        UnboundedError::MissingReward => not_yet(NOT_YET),
         other => unbounded_failure(other, limits, subject),
     };
     let weight = match &claim.form {
@@ -652,7 +652,7 @@ fn every_scheduler(
                 )
             }
             Err(FairProductError::Product(error)) => return stopped(error),
-            Err(_) => return not_yet(),
+            Err(_) => return super::broken(),
         }
     };
     if let Some(cause) = cancel.tripped() {
@@ -691,7 +691,7 @@ fn every_scheduler(
         // FR-412-AC-26 and FR-1041: each fair end component carries its own
         // independently checked gain-bias pair and staying policy.
         let Some(solution) = solution else {
-            return not_yet();
+            return not_yet(NOT_YET);
         };
         let Some(policy) = solution.component_policy.clone() else {
             return broken();
@@ -800,7 +800,8 @@ fn every_scheduler(
         // the fair extremum need not be attained by one (FR-411).
         match deterministic_policy_is_fair(product, &policy, *initial) {
             Ok(true) => {}
-            Ok(false) | Err(_) => return not_yet(),
+            Ok(false) => return not_yet(NOT_YET),
+            Err(_) => return super::broken(),
         }
     }
     let chain = induced_chain(product, &policy);
@@ -818,7 +819,7 @@ fn every_scheduler(
         Bound::AtMost(threshold) => induced > threshold,
     };
     if !refutes {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     // Only what the scheduler reaches belongs to the evidence.
     let mut reached = vec![false; product.states.len()];
@@ -906,14 +907,14 @@ fn every_scheduler(
             if matches!(action, ProductAction::TerminalStutter) {
                 continue;
             }
-            return not_yet();
+            return not_yet(NOT_YET);
         };
         let key = match candidate.key(binding, &product.states[state.index()].model) {
             Ok(key) => key,
             Err(error) => return document_failure(error, subject),
         };
         let Ok(schedule) = fsl_replay::Schedule::of(system, identity) else {
-            return not_yet();
+            return not_yet(NOT_YET);
         };
         spelled.push((
             fsl_eval::simulation::StateKey::from_canonical_bytes(key.as_bytes().to_vec()),
@@ -1094,7 +1095,7 @@ fn fair_randomized_refutation(
     let mut reached = vec![false; chain.states.len()];
     let mut pending = Vec::new();
     let [(_, _, initial)] = chain.initial.as_slice() else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     reached[initial.index()] = true;
     pending.push(*initial);
@@ -1159,11 +1160,11 @@ fn fair_randomized_refutation(
             fsl_eval::simulation::StateKey::from_canonical_bytes(state_key.as_bytes().to_vec());
         for (action, probability) in alternatives {
             let AnalyzerAction::Identity(identity) = action else {
-                return not_yet();
+                return not_yet(NOT_YET);
             };
             let schedule = match fsl_replay::Schedule::of(system, &identity) {
                 Ok(schedule) => schedule,
-                Err(_) => return not_yet(),
+                Err(_) => return super::broken(),
             };
             spelled.push((spelled_key.clone(), identity));
             distribution.push((fsl_replay::ProductAction::Identity(schedule), probability));
@@ -1183,7 +1184,7 @@ fn fair_randomized_refutation(
         }
     };
     let [first] = initial_model.as_slice() else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     let initial_key = match key(*initial, budget) {
         Ok(key) => key,

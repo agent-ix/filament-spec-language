@@ -161,7 +161,8 @@ pub(super) fn assert_tuple_evaluator_parity(
         .iter()
         .zip(descriptor.executions())
         .map(|(system, (_, operation))| {
-            let operation = fsl_semantics::check::operation_text(operation);
+            let operation = fsl_semantics::check::operation_text(operation)
+                .expect("checked operation identity encodes");
             let operation = operation.as_str();
             system
                 .try_initial()
@@ -1428,8 +1429,11 @@ fn relation_emission_retains_exact_execution_clause_joins() {
         .iter()
         .chain(&constraints)
         .all(|key| !actual.contains(key)));
-    let emission = fsl_package::emit_checked(&source, fsl_package::EmitLimits::fixture())
-        .expect("genuine source emits");
+    let emission = fsl_package::emit(
+        &source,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("genuine source emits");
     let wire: Value = serde_json::from_slice(emission.package().bytes()).expect("emitted JSON");
     let relation = wire["semantic_graph"]["nodes"]
         .as_array()

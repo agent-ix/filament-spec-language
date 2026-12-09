@@ -403,8 +403,11 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
 
     let fixture = fixture_for_template_with_event(2, None, "Refund", true);
     let source = system(&fixture);
-    let emission = fsl_package::emit_checked(&fixture.package, EmitLimits::fixture())
-        .expect("the checked protocol emits");
+    let emission = fsl_package::emit(
+        &fixture.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the checked protocol emits");
     let read = fsl_package::read_evaluation_emission(
         &fixture.package,
         &emission,
@@ -530,8 +533,11 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 
     let fixture = fixture_for_template_with_event(2, None, "Refund", true);
-    let emission = fsl_package::emit_checked(&fixture.package, EmitLimits::fixture())
-        .expect("the checked protocol emits");
+    let emission = fsl_package::emit(
+        &fixture.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the checked protocol emits");
     let read = fsl_package::read_evaluation_emission(
         &fixture.package,
         &emission,

@@ -42,6 +42,7 @@ path = "tests/it/main.rs"
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unreachable_pub = "deny"
 # FR-063: `seam_probe` is the `RUSTFLAGS`-set `--cfg` `xtask
 # seam-probe` builds this crate under (as a dependency of `fsl-semantics` and
 # every crate above it): it adds `Expression::__SeamProbe`, a probe-only
