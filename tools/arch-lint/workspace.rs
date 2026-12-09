@@ -242,7 +242,6 @@ pub fn with_index<T>(index: Arc<SourceIndex>, f: impl FnOnce() -> T) -> T {
 }
 
 /// Whether this thread has the shared source snapshot for `workspace_root`.
-#[implements("FR-064-AC-11")]
 pub fn has_shared_index(workspace_root: &Path) -> bool {
     active_index(workspace_root).is_some()
 }

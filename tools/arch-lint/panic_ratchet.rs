@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
-use syn::visit::Visit;
+use syn::{ext::IdentExt, visit::Visit};
 
 const CRATES: [&str; 6] = [
     "fsl-semantics",
@@ -235,7 +235,7 @@ impl<'ast> Visit<'ast> for SiteCounter {
     }
 
     fn visit_expr_method_call(&mut self, expression: &'ast syn::ExprMethodCall) {
-        match expression.method.to_string().as_str() {
+        match expression.method.unraw().to_string().as_str() {
             "unwrap" => self.counts.increment("unwrap_used"),
             "expect" => self.counts.increment("expect_used"),
             _ => {}
@@ -507,9 +507,25 @@ mod tests {
     }
 
     #[test]
+    fn raw_unwrap_site_is_rejected_by_count_comparison() {
+        assert_new_site_fails(
+            "fn f(value: Option<u8>) { let _ = value.r#unwrap(); }",
+            "unwrap_used",
+        );
+    }
+
+    #[test]
     fn new_expect_site_is_rejected_by_count_comparison() {
         assert_new_site_fails(
             "fn f(value: Option<u8>) { let _ = value.expect(\"ok\"); }",
+            "expect_used",
+        );
+    }
+
+    #[test]
+    fn raw_expect_site_is_rejected_by_count_comparison() {
+        assert_new_site_fails(
+            "fn f(value: Option<u8>) { let _ = value.r#expect(\"ok\"); }",
             "expect_used",
         );
     }
