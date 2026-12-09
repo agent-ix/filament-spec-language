@@ -54,20 +54,15 @@ use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
 use crate::counter::{declarations_in, declarations_with_model_profile, unit_text_in, UNLIMITED};
 use crate::shared_world::ModelDocuments;
 
+#[allow(
+    dead_code,
+    reason = "the fixtures are shared by split integration test binaries that each use part of them"
+)]
+#[path = "../support/model_instances_fixtures.rs"]
+mod model_instances_fixtures;
+pub(crate) use model_instances_fixtures::{hex_key, ident, key, typed_key, with_identity, PACKAGE};
+
 mod recording_root;
-
-pub(crate) const PACKAGE: &str = "test/things";
-
-pub(crate) fn ident(suffix: &str) -> String {
-    format!("ix://{PACKAGE}/{suffix}")
-}
-
-fn key(suffix: &str) -> DeclarationKey {
-    DeclarationKey {
-        package: PACKAGE.to_owned(),
-        node: ident(suffix),
-    }
-}
 
 fn origin(identity: &str) -> Json {
     json!({"generated": {"generatorIdentity": identity, "generatorVersion": "1.0.0",
@@ -2649,12 +2644,6 @@ fn analyze_over_pets(name: &str, body: &str, item: Json) -> crate::analyze_cli_s
     ))
 }
 
-/// `reference` with `identity` as its written identity.
-pub(crate) fn with_identity(mut reference: Json, identity: &str) -> Json {
-    reference["identity"] = json!(identity);
-    reference
-}
-
 /// FR-125 "Instancing"'s written binding of the key `l`: `Thing`'s universe,
 /// the admitted type `Lamp` and the key.
 pub(crate) fn the_admitted_lamp() -> Json {
@@ -2671,19 +2660,6 @@ pub(crate) fn the_admitted_lamp() -> Json {
             "path": ["model", "object_type", "ix://test/things/Thing"]
         }
     })
-}
-
-/// `reference` as graph evidence writes it: FSpec FR-181 typed canonical
-/// form, whose identity is the lowercase hex of the key's UTF-8 bytes.
-pub(crate) fn typed_key(mut reference: Json) -> Json {
-    let identity = reference["identity"].as_str().expect("an identity");
-    reference["identity"] = json!(hex_key(identity));
-    reference
-}
-
-/// The lowercase hex of `key`'s UTF-8 bytes.
-pub(crate) fn hex_key(key: &str) -> String {
-    key.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// FR-125 "Instancing", FR-181: the HP-5 witness of `v: M::Thing` names the

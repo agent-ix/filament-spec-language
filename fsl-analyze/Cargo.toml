@@ -134,6 +134,38 @@ name = "it_refinement_cx1"
 path = "tests/it_refinement_cx1.rs"
 
 [[test]]
+name = "it_package"
+path = "tests/it/package_binary.rs"
+
+[[test]]
+name = "it_oracle"
+path = "tests/it/oracle_binary.rs"
+
+[[test]]
+name = "it_state_graph"
+path = "tests/it/state_graph_binary.rs"
+
+[[test]]
+name = "it_timed"
+path = "tests/it/timed_binary.rs"
+
+[[test]]
+name = "it_zone"
+path = "tests/it/zone_binary.rs"
+
+[[test]]
+name = "it_protocol"
+path = "tests/it/protocol_binary.rs"
+
+[[test]]
+name = "it_statistical"
+path = "tests/it/statistical_binary.rs"
+
+[[test]]
+name = "it_hyper"
+path = "tests/it/hyper_binary.rs"
+
+[[test]]
 name = "external_oracle"
 path = "tests/external_oracle.rs"
 test = false
