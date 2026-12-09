@@ -5906,7 +5906,7 @@ where
     /// the monitor, then coalesce it with an existing state of the same key
     /// or add it to the frontier. A state whose letter is undefined or whose
     /// monitor rejects is added as the run's first bad state.
-    #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
+    #[implements("FR-126-AC-26", "FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
     #[implements("FR-621-AC-37")]
     fn create(
         &mut self,
@@ -5972,7 +5972,7 @@ where
                 transition.clone(),
             ));
         }
-        let (node, add_known) = match admission {
+        let (mut node, add_known) = match admission {
             CandidateAdmission::Existing(_target) if bad.is_none() => {
                 self.product_identity_scratch = product_identity;
                 return Ok(());

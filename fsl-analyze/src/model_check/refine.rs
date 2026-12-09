@@ -2323,7 +2323,7 @@ impl Run<'_, '_> {
             };
             self.initial_positions.push(at);
         }
-        drive_fifo(|| {
+        drive_fifo(|| -> Result<bool, End> {
             let Some(at) = self
                 .queue
                 .pop_front()
@@ -2745,7 +2745,7 @@ impl Run<'_, '_> {
 
     /// The index of the product state of `node`: the one with its key if it
     /// exists, else the new one.
-    #[implements("FR-101-AC-2", "FR-126-AC-33")]
+    #[implements("FR-101-AC-2", "FR-126-AC-26", "FR-126-AC-33")]
     #[implements("FR-621-AC-37")]
     fn create(
         &mut self,

@@ -556,7 +556,7 @@ impl Exploration<'_, '_, '_> {
                 .map_err(ModelCheckRefusal::SpillStorage)?;
             return self.finish(walk);
         }
-        drive_fifo(|| {
+        drive_fifo(|| -> Result<bool, ModelCheckRefusal> {
             let Some(at) = walk
                 .queue
                 .pop_front()
@@ -584,6 +584,7 @@ impl Exploration<'_, '_, '_> {
     /// Label and expand node `at`.
     #[implements(
         "FR-101-AC-1",
+        "FR-126-AC-26",
         "FR-126-AC-32",
         "FR-167-AC-7",
         "FR-168-AC-11",
