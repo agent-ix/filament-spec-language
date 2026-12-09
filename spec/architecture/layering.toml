@@ -23,7 +23,6 @@ external = [
     "filament-plugin-host",
     "filament-semantic-value",
     "filament-specification-qualification",
-    "filament-observation",
     "filament-verification-contracts",
     "filament-walk",
     "fsl-aot",
@@ -403,6 +402,18 @@ exact_normal = [
     "serde_json",
     "thiserror",
 ]
+
+[[module_rules]]
+name = "fsl-semantics"
+plan = "spec/architecture/semantics-module-direction.toml"
+upward = 21
+sideways = 0
+
+[[module_rules]]
+name = "fsl-replay"
+plan = "spec/architecture/replay-split.toml"
+upward = 126
+sideways = 11
 
 [[packages]]
 name = "fsl-route"

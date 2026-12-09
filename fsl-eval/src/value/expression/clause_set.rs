@@ -185,7 +185,7 @@ pub(crate) trait ClauseSetPolicy {
         let mut named = BTreeSet::new();
         for (name, _) in clauses {
             if !named.insert(name) {
-                return Err(InputRefusal::DuplicateClause(name.to_string()).into());
+                return Err(InputRefusal::DuplicateClause(name.render_double_colon()).into());
             }
         }
         Ok(())

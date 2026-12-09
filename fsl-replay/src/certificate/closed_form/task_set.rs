@@ -13,7 +13,7 @@ use filament_exact::{Identifier, Rational};
 use fsl_foundation::diagnostic::Code;
 
 use crate::certificate::closed_form::outcome::ClosedFormAnalysis;
-use crate::identity::QualifiedName;
+use fsl_foundation::QualifiedName;
 
 /// How a task's jobs arrive (RT-1).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -147,7 +147,10 @@ pub enum TimeMember {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TaskSetRefusal {
     /// The task set declares no task.
-    #[error("invalid_timed_model/invalid-task-set: task set {task_set} declares no task")]
+    #[error(
+        "invalid_timed_model/invalid-task-set: task set {task_set} declares no task",
+        task_set = .task_set.render_dotted()
+    )]
     Empty {
         /// The task set.
         task_set: QualifiedName,

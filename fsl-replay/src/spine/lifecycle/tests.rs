@@ -18,10 +18,10 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_cst::Limits as SourceLimits;
-use fsl_eval::value::QualifiedName;
 use fsl_foundation::diagnostic::{
     LimitExceeded, LimitKind as FoundationKind, StageFailure, Staged,
 };
+use fsl_foundation::QualifiedName;
 use fsl_foundation::{Code, Setting, SourceIdentity};
 use fsl_package::{read_import_view, AdmittedPackages};
 use fsl_semantics::library::LibraryName;

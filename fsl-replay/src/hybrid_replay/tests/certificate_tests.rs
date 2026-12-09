@@ -1542,7 +1542,10 @@ fn a_witness_settles_a_not_exact_provider_refutation() {
         &witness(vec![grow_dwell(9)]),
         u64::MAX,
     );
-    assert!(matches!(accepted.value.native_value(), TerminalValue::Refuted));
+    assert!(matches!(
+        accepted.value.native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(
         accepted.counterexample.as_ref().map(|found| &found.kind),
         Some(&HybridCounterexampleKind::Formula)
@@ -1629,8 +1632,12 @@ fn provider_witness_retention_denial_is_not_relabelled_as_work_exhaustion() {
     let claim = claim(&unit, "Below");
     let trace = one_state(&unit, "Below", 0, &[("v", "1")]);
     let model = &unit.hybrid_models()[claim.model.get()];
-    let certificate = read_certificate(model, Expect::Witness(&trace), &witness(vec![grow_dwell(8)]))
-        .expect("readable witness");
+    let certificate = read_certificate(
+        model,
+        Expect::Witness(&trace),
+        &witness(vec![grow_dwell(8)]),
+    )
+    .expect("readable witness");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: u64::MAX,

@@ -14,7 +14,7 @@
 //! no display text and no ambient state, so equal inputs give equal routes.
 //! It has no preference order among candidates and never chooses one:
 //! FR-290 settles `supported` only for an item with exactly one candidate,
-//! so [`Disposition::Supported`] carries that one candidate and routing
+//! so [`RouteDisposition::Supported`] carries that one candidate and routing
 //! forwards it unchanged.
 
 use crate::Candidate;
@@ -22,7 +22,7 @@ use crate::Candidate;
 /// One item's settled disposition, as `negotiate_*` produced it (the
 /// FR-331 `dispositions` values), in the item's request order.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Disposition {
+pub enum RouteDisposition {
     /// `supported`, settled by the arm of the item's one candidate, which
     /// this variant carries.
     Supported(Candidate),
@@ -37,15 +37,15 @@ pub enum Disposition {
     InvalidRequest,
 }
 
-impl Disposition {
+impl RouteDisposition {
     /// The item's routing target: its one candidate when `supported`, and
     /// no target otherwise.
     pub fn target(&self) -> Option<&Candidate> {
         match self {
-            Disposition::Supported(candidate) => Some(candidate),
-            Disposition::RequiresBound | Disposition::Unsupported | Disposition::InvalidRequest => {
-                None
-            }
+            RouteDisposition::Supported(candidate) => Some(candidate),
+            RouteDisposition::RequiresBound
+            | RouteDisposition::Unsupported
+            | RouteDisposition::InvalidRequest => None,
         }
     }
 }
@@ -55,6 +55,6 @@ impl Disposition {
 ///
 /// Each item's target depends only on its own disposition, so an item with
 /// no target never affects another item's route.
-pub fn route(dispositions: &[Disposition]) -> Vec<Option<&Candidate>> {
-    dispositions.iter().map(Disposition::target).collect()
+pub fn route(dispositions: &[RouteDisposition]) -> Vec<Option<&Candidate>> {
+    dispositions.iter().map(RouteDisposition::target).collect()
 }

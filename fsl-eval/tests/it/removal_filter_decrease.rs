@@ -7,7 +7,8 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{Integer, Meter, Outcome, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     CheckCause, MeasureObligation, PackageDeclarations, SemanticCheckRefusal,

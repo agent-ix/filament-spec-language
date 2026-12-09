@@ -1347,23 +1347,23 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                             .map_err(|_| Error::Unsupported)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let (choices, _) = digital_tie_choices(
-                    self.system,
-                    self.timed,
-                    self.claim,
-                    &watch,
-                    self.binding.as_ref(),
-                    &here,
-                    &self.caps,
-                    self.scale,
-                    self.window,
-                    self.limits,
-                    self.cancel,
-                    self.meter,
-                    self.storage,
-                    &mut captured,
-                    &mut queue,
-                    &|state, work| {
+                let (choices, _) = digital_tie_choices(DigitalTieChoicesRequest {
+                    system: self.system,
+                    timed: self.timed,
+                    claim: self.claim,
+                    watch: &watch,
+                    binding: self.binding.as_ref(),
+                    current: &here,
+                    caps: &self.caps,
+                    scale: self.scale,
+                    deadline: self.window,
+                    limits: self.limits,
+                    cancel: self.cancel,
+                    meter: self.meter,
+                    storage: self.storage,
+                    reached: &mut captured,
+                    pending: &mut queue,
+                    key_of: &|state, work: &mut window::Arithmetic<'_>| {
                         digital_key(
                             self.system,
                             self.timed,
@@ -1375,7 +1375,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                             Some(&mut *work),
                         )
                     },
-                )?;
+                })?;
                 if choices.len() != names.len() {
                     return Err(Error::Malformed);
                 }
@@ -1449,24 +1449,24 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                                 .map_err(|_| Error::Unsupported)
                         })
                         .collect::<Result<Vec<_>, _>>()?;
-                    let (choice, _) = digital_conditioned_race(
-                        Some(&mut positive),
-                        self.system,
-                        self.timed,
-                        self.claim,
-                        &watch,
-                        self.binding.as_ref(),
-                        &racers,
-                        &self.caps,
-                        self.scale,
-                        self.window,
-                        self.limits,
-                        self.cancel,
-                        self.meter,
-                        self.storage,
-                        &mut captured,
-                        &mut queue,
-                        &|state, work| {
+                    let (choice, _) = digital_conditioned_race(DigitalConditionedRaceRequest {
+                        positive_targets: Some(&mut positive),
+                        system: self.system,
+                        timed: self.timed,
+                        claim: self.claim,
+                        watch: &watch,
+                        binding: self.binding.as_ref(),
+                        racers: &racers,
+                        caps: &self.caps,
+                        scale: self.scale,
+                        deadline: self.window,
+                        limits: self.limits,
+                        cancel: self.cancel,
+                        meter: self.meter,
+                        storage: self.storage,
+                        reached: &mut captured,
+                        pending: &mut queue,
+                        key_of: &|state, work: &mut window::Arithmetic<'_>| {
                             digital_key(
                                 self.system,
                                 self.timed,
@@ -1478,7 +1478,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                                 Some(&mut *work),
                             )
                         },
-                    )?;
+                    })?;
                     if !choice.is_empty() {
                         kernels.push((names, choice));
                     }

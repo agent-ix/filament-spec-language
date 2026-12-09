@@ -25,11 +25,11 @@ mod monitor_row;
 mod parity;
 mod plugin_invariance;
 mod prove_row;
-mod runtime_authority;
-#[path = "../../../tests/support/replay_source_documents.rs"]
-pub(crate) mod replay_source_documents;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
+#[path = "../../../tests/support/replay_source_documents.rs"]
+pub(crate) mod replay_source_documents;
+mod runtime_authority;
 mod s2_clock_quantity_type_positions;
 mod support;
 mod temporal_clock_identity;

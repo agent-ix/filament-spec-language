@@ -8,8 +8,8 @@ use fsl_foundation::BackendId;
 use fsl_replay::{
     read_backend_provider_envelope, BackendProviderSource, CallSiteRefusal, DeclineCode,
     EvaluatedValue, InconclusiveCause, InputArmResult, ProofRefusalCause, ReplayRefusal,
-    ReplayResult, ReportedInconclusiveCause, RequestIndex, TerminalRecord, TerminalValue, Verdict,
-    WitnessArmResult, WitnessCheck,
+    ReplayResult, ReplayResultVerdict, ReportedInconclusiveCause, RequestIndex, TerminalRecord,
+    TerminalValue, WitnessArmResult, WitnessCheck,
 };
 use ix_trace_rs::trace;
 
@@ -112,8 +112,8 @@ fn refuted_record_requires_replay_and_backend_evidence() {
 #[test]
 fn non_violating_replay_is_refused() {
     let replay = ReplayResult::Witness(WitnessArmResult::settle(
-        fsl_replay::Verdict::from_category(Category::Success),
-        fsl_replay::Verdict::from_category(Category::Success),
+        fsl_replay::ReplayResultVerdict::from_category(Category::Success),
+        fsl_replay::ReplayResultVerdict::from_category(Category::Success),
         Category::Success,
         Some(EvaluatedValue::Boolean(true)),
         fsl_replay::WitnessCheck::Agrees(None),
@@ -137,8 +137,8 @@ fn non_violating_replay_is_refused() {
 #[trace("TC-773", "FR-289-AC-3")]
 #[test]
 fn inconclusive_witness_replay_cannot_refute() {
-    let violation = Verdict::from_category(Category::Violation);
-    let success = Verdict::from_category(Category::Success);
+    let violation = ReplayResultVerdict::from_category(Category::Violation);
+    let success = ReplayResultVerdict::from_category(Category::Success);
     for (replayed, value) in [
         (success, Some(EvaluatedValue::Boolean(false))),
         (violation, None),
@@ -165,7 +165,7 @@ fn inconclusive_witness_replay_cannot_refute() {
 #[trace("TC-773", "FR-289-AC-3")]
 #[test]
 fn violating_input_arm_cannot_refute() {
-    let violation = Verdict::from_category(Category::Violation);
+    let violation = ReplayResultVerdict::from_category(Category::Violation);
     let replay = ReplayResult::Input(InputArmResult::settle(
         violation,
         violation,
@@ -358,8 +358,8 @@ fn a_call_site_fault_built_through_the_facade_settles_failed() {
 
 fn input_replay(replayed: Category, value: Option<EvaluatedValue>) -> ReplayResult {
     ReplayResult::Input(InputArmResult::settle(
-        Verdict::from_category(Category::Violation),
-        Verdict::from_category(replayed),
+        ReplayResultVerdict::from_category(Category::Violation),
+        ReplayResultVerdict::from_category(replayed),
         replayed,
         value,
         WitnessCheck::Agrees(None),
@@ -596,8 +596,8 @@ fn plugin_inconclusive_refuses_fsl_only_causes() {
         RequestIndex::new(0),
         plugin(),
         InconclusiveCause::ReplayParity(fsl_replay::DisagreementCause::NoValue {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
         }),
     );
     let parity = parity.unwrap_err();
@@ -612,8 +612,14 @@ fn plugin_inconclusive_refuses_fsl_only_causes() {
     else {
         panic!("the original native replay-parity cause must be returned");
     };
-    assert_eq!(proved, Verdict::from_category(Category::Violation));
-    assert_eq!(replayed, Verdict::from_category(Category::Violation));
+    assert_eq!(
+        proved,
+        ReplayResultVerdict::from_category(Category::Violation)
+    );
+    assert_eq!(
+        replayed,
+        ReplayResultVerdict::from_category(Category::Violation)
+    );
     let kept = TerminalRecord::from_plugin_inconclusive(
         RequestIndex::new(0),
         plugin(),
@@ -631,8 +637,8 @@ fn plugin_inconclusive_refuses_fsl_only_causes() {
 #[trace("TC-773", "FR-289-AC-8")]
 #[test]
 fn reproduced_non_violation_settles_failed() {
-    let success = Verdict::from_category(Category::Success);
-    let violation = Verdict::from_category(Category::Violation);
+    let success = ReplayResultVerdict::from_category(Category::Success);
+    let violation = ReplayResultVerdict::from_category(Category::Violation);
     // Both verdicts agree on success; and verdicts agree on violation but the
     // arm's category is success (the category guard alone stops `refuted`).
     for (proved, replayed) in [(success, success), (violation, violation)] {

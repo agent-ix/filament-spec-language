@@ -1304,7 +1304,7 @@ fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
         .values()
         .next()
         .expect("actual original control key");
-    let text = serde_json::to_string(&fsl_foundation::node_wire::NodeId(expected.clone()))
+    let text = serde_json::to_string(&fsl_foundation::node_wire::WireNodeId(expected.clone()))
         .expect("prepare genuine raw node fixture outside reader");
     let locus = NativeJoinLocus {
         source: NativeJoinLocusSource::AdapterRow(5),
@@ -1865,9 +1865,10 @@ fn native_prefix_node_text_source_package_roundtrip_and_original_first_denial() 
                     .values()
                     .find(|key| *key == package_key)
                     .expect("genuine emitted package control retains its original source key");
-                let expected =
-                    serde_json::to_string(&fsl_foundation::node_wire::NodeId(source_key.clone()))
-                        .expect("existing shared node wire fixture outside new owner boundary");
+                let expected = serde_json::to_string(&fsl_foundation::node_wire::WireNodeId(
+                    source_key.clone(),
+                ))
+                .expect("existing shared node wire fixture outside new owner boundary");
                 let locus = NativeJoinLocus {
                     source: NativeJoinLocusSource::AdapterRow(9),
                     form: "original-deciding-element-node-text",
@@ -1947,7 +1948,7 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                 .find(|candidate| *candidate == key)
                 .expect("actual package key belongs to the checked protocol");
             let expected_node =
-                serde_json::to_string(&fsl_foundation::node_wire::NodeId(source_key.clone()))
+                serde_json::to_string(&fsl_foundation::node_wire::WireNodeId(source_key.clone()))
                     .expect("existing original structural node codec");
             for (system, allowance) in [(source, source_budget), (package, package_budget)] {
                 let locus = NativeJoinLocus {

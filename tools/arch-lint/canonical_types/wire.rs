@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-272-AC-6 to AC-9: the wire rules of `cargo xtask canonical-types`.
+//! FR-272-AC-6 to AC-9: the wire rules of `arch-lint canonical-types`.
 //!
 //! One file's visit finds the string literals that equal a native format
 //! label, the `json!` objects that write a transition identity or a State
@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
-use arch_lint::walk;
+use crate::walk;
 use ix_trace_rs::implements;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::visit::Visit;
@@ -223,7 +223,7 @@ fn entries(body: &TokenStream) -> Vec<Vec<TokenTree>> {
     entries
 }
 
-fn string_of(tree: &TokenTree) -> Option<String> {
+pub(super) fn string_of(tree: &TokenTree) -> Option<String> {
     let TokenTree::Literal(literal) = tree else {
         return None;
     };

@@ -210,7 +210,7 @@ struct FileCounts {
 /// Command intake ceiling that stopped selected-file processing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub enum LimitKind {
+pub enum IntakeLimitKind {
     /// Per-file or remaining aggregate byte ceiling.
     FileBytes,
     /// A request file exceeded its caller's configured ceiling.
@@ -246,7 +246,7 @@ pub enum LimitKind {
     },
 }
 
-impl LimitKind {
+impl IntakeLimitKind {
     /// Stable field spelling in command results.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -258,7 +258,7 @@ impl LimitKind {
     }
 }
 
-impl std::fmt::Display for LimitKind {
+impl std::fmt::Display for IntakeLimitKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
@@ -305,7 +305,7 @@ pub struct RequirementResults {
 pub struct CompileOutcome {
     artifact: CompileArtifact,
     document: fsl_replay::OutcomeDocument,
-    handoff_compiled: Option<crate::emit_checked_v2::Compiled>,
+    handoff_compiled: Option<crate::emit_checked_v2::EmittedCheckedV2>,
     handoff_temporal_selections: Vec<crate::emit_checked_v2::ClockSelection>,
     sources: crate::Sources,
 }
@@ -1049,7 +1049,7 @@ pub enum RunCause {
     },
     /// A command intake ceiling stopped the request.
     #[error("{0} limit exceeded")]
-    Limit(LimitKind),
+    Limit(IntakeLimitKind),
     /// Existing IR identifier validation failed.
     #[error("{message}")]
     Identifier {
@@ -1734,19 +1734,19 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
         Read::Output(_) => Code::OutputFailure,
         Read::Evaluation(_) | Read::Meaning(AnalyzeMeaningError::Utf8(_)) => Code::RuntimeInvariant,
         Read::SourceTarget(error) => match error.as_ref() {
-            fsl_replay::value_check::Selection::Fault(_) => Code::RuntimeInvariant,
-            fsl_replay::value_check::Selection::MissingNode => Code::UnsupportedConstruct,
-            fsl_replay::value_check::Selection::NoForm => Code::InvalidResult,
+            fsl_replay::value_check::ValueCheckSelection::Fault(_) => Code::RuntimeInvariant,
+            fsl_replay::value_check::ValueCheckSelection::MissingNode => Code::UnsupportedConstruct,
+            fsl_replay::value_check::ValueCheckSelection::NoForm => Code::InvalidResult,
         },
         Read::PackageTarget(error) => match error.as_ref() {
             fsl_replay::value_check::PackageSelection::Selection(
-                fsl_replay::value_check::Selection::Fault(_),
+                fsl_replay::value_check::ValueCheckSelection::Fault(_),
             ) => Code::RuntimeInvariant,
             fsl_replay::value_check::PackageSelection::Selection(
-                fsl_replay::value_check::Selection::NoForm,
+                fsl_replay::value_check::ValueCheckSelection::NoForm,
             ) => Code::InvalidResult,
             fsl_replay::value_check::PackageSelection::Selection(
-                fsl_replay::value_check::Selection::MissingNode,
+                fsl_replay::value_check::ValueCheckSelection::MissingNode,
             )
             | fsl_replay::value_check::PackageSelection::Unread(_)
             | fsl_replay::value_check::PackageSelection::UnresolvedRequirementHolder => {
@@ -2851,19 +2851,19 @@ impl RunError {
 
     fn outcome_message(&self) -> String {
         match &self.cause {
-            RunCause::Limit(LimitKind::RequestBytes { maximum }) => {
+            RunCause::Limit(IntakeLimitKind::RequestBytes { maximum }) => {
                 format!("request_bytes limit {maximum} exceeded; raise --request-bytes")
             }
-            RunCause::Limit(LimitKind::DependentBytes { maximum }) => {
+            RunCause::Limit(IntakeLimitKind::DependentBytes { maximum }) => {
                 format!("dependent_bytes limit {maximum} exceeded; raise --dependent-bytes")
             }
-            RunCause::Limit(LimitKind::FixedRequestBytes { maximum }) => {
+            RunCause::Limit(IntakeLimitKind::FixedRequestBytes { maximum }) => {
                 format!("request_bytes limit {maximum} exceeded")
             }
-            RunCause::Limit(LimitKind::FixedDependentBytes { maximum }) => {
+            RunCause::Limit(IntakeLimitKind::FixedDependentBytes { maximum }) => {
                 format!("dependent_bytes limit {maximum} exceeded")
             }
-            RunCause::Limit(LimitKind::SelectedFiles {
+            RunCause::Limit(IntakeLimitKind::SelectedFiles {
                 category,
                 requested,
                 remaining,
@@ -2910,7 +2910,7 @@ fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
         error,
     })?;
     if bytes.len() > limit {
-        return Err(RunCause::Limit(LimitKind::FileBytes));
+        return Err(RunCause::Limit(IntakeLimitKind::FileBytes));
     }
     Ok(bytes)
 }
@@ -2939,7 +2939,7 @@ impl Intake<'_> {
 
     fn additional_file(&mut self) -> Result<()> {
         if self.additional_files == 0 {
-            return Err(RunCause::Limit(LimitKind::SelectedFiles {
+            return Err(RunCause::Limit(IntakeLimitKind::SelectedFiles {
                 category: FileCategory::Program,
                 requested: 1,
                 remaining: 0,
@@ -2959,18 +2959,18 @@ impl Intake<'_> {
     fn bounded_file(&mut self, path: &str, ceiling: usize) -> Result<Vec<u8>> {
         let bytes = read_file(&self.directory.join(path), ceiling.min(self.remaining)).map_err(
             |cause| match cause {
-                RunCause::Limit(LimitKind::FileBytes) => match self.dependent_limit {
+                RunCause::Limit(IntakeLimitKind::FileBytes) => match self.dependent_limit {
                     Some(DependentLimit::CallerConfigured) => {
-                        RunCause::Limit(LimitKind::DependentBytes {
+                        RunCause::Limit(IntakeLimitKind::DependentBytes {
                             maximum: self.maximum,
                         })
                     }
                     Some(DependentLimit::Fixed) => {
-                        RunCause::Limit(LimitKind::FixedDependentBytes {
+                        RunCause::Limit(IntakeLimitKind::FixedDependentBytes {
                             maximum: self.maximum,
                         })
                     }
-                    None => RunCause::Limit(LimitKind::FileBytes),
+                    None => RunCause::Limit(IntakeLimitKind::FileBytes),
                 },
                 cause => cause,
             },
@@ -4330,12 +4330,12 @@ fn read_clause_run_request_bytes(
         let extracted = match fsl_source::extract(
             source.source().clone(),
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: binding.clause.clone(),
                 package: binding.package.clone(),
                 body: body_identity,
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         ) {
             Ok(extracted) => extracted,
             Err(error) => return Err(extraction_failure(error)?),
@@ -4834,8 +4834,9 @@ fn compile_outcome_inner(
         result
     } else {
         result.map_err(|mut error| {
-            if let RunCause::Limit(LimitKind::RequestBytes { maximum }) = &error.cause {
-                error.cause = RunCause::Limit(LimitKind::FixedRequestBytes { maximum: *maximum });
+            if let RunCause::Limit(IntakeLimitKind::RequestBytes { maximum }) = &error.cause {
+                error.cause =
+                    RunCause::Limit(IntakeLimitKind::FixedRequestBytes { maximum: *maximum });
             }
             error
         })
@@ -4942,7 +4943,7 @@ fn write_compile_handoff(
     request: &wire::CompileRequest,
     handoff: &wire::Handoff,
     package_bytes: &[u8],
-    compiled: crate::emit_checked_v2::Compiled,
+    compiled: crate::emit_checked_v2::EmittedCheckedV2,
     temporal_selections: Vec<crate::emit_checked_v2::ClockSelection>,
 ) -> Result<()> {
     let Some(native_join) = handoff.native_join.as_ref() else {
@@ -5092,12 +5093,9 @@ fn compile_formal_model_unit(
     context: &fsl_cst::ParserContext,
     source: &FormalSource,
 ) -> std::result::Result<fsl_model_intake::CompiledModelUnit, RunCause> {
-    let parsed = fsl_forms::cst::parse_source(
-        context,
-        source.source().clone(),
-        fsl_forms::cst::Limits::default(),
-    )
-    .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
+    let parsed =
+        fsl_forms::cst::parse_source(context, source.source().clone(), fsl_cst::Limits::default())
+            .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
     fsl_model_intake::compile_model_unit_with_causes(
         &parsed,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -5393,7 +5391,7 @@ fn complete_sources(
                 request
                     .handoff
                     .as_ref()
-                    .map(|_| crate::emit_checked_v2::Compiled {
+                    .map(|_| crate::emit_checked_v2::EmittedCheckedV2 {
                         source: sources[0].source().text().as_bytes().to_vec(),
                         models,
                         libraries,
@@ -5925,8 +5923,8 @@ fn with_request<T>(
     action: impl FnOnce(&Path, &[u8]) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
     with_request_limits(path, REQUEST_BYTES, action).map_err(|mut error| {
-        if let RunCause::Limit(LimitKind::RequestBytes { maximum }) = &error.cause {
-            error.cause = RunCause::Limit(LimitKind::FixedRequestBytes { maximum: *maximum });
+        if let RunCause::Limit(IntakeLimitKind::RequestBytes { maximum }) = &error.cause {
+            error.cause = RunCause::Limit(IntakeLimitKind::FixedRequestBytes { maximum: *maximum });
         }
         error
     })
@@ -5950,9 +5948,11 @@ fn with_checked_request<T>(
 ) -> std::result::Result<T, Box<RunError>> {
     let bytes = read_file(path, request_bytes).map_err(|cause| {
         let cause = match cause {
-            RunCause::Limit(LimitKind::FileBytes) => RunCause::Limit(LimitKind::RequestBytes {
-                maximum: request_bytes,
-            }),
+            RunCause::Limit(IntakeLimitKind::FileBytes) => {
+                RunCause::Limit(IntakeLimitKind::RequestBytes {
+                    maximum: request_bytes,
+                })
+            }
             cause => cause,
         };
         Box::new(RunError::new(cause, crate::Sources::default()))
@@ -6104,7 +6104,7 @@ fn check_file_count(counts: FileCounts) -> Result<()> {
     ] {
         remaining_files = remaining_files
             .checked_sub(requested)
-            .ok_or(RunCause::Limit(LimitKind::SelectedFiles {
+            .ok_or(RunCause::Limit(IntakeLimitKind::SelectedFiles {
                 category,
                 requested,
                 remaining: remaining_files,
@@ -7471,12 +7471,12 @@ mod tests {
         let extracted = fsl_source::extract(
             original,
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: "empty".to_owned(),
                 package: "example/empty".to_owned(),
                 body: fsl_foundation::SourceIdentity::new("agent-ix", "empty-body"),
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         )
         .expect("an empty fence extracts");
         let envelope = serde_json::json!({"request": {"program": {
@@ -7521,7 +7521,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("agent-ix", "test:model"),
             "model.fsl",
             b"@",
-            fsl_forms::cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .expect("the source is read");
         let diagnostics = parsed.diagnostics();

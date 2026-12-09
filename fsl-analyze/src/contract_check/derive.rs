@@ -12,7 +12,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::node_wire::NodeId;
+use fsl_foundation::node_wire::WireNodeId;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AbstractionKey, OperationKey};
 use fsl_semantics::model::state::ModelState;
@@ -227,7 +227,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                         .collect::<Vec<_>>()
                 };
                 Ok(ContractExecutionDocument {
-                    operation: execution.operation.clone().map(NodeId),
+                    operation: execution.operation.clone().map(WireNodeId),
                     context_object: parts.context_object,
                     pre_state: parts.pre_state,
                     arguments: document_arguments(parts.arguments),

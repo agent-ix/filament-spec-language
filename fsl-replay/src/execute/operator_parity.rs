@@ -22,13 +22,13 @@ use super::parity_identity::{
 use super::scalar_site::{applies, check_node_operands, in_body};
 use super::{function_target, lookup, recompile, request_limits, ReplayRefusal};
 use crate::bounds::ReplayLimits;
-use crate::identity::QualifiedName;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::scalar::{
     compare, OperatorClaim, OperatorIdentity, OperatorParityReport, OperatorParityResult,
     ScalarOperator,
 };
 use crate::target::ReplayEntry;
+use fsl_foundation::QualifiedName;
 use fsl_package::ObligationIdentity;
 
 /// FR-357's `stale_dependency`/`content-mismatch`: a claim identity that is
@@ -45,7 +45,10 @@ pub enum ScalarIdentityMismatch {
     },
     /// The claim's scalar node is no node of the body of the function the
     /// request selects as the enclosing function.
-    #[error("scalar node {node} is not in the body of function {function} of package {package}")]
+    #[error(
+        "scalar node {node} is not in the body of function {function} of package {package}",
+        function = .function.render_dotted()
+    )]
     Function {
         /// The claim's scalar node.
         node: NodeKey,

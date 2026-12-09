@@ -8,7 +8,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_inspect::{render_outcome, RenderForm, RenderSources};
 use fsl_replay::{
     EvaluatedValue, InputArmResult, Operation, OutcomeDiagnostic, OutcomeDocument, RenderLimits,
-    ReplayResult, Verdict, WitnessCheck,
+    ReplayResult, ReplayResultVerdict, WitnessCheck,
 };
 use ix_trace_rs::trace;
 
@@ -30,7 +30,7 @@ fn text(document: &OutcomeDocument) -> String {
 #[test]
 #[trace("TC-2963", "FR-865-AC-6")]
 fn a_replay_outcome_renders_one_result_line_per_entry() {
-    let success = Verdict::from_category(Category::Success);
+    let success = ReplayResultVerdict::from_category(Category::Success);
     let arm = InputArmResult::settle(
         success,
         success,

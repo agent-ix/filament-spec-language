@@ -8,7 +8,8 @@ use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{
-    AnalyzeLimits, ClaimItem, DeadlineSupply, Diagnostic, Engines, SourceProvision, SubjectBinding,
+    AnalyzeLimits, ClaimItem, DeadlineSupply, DispositionDiagnostic, Engines, SourceProvision,
+    SubjectBinding,
 };
 use fsl_analyze::plan::{execute_plan, PlanInputs, PlanRefusal, PlanResult, PlanStatus};
 use fsl_foundation::diagnostic::StageFailure;
@@ -16,7 +17,7 @@ use fsl_package::{
     emit_verification_plans, read_verification_plan, CheckedPackage, VerificationPlan,
     VerificationPlanEdge, VerificationPlanNodeIdentity, VerificationPlanRefusal,
 };
-use fsl_route::{routing::Disposition, CandidateOutcome};
+use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::trace;
@@ -103,14 +104,14 @@ impl Negotiate for SingleCandidate {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (Disposition, Option<Diagnostic>) {
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         self.calls.borrow_mut().push(item.request_index.get());
         match candidates {
             CandidateOutcome::Candidates(set) => match set.candidates() {
-                [candidate] => (Disposition::Supported(candidate.clone()), None),
-                _ => (Disposition::Unsupported, None),
+                [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
+                _ => (RouteDisposition::Unsupported, None),
             },
-            CandidateOutcome::UnknownBackend(_) => (Disposition::Unsupported, None),
+            CandidateOutcome::UnknownBackend(_) => (RouteDisposition::Unsupported, None),
         }
     }
 }

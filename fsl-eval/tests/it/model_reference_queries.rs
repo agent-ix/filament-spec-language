@@ -43,8 +43,9 @@ use filament_semantic_value::location::{
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, SuppliedBackends};
-use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration, TypeForm};
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     AdmittedModel, CheckCause, CheckedExpression, PackageDeclarations, SemanticCheckRefusal,

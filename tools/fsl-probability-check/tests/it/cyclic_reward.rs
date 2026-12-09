@@ -31,7 +31,7 @@ fn a_partial_cyclic_reward_lower_needs_no_ranking_or_counterpart() {
     let source = include_str!("../fixtures/partial-cyclic-reward.native");
     let (requests, settlement) =
         super::bounded::requests_with_mode(source, SNAPSHOT, limits, DOMAIN, false);
-    let fsl_analyze::analyze::Settlement::Terminal(record) = &settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial reward proof settles terminal: {settlement:?}");
     };
     let fsl_replay::TerminalValue::Proved {

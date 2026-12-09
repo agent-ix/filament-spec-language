@@ -48,8 +48,8 @@ use super::{
     ResolvedItem, SubjectSelection,
 };
 use crate::analyze::{
-    AnalyzeLimits, ClaimItem, CompositionItem, Diagnostic, GraphUnavailable, ItemForm, ItemOptions,
-    Payload, SubjectBinding,
+    AnalyzeLimits, ClaimItem, CompositionItem, DispositionDiagnostic, GraphUnavailable, ItemForm,
+    ItemOptions, Payload, SubjectBinding,
 };
 
 /// A claim item the composition selection derives or settles (FR-1044),
@@ -592,7 +592,7 @@ pub(super) fn select<F: CompositionFront>(
     if kind != Capability::Composition {
         // FR-507: only a composition applies to its own claim, whose
         // declaration family is `protocol` (FSpec FR-290's node table).
-        let diagnostic = Diagnostic {
+        let diagnostic = DispositionDiagnostic {
             code: CatalogCode::new("invalid_capability", "inapplicable-kind"),
             payload: Payload::Inapplicable {
                 request_index: index,

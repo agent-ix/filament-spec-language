@@ -521,7 +521,9 @@ impl ClauseStream {
             }
             Err(stop) => {
                 self.ended = Some(match stop {
-                    Stop::FamilyIncomplete(cause) => Ended::FamilyIncomplete(std::sync::Arc::new(cause)),
+                    Stop::FamilyIncomplete(cause) => {
+                        Ended::FamilyIncomplete(std::sync::Arc::new(cause))
+                    }
                     Stop::NativeConstruction(outcome) => {
                         return Err(StreamStop::NativeConstruction(outcome))
                     }
@@ -893,7 +895,9 @@ impl ClauseStream {
         meter: &mut Meter,
     ) -> Result<super::outcome::TemporalOutcomeView, TemporalRefusal> {
         if let Some(Ended::FamilyIncomplete(cause)) = self.ended.as_ref() {
-            return Ok(super::outcome::TemporalOutcomeView::FamilyIncomplete(std::sync::Arc::clone(cause)));
+            return Ok(super::outcome::TemporalOutcomeView::FamilyIncomplete(
+                std::sync::Arc::clone(cause),
+            ));
         }
         match self.reading_outcome(meter) {
             Ok(Ok(outcome)) => Ok(super::outcome::TemporalOutcomeView::Owned(outcome)),

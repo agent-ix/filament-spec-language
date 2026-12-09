@@ -27,7 +27,7 @@
 //! letter or a contract that is undefined later on the same joint behaviour is
 //! still found (ADR-018 UE-1).
 //!
-//! The expansion records why it stops in [`Halt`], which [`HyperProduct::take_halt`]
+//! The expansion records why it stops in [`HyperProductHalt`], which [`HyperProduct::take_halt`]
 //! hands to the caller, as the `fsl-analyze` liveness product does: a
 //! `TransitionSystem` stop carries a catalog code only.
 
@@ -635,7 +635,7 @@ impl HyperFinding {
 
 /// Why a product's exploration ended before its frontier emptied.
 #[derive(Debug)]
-pub enum Halt {
+pub enum HyperProductHalt {
     /// A component's expansion stopped.
     Expansion {
         /// The component, by its index in quantifier order.
@@ -847,9 +847,10 @@ impl<'r, 's> HyperProduct<'r, 's> {
             .iter()
             .enumerate()
             .map(|(component, system)| {
-                system
-                    .try_initial()
-                    .map_err(|stop| self.joint.record(Halt::Expansion { component, stop }))
+                system.try_initial().map_err(|stop| {
+                    self.joint
+                        .record(HyperProductHalt::Expansion { component, stop })
+                })
             })
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
@@ -868,7 +869,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
     }
 
     /// Why the exploration stopped, once; `None` when it did not stop here.
-    pub fn take_halt(&self) -> Option<Halt> {
+    pub fn take_halt(&self) -> Option<HyperProductHalt> {
         self.joint.take_halt()
     }
 
@@ -891,17 +892,21 @@ impl<'r, 's> HyperProduct<'r, 's> {
         };
         let mut cut = false;
         for (component, (system, state)) in self.joint.systems.iter().zip(components).enumerate() {
-            match system
-                .constraint_value(state, name)
-                .map_err(|stop| self.joint.record(Halt::Expansion { component, stop }))?
-            {
+            match system.constraint_value(state, name).map_err(|stop| {
+                self.joint
+                    .record(HyperProductHalt::Expansion { component, stop })
+            })? {
                 ConstraintValue::Holds => {}
                 ConstraintValue::Boundary => cut = true,
                 ConstraintValue::Undefined { cause, .. } => {
-                    return Err(self.joint.record(Halt::ConstraintUndefined(cause)))
+                    return Err(self
+                        .joint
+                        .record(HyperProductHalt::ConstraintUndefined(cause)))
                 }
                 ConstraintValue::FamilyIncomplete(cause) => {
-                    return Err(self.joint.record(Halt::ConstraintFamilyIncomplete(cause)))
+                    return Err(self
+                        .joint
+                        .record(HyperProductHalt::ConstraintFamilyIncomplete(cause)))
                 }
             }
         }
@@ -984,15 +989,21 @@ impl<'r, 's> HyperProduct<'r, 's> {
             .borrow_mut()
             .successors(from, letter)
             .map_err(|error| match error {
-                AutomatonError::StateLimit { limit } => self.joint.record(Halt::Automaton(limit)),
-                AutomatonError::Cancelled(cause) => self.joint.record(Halt::Cancelled(cause)),
-                AutomatonError::Work { limit_kind, .. } => {
-                    self.joint.record(Halt::Meter(limit_kind))
+                AutomatonError::StateLimit { limit } => {
+                    self.joint.record(HyperProductHalt::Automaton(limit))
                 }
-                _ => self.joint.record(Halt::Fault(InternalFault::new(
-                    "hyper-product",
-                    "a-reached-automaton-state-expands",
-                ))),
+                AutomatonError::Cancelled(cause) => {
+                    self.joint.record(HyperProductHalt::Cancelled(cause))
+                }
+                AutomatonError::Work { limit_kind, .. } => {
+                    self.joint.record(HyperProductHalt::Meter(limit_kind))
+                }
+                _ => self
+                    .joint
+                    .record(HyperProductHalt::Fault(InternalFault::new(
+                        "hyper-product",
+                        "a-reached-automaton-state-expands",
+                    ))),
             })?;
         Ok(if targets.is_empty() {
             vec![Property::Dead]
@@ -1017,7 +1028,7 @@ impl TransitionSystem for HyperProduct<'_, '_> {
     fn key(&self, state: &HyperState) -> HyperKey {
         let key = HyperKey::of(&self.joint.systems, state, None);
         if let Some(error) = key.automaton_error() {
-            self.joint.record(Halt::AutomatonKey(error));
+            self.joint.record(HyperProductHalt::AutomatonKey(error));
         }
         key
     }
@@ -1057,10 +1068,12 @@ impl TransitionSystem for HyperProduct<'_, '_> {
             Property::Dead => Before::Dead,
             Property::After(at) => Before::At(*at),
             Property::Witnesses(_) | Property::Rejected | Property::MatchUndefined { .. } => {
-                return Err(self.joint.record(Halt::Fault(InternalFault::new(
-                    "hyper-product",
-                    "a-self-composition-state-has-no-witness-set",
-                ))))
+                return Err(self
+                    .joint
+                    .record(HyperProductHalt::Fault(InternalFault::new(
+                        "hyper-product",
+                        "a-self-composition-state-has-no-witness-set",
+                    ))))
             }
         };
         let mut findings = Vec::new();

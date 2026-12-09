@@ -150,6 +150,8 @@ name = "arch-lint"
 version = "0.1.0"
 dependencies = [
  "filament-walk",
+ "fsl-string-edge",
+ "glob",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "proc-macro2",
  "quote",
@@ -1338,18 +1340,34 @@ dependencies = [
 name = "fsl-conformance"
 version = "0.1.0"
 dependencies = [
+ "filament-canonical",
+ "filament-checked",
+ "filament-contract-model",
+ "filament-eval",
+ "filament-exact",
  "filament-observation",
+ "filament-semantic-value",
+ "filament-specification-qualification",
  "filament-verification-contracts 0.2.1 (git+https://github.com/agent-ix/filament-verification-contracts?rev=e8167ac733a57bc01c90592b8afa41ceed8ca210)",
  "fsl-analyze",
  "fsl-command",
+ "fsl-conformance",
  "fsl-cst",
+ "fsl-eval",
  "fsl-forms",
+ "fsl-foundation",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-qualification",
+ "fsl-replay",
+ "fsl-route",
  "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "jsonschema 0.17.1",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]
@@ -1686,6 +1704,8 @@ dependencies = [
  "fsl-foundation",
  "fsl-semantics",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]

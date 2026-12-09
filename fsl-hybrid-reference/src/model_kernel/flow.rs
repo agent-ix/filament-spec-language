@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact flow integration from borrowed original checked rate expressions.
 
-use ix_trace_rs::implements;
 use super::polynomial;
 use super::resources::{Resources, Stop};
 use super::source::{Cursor, Head, Instruction, Source};
 use filament_exact::{Integer, Rational};
 use fsl_semantics::check::ArithmeticOp;
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 enum ConstantTask<'a> {

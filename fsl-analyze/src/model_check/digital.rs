@@ -63,7 +63,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::NotSimulated;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::source::Span;
-use fsl_replay::{Combined, InstanceFold, InstanceVerdict, NotDigitisable, Step};
+use fsl_replay::{Combined, InstanceFold, InstanceRecordStep, InstanceVerdict, NotDigitisable};
 use std::num::NonZeroUsize;
 
 use super::instance_end::{instance_end, End};
@@ -1285,7 +1285,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 Err(Halt::Refusal(refusal)) => return Err(refusal.into()),
                 Err(Halt::Outcome(outcome)) => Self::halt_verdict(*outcome),
             };
-            if fold.push(verdict) == Step::Stop {
+            if fold.push(verdict) == InstanceRecordStep::Stop {
                 break;
             }
         }

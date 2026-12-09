@@ -16,7 +16,7 @@ use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::{EncodingRefusal, StateKey};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
-use crate::simulation::trace::{SampleProvenance, Step, StopReason, Trace};
+use crate::simulation::trace::{SampleProvenance, SimulationTraceStep, StopReason, Trace};
 use filament_semantic_value::identity_limits::IdentityLimits;
 
 /// The one generator `sample_request` runs (FR-101).
@@ -154,7 +154,7 @@ pub struct SampleObservation<'a, S, T, F> {
     /// The expansion result for the current state.
     pub expansion: SampleExpansion<'a, T, S, F>,
     /// The transition selected to reach this state, absent at step zero.
-    pub incoming: Option<&'a Step<T>>,
+    pub incoming: Option<&'a SimulationTraceStep<T>>,
 }
 
 /// Whether an observer allows the sampled walk to continue.
@@ -179,7 +179,7 @@ pub struct SamplePrefix<T, F> {
     /// The canonical key of the initial state.
     pub initial: StateKey,
     /// The transitions taken from the initial state through the current state.
-    pub steps: Vec<Step<T>>,
+    pub steps: Vec<SimulationTraceStep<T>>,
     /// Findings observed at states in this prefix.
     pub findings: Vec<StateFindings<F>>,
 }
@@ -347,7 +347,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
             .expect("the drawn index addresses an expanded successor");
         current = chosen.state;
         current_key = chosen.key.clone();
-        steps.push(Step {
+        steps.push(SimulationTraceStep {
             transition: chosen.transition,
             ordinal,
             key: chosen.key,

@@ -932,7 +932,7 @@ fn an_undetermined_contract_is_a_bad_state() {
     );
 }
 
-/// FR-149 Behavior "Limits" (TC-556): a cancelled check is `Stopped` with
+/// FR-149 Behavior "ExplorationLimits" (TC-556): a cancelled check is `Stopped` with
 /// the cancellation, never `Accepted` or `Rejected`.
 #[trace("TC-556", "FR-149-AC-10")]
 #[test]

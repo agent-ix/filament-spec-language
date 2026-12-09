@@ -40,7 +40,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::node_wire::NodeId;
+use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::required_nullable;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AbstractionKey, Capability, CheckedAbstractionRelation, OperationKey};
@@ -623,7 +623,7 @@ pub enum ContractCounterexampleTag {
 #[serde(deny_unknown_fields)]
 pub struct DocumentLocus {
     /// The node.
-    pub node: NodeId,
+    pub node: WireNodeId,
     /// The node's occurrence.
     pub occurrence: DocumentOccurrence,
 }
@@ -642,7 +642,7 @@ impl DocumentLocus {
     /// The locus of the occurrence of `node` at `origin`.
     pub fn new(node: &NodeKey, origin: &filament_exact::Origin) -> Self {
         Self {
-            node: NodeId(node.clone()),
+            node: WireNodeId(node.clone()),
             occurrence: DocumentOccurrence {
                 role: origin.role().to_string(),
                 ordinal: origin.ordinal(),
@@ -667,7 +667,7 @@ pub struct DocumentArgument {
 pub struct ContractExecutionDocument {
     /// The operation's anchor node; `null` for an initial-state violation.
     #[serde(deserialize_with = "required_nullable")]
-    pub operation: Option<NodeId>,
+    pub operation: Option<WireNodeId>,
     /// The FR-181 `reference` of the context object in the maps of
     /// `pre_state`, or `null` (FSpec FR-485 "The context object").
     #[serde(deserialize_with = "required_nullable")]
@@ -806,8 +806,8 @@ impl ReadDocument {
             Self::Reproduced(_) => None,
             Self::NotReproduced(_) => Some(crate::InconclusiveCause::ReplayParity(
                 crate::DisagreementCause::Verdicts {
-                    proved: crate::Verdict::from_category(Category::Violation),
-                    replayed: crate::Verdict::from_category(Category::Success),
+                    proved: crate::ReplayResultVerdict::from_category(Category::Violation),
+                    replayed: crate::ReplayResultVerdict::from_category(Category::Success),
                 },
             )),
             Self::ReplayRefused => Some(crate::InconclusiveCause::ReplayRefused(
@@ -1023,7 +1023,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                         .collect::<Vec<_>>()
                 };
                 Ok(ContractExecutionDocument {
-                    operation: execution.operation.clone().map(NodeId),
+                    operation: execution.operation.clone().map(WireNodeId),
                     context_object: parts.context_object,
                     pre_state: parts.pre_state,
                     arguments: document_arguments(parts.arguments),

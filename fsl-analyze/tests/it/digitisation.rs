@@ -679,7 +679,10 @@ fn a_capture_read_is_refused_by_the_digital_route() {
         &format!(
             "{}{TWO_STEP}{}",
             timed_world::DENSE,
-            declaration("Window", "capture l: Boolean = c.late; always holds(c.late = l)")
+            declaration(
+                "Window",
+                "capture l: Boolean = c.late; always holds(c.late = l)"
+            )
         ),
         &["c"],
     );
@@ -701,5 +704,8 @@ fn a_capture_read_is_refused_by_the_digital_route() {
         &Cancel::new(),
     )
     .expect_err("a capture read is refused");
-    assert!(matches!(refusal, DigitalRefusal::UnsupportedForm), "{refusal:?}");
+    assert!(
+        matches!(refusal, DigitalRefusal::UnsupportedForm),
+        "{refusal:?}"
+    );
 }

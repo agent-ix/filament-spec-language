@@ -278,6 +278,20 @@ pub(super) struct ComponentsInput {
     observations: Vec<Recipe<ObservationInput>>,
 }
 
+struct ComponentBytes<'a> {
+    capture: &'a [u8],
+    progress: &'a [u8],
+    closure: &'a [u8],
+    completeness: &'a [u8],
+    activation: &'a [u8],
+    position: &'a [u8],
+    population: &'a [u8],
+    clock: &'a [u8],
+    partial: &'a [u8],
+    availability: &'a [u8],
+    observations: Vec<&'a [u8]>,
+}
+
 #[implements("FR-1063-AC-1")]
 fn identities(values: &[String]) -> Vec<Identity> {
     values.iter().map(Identity::new).collect()
@@ -325,6 +339,90 @@ fn contribution(
 
 impl ComponentsInput {
     #[implements("FR-1063-AC-1")]
+    fn read_component_bytes<'a>(
+        &self,
+        files: &'a BTreeMap<String, Vec<u8>>,
+    ) -> Result<ComponentBytes<'a>, Failure> {
+        let read = |path: &str| {
+            files.get(path).map(Vec::as_slice).ok_or_else(|| {
+                Failure::decode(
+                    "/fixture/components",
+                    format!("missing staged component bytes: {path}"),
+                )
+            })
+        };
+        Ok(ComponentBytes {
+            capture: read(&self.capture.bytes)?,
+            progress: read(&self.progress.bytes)?,
+            closure: read(&self.closure.bytes)?,
+            completeness: read(&self.completeness.bytes)?,
+            activation: read(&self.activation.bytes)?,
+            position: read(&self.position.bytes)?,
+            population: read(&self.population.bytes)?,
+            clock: read(&self.clock.bytes)?,
+            partial: read(&self.partial.bytes)?,
+            availability: read(&self.availability.bytes)?,
+            observations: self
+                .observations
+                .iter()
+                .map(|recipe| read(&recipe.bytes))
+                .collect::<Result<Vec<_>, _>>()?,
+        })
+    }
+
+    #[implements("FR-1063-AC-1")]
+    fn capture_selection(&self) -> authority::capture::Selection {
+        let (trigger, anchor, bindings) = &self.capture.selection;
+        authority::capture::Selection::new(
+            Identity::new(trigger),
+            anchor.0.native(),
+            bindings
+                .iter()
+                .map(|(capture, binding, record)| {
+                    authority::capture::Binding::new(
+                        Identity::new(capture),
+                        Identity::new(binding),
+                        Identity::new(record),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    #[implements("FR-1063-AC-1")]
+    fn position_selection(&self) -> authority::position::Selection {
+        let (ledger, clock, revision, positions) = &self.position.selection;
+        authority::position::Selection::new(
+            Identity::new(ledger),
+            Identity::new(clock),
+            Identity::new(revision),
+            positions
+                .iter()
+                .map(|(position, record)| {
+                    authority::position::Position::new(*position, Identity::new(record))
+                })
+                .collect(),
+        )
+    }
+
+    #[implements("FR-1063-AC-1")]
+    fn clock_selection(&self) -> authority::clock::Selection {
+        let (clock, revision) = &self.clock.selection;
+        authority::clock::Selection::new(Identity::new(clock), Identity::new(revision))
+    }
+
+    #[implements("FR-1063-AC-1")]
+    fn availability_selection(&self) -> authority::availability::Selection {
+        let (required, available, producer, contract) = &self.availability.selection;
+        authority::availability::Selection::new(
+            identities(required),
+            identities(available),
+            producer.native(),
+            contract.native(),
+        )
+    }
+
+    #[implements("FR-1063-AC-1")]
     pub(super) fn read(bytes: &[u8]) -> Result<Self, Failure> {
         let _ = fsl_command::unique_json::read(bytes)
             .map_err(|message| Failure::decode("/fixture/components", message))?;
@@ -362,14 +460,6 @@ impl ComponentsInput {
         files: &BTreeMap<String, Vec<u8>>,
         complete: impl FnOnce(Result<Result<Vec<bundle::Component>, authority::Error>, Failure>) -> R,
     ) -> R {
-        macro_rules! ingress {
-            ($operation:expr) => {
-                match super::panic_to_tool(|| $operation) {
-                    Ok(value) => value,
-                    Err(failure) => return complete(Err(failure)),
-                }
-            };
-        }
         macro_rules! native {
             ($operation:expr) => {
                 match super::panic_to_tool(|| Ok($operation)) {
@@ -380,52 +470,19 @@ impl ComponentsInput {
             };
         }
         // Resolve the complete closure before any native semantic work.
-        let read = |path: &str| {
-            files.get(path).map(Vec::as_slice).ok_or_else(|| {
-                Failure::decode(
-                    "/fixture/components",
-                    format!("missing staged component bytes: {path}"),
-                )
-            })
+        let bytes = match self.read_component_bytes(files) {
+            Ok(bytes) => bytes,
+            Err(failure) => return complete(Err(failure)),
         };
-        let capture_bytes = ingress!(read(&self.capture.bytes));
-        let progress_bytes = ingress!(read(&self.progress.bytes));
-        let closure_bytes = ingress!(read(&self.closure.bytes));
-        let completeness_bytes = ingress!(read(&self.completeness.bytes));
-        let activation_bytes = ingress!(read(&self.activation.bytes));
-        let position_bytes = ingress!(read(&self.position.bytes));
-        let population_bytes = ingress!(read(&self.population.bytes));
-        let clock_bytes = ingress!(read(&self.clock.bytes));
-        let partial_bytes = ingress!(read(&self.partial.bytes));
-        let availability_bytes = ingress!(read(&self.availability.bytes));
-        let observation_bytes = ingress!(self
-            .observations
-            .iter()
-            .map(|recipe| read(&recipe.bytes))
-            .collect::<Result<Vec<_>, _>>());
 
-        let (trigger, anchor, bindings) = &self.capture.selection;
-        let capture_selection = authority::capture::Selection::new(
-            Identity::new(trigger),
-            anchor.0.native(),
-            bindings
-                .iter()
-                .map(|(capture, binding, record)| {
-                    authority::capture::Binding::new(
-                        Identity::new(capture),
-                        Identity::new(binding),
-                        Identity::new(record),
-                    )
-                })
-                .collect(),
-        );
+        let capture_selection = self.capture_selection();
         let capture = native!(authority::capture::derive(
             context,
             &capture_selection,
             limits
         ));
         let capture_view = native!(authority::capture::read(
-            capture_bytes,
+            bytes.capture,
             context,
             &capture_selection,
             limits
@@ -448,7 +505,7 @@ impl ComponentsInput {
             limits
         ));
         let progress_view = native!(authority::progress::read(
-            progress_bytes,
+            bytes.progress,
             context,
             &progress_selection,
             limits
@@ -468,7 +525,7 @@ impl ComponentsInput {
             limits
         ));
         let closure_view = native!(authority::closure::read(
-            closure_bytes,
+            bytes.closure,
             context,
             &closure_selection,
             limits
@@ -495,7 +552,7 @@ impl ComponentsInput {
             limits
         ));
         let completeness_view = native!(authority::completeness::read(
-            completeness_bytes,
+            bytes.completeness,
             context,
             &completeness_selection,
             limits,
@@ -548,48 +605,35 @@ impl ComponentsInput {
             limits
         ));
         let activation_view = native!(authority::activation::read(
-            activation_bytes,
+            bytes.activation,
             context,
             &activation_selection,
             limits
         ));
 
-        let (ledger, clock, revision, positions) = &self.position.selection;
-        let position_selection = authority::position::Selection::new(
-            Identity::new(ledger),
-            Identity::new(clock),
-            Identity::new(revision),
-            positions
-                .iter()
-                .map(|(position, record)| {
-                    authority::position::Position::new(*position, Identity::new(record))
-                })
-                .collect(),
-        );
+        let position_selection = self.position_selection();
         let position = native!(authority::position::derive(
             context,
             &position_selection,
             limits
         ));
         let position_view = native!(authority::position::read(
-            position_bytes,
+            bytes.position,
             context,
             &position_selection,
             limits
         ));
         let population = native!(authority::population::derive(context, limits));
         let population_view = native!(authority::population::read(
-            population_bytes,
+            bytes.population,
             context,
             limits
         ));
 
-        let (clock, revision) = &self.clock.selection;
-        let clock_selection =
-            authority::clock::Selection::new(Identity::new(clock), Identity::new(revision));
+        let clock_selection = self.clock_selection();
         let clock = native!(authority::clock::derive(context, &clock_selection, limits));
         let clock_view = native!(authority::clock::read(
-            clock_bytes,
+            bytes.clock,
             context,
             &clock_selection,
             limits
@@ -612,26 +656,20 @@ impl ComponentsInput {
             limits
         ));
         let partial_view = native!(authority::partial::read(
-            partial_bytes,
+            bytes.partial,
             context,
             &partial_selection,
             limits
         ));
 
-        let (required, available, producer, contract) = &self.availability.selection;
-        let availability_selection = authority::availability::Selection::new(
-            identities(required),
-            identities(available),
-            producer.native(),
-            contract.native(),
-        );
+        let availability_selection = self.availability_selection();
         let availability = native!(authority::availability::derive(
             context,
             &availability_selection,
             limits
         ));
         let availability_view = native!(authority::availability::read(
-            availability_bytes,
+            bytes.availability,
             context,
             &availability_selection,
             limits,
@@ -654,7 +692,7 @@ impl ComponentsInput {
         .collect::<Result<Vec<_>, authority::Error>>());
         let mut observation_documents = Vec::new();
         let mut observation_views = Vec::new();
-        for (recipe, bytes) in self.observations.iter().zip(observation_bytes) {
+        for (recipe, observation_bytes) in self.observations.iter().zip(bytes.observations) {
             let (record, selected_cutoff) = &recipe.selection;
             let selection = authority::observation::Selection::new(
                 Identity::new(record),
@@ -662,7 +700,10 @@ impl ComponentsInput {
             );
             let document = native!(authority::observation::derive(context, &selection, limits));
             let view = native!(authority::observation::read(
-                bytes, context, &selection, limits
+                observation_bytes,
+                context,
+                &selection,
+                limits
             ));
             components.push(native!(bundle::Component::from_document(
                 bundle::ComponentRole::Observation,

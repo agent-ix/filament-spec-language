@@ -256,6 +256,24 @@ pub struct Thresholds {
     pub guarded: bool,
 }
 
+/// Whether one interval endpoint includes its boundary value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EndpointClosure {
+    /// The endpoint value belongs to the interval.
+    Closed,
+    /// The endpoint value does not belong to the interval.
+    Open,
+}
+
+/// The timing interpretation used to derive tick thresholds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PositionAccuracy {
+    /// Positions are exact instants.
+    Exact,
+    /// Positions use the widened uncertainty cover.
+    Cover,
+}
+
 /// What an interval operator adds to a temporal operator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IntervalSpec {
@@ -427,28 +445,30 @@ impl Thresholds {
     /// endpoint flags) under the cover width `1 + 2 * uncertainty`.
     pub fn of(
         lower: &Rational,
-        lower_closed: bool,
+        lower_endpoint: EndpointClosure,
         upper: Option<&Rational>,
-        upper_closed: bool,
+        upper_endpoint: EndpointClosure,
         uncertainty: &Rational,
-        exact: bool,
+        position: PositionAccuracy,
     ) -> Option<Self> {
         let int = |value: i64| Rational::from_integer(ExactInteger::from(value));
         // A position reading is the exact instant (FR-251 "Exact position
         // readings"): the cover has no width, and closedness decides.
-        let width = if exact {
+        let width = if position == PositionAccuracy::Exact {
             int(0)
         } else {
             int(1).add(&int(2).mul(uncertainty))
         };
         let zero = int(0);
-        let above = zero > *lower || (zero == *lower && lower_closed);
-        let below = upper.is_none_or(|upper| zero < *upper || (zero == *upper && upper_closed));
+        let above = zero > *lower || (zero == *lower && lower_endpoint == EndpointClosure::Closed);
+        let below = upper.is_none_or(|upper| {
+            zero < *upper || (zero == *upper && upper_endpoint == EndpointClosure::Closed)
+        });
         // An interval with no upper bound is never passed: its upper
         // thresholds are beyond every tick the generated integers hold.
         let (all_hi, none_hi) = match upper {
-            Some(upper) if exact => {
-                let last = if upper_closed {
+            Some(upper) if position == PositionAccuracy::Exact => {
+                let last = if upper_endpoint == EndpointClosure::Closed {
                     floor_of(upper)?
                 } else {
                     ceil_of(upper)?.checked_sub(1)?
@@ -458,8 +478,8 @@ impl Thresholds {
             Some(upper) => (floor_of(&upper.sub(&width))?, ceil_of(&upper.add(&width))?),
             None => (NO_UPPER, NO_UPPER),
         };
-        let (all_lo, none_lo, guard_lo, guard_none) = if exact {
-            let first = if lower_closed {
+        let (all_lo, none_lo, guard_lo, guard_none) = if position == PositionAccuracy::Exact {
+            let first = if lower_endpoint == EndpointClosure::Closed {
                 ceil_of(lower)?
             } else {
                 floor_of(lower)?.checked_add(1)?
@@ -567,11 +587,23 @@ pub fn spec_from_plan(plan: &TimedMonitorPlan) -> Result<EntrySpec, EntryRefusal
             Some(bound) => Some(
                 Thresholds::of(
                     &bound.lower,
-                    bound.lower_closed,
+                    if bound.lower_closed {
+                        EndpointClosure::Closed
+                    } else {
+                        EndpointClosure::Open
+                    },
                     bound.upper.as_ref(),
-                    bound.upper_closed,
+                    if bound.upper_closed {
+                        EndpointClosure::Closed
+                    } else {
+                        EndpointClosure::Open
+                    },
                     plan.uncertainty(),
-                    plan.exact_positions(),
+                    if plan.exact_positions() {
+                        PositionAccuracy::Exact
+                    } else {
+                        PositionAccuracy::Cover
+                    },
                 )
                 .ok_or(EntryRefusal::TickRange { node: *index })?,
             ),

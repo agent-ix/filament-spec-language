@@ -34,7 +34,7 @@ use fsl_semantics::source::{CheckedNode, TemporalClauseNode};
 use fsl_semantics::source::{CheckedTemporalClause, StatePredicate};
 use ix_trace_rs::implements;
 
-use super::contracts::{verdict, Verdict};
+use super::contracts::{verdict, ClauseEvaluationVerdict};
 use super::reference_bindings::ReferenceBinding;
 use super::walk::{rows_of, stop, Row};
 use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
@@ -786,7 +786,7 @@ impl ClauseLetters<'_, '_> {
                 continue;
             }
             let reading = match verdict(evaluation.outcome, evaluation.location.as_ref()) {
-                Verdict::Undecided(outcome) => {
+                ClauseEvaluationVerdict::Undecided(outcome) => {
                     if let Some(cause) = outcome.undefined_cause() {
                         CaptureReading::Undefined {
                             capture: name.to_owned(),
@@ -800,7 +800,7 @@ impl ClauseLetters<'_, '_> {
                         return Err(AtomStop::Refused(outcome));
                     }
                 }
-                Verdict::True | Verdict::False => {
+                ClauseEvaluationVerdict::True | ClauseEvaluationVerdict::False => {
                     return Err(fault("a-capture-completes-no-boolean-verdict"));
                 }
             };
@@ -1025,9 +1025,9 @@ fn reading(
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
 ) -> Result<AtomReading, AtomStop> {
     match verdict(outcome, location) {
-        Verdict::True => Ok(AtomReading::True),
-        Verdict::False => Ok(AtomReading::False),
-        Verdict::Undecided(outcome) => {
+        ClauseEvaluationVerdict::True => Ok(AtomReading::True),
+        ClauseEvaluationVerdict::False => Ok(AtomReading::False),
+        ClauseEvaluationVerdict::Undecided(outcome) => {
             if let Some(cause) = outcome.undefined_cause() {
                 Ok(AtomReading::Undefined(cause))
             } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
