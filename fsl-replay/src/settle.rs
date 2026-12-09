@@ -4,7 +4,9 @@
 use ix_trace_rs::implements;
 
 mod contract_check;
+pub mod exact_probabilistic;
 mod value_check;
+pub mod zone_check;
 
 /// Settle a value-validity engine outcome or unsupported disposition.
 #[implements("FR-483-AC-1", "FR-483-AC-2", "FR-483-AC-3", "FR-483-AC-4")]

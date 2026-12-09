@@ -20,8 +20,6 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
-test_support_public!(pub(crate), mod zone_check;);
-
 /// Settle a product build refusal. A request refusal has no terminal record;
 /// every run stop or settled build failure has an FR-331 result.
 #[implements("FR-203-AC-2", "FR-203-AC-16", "FR-203-AC-17")]

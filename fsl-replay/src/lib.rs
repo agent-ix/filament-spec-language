@@ -134,7 +134,6 @@ mod clause_evaluation;
 mod compile;
 mod composite;
 pub mod contract_check;
-mod exact_probabilistic;
 mod execute;
 #[cfg(test)]
 mod heavy_test;
@@ -387,7 +386,7 @@ pub use composite::{
     NativeParityObservation, Refinement, VerifiedShadow, VerifiedShadowReport,
     VerifiedShadowResult,
 };
-pub use exact_probabilistic::{
+pub use settle::exact_probabilistic::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord,
 };
 #[cfg(feature = "bench-counters")]

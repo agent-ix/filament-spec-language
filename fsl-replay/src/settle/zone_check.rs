@@ -10,19 +10,19 @@
 
 use filament_exact::Cancel;
 use fsl_foundation::budget::OutputAdmission;
-use fsl_replay::{
+use crate::{
     CertificateRejection, CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit,
     ModelTraceReplayResult, ModelTraceSettlement, NonZeno, ProofBasis, ReachedLimit,
     RefinementTraceSettlement, ReplayRefusal, ResultLabel, SettlementBasis, TemporalCounterexample,
     TerminalValue, Truth, UnavailabilityCause, ZoneCertificate, ZoneCertificateRefusal,
     ZoneCertificateVerdict,
 };
-use fsl_replay::{Certification, Execution};
+use crate::{Certification, Execution};
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;
 use ix_trace_rs::implements;
 
-use crate::zone_check::{
+use crate::outcome::engine::zone::{
     TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
     TimedRefinementUndecided, TimedSafetyOutcome, ZoneCheckLimit, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneReduction, ZoneStop, ZoneUndecided,
@@ -382,7 +382,7 @@ fn certified<O>(
             Truth::Satisfied,
         ),
         Ok(ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })) => {
-            let at = match fsl_replay::SharedCertificateLocus::try_new(at, output_owner) {
+            let at = match crate::SharedCertificateLocus::try_new(at, output_owner) {
                 Ok(at) => at,
                 Err((at, failure)) => {
                     return Err(ZoneCheckRefusal::CertificateRetention {
@@ -575,7 +575,7 @@ fn violated(
 }
 
 fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
-    if crate::analyze::is_replay_materialization_failure(&refusal) {
+    if is_replay_materialization_failure(&refusal) {
         return Err(ZoneCheckRefusal::ReplayMaterialization(refusal));
     }
     if let Some(requested) = refusal.native_allocation_requested() {
@@ -587,6 +587,15 @@ fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneCheckRe
         TerminalValue::Inconclusive(cause) => ZoneCheckRecord::inconclusive(cause),
         _ => ZoneCheckRecord::failed(),
     })
+}
+
+fn is_replay_materialization_failure(refusal: &ReplayRefusal) -> bool {
+    matches!(
+        refusal,
+        ReplayRefusal::OutputAdmission(_)
+            | ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
+            | ReplayRefusal::ReplayMaterializationReservationSizeOverflow
+    )
 }
 
 /// A half that decided nothing: `inconclusive` with the zone search's
