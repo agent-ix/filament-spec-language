@@ -744,27 +744,31 @@ fn read_inputs(
         return Err(invalid_target("invalid MonitorTarget"));
     }
     let max_activations = caller.monitor_max_activations();
-    if target.is_some() && max_activations.is_none() {
-        return Err(invalid_target(
-            "monitor.max_activations is required when target is present",
-        ));
-    }
+    let target = match (target, max_activations) {
+        (Some(target), Some(max_activations)) => Some((target, max_activations)),
+        (Some(_), None) => {
+            return Err(invalid_target(
+                "monitor.max_activations is required when target is present",
+            ));
+        }
+        (None, Some(_)) => {
+            return Err(invalid(
+                "limits",
+                "setting `monitor.max_activations` is unavailable without target",
+            ));
+        }
+        (None, None) => None,
+    };
     let has_target = target.is_some();
-    if !has_target && max_activations.is_some() {
-        return Err(invalid(
-            "limits",
-            "setting `monitor.max_activations` is unavailable without target",
-        ));
-    }
     let routed = read_routed(intake, &mut request, caller, has_target)?;
-    let target = target.map(|target| fsl_replay::MonitorTarget {
+    let target = target.map(|(target, max_activations)| fsl_replay::MonitorTarget {
         counter: target.counter,
         unit: target.unit,
         width_bits: target.width_bits,
         uncertainty: exact_rational(target.uncertainty),
         max_event_rate: target.max_event_rate.map(exact_rational),
         max_reading_gap: target.max_reading_gap,
-        max_activations: max_activations.expect("a target requires caller activation capacity"),
+        max_activations,
     });
     if let Some(target) = target.as_ref() {
         let Some(prepare) = target_preparer.as_mut() else {

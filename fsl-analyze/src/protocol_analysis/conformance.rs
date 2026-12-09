@@ -2986,12 +2986,10 @@ fn every_behavior_result(
                 hints: Vec::new(),
                 terminals: Default::default(),
             }),
-            Err(refusal) if refusal.bound.is_some() => Err(fsl_replay::ReplayRefusal::Request(
-                fsl_replay::ReplayRequestRefusal::BoundExceeded(
-                    *refusal
-                        .bound
-                        .expect("the replay refusal guard retains the bound"),
-                ),
+            Err(ConformanceReplayRefusal {
+                bound: Some(bound), ..
+            }) => Err(fsl_replay::ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::BoundExceeded(*bound),
             )),
             _ => {
                 let refusal = counterexample

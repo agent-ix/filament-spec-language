@@ -1856,17 +1856,13 @@ fn work<'a>(
             )
             .unwrap_or_else(absent)
         }
-        None if item.kind == Capability::OperationContract
-            && negotiated.disposition.target().is_some_and(|backend| {
-                engines
+        None if let Some(backend) = negotiated.disposition.target().filter(|backend| {
+            item.kind == Capability::OperationContract
+                && engines
                     .get(backend.id())
                     .is_some_and(|engine| engine.provider().is_some())
-            }) =>
+        }) =>
         {
-            let backend = negotiated
-                .disposition
-                .target()
-                .expect("the provider target");
             let routed = crate::provider::routed_contract_item(
                 package,
                 engines.registrations(),

@@ -782,7 +782,9 @@ pub(super) fn prepare(
         })
         .flatten();
     if !is_state_clause {
-        let callable = callable.expect("callable selected above");
+        let Some(callable) = callable else {
+            return Err(refuse("clause", "unknown-member"));
+        };
         if callable.result != &filament_exact::ValueType::Boolean {
             return Err(refuse("clause", "invalid-value"));
         }
