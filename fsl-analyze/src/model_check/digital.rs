@@ -66,7 +66,10 @@ use fsl_foundation::source::Span;
 use fsl_replay::{Combined, InstanceFold, InstanceRecordStep, InstanceVerdict, NotDigitisable};
 use std::num::NonZeroUsize;
 
+use super::digitisable::{digitisation_decline, DigitalItem};
+use super::fair_walk::{fairness_constraints, FairModel};
 use super::instance_end::{instance_end, End};
+use crate::exact_probabilistic::digital_grid;
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, Lasso, ModelCheckLimit, ModelCheckOutcome, ModelStep,
     NonZeno, ReachedLimit, RunStats, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
@@ -77,11 +80,6 @@ use fsl_semantics::check::{
     FormulaNodeId as SourceFormulaNodeId,
 };
 use ix_trace_rs::implements;
-use num_bigint::BigInt;
-use num_integer::Integer as _;
-
-use super::digitisable::{digitisation_decline, DigitalItem};
-use super::fair_walk::{fairness_constraints, FairModel};
 
 /// The budgets of one digital-clock run (FR-625's limits).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -442,17 +440,18 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             }
         }
         let claim_constants = automaton.all_constants();
-        let scale = model_constants
-            .iter()
-            .chain(&claim_constants)
-            .fold(BigInt::from(1), |scale, value| {
-                scale.lcm(value.denominator().as_big())
-            });
-        let unit = Rational::new(Integer::one(), Integer::from_big(scale))
-            .map_err(|_| DigitalRefusal::Fault("digital-scale"))?;
+        let scale = digital_grid::common_scale(
+            model_constants
+                .iter()
+                .chain(&claim_constants)
+                .map(|value| value.denominator().as_big().clone()),
+            |_, _| Ok::<(), ()>(()),
+        )
+        .expect("an unbudgeted clock grid cannot be refused");
+        let unit = digital_grid::unit(scale).map_err(|_| DigitalRefusal::Fault("digital-scale"))?;
         let most = |values: &[Rational]| values.iter().cloned().max().unwrap_or_else(zero);
-        let cap = most(&model_constants).add(&unit);
-        let automaton_cap = most(&claim_constants).add(&unit);
+        let cap = digital_grid::rational_cap(&most(&model_constants), &unit);
+        let automaton_cap = digital_grid::rational_cap(&most(&claim_constants), &unit);
         let ceiling = most(&model_constants).max(most(&claim_constants));
         Ok(Self {
             request,
@@ -537,13 +536,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             values
                 .values()
                 .iter()
-                .map(|value| {
-                    if value > cap {
-                        cap.clone()
-                    } else {
-                        value.clone()
-                    }
-                })
+                .map(|value| digital_grid::cap_rational(value, cap))
                 .collect(),
         )
     }

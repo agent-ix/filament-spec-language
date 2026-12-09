@@ -29,7 +29,7 @@ use arch_lint::graph;
 use std::{
     ffi::OsString,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
 };
@@ -336,6 +336,12 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             }
             arch_lint::trace_ids::check(&root).map_err(|error| match error {
                 arch_lint::trace_ids::ScanError::Io { path, source } => Error::io(&path, source),
+                arch_lint::trace_ids::ScanError::Model(message) => {
+                    Error::new(Code::InvalidMetadata, message)
+                }
+                arch_lint::trace_ids::ScanError::Source(message) => {
+                    Error::new(Code::SourceParse, message)
+                }
                 arch_lint::trace_ids::ScanError::Dangling { .. } => {
                     unreachable!("check reports findings in its pass flag, not as an error")
                 }
@@ -439,7 +445,7 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             if !args.is_empty() {
                 return Err(usage());
             }
-            layering::run(&root)
+            run_layering(&root)
         }
         "qualified-core" => run_qualified_core(args),
         "trusted-base" => run_trusted_base(args),
@@ -483,6 +489,37 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
         }
         _ => Err(usage()),
     }
+}
+
+#[implements("FR-059-AC-20")]
+fn run_layering(root: &Path) -> Result<(String, bool)> {
+    let policy = layering::Policy::load(root)?;
+    let (mut report, mut passed) = layering::run(root)?;
+    for rule in policy.module_rules() {
+        let counts = crate_split::direction_counts(root, Path::new(&rule.plan))?;
+        report.push_str(&format!(
+            "module direction {}: upward {}; sideways {}\n",
+            rule.name, counts.upward, counts.sideways
+        ));
+        for (label, found, ratchet) in [
+            ("upward", counts.upward, rule.upward),
+            ("sideways", counts.sideways, rule.sideways),
+        ] {
+            if found > ratchet {
+                passed = false;
+                report.push_str(&format!(
+                    "  FAIL {} {label}: {found} above ratchet {ratchet}\n",
+                    rule.name
+                ));
+            } else if found < ratchet {
+                report.push_str(&format!(
+                    "  {} {label}: {found} is below ratchet {ratchet}; lower the module rule in spec/architecture/layering.toml\n",
+                    rule.name
+                ));
+            }
+        }
+    }
+    Ok((report, passed))
 }
 
 #[implements("FR-064-AC-6")]
