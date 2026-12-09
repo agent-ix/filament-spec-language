@@ -266,7 +266,7 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
 #[test]
 fn small_admitted_root_family_completes_exact_handoff() {
     let compiled = compile("producer-unit-small".to_owned(), ROOTS, true);
-    let admitted = crate::emit_checked_v2::read_back(compiled.package().bytes(), &[]);
+    let admitted = crate::package_inputs::read_back(compiled.package().bytes(), &[]);
     for root in compiled.context().units().filter(|unit| {
         unit.qualified_name()
             .last()

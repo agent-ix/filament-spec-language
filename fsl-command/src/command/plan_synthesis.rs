@@ -163,16 +163,20 @@ fn objective(
         Some(ValueType::CarriedQuantity(quantity)) => {
             quantity_value_form(package, package_name, quantity.unit())?
         }
-        None if checked.plan().is_some()
-            && checked
-                .plan_facts()
-                .is_some_and(|facts| facts.time_source().is_some()) =>
+        None if checked
+            .plan()
+            .is_some_and(|plan| plan.shape().time_source.is_some()) =>
         {
             let source = checked
                 .plan()
-                .and(checked.plan_facts())
-                .and_then(|facts| facts.time_source())
-                .expect("timed plan objective has a time source");
+                .and_then(|plan| plan.shape().time_source.as_ref())
+                .ok_or_else(|| {
+                    refusal(
+                        "/request/synthesis/declaration/objective",
+                        "invalid-value",
+                        "the timed plan objective has no time source",
+                    )
+                })?;
             ValueForm::Quantity {
                 unit: source.unit.clone(),
             }
@@ -385,16 +389,16 @@ pub(super) fn run(
         .graph()
         .population_bounds()
         .iter()
-        .filter(|bound| bound.model() == model_alias)
+        .filter(|bound| bound.model == model_alias)
     {
         let shape = checked
             .plan()
             .ok_or_else(|| method_failure("plan shape missing"))?
             .shape();
         let population = shape
-            .populations()
+            .populations
             .iter()
-            .find(|population| population.field() == bound.population().as_str())
+            .find(|population| population.field == bound.population.as_str())
             .ok_or_else(|| {
                 method_failure("the checked population bound has no admitted plan population")
             })?;
@@ -405,9 +409,9 @@ pub(super) fn run(
             let count = state
                 .state()
                 .populations
-                .get(population.key())
+                .get(&population.key)
                 .map_or(0, |objects| objects.len());
-            if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum() {
+            if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum {
                 return Err(RunCause::SynthesisSnapshot {
                     file: initial.to_owned(),
                     record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
@@ -416,9 +420,9 @@ pub(super) fn run(
                             "above-maximum",
                         ),
                         fields: std::collections::BTreeMap::from([
-                            ("population", population.field().to_owned()),
+                            ("population", population.field.clone()),
                             ("count", count.to_string()),
-                            ("maximum", bound.maximum().to_string()),
+                            ("maximum", bound.maximum.to_string()),
                         ]),
                         path: Vec::new(),
                         kernel: None,
@@ -755,15 +759,38 @@ fn run_hybrid_plan(
             .map_err(plan_failure)?;
         return Ok((plan_request::exit_code(PlanStatus::Inconclusive), outcome));
     }
-    let initial_mode = model.initial[0].mode;
-    let target_mode = &model.modes[goal_mode.get()].name;
-    let rendered = RenderedPlan {
-        steps: schedule
-            .dwells
-            .iter()
-            .zip(&schedule.target_modes)
-            .map(|(dwell, target)| RenderedStep {
-                operation: model.modes[target.get()].name.as_str().to_owned(),
+    let initial_mode = model
+        .initial
+        .first()
+        .map(|initial| initial.mode)
+        .ok_or_else(|| method_failure("the hybrid model has no initial mode"))?;
+    let initial_mode_name = model
+        .modes
+        .get(initial_mode.get())
+        .map(|mode| mode.name.as_str())
+        .ok_or_else(|| method_failure("the hybrid model's initial mode is out of range"))?;
+    let target_mode = model
+        .modes
+        .get(goal_mode.get())
+        .map(|mode| mode.name.as_str())
+        .ok_or_else(|| method_failure("the hybrid plan goal mode is out of range"))?;
+    if schedule.dwells.len() != schedule.target_modes.len() {
+        return Err(method_failure(
+            "the hybrid schedule has mismatched dwell and target mode counts",
+        ));
+    }
+    let steps = schedule
+        .dwells
+        .iter()
+        .zip(&schedule.target_modes)
+        .map(|(dwell, target)| {
+            let operation = model
+                .modes
+                .get(target.get())
+                .map(|mode| mode.name.as_str().to_owned())
+                .ok_or_else(|| method_failure("the hybrid schedule target mode is out of range"))?;
+            Ok(RenderedStep {
+                operation,
                 arguments: Vec::new(),
                 receiver: None,
                 outcome_ordinal: None,
@@ -773,10 +800,13 @@ fn run_hybrid_plan(
                     "denominator": dwell.denominator().as_big().to_string(),
                 })),
             })
-            .collect(),
+        })
+        .collect::<std::result::Result<Vec<_>, RunCause>>()?;
+    let rendered = RenderedPlan {
+        steps,
         states: vec![
-            json!({"mode": model.modes[initial_mode.get()].name.as_str()}),
-            json!({"mode": target_mode.as_str()}),
+            json!({"mode": initial_mode_name}),
+            json!({"mode": target_mode}),
         ],
     };
     let length = u64::try_from(schedule.dwells.len()).unwrap_or(u64::MAX);
@@ -987,14 +1017,13 @@ fn render(
             let operation = rules
                 .operation(step)
                 .ok_or_else(|| method_failure("a reported step has no admitted operation"))?;
-            if operation.name().is_empty() || operation.parameters().len() != step.arguments().len()
-            {
+            if operation.name.is_empty() || operation.parameters.len() != step.arguments().len() {
                 return Err(method_failure(
                     "a reported step violates its admitted operation signature",
                 ));
             }
             let arguments = operation
-                .parameters()
+                .parameters
                 .iter()
                 .zip(step.arguments())
                 .map(|((name, _), text)| {
@@ -1003,7 +1032,7 @@ fn render(
                 })
                 .collect::<Result<_, RunCause>>()?;
             Ok(RenderedStep {
-                operation: operation.name().to_owned(),
+                operation: operation.name.clone(),
                 arguments,
                 delay: rules.timed_delay(step).map(|(delay, unit)| {
                     json!({

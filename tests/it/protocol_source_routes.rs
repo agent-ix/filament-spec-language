@@ -680,7 +680,7 @@ fn original_await_uses_its_timestamped_event_request_clock() {
     let output = command::compile(&fsl_command::command::CompileRequest::new(&request))
         .expect("the configured original await compiles");
     let bytes = output.package_bytes();
-    let _admitted = crate::emit_checked_v2::read_back(bytes, &[]);
+    let _admitted = crate::package_inputs::read_back(bytes, &[]);
     let wire: Value = serde_json::from_slice(bytes).expect("the emitted package is JSON");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()

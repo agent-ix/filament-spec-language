@@ -129,7 +129,7 @@ fn arithmetic_and_boolean_applications_keep_operator_family_and_operand_order() 
     let package = package(
         "function arithmetic using v(a: Integer, b: Integer): Integer pure { -(a - b) }\nfunction boolean using v(a: Boolean, b: Boolean): Boolean pure { not (a implies b) }",
     );
-    let resolved = crate::emit_checked_v2::read_back(&serde_json::to_vec(&package).unwrap(), &[]);
+    let resolved = crate::package_inputs::read_back(&serde_json::to_vec(&package).unwrap(), &[]);
     for (operation, operator, arity) in [
         ("filament.op.integer.sub", "binary", 2),
         ("filament.op.integer.negate", "unary", 1),

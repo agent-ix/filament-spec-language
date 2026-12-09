@@ -15,7 +15,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use super::{Error, SELECTION_FORMAT};
-use crate::package_inputs::{ClockSelection, EmittedCheckedV2, Inputs, Request};
+use crate::package_inputs::{ClockSelection, EmittedPackageInputs, Inputs, Request};
 
 #[cfg(test)]
 mod await_tests;
@@ -383,7 +383,7 @@ impl CheckedHandoffSelection {
     #[ix_trace_rs::string_edge]
     #[implements("FR-940-AC-74")]
     pub(super) fn derive(
-        compiled: &EmittedCheckedV2,
+        compiled: &EmittedPackageInputs,
         request: &Request,
         bytes: &[u8],
         command_source_file: Option<&str>,

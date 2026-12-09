@@ -198,7 +198,7 @@ impl Transfer<'_> {
                 &subjects.documents,
                 package.graph().source_packages(),
             )
-            .expect("admit_snapshots validated abstract source population names");
+            .map_err(|_| RunCause::AnalyzeFault)?;
         let concrete_binding = subjects
             .concrete
             .binding_with_source_packages(
@@ -206,7 +206,7 @@ impl Transfer<'_> {
                 &subjects.documents,
                 package.graph().source_packages(),
             )
-            .expect("admit_snapshots validated concrete source population names");
+            .map_err(|_| RunCause::AnalyzeFault)?;
         let units = [self.checked.source().reference().clone()];
         let resolve = |subject: &SubjectSelection,
                        binding: &fsl_analyze::analyze::SubjectBinding<'_>,
@@ -293,7 +293,10 @@ impl Transfer<'_> {
         } else {
             let items = in_process
                 .iter()
-                .map(|index| clone_claim(&claim_premises[*index].resolved))
+                .map(|index| {
+                    let premise = claim_premises.get(*index).ok_or(RunCause::AnalyzeFault)?;
+                    clone_claim(&premise.resolved)
+                })
                 .collect::<Result<Vec<_>>>()?;
             self.analyze(package, abstract_binding, items, limits)?
         };

@@ -4,7 +4,7 @@
 use filament_contract_model::{
     CheckedNodeKind, CheckedOccurrenceRole, ClockConfiguration, TemporalForm,
 };
-use fsl_command::emit_checked_v2::{emit, ClockSelection, Request};
+use fsl_command::package_inputs::{emit, ClockSelection, Request};
 use fsl_package::checked_views::{mapping_support, temporal_subject, Closure, Support, Unmatched};
 use ix_trace_rs::trace;
 
@@ -58,7 +58,7 @@ temporal Second using t over (c: Alpha::ConfigVersion) clock "model-steps" on or
     })
     .expect("the real producer emits the shared clauses");
     let package =
-        super::emit_checked_v2::read_back(&bytes, &[original.as_bytes(), auxiliary.as_bytes()]);
+        super::package_inputs::read_back(&bytes, &[original.as_bytes(), auxiliary.as_bytes()]);
     let clauses: Vec<_> = package
         .resolved_graph()
         .nodes

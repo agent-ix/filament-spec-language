@@ -11,7 +11,10 @@
 pub mod checked_handoff;
 pub mod command;
 pub mod formal_source;
+#[cfg(feature = "test-support")]
 pub mod package_inputs;
+#[cfg(not(feature = "test-support"))]
+mod package_inputs;
 pub mod replay_request;
 pub mod sources;
 pub use fsl_foundation::unique_json;
