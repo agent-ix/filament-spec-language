@@ -22,7 +22,6 @@ use fsl_replay::{
     TaskSetRefusal, TerminalValue, Wcet,
 };
 use fsl_route::Mode;
-use fsl_semantics::check as checked;
 
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::schedulability::{self, manifest, ScheduleLimits};

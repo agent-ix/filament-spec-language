@@ -9,7 +9,6 @@ use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::Activation;
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::NodeKind;
 use filament_exact::{Cancel, LimitKind, NodeKey, NodePathIter, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;

@@ -7,7 +7,7 @@
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::CheckedStatePredicate;
-use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
+use filament_checked::model::state_graph::StateGraphFormView;
 use std::collections::VecDeque;
 
 use filament_exact::{Cancel, ObjectReference};

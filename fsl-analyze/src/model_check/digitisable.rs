@@ -9,7 +9,7 @@
 //! state-graph item.
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
-use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
+use filament_checked::model::state_graph::StateGraphFormView;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;

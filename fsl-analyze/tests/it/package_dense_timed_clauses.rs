@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Named timed clauses preserve source results and evaluator accounting from bytes.
 
-use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

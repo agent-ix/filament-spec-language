@@ -4,14 +4,12 @@
 //! the backend for claims without a checked release-backed task product.
 
 use filament_checked::model::task::CheckedScheduleClaim;
-use filament_checked::model::task::ScheduleClaim;
 use filament_checked::model::task::SchedulingPolicy;
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::model::capability::Capability;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::schedulability::manifest;
-use fsl_foundation::Span;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{CandidateOutcome, ProviderOrigin, Registry};
 use fsl_semantics::check::{RequirementMap, RequirementRecord, SemanticCheckRefusal};
