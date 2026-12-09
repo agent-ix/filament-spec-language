@@ -224,6 +224,7 @@ impl PredicateDraft {
             )>,
         ) = match body {
             PredicateBody::Source(body) => (Some(body), None),
+            PredicateBody::Package { claim, node } => (None, Some((claim, node))),
             PredicateBody::Clocked => (None, None),
         };
         (
