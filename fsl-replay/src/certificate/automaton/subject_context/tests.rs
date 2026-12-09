@@ -292,12 +292,8 @@ fn checker_buchi_admission_distinguishes_form_phase_and_waiting_facts() {
         "eventually[1,*] holds(c.level = 1)",
     );
     let node = declaration(&unit);
-    let keys = BuchiKeys::clause(
-        &node.clause(),
-        &context(node),
-        SubjectKind::Ordinary,
-    )
-    .expect("shifted checker TP-4");
+    let keys = BuchiKeys::clause(&node.clause(), &context(node), SubjectKind::Ordinary)
+        .expect("shifted checker TP-4");
     let mut shifted = empty();
     shifted.windows.push(Window::Shift(negative_root(), 1));
     let active = keys
@@ -320,8 +316,8 @@ fn counted_steps_close_old_each_debts_before_letters_and_new_activations() {
             &format!("{operator}[0,2] holds(c.level = 1)"),
         );
         let node = declaration(&unit);
-        let monitor = Bounded::clause(&node.clause(), &context(node))
-            .expect("checker each monitor");
+        let monitor =
+            Bounded::clause(&node.clause(), &context(node)).expect("checker each monitor");
         assert!(monitor.each());
         assert_eq!(monitor.start_each(holds, false), BoundedState::Idle);
         assert_eq!(monitor.start_each(holds, true), open(2));
@@ -466,8 +462,8 @@ fn checker_u64_max_horizon_does_not_wrap_or_accept_one_past_it() {
             "eventually[0,18446744073709551615] holds(c.level = 1)",
         );
         let node = declaration(&unit);
-        let monitor = Bounded::clause(&node.clause(), &context(node))
-            .expect("the u64 horizon checks");
+        let monitor =
+            Bounded::clause(&node.clause(), &context(node)).expect("the u64 horizon checks");
         let first = if monitor.each() {
             monitor.start_each(false, true)
         } else {
@@ -582,18 +578,13 @@ fn caller_identity_limits_survive_own_context_construction_and_admission() {
         "eventually holds(c.level = 1)",
     );
     let node = declaration(&unit);
-    let buchi = BuchiKeys::clause_with_limits(
-        &node.clause(),
-        &context(node),
-        SubjectKind::Ordinary,
-        zero,
-    )
-    .expect_err("the same bound governs the checker Buchi context");
+    let buchi =
+        BuchiKeys::clause_with_limits(&node.clause(), &context(node), SubjectKind::Ordinary, zero)
+            .expect_err("the same bound governs the checker Buchi context");
     let unit = fixture(EVENT, "on origin", "eventually[0,2] holds(c.level = 1)");
     let node = declaration(&unit);
-    let bounded =
-        Bounded::clause_with_limits(&node.clause(), &context(node), zero)
-            .expect_err("the same bound governs the checker bounded context");
+    let bounded = Bounded::clause_with_limits(&node.clause(), &context(node), zero)
+        .expect_err("the same bound governs the checker bounded context");
     for refused in [safety, monitored, buchi, bounded] {
         let TranslationRefusal::Key(KeyRefusal::Canonical(EncodingRefusal::Limit(limit))) = refused
         else {

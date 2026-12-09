@@ -2753,7 +2753,9 @@ mod held_slot_tests {
     use filament_exact::{Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::node_wire::node_key_from_json;
-    use fsl_semantics::check::{ClauseRef, CompositionSlot, SlotBacking as SemBacking, SlotRole as SemRole};
+    use fsl_semantics::check::{
+        ClauseRef, CompositionSlot, SlotBacking as SemBacking, SlotRole as SemRole,
+    };
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 

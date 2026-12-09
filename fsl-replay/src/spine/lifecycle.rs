@@ -100,7 +100,11 @@ use fsl_foundation::SyntaxLimit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package as pkg;
 use fsl_package::{read_import_view, AdmittedPackages, Emission, Import, ImportViewRefusal};
-use fsl_semantics::check::{resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, CorrespondenceConflict, KeyFault, Obligation, OperandText, PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::{
+    resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause,
+    CorrespondenceConflict, KeyFault, Obligation, OperandText, PackageDeclarations,
+    SemanticCheckRefusal,
+};
 use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
 use fsl_semantics::library::{ImportView, LibraryName};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

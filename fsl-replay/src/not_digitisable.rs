@@ -5,11 +5,11 @@
 //! `detail` of an `invalid_runtime_input`/`invalid-value` diagnostic and on
 //! no other.
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::StateGraphFormView;
-use fsl_semantics::source::TimedSite;
 use fsl_foundation::diagnostic::CatalogCode;
 use fsl_foundation::Span;
-use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use fsl_semantics::source::TimedSite;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
@@ -49,26 +49,31 @@ pub fn digital_closed_constraint(
         .enumerate()
         .flat_map(|(guard, checked)| {
             let guard_facts = facts.and_then(|facts| facts.guards().get(guard));
-            checked.parts().iter().enumerate().map(move |(part, checked)| {
-                (
-                    checked,
-                    guard_facts.and_then(|guard| guard.parts().get(part)),
-                )
-            })
+            checked
+                .parts()
+                .iter()
+                .enumerate()
+                .map(move |(part, checked)| {
+                    (
+                        checked,
+                        guard_facts.and_then(|guard| guard.parts().get(part)),
+                    )
+                })
         })
         .collect();
     while let Some((part, part_facts)) = parts.pop_front() {
         if let Some(position) = part.clocks().iter().position(strict) {
-            return Some(site(part_facts.and_then(|facts| facts.clocks().get(position))));
+            return Some(site(
+                part_facts.and_then(|facts| facts.clocks().get(position)),
+            ));
         }
         for (index, family) in part.families().iter().enumerate() {
             let family_facts = part_facts.and_then(|facts| facts.families().get(index));
-            parts.extend(family.parts().iter().enumerate().map(|(part, checked)| {
-                (
-                    checked,
-                    family_facts.and_then(|facts| facts.get(part)),
-                )
-            }));
+            parts.extend(
+                family.parts().iter().enumerate().map(|(part, checked)| {
+                    (checked, family_facts.and_then(|facts| facts.get(part)))
+                }),
+            );
         }
     }
     model

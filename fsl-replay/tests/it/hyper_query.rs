@@ -757,7 +757,7 @@ const IMPLIES_ALWAYS_MOVES: [(usize, u64, usize); 12] = [
 
 /// `of` and `encode_hyper_query` over one request, each with a fresh meter.
 fn both(
-    clause: &fsl_semantics::check::CheckedHyperClause,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
     subjects: &[fsl_eval::model_subject::ModelSubject<'_>],
     instance: &[(String, String)],
 ) -> (

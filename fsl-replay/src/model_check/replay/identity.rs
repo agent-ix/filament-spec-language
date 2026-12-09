@@ -8,6 +8,8 @@
 //! `fsl_package` readers, so a defect in the producer's resolution cannot
 //! make a forged envelope agree with itself.
 
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
@@ -17,8 +19,6 @@ use fsl_package::{
     EmissionGraph, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
     V2ReadLimits,
 };
-use filament_checked::model::hyper::CheckedHyperClause;
-use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -168,8 +168,7 @@ pub(crate) fn confirms_hyper(
         .hyper_clauses()
         .iter()
         .find(|candidate| {
-            candidate.name() == clause.name()
-                && candidate.occurrence() == clause.occurrence()
+            candidate.name() == clause.name() && candidate.occurrence() == clause.occurrence()
         })
         .ok_or_else(undeclared)?;
     // A pending reference literal stays in its checked representation, which

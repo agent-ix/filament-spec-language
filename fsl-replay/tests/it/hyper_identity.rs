@@ -303,7 +303,7 @@ fn two_clauses_of_one_package_differ_in_the_clause_member() {
     let world = World::new(&["v"], false, &declarations);
     let clauses = world.package().graph().hyper_clauses();
     assert_eq!(clauses.len(), 2);
-    let of = |clause: &fsl_semantics::check::CheckedHyperClause| {
+    let of = |clause: &filament_checked::model::hyper::CheckedHyperClause| {
         let subjects = [world.subject()];
         let mut meter = Meter::new(UNLIMITED);
         HyperProductIdentity::of(&HyperQueryRequest {

@@ -1091,12 +1091,9 @@ pub(super) fn source_clock_constants_with_budget<'m>(
     };
     let mut parts: Vec<&filament_checked::model::timed::CheckedClockGuardPart> = Vec::new();
     for guard in model.guards() {
-        cx.reserve(
-            guard
-                .parts()
-                .len()
-                .saturating_mul(std::mem::size_of::<&filament_checked::model::timed::CheckedClockGuardPart>()),
-        )?;
+        cx.reserve(guard.parts().len().saturating_mul(std::mem::size_of::<
+            &filament_checked::model::timed::CheckedClockGuardPart,
+        >()))?;
         parts.extend(guard.parts());
     }
     let mut next = 0;
@@ -1114,12 +1111,9 @@ pub(super) fn source_clock_constants_with_budget<'m>(
                 .map(|clock| (clock.clock(), clock.bound())),
         );
         for family in part.families() {
-            cx.reserve(
-                family
-                    .parts()
-                    .len()
-                    .saturating_mul(std::mem::size_of::<&filament_checked::model::timed::CheckedClockGuardPart>()),
-            )?;
+            cx.reserve(family.parts().len().saturating_mul(std::mem::size_of::<
+                &filament_checked::model::timed::CheckedClockGuardPart,
+            >()))?;
             parts.extend(family.parts());
         }
     }
@@ -1186,7 +1180,9 @@ pub(super) fn source_clock_constants_with_budget<'m>(
                 writes.push(source.as_ref());
                 writes.push(body.as_ref());
             }
-            CheckedClockWritten::Filter(source) | CheckedClockWritten::Flatten(source) | CheckedClockWritten::Convert(source) => {
+            CheckedClockWritten::Filter(source)
+            | CheckedClockWritten::Flatten(source)
+            | CheckedClockWritten::Convert(source) => {
                 cx.reserve(std::mem::size_of::<&CheckedClockWritten>())?;
                 writes.push(source.as_ref());
             }

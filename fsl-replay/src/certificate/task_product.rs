@@ -283,7 +283,10 @@ impl TaskProductCertificate {
     /// set. This is only the checked-input part of FR-418; a reader must also
     /// recompute task-product successors, clocks and closure evidence.
     #[ix_trace_rs::string_edge]
-    pub fn matches_checked_task_set(&self, task_set: &filament_checked::model::task::CheckedTaskSet) -> bool {
+    pub fn matches_checked_task_set(
+        &self,
+        task_set: &filament_checked::model::task::CheckedTaskSet,
+    ) -> bool {
         self.abstraction == Self::ABSTRACTION
             && TaskQueueBound::from_evaluator_task_set(task_set)
                 .is_some_and(|rows| rows == self.queue_bounds)

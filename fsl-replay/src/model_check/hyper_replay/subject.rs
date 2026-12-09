@@ -3,10 +3,10 @@
 
 use std::borrow::Cow;
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_exact::{Cancel, ScalarLimits, ValueType};
 use fsl_eval::hyper::ParameterBinding;
 use fsl_eval::simulation::model::ModelSystem;
-use filament_checked::model::hyper::CheckedHyperClause;
 use fsl_semantics::source::HyperClauseFacts;
 use ix_trace_rs::implements;
 
@@ -152,7 +152,8 @@ fn read_instance<T>(
     let evaluator_clause = clause;
     let slot = |alias: &str| {
         clause
-            .identity().aliases()
+            .identity()
+            .aliases()
             .iter()
             .position(|known| known.as_str() == alias)
             .ok_or_else(|| shape_error("checked hyper alias is absent"))

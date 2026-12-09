@@ -2101,8 +2101,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
                 })
             })?;
         let expected_key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
-        if envelope.clause_node() != node.identity() || envelope.occurrence_key() != &expected_key
-        {
+        if envelope.clause_node() != node.identity() || envelope.occurrence_key() != &expected_key {
             return Err(refused(ModelTraceRefusal::ItemIdentity {
                 clause_node: envelope.clause_node().clone(),
                 occurrence_key: Box::new(envelope.occurrence_key().clone()),

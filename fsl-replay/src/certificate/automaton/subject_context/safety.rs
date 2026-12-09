@@ -377,8 +377,7 @@ pub(crate) fn is_safety_translated(clause: &CheckedTemporalClause) -> bool {
 
 pub(crate) fn is_safety_translated_from_source(node: &CheckedTemporalClauseNode) -> bool {
     let clause = node.clause();
-    safety_shape_with_property_form(&clause, node.clause().property_form())
-        .is_some()
+    safety_shape_with_property_form(&clause, node.clause().property_form()).is_some()
 }
 
 #[derive(Clone, Debug)]

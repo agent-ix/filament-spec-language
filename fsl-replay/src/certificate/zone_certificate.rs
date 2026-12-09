@@ -97,6 +97,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::{CheckedStatePredicateView, StateGraphFormView};
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId;
@@ -118,8 +119,7 @@ use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, EmitRefusal, EmittedPackage};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
-use fsl_semantics::check::{CheckedRefinement};
-use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use fsl_semantics::check::CheckedRefinement;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
@@ -1055,10 +1055,14 @@ fn package_state_graph_identity(
         |left: &filament_checked::model::state_graph::CheckedStatePredicate,
          right: &filament_checked::model::state_graph::CheckedStatePredicate| {
             match (left.view(), right.view()) {
-                (CheckedStatePredicateView::ConstantTrue, CheckedStatePredicateView::ConstantTrue) => true,
-                (CheckedStatePredicateView::Package(left), CheckedStatePredicateView::Package(right)) => {
-                    left == right
-                }
+                (
+                    CheckedStatePredicateView::ConstantTrue,
+                    CheckedStatePredicateView::ConstantTrue,
+                ) => true,
+                (
+                    CheckedStatePredicateView::Package(left),
+                    CheckedStatePredicateView::Package(right),
+                ) => left == right,
                 _ => false,
             }
         };
@@ -1076,7 +1080,8 @@ fn package_state_graph_identity(
     if own.name() != claim.name()
         || !same_span
         || own.over() != claim.over()
-        || std::mem::discriminant(&own.form().view()) != std::mem::discriminant(&claim.form().view())
+        || std::mem::discriminant(&own.form().view())
+            != std::mem::discriminant(&claim.form().view())
         || !same_from
         || !same_predicate(own_target, target)
     {
@@ -1213,7 +1218,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                     .task_sets()
                     .claims()
                     .iter()
-                    .find(|own| own.name() == claim.name() && fsl_semantics::source::schedule_claim_occurrence(own) == fsl_semantics::source::schedule_claim_occurrence(claim))
+                    .find(|own| {
+                        own.name() == claim.name()
+                            && fsl_semantics::source::schedule_claim_occurrence(own)
+                                == fsl_semantics::source::schedule_claim_occurrence(claim)
+                    })
                     .ok_or_else(absent)?;
                 CertifiedItem::Schedulability { claim }
             }
@@ -1262,7 +1271,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 .task_sets()
                 .claims()
                 .iter()
-                .find(|own| own.name() == claim.name() && fsl_semantics::source::schedule_claim_occurrence(own) == fsl_semantics::source::schedule_claim_occurrence(claim))
+                .find(|own| {
+                    own.name() == claim.name()
+                        && fsl_semantics::source::schedule_claim_occurrence(own)
+                            == fsl_semantics::source::schedule_claim_occurrence(claim)
+                })
                 .and_then(fsl_semantics::source::schedule_claim_occurrence)
                 .map_or(ItemIdentity::Other, ItemIdentity::Schedulability),
         }

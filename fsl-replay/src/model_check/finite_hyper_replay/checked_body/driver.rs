@@ -9,6 +9,7 @@ use super::hyper::{Context, Stack};
 use super::ordering::{Application, Position};
 use super::stop::{fault, Halt};
 use super::{collections, frames::Frame, ordering, scalar::Scalar, union, values::Values};
+use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{Connective, NodeKind, Visit};
 use filament_checked::CheckedNode;
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult, LiveContext};
@@ -27,7 +28,6 @@ use filament_semantic_value::stop::{outcome_into_stop, Stop};
 use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Sequence, Shape, Spec};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use filament_checked::model::expression::CheckedExpression;
 use fsl_semantics::CheckedGraph;
 use std::mem;
 
