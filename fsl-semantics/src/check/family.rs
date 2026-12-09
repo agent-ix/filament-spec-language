@@ -2598,7 +2598,7 @@ pub(super) mod fixtures {
         super::SCALAR_LIMITS_UNLIMITED;
 
     /// A family check context, through `CheckContext::new` (`pub(crate)`).
-    pub fn check_context<'a, D>(
+    pub(in crate::check) fn check_context<'a, D>(
         declarations: &'a D,
         limits: StageLimits,
         meter: &'a mut Meter,
@@ -2684,7 +2684,7 @@ pub(super) mod fixtures {
     /// `nodes_used` always starts at `0`: every test using this helper
     /// exercises one declaration in isolation, not `check::mod`'s own
     /// running package total.
-    pub fn declarations_for<'a>(
+    pub(in crate::check) fn declarations_for<'a>(
         scope: &'a Scope,
         signatures: &'a Signatures,
         own_signature: &'a Signature,
@@ -2712,7 +2712,7 @@ pub(super) mod fixtures {
     }
     /// The contract-level stage limits these tests check under: nothing
     /// is bounded except where a test tightens one field.
-    pub fn limits() -> StageLimits {
+    pub(in crate::check) fn limits() -> StageLimits {
         StageLimits {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
@@ -2724,7 +2724,7 @@ pub(super) mod fixtures {
     }
     /// The resolved signature of a [`declaration`] fixture (no parameters,
     /// `Boolean` result), for `declarations_for`'s `own_signature`.
-    pub fn declaration_signature(name: &str) -> Signature {
+    pub(in crate::check) fn declaration_signature(name: &str) -> Signature {
         boolean_signature(name, 0)
     }
 }

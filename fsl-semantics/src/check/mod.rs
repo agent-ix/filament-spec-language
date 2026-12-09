@@ -195,6 +195,83 @@ pub mod test_support {
 
     use super::{FslCheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
 
+    /// Test-only signature index used by downstream family contract tests.
+    pub struct Signatures(super::Signatures);
+
+    impl Default for Signatures {
+        fn default() -> Self {
+            Self(super::Signatures::default())
+        }
+    }
+
+    impl Signatures {
+        pub(crate) fn inner(&self) -> &super::Signatures {
+            &self.0
+        }
+    }
+
+    /// One resolved test signature accepted by [`declarations_for`].
+    pub struct Signature(super::Signature);
+
+    impl Signature {
+        pub(crate) fn new(signature: super::Signature) -> Self {
+            Self(signature)
+        }
+
+        pub(crate) fn inner(&self) -> &super::Signature {
+            &self.0
+        }
+    }
+
+    /// Test-only limits for direct family checks.
+    pub struct StageLimits(crate::family::StageLimits);
+
+    /// Unbounded stage limits used by direct family contract tests.
+    pub fn limits() -> StageLimits {
+        StageLimits(super::family::fixtures::limits())
+    }
+
+    /// Construct a family context from the test-only state wrappers.
+    pub fn check_context<'a, D>(
+        declarations: &'a D,
+        limits: StageLimits,
+        meter: &'a mut Meter,
+        diagnostics: &'a mut crate::family::test_support::DiagnosticSink,
+        scopes: &'a mut crate::family::test_support::ScopeStack,
+    ) -> crate::family::CheckContext<'a, D> {
+        super::family::fixtures::check_context(
+            declarations,
+            limits.0,
+            meter,
+            diagnostics.inner_mut(),
+            scopes.inner_mut(),
+        )
+    }
+
+    /// A `Boolean`-result fixture signature for [`declarations_for`].
+    pub fn declaration_signature(name: &str) -> Signature {
+        Signature::new(super::family::fixtures::declaration_signature(name))
+    }
+
+    /// Build a direct family declaration fixture for downstream tests.
+    pub fn declarations_for<'a>(
+        scope: &'a super::Scope,
+        signatures: &'a Signatures,
+        own_signature: &'a Signature,
+        dispatch_tables: &'a [super::DispatchTable],
+        checking_limits: filament_semantic_value::checking::CheckingLimits,
+        location: &'a filament_semantic_value::location::ExpressionLocation,
+    ) -> super::ValueDeclarations<'a> {
+        super::family::fixtures::declarations_for(
+            scope,
+            signatures.inner(),
+            own_signature.inner(),
+            dispatch_tables,
+            checking_limits,
+            location,
+        )
+    }
+
     /// A test-only view of one imported package's exported names.
     pub struct ImportedNames<'a>(super::imports::ImportedNames<'a>);
 
@@ -205,10 +282,7 @@ pub mod test_support {
         }
 
         /// Resolve one exported name through the admitted view.
-        pub fn resolve(
-            &self,
-            name: &str,
-        ) -> Result<filament_exact::NodeKey, super::CheckCause> {
+        pub fn resolve(&self, name: &str) -> Result<filament_exact::NodeKey, super::CheckCause> {
             self.0.resolve(name)
         }
     }
@@ -575,9 +649,8 @@ pub fn builtin_text_type_key(
 // the layer-5 evaluator's tests reach them without widening the items.
 #[cfg(any(test, feature = "test-support"))]
 pub use family::fixtures::{
-    admitted_source, check_context, declaration, declaration_signature, declarations_for,
-    empty_scope, fixture_source, json_depth, limits, measure_resolved, received_kernel_causes,
-    root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
+    admitted_source, declaration, empty_scope, fixture_source, json_depth, measure_resolved,
+    received_kernel_causes, root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
     CheckedChildren, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,
