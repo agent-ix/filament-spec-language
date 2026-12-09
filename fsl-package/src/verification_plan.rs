@@ -535,7 +535,7 @@ fn claim_site(
 }
 
 fn claim_site_in_graph(
-    graph: &fsl_semantics::check::FslCheckedGraph,
+    graph: &fsl_semantics::check::CheckedGraph,
     name: &str,
 ) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
     let split = |key: &filament_semantic_value::provenance::OccurrenceKey| {

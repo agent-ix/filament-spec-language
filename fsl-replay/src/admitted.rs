@@ -1019,6 +1019,7 @@ fn composite_table(
                 node,
                 declaration,
                 form,
+                ..
             } => match form {
                 CompositeForm::Record => (node.clone(), declaration.clone(), AdmittedShape::Record),
                 CompositeForm::Tuple => (node.clone(), declaration.clone(), AdmittedShape::Tuple),
