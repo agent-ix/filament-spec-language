@@ -119,7 +119,6 @@ use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, EmitRefusal, EmittedPackage};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
-use fsl_semantics::check::CheckedRefinement;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
@@ -621,7 +620,7 @@ pub enum CertifiedItem<'a> {
     /// subject is `simulation` and whose concrete model is `model`.
     Refinement {
         /// The checked refinement.
-        refinement: &'a CheckedRefinement,
+        refinement: crate::refinement::SourceRefinement<'a>,
         /// The package holding the abstract model.
         abstract_package: &'a CheckedPackage,
         /// The abstract model's initial states.
@@ -971,7 +970,7 @@ fn subject_refusal<O>(refusal: SubjectRefusal) -> ZoneCertificateRefusal<O> {
 /// A refinement form's check (FR-245 "Refinement form"): `check_step` in
 /// place of the claim automaton, over the positions the part lists.
 struct Refined<'c, 'a> {
-    refinement: &'c CheckedRefinement,
+    refinement: crate::refinement::SourceRefinement<'c>,
     abstract_system: &'c ModelSystem<'a>,
     part: &'c RefinementPart,
 }
@@ -1191,12 +1190,17 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 abstract_package,
                 abstract_initial,
             } => {
-                let occurrence = refinement.requirement_occurrence().ok_or_else(absent)?;
-                let refinement = package
-                    .graph()
+                let graph = package.graph();
+                let occurrence = refinement
+                    .facts()
+                    .requirement_occurrence()
+                    .ok_or_else(absent)?;
+                let refinement = graph
                     .refinements()
                     .iter()
-                    .find(|own| own.requirement_occurrence() == Some(occurrence))
+                    .zip(graph.refinement_facts())
+                    .find(|(_, own)| own.requirement_occurrence() == Some(occurrence))
+                    .map(|(own, facts)| crate::refinement::SourceRefinement::new(own, facts))
                     .ok_or_else(absent)?;
                 CertifiedItem::Refinement {
                     refinement,
@@ -1253,6 +1257,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 abstract_initial,
                 ..
             } => refinement
+                .facts()
                 .requirement_occurrence()
                 .map_or(ItemIdentity::Other, |occurrence| ItemIdentity::Refinement {
                     occurrence: occurrence.clone(),
@@ -1351,7 +1356,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 }
             }
             opened = open_systems(
-                refinement,
+                &refinement,
                 &simulation,
                 abstract_package,
                 abstract_initial.to_vec(),
@@ -2619,7 +2624,7 @@ impl<O> Checker<'_, '_, O> {
             let state = start.discrete().clone();
             let state_key = self.state_key(&state)?;
             let verdict = check_initial(
-                refinement,
+                &refinement,
                 self.timed.system(),
                 abstract_system,
                 index,
@@ -2927,7 +2932,7 @@ impl<O> Checker<'_, '_, O> {
             return unchanged(zone);
         };
         let verdict = check_step(
-            refinement,
+            &refinement,
             self.timed.system(),
             abstract_system,
             &pre,
@@ -3410,7 +3415,7 @@ impl<O> Checker<'_, '_, O> {
                 return Ok(());
             };
             let verdict = check_step(
-                refinement,
+                &refinement,
                 self.timed.system(),
                 abstract_system,
                 &pre,

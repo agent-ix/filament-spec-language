@@ -1456,7 +1456,7 @@ fn echo_unordered_cycle_keys_renumber_nonconsecutive_copies() {
     ));
     assert!(matches!(
         case.checked.graph().protocol("Echo").unwrap().channels[0].ordering,
-        fsl_semantics::check::CheckedOrdering::Unordered
+        filament_checked::model::protocol::CheckedOrdering::Unordered
     ));
     let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
     let take = |state: &fsl_eval::simulation::protocol::ProtocolState<

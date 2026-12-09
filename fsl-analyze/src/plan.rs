@@ -838,11 +838,12 @@ impl Execution<'_> {
                     .probabilistic_model()
                     .claims()
                     .iter()
-                    .any(|claim| {
-                        claim.occurrence() == Some(&key)
+                    .zip(package.graph().probabilistic_facts().claims())
+                    .any(|(claim, facts)| {
+                        facts.occurrence() == Some(&key)
                             && matches!(
-                                claim.form,
-                                fsl_semantics::check::ProbForm::LongRunFraction { .. }
+                                claim.form(),
+                                filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
                             )
                     })
             {

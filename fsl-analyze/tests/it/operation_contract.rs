@@ -1711,7 +1711,7 @@ fn a_bound_clause_reading_an_unbound_element_is_declined_incomplete_input() {
 /// runs no check and records no counterexample.
 fn assert_no_per_step_reading(
     package: &fsl_package::CheckedPackage,
-    refinement: &fsl_semantics::check::CheckedRefinement,
+    refinement: &filament_checked::model::refinement::CheckedRefinement,
     subject: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
     abstract_initial: fsl_semantics::model::observation::DocumentRef,
 ) {

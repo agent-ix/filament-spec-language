@@ -646,7 +646,7 @@ fn no_fault_uses_exact_then_dyadic_backward_induction() {
     let start = start(&product);
     let exact = decide_bounded_event(
         &product,
-        &fsl_semantics::check::Bound::AtLeast(ratio(999, 1000)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(999, 1000)),
         &ExactProbLimits {
             max_rational_bits: 23_254,
             ..ExactProbLimits::default()
@@ -664,7 +664,7 @@ fn no_fault_uses_exact_then_dyadic_backward_induction() {
 
     let bounded = decide_bounded_event(
         &product,
-        &fsl_semantics::check::Bound::AtLeast(ratio(999, 1000)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(999, 1000)),
         &ExactProbLimits {
             max_rational_bits: 1024,
             ..ExactProbLimits::default()
@@ -1054,7 +1054,7 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
         policy: minimum_policy,
     } = decide_bounded_event(
         &minimum_product,
-        &fsl_semantics::check::Bound::AtLeast(ratio(97, 100)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
         &limits,
         &Cancel::new(),
     )
@@ -1081,7 +1081,7 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
         values: maximum, ..
     } = decide_bounded_event(
         &maximum_product,
-        &fsl_semantics::check::Bound::AtMost(ratio(97, 100)),
+        &filament_checked::model::probabilistic::Bound::AtMost(ratio(97, 100)),
         &limits,
         &Cancel::new(),
     )
@@ -1095,7 +1095,7 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
         values: workload, ..
     } = decide_bounded_event(
         &workload_product,
-        &fsl_semantics::check::Bound::AtLeast(ratio(97, 100)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
         &limits,
         &Cancel::new(),
     )
@@ -1131,7 +1131,7 @@ fn fair_deliver_keeps_the_24_over_25_minimum_and_records_weak_fairness() {
     let checked_fairness = fair_claim.fairness.clone();
     let result = fsl_analyze::exact_probabilistic::decide_fair_bounded_event(
         &fair,
-        &fsl_semantics::check::Bound::AtLeast(ratio(97, 100)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
         &ExactProbLimits::default(),
         &Cancel::new(),
     )
@@ -1170,7 +1170,7 @@ fn fair_availability_uses_long_run_limit_and_randomized_refutation() {
         &product,
         &predicate,
         None,
-        &fsl_semantics::check::Bound::AtLeast(ratio(9995, 10000)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(9995, 10000)),
         &ExactProbLimits::default(),
         &Cancel::new(),
     )
@@ -1427,7 +1427,7 @@ fn fair_long_run_routes_away_from_a_nonfair_mec() {
         &product,
         &predicate,
         None,
-        &fsl_semantics::check::Bound::AtLeast(ratio(9, 10)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(9, 10)),
         &ExactProbLimits::default(),
         &Cancel::new(),
     )
@@ -2872,8 +2872,8 @@ fn fair_eventual_value_bounds_are_independently_checked() {
     let world = World::new(&prob_world::fair_bounds_w(CLAIMS));
     assert!(matches!(
         world.claim("FairBound").form,
-        fsl_semantics::check::ProbForm::Reach {
-            target: fsl_semantics::check::ReachTarget::Eventually(_),
+        filament_checked::model::probabilistic::ProbForm::Reach {
+            target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
             ..
         }
     ));
@@ -3495,9 +3495,9 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
         fsl_replay::TerminalValue::Refuted
     ));
     match &world.claim("StuckFair").form {
-        fsl_semantics::check::ProbForm::Reach {
-            bound: fsl_semantics::check::Bound::AtLeast(value),
-            target: fsl_semantics::check::ReachTarget::Eventually(_),
+        filament_checked::model::probabilistic::ProbForm::Reach {
+            bound: filament_checked::model::probabilistic::Bound::AtLeast(value),
+            target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
         } => assert_eq!(value, &ratio(99, 100)),
         other => panic!("unexpected FR-1041 claim shape: {other:?}"),
     }
@@ -3716,9 +3716,9 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
         TerminalValue::Refuted
     ));
     match &world.claim("DriftRefuted").form {
-        fsl_semantics::check::ProbForm::Reach {
-            bound: fsl_semantics::check::Bound::AtLeast(value),
-            target: fsl_semantics::check::ReachTarget::Eventually(_),
+        filament_checked::model::probabilistic::ProbForm::Reach {
+            bound: filament_checked::model::probabilistic::Bound::AtLeast(value),
+            target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
         } => assert_eq!(value, &ratio(1, 4)),
         other => panic!("unexpected AC-3 checked form: {other:?}"),
     }

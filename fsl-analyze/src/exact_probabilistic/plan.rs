@@ -10,10 +10,13 @@ use fsl_eval::automaton::{
     translate_body, Atom, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_foundation::Span;
-use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm,
-    ReachTarget,
-};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 
 use crate::model_check::false_extension::false_extension_rejects;
 
@@ -73,19 +76,21 @@ impl<'c> Plan<'c> {
     ///
     /// The automaton's refusal when a bounded event does not translate.
     pub(crate) fn of(
-        claim: &'c CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'c>,
         max_automaton_states: u64,
         meter: Meter,
     ) -> Result<(Self, Reads<'c>), PlanFault> {
+        let claim_ref = claim;
+        let claim = claim.claim();
         let role =
             |role, predicate: &'c CheckedPredicate| (UndefinedRead::Predicate(role), predicate);
-        Ok(match &claim.form {
+        Ok(match &claim.form() {
             ProbForm::Probability {
                 event: Event::Formula { formula, .. },
                 ..
             } => {
                 let profile =
-                    fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+                    fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
                         .ok_or(PlanFault::Broken("claim-profile-is-temporal"))?;
                 let evaluator_formula = formula.formula();
                 let evaluator_profile = profile;
@@ -123,18 +128,28 @@ impl<'c> Plan<'c> {
             ProbForm::Probability {
                 event: Event::Compare { measure, bound },
                 ..
-            } => Self::of_measure(measure, threshold(bound), claim.span)?,
+            } => Self::of_measure(
+                measure,
+                threshold(bound),
+                claim_ref.facts().span(),
+                elapsed_span(claim_ref),
+            )?,
             ProbForm::Quantile {
                 measure,
                 threshold: bound,
                 ..
-            } => Self::of_measure(measure, threshold(bound), claim.span)?,
+            } => Self::of_measure(
+                measure,
+                threshold(bound),
+                claim_ref.facts().span(),
+                elapsed_span(claim_ref),
+            )?,
             ProbForm::MeanOfFraction { fraction, .. } => (
                 Self::Bounded(fsl_eval::probabilistic::MeasurePlan::Fraction {
-                    window: fraction.window,
-                    weight: reward_weight(fraction.weight.as_ref(), claim.span)?,
+                    window: fraction.window(),
+                    weight: reward_weight(fraction.weight(), claim_ref.facts().span())?,
                 }),
-                vec![role(PredicateRole::Target, &fraction.predicate)],
+                vec![role(PredicateRole::Target, fraction.predicate())],
             ),
             ProbForm::LongRunFraction { predicate, .. } => {
                 (Self::Labels, vec![role(PredicateRole::Target, predicate)])
@@ -164,6 +179,7 @@ impl<'c> Plan<'c> {
         measure: &'c BoundedMeasure,
         threshold: &Rational,
         span: Span,
+        elapsed: Span,
     ) -> Result<(Self, Reads<'c>), PlanFault> {
         let role =
             |role, predicate: &'c CheckedPredicate| (UndefinedRead::Predicate(role), predicate);
@@ -201,15 +217,15 @@ impl<'c> Plan<'c> {
                     role(PredicateRole::Until, until),
                 ],
             ),
-            BoundedMeasure::Elapsed { span, .. } => {
-                return Err(PlanFault::TimedFormShape { span: *span });
+            BoundedMeasure::Elapsed { .. } => {
+                return Err(PlanFault::TimedFormShape { span: elapsed });
             }
             BoundedMeasure::Fraction(fraction) => (
                 Self::Bounded(fsl_eval::probabilistic::MeasurePlan::Fraction {
-                    window: fraction.window,
-                    weight: reward_weight(fraction.weight.as_ref(), span)?,
+                    window: fraction.window(),
+                    weight: reward_weight(fraction.weight(), span)?,
                 }),
-                vec![role(PredicateRole::Target, &fraction.predicate)],
+                vec![role(PredicateRole::Target, &fraction.predicate())],
             ),
         })
     }
@@ -361,4 +377,12 @@ pub(super) fn decided(
         }
     }
     Ok(FormulaState::Running(state))
+}
+
+/// The span of the claim's `elapsed` measure, or the claim's span.
+fn elapsed_span(claim: fsl_replay::ClaimRef<'_>) -> Span {
+    claim
+        .facts()
+        .elapsed_span(0)
+        .unwrap_or_else(|| claim.facts().span())
 }

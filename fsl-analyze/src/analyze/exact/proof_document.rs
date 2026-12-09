@@ -30,10 +30,13 @@ use fsl_replay::{
     ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
     ProbabilityStateEvent, ProofProfile,
 };
-use fsl_semantics::check::{
-    Bound, CheckedPredicate, CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget,
-    Workload,
-};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
+use filament_checked::model::task::Workload;
 use ix_trace_rs::implements;
 
 use super::model_graph::{self, charge, poll, tick, Graph, Question, Reading, Scope};
@@ -119,7 +122,7 @@ test_support_public!(pub(super),
 #[implements("FR-203-AC-29")]
 fn probability_proof_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
@@ -135,7 +138,7 @@ fn probability_proof_document(
 /// using the checked marker defined by FSpec FR-412.
 pub(super) fn probability_proof_document_with_infinite_values(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     positive_infinity_values: &[fsl_replay::ProbabilityProductKey],
@@ -163,7 +166,7 @@ test_support_public!(pub(super),
 #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
 fn cyclic_mdp_proof_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
@@ -172,7 +175,7 @@ fn cyclic_mdp_proof_document(
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     poll(cancel)?;
     if !matches!(
-        claim.form,
+        claim.form(),
         ProbForm::Reach {
             target: ReachTarget::Eventually(_) | ReachTarget::Until(..) | ReachTarget::Always(_),
             ..
@@ -194,17 +197,17 @@ fn cyclic_mdp_proof_document(
 
 pub(super) fn proof_base(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     positive_infinity_values: &[fsl_replay::ProbabilityProductKey],
     cx: &mut Cx<'_>,
 ) -> Result<Base, ProbabilityDocumentError> {
     if !positive_infinity_values.is_empty() {
-        if !matches!(claim.form, ProbForm::ExpectedReward { .. }) {
+        if !matches!(claim.form(), ProbForm::ExpectedReward { .. }) {
             return Err(ProbabilityDocumentError::MalformedMember("values"));
         }
-        if !claim.fairness.is_empty() {
+        if !claim.fairness().is_empty() {
             return Err(ProbabilityDocumentError::Unsupported);
         }
         return Ok(Base {
@@ -221,7 +224,7 @@ pub(super) fn proof_base(
             fairness: Vec::new(),
         });
     }
-    if !claim.fairness.is_empty() {
+    if !claim.fairness().is_empty() {
         super::fairness_records::admit_fair_profile(claim)?;
         if !is_eventual(claim) {
             // A fair bounded formula is read from the producer's product.
@@ -269,7 +272,7 @@ pub(super) fn proof_base(
 /// producer's own record derivation.
 pub(super) fn records(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cx: &mut Cx<'_>,
 ) -> Result<Vec<FairnessRecord>, ProbabilityDocumentError> {
     super::fairness_records::fair_records(
@@ -293,9 +296,9 @@ pub(super) fn may_retry(error: &ProbabilityDocumentError) -> bool {
             if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_) | ExactProbBuildIssue::PredicateShared(_)))
 }
 
-pub(super) fn is_eventual(claim: &CheckedProbabilisticClaim) -> bool {
+pub(super) fn is_eventual(claim: fsl_replay::ClaimRef<'_>) -> bool {
     matches!(
-        claim.form,
+        claim.form(),
         ProbForm::Reach {
             target: ReachTarget::Eventually(_),
             ..
@@ -304,8 +307,8 @@ pub(super) fn is_eventual(claim: &CheckedProbabilisticClaim) -> bool {
 }
 
 /// The state-predicate event an `until` or `always` claim names.
-pub(super) fn state_event(claim: &CheckedProbabilisticClaim) -> Option<ProbabilityStateEvent> {
-    match &claim.form {
+pub(super) fn state_event(claim: fsl_replay::ClaimRef<'_>) -> Option<ProbabilityStateEvent> {
+    match &claim.form() {
         ProbForm::Reach {
             target: ReachTarget::Until(..),
             ..
@@ -318,15 +321,15 @@ pub(super) fn state_event(claim: &CheckedProbabilisticClaim) -> Option<Probabili
     }
 }
 
-pub(super) fn infinite_trace(claim: &CheckedProbabilisticClaim) -> bool {
-    fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+pub(super) fn infinite_trace(claim: fsl_replay::ClaimRef<'_>) -> bool {
+    fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(TemporalProfile::InfiniteTrace)
 }
 
-pub(super) fn untimed(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {
+pub(super) fn untimed(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     matches!(
-        TimedSystem::for_subject(system, &claim.subject),
+        TimedSystem::for_subject(system, &claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     )
 }
@@ -596,7 +599,7 @@ pub(super) struct Subject {
 /// does not hold (FR-201's order).
 fn unbounded_base(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     cx: &mut Cx<'_>,
@@ -607,7 +610,7 @@ fn unbounded_base(
             ProbabilityDocumentError::Unsupported
             | ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle),
         ) => true,
-        Err(error) if matches!(claim.form, ProbForm::ExpectedReward { .. }) => may_retry(error),
+        Err(error) if matches!(claim.form(), ProbForm::ExpectedReward { .. }) => may_retry(error),
         _ => false,
     };
     let subject = if chain {
@@ -622,7 +625,7 @@ fn unbounded_base(
 /// each retained entry charged by FR-203 "Certificate-production charges".
 #[implements("FR-201-AC-11", "FR-203-AC-38", "FR-203-AC-39")]
 fn document(
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     subject: Subject,
@@ -644,12 +647,12 @@ fn document(
     // An `eventually`, `until`, `always` or reward graph stops at its decided
     // states, so rows held only past them are dropped.
     let stopped = matches!(
-        claim.form,
+        claim.form(),
         ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. }
     );
     let mut values = Vec::new();
     let rows: Vec<&ExactProbabilityValue> = if chain && subject.event.is_some() {
-        values = violated_values(&subject.graph, certificate, claim_bound(claim)?, cx)?;
+        values = violated_values(&subject.graph, certificate, claim_bound(claim.claim())?, cx)?;
         Vec::new()
     } else {
         certificate
@@ -676,9 +679,9 @@ fn document(
 }
 
 pub(super) fn claim_bound(
-    claim: &CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Result<&Bound, ProbabilityDocumentError> {
-    match &claim.form {
+    match &claim.form() {
         ProbForm::Reach { bound, .. } => Ok(bound),
         _ => Err(ProbabilityDocumentError::Unsupported),
     }
@@ -773,7 +776,7 @@ pub(super) fn violated_values(
 #[implements("FR-1042-AC-11", "FR-1042-AC-25", "FR-201-AC-62")]
 pub(super) fn subject(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cx: &mut Cx<'_>,
     chain: bool,
     expand: Option<&BTreeSet<Vec<u8>>>,
@@ -781,7 +784,7 @@ pub(super) fn subject(
     poll(cx.cancel)?;
     if chain
         && (!matches!(
-            claim.form,
+            claim.form(),
             ProbForm::Reach {
                 target: ReachTarget::Eventually(_)
                     | ReachTarget::Until(..)
@@ -792,11 +795,11 @@ pub(super) fn subject(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if !claim.fairness.is_empty() || !untimed(system, claim) {
+    if !claim.fairness().is_empty() || !untimed(system, claim) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if expand.is_some()
-        && !matches!(claim.form, ProbForm::ExpectedReward { .. })
+        && !matches!(claim.form(), ProbForm::ExpectedReward { .. })
         && super::partial_document::chain_of(claim) != Some(chain)
     {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -804,7 +807,7 @@ pub(super) fn subject(
     let bindings = super::claim_subject::claim_bindings(system, claim)?;
     if chain
         && matches!(
-            claim.form,
+            claim.form(),
             ProbForm::Reach {
                 target: ReachTarget::Until(..) | ReachTarget::Always(_),
                 ..
@@ -821,11 +824,11 @@ pub(super) fn subject(
     let reference = references.first();
     let additional_bindings = references.get(1..).unwrap_or_default();
     let workload = super::claim_subject::claim_workload(system, claim)?;
-    let bound = match &claim.form {
+    let bound = match &claim.form() {
         ProbForm::Reach { bound, .. } | ProbForm::ExpectedReward { bound, .. } => bound,
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
-    let optimization = claim_optimization(&claim.scheduler, bound);
+    let optimization = claim_optimization(&claim.scheduler(), bound);
     let plain = |graph, ranks| Subject {
         graph,
         optimization,
@@ -834,7 +837,7 @@ pub(super) fn subject(
         failures: Vec::new(),
         reward: None,
     };
-    match &claim.form {
+    match &claim.form() {
         ProbForm::ExpectedReward { .. } => {
             if !infinite_trace(claim) {
                 return Err(ProbabilityDocumentError::Unsupported);
@@ -1163,21 +1166,21 @@ pub(super) struct StateClasses {
 /// by reverse distance to the union.
 pub(super) fn state_classes(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     binding: Option<&ObjectReference>,
     additional_bindings: &[ObjectReference],
     workload: Option<&Workload>,
     mdp: bool,
     cx: &mut Cx<'_>,
 ) -> Result<StateClasses, ProbabilityDocumentError> {
-    let ProbForm::Reach { bound, target } = &claim.form else {
+    let ProbForm::Reach { bound, target } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     if state_event(claim).is_none() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let (Bound::AtLeast(threshold) | Bound::AtMost(threshold)) = bound;
-    if !claim.fairness.is_empty()
+    if !claim.fairness().is_empty()
         || !infinite_trace(claim)
         || !untimed(system, claim)
         || *threshold <= rational(0)
@@ -1185,7 +1188,7 @@ pub(super) fn state_classes(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if mdp && !matches!(claim.scheduler, ProbScheduler::Every) {
+    if mdp && !matches!(claim.scheduler(), ProbScheduler::Every) {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let (mut graph, mut models) = graph(
@@ -1272,7 +1275,7 @@ pub(super) fn state_classes(
     Ok(StateClasses {
         graph,
         ranks,
-        optimization: match claim.scheduler {
+        optimization: match claim.scheduler() {
             ProbScheduler::Workload(_) => ProbabilityObjective::Workload,
             ProbScheduler::Every => ProbabilityObjective::Maximum,
         },
@@ -1501,7 +1504,7 @@ fn retain_bounded_state(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bounded_proof_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     product: &crate::exact_probabilistic::ProbProduct,
     monitor: &fsl_eval::automaton::QualifiedBoundedMonitor,
@@ -1513,10 +1516,10 @@ pub(super) fn bounded_proof_document(
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     use crate::exact_probabilistic::{FormulaState, MonitorState, MonitorVerdict};
     let mut cx = Cx::new(limits, cancel, work);
-    let ProbForm::Probability { bound, .. } = &claim.form else {
+    let ProbForm::Probability { bound, .. } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let fairness = if claim.fairness.is_empty() {
+    let fairness = if claim.fairness().is_empty() {
         Vec::new()
     } else {
         super::fairness_records::admit_fair_profile(claim)?;
@@ -1562,7 +1565,7 @@ pub(super) fn bounded_proof_document(
             event: None,
             failures: Vec::new(),
             reward: None,
-            optimization: claim_optimization(&claim.scheduler, bound),
+            optimization: claim_optimization(&claim.scheduler(), bound),
             timed: None,
             values,
             ranking,

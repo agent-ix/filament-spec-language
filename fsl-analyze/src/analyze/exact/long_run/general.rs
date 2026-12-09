@@ -13,7 +13,7 @@ use crate::exact_probabilistic::{ProbProduct, ProductAction};
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_eval::simulation::model::RegionCause;
 use fsl_replay::{write_general_long_run_probability_certificate, ProbabilitySubsystemCertificate};
-use fsl_semantics::check::ClaimActivation;
+use filament_checked::model::probabilistic::ClaimActivation;
 use ix_trace_rs::implements;
 
 #[path = "general/conditional.rs"]
@@ -42,7 +42,7 @@ struct Part {
 fn refine_source_locks(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     needed: &[bool],
     limits: &ExactProbLimits,
@@ -77,7 +77,7 @@ fn complete_source_locks(
     source: &mut kernel::Source,
     accepting: &[Vec<usize>],
     timed: &TimedSystem<'_, '_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     storage_bound: u64,
@@ -143,7 +143,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
     work: WorkScope,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
-    if matches!(request.claim.activation, ClaimActivation::Each { .. }) {
+    if request.claim.activation().is_each() {
         return conditional::run_in_scope(
             request,
             cancel,
@@ -158,7 +158,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         predicate: _,
         bound,
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return broken();
     };
@@ -173,9 +173,9 @@ pub(in crate::analyze::exact) fn run_in_scope(
             subject,
         )
     };
-    if !matches!(claim.activation, ClaimActivation::Origin)
+    if claim.activation().is_each()
         || !matches!(
-            fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity()),
+            fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
             Some(
                 TemporalProfile::InfiniteTrace
                     | TemporalProfile::EventPositionFalseExtension
@@ -189,7 +189,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::for_subject(&system, &claim.subject) {
+    let timed = match TimedSystem::for_subject(&system, &claim.subject()) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
     };

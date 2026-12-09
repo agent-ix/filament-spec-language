@@ -10,7 +10,7 @@ use filament_exact::{Cancel, IntegerDecimalBudget, Rational, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_replay::ProbabilityKeyAdmission;
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
@@ -65,7 +65,7 @@ pub(crate) struct Analysis {
 pub(crate) fn build<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     region: bool,
@@ -639,7 +639,7 @@ impl SourceGraph {
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
     pub(crate) fn build_admitted(
         system: &ModelSystem<'_>,
-        claim: &CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'_>,
         limits: &ExactProbLimits,
         work: &WorkScope,
         storage: &mut u64,
@@ -675,16 +675,16 @@ impl SourceGraph {
             })?;
         let delay_class =
             super::super::route::delay_class_with_admission(system, claim, &mut admission)?;
-        if !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
+        if !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
             || !matches!(
                 delay_class,
                 Some(fsl_eval::simulation::model::DelayClass::Free)
             )
         {
             return Err(ProductRefusal::TimedFormShape {
-                span: claim.span,
-                claim: claim.occurrence().cloned(),
-                member: claim.timed_form_member_path(),
+                span: claim.facts().span(),
+                claim: claim.facts().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
             });
         }
         let scoped = system
@@ -702,13 +702,13 @@ impl SourceGraph {
                     )
                 }
             })?;
-        let timed = TimedSystem::for_subject(&scoped, &claim.subject)
+        let timed = TimedSystem::for_subject(&scoped, &claim.subject())
             .map_err(|_| fault("elapsed-source-timed-system"))?;
         if timed.carries_clocks() {
             return Err(ProductRefusal::TimedFormShape {
-                span: claim.span,
-                claim: claim.occurrence().cloned(),
-                member: claim.timed_form_member_path(),
+                span: claim.facts().span(),
+                claim: claim.facts().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
             });
         }
         // The existing source cap owner converts every model bound to an
@@ -729,9 +729,9 @@ impl SourceGraph {
             .any(|constraint| constraint.bound().numerator().is_negative())
         {
             return Err(ProductRefusal::TimedFormShape {
-                span: claim.span,
-                claim: claim.occurrence().cloned(),
-                member: claim.timed_form_member_path(),
+                span: claim.facts().span(),
+                claim: claim.facts().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
             });
         }
         let form = Form::Labels(Vec::new());
@@ -849,7 +849,7 @@ impl SourceGraph {
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
     fn build(builder: &Builder<'_, '_, '_>) -> super::Step<Self> {
-        let timed = TimedSystem::for_subject(builder.system, &builder.claim.subject)
+        let timed = TimedSystem::for_subject(builder.system, &builder.claim.subject())
             .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
         // Continuation is genuinely dense even for a digitally admitted
         // objective. Its private progress clock needs the joint rank cells,
@@ -889,7 +889,7 @@ impl SourceGraph {
     fn source<'r, 'a, 'c>(
         system: &'r ModelSystem<'a>,
         timed: TimedSystem<'r, 'a>,
-        claim: &'c CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'c>,
         workload: Option<&'r filament_checked::model::task::Workload>,
         base_scale: u64,
         subdivisions: u64,
@@ -944,9 +944,9 @@ impl SourceGraph {
                         .map_err(|_| Builder::admission_denied(&mut admission))?;
                     if identity == earlier {
                         return Err(ProductRefusal::TimedFormShape {
-                            span: claim.span,
-                            claim: claim.occurrence().cloned(),
-                            member: claim.timed_form_member_path(),
+                            span: claim.facts().span(),
+                            claim: claim.facts().occurrence().cloned(),
+                            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
                         }
                         .into());
                     }

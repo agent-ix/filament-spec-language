@@ -25,9 +25,11 @@ use fsl_replay::{
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
     ProbabilityProductKey, Schedule,
 };
-use fsl_semantics::check::{
-    CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler,
-};
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 
 use super::super::super::super::{
     ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal,
@@ -159,7 +161,7 @@ pub(crate) fn collection_work(
 /// Original timed subject and its already-derived source grid.
 pub(crate) struct Subject<'b, 's, 'm> {
     pub(crate) timed: &'b TimedSystem<'s, 'm>,
-    pub(crate) claim: &'b CheckedProbabilisticClaim,
+    pub(crate) claim: fsl_replay::ClaimRef<'b>,
     pub(crate) instance: Option<ModelInstance>,
     pub(crate) binding: Option<&'b ObjectReference>,
     pub(crate) activation: Option<&'b ObjectReference>,
@@ -489,7 +491,7 @@ struct Builder<'b, 's, 'm, 'a, K> {
     system: &'s ModelSystem<'m>,
     timed: &'b TimedSystem<'s, 'm>,
     predicate: &'b CheckedPredicate,
-    claim: &'b CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'b>,
     activation: Option<&'b ObjectReference>,
     binding: Option<&'b ObjectReference>,
     instance: Option<ModelInstance>,
@@ -845,9 +847,9 @@ where
         phase: Option<ActivationPhase>,
     ) -> Result<(Option<ActivationPhase>, bool), Error> {
         self.work(1)?;
-        let arguments = match (&self.claim.activation, self.activation, phase) {
-            (ClaimActivation::Origin, None, None) => Vec::new(),
-            (ClaimActivation::Each { .. }, Some(instance), Some(_)) => {
+        let arguments = match (self.claim.activation().is_each(), self.activation, phase) {
+            (false, None, None) => Vec::new(),
+            (true, Some(instance), Some(_)) => {
                 self.reserve(std::mem::size_of::<Value>())?;
                 vec![Value::Reference(instance.clone())]
             }
@@ -855,13 +857,13 @@ where
         };
         let mut next = phase;
         if phase == Some(ActivationPhase::Waiting) {
-            let active = match self.claim.activation.guard() {
+            let active = match self.claim.claim().activation().guard() {
                 None => true,
                 Some(guard) => {
                     self.work(1)?;
                     let mut readings = self.system.state_predicates_bound_with_cancel(
                         state.discrete(),
-                        &[(&guard, self.binding, arguments.clone())],
+                        &[(guard, self.binding, arguments.clone())],
                         self.cancel,
                     )?;
                     match readings
@@ -949,7 +951,7 @@ where
 {
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn record_enabled(&mut self, at: usize) -> Result<(), Error> {
-        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+        if matches!(self.claim.scheduler(), ProbScheduler::Workload(_)) {
             let model = Rc::clone(&self.source.positions[at].model);
             let geometry = self.cloned_geometry(at)?;
             self.potential_laws_in(
@@ -1221,7 +1223,7 @@ where
         "FSpec-FR-725-AC-20"
     )]
     fn expand_fire(&mut self, at: usize) -> Result<(), Error> {
-        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+        if matches!(self.claim.scheduler(), ProbScheduler::Workload(_)) {
             let model = Rc::clone(&self.source.positions[at].model);
             let geometry = self.cloned_geometry(at)?;
             self.potential_laws_in(
@@ -1405,7 +1407,7 @@ where
             .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
             .1
             .clone();
-        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+        if matches!(self.claim.scheduler(), ProbScheduler::Workload(_)) {
             let model = Rc::clone(&self.source.positions[at].model);
             let geometry = self.cloned_geometry(at)?;
             self.potential_laws_in(
@@ -1820,7 +1822,7 @@ where
                     }
                     if matches!(use_, LawUse::Potential) {
                         physical_classes.push(step);
-                    } else if matches!(self.claim.scheduler, ProbScheduler::Workload(_))
+                    } else if matches!(self.claim.scheduler(), ProbScheduler::Workload(_))
                         && self.physical_class_is_distinct(geometry, &physical_classes, step)?
                     {
                         physical_classes.push(step);
@@ -1857,7 +1859,7 @@ where
                     }
                 }
                 if matches!(use_, LawUse::Current)
-                    && matches!(self.claim.scheduler, ProbScheduler::Workload(_))
+                    && matches!(self.claim.scheduler(), ProbScheduler::Workload(_))
                     && physical_classes.len() > 1
                 {
                     self.refuse_law_posts(
@@ -1939,7 +1941,7 @@ where
         )>,
     ) -> Result<(), Error> {
         self.work(1)?;
-        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+        if matches!(self.claim.scheduler(), ProbScheduler::Workload(_)) {
             for draw in &mut law.draws {
                 let classes = &mut draw.effect.1;
                 let mut retained = 0;
@@ -2424,12 +2426,12 @@ where
         predicate,
         weight: Some(Weighting::Delay),
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(Error::Product(ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.timed_form_member_path(),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
         }));
     };
     if !matches!(
@@ -2437,16 +2439,16 @@ where
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return Err(Error::Product(ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.timed_form_member_path(),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
         }));
     }
     if scale == 0 || caps.len() != timed.places().len() {
         return Err(ProbabilityDocumentError::MalformedMember("clocks").into());
     }
     let fairness_operations = claim
-        .fairness
+        .fairness()
         .iter()
         .map(|constraint| {
             system
@@ -2472,13 +2474,13 @@ where
             decided: Vec::new(),
             labels: Vec::new(),
             fairness_operations,
-            fairness: claim.fairness.clone(),
+            fairness: claim.fairness().to_vec(),
         },
         positions: Vec::new(),
         enabled: Vec::new(),
         observations: SourceSet::new(true),
         dead: Vec::new(),
-        residual_choice: matches!(claim.scheduler, ProbScheduler::Every),
+        residual_choice: matches!(claim.scheduler(), ProbScheduler::Every),
         physical_locks: Vec::new(),
         continuation: None,
     };

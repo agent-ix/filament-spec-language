@@ -371,7 +371,11 @@ impl TimedSystem<'_, '_> {
                 };
                 match data {
                     PredicateReading::True => {
-                        placed.push(self.placed(state.discrete(), object, part.clocks())?);
+                        placed.push(self.placed(
+                            state.discrete(),
+                            object,
+                            part.clocks(),
+                        )?);
                     }
                     PredicateReading::False => {}
                     other => {

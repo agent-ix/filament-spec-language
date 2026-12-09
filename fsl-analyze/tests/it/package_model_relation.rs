@@ -1249,9 +1249,7 @@ fn hp1_package_ambiguous_model_read_fails_only_its_item() {
 #[test]
 fn relation_emission_retains_exact_execution_clause_joins() {
     use filament_semantic_value::temporal::StateClauseKind;
-    use fsl_semantics::check::{
-        AggregateTerm, BindingValue, BodyTerm, GroupMember, LeafTerm, MemberTerm,
-    };
+    use fsl_semantics::check::{AggregateTerm, BindingValue, BodyTerm, GroupMember, LeafTerm, MemberTerm};
     use fsl_semantics::value::Member;
 
     fn binding<'a>(aggregate: &'a AggregateTerm, name: &str) -> &'a BindingValue {

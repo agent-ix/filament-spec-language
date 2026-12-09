@@ -339,11 +339,7 @@ pub fn select_contract(
         .ok_or(ContractSelection::NoForm)?;
     // A refinement node is minted beside the semantic graph (FR-375), so a
     // `generated` claim is matched by occurrence, not resolved.
-    let refinement = graph.refinements().iter().find(|refinement| {
-        refinement
-            .v2_emission()
-            .is_ok_and(|emission| emission.identity == *claim.node())
-    });
+    let refinement = crate::source_facts::refinement_emitting(graph, claim.node());
     let node = if role == CheckedOccurrenceRole::Generated
         || (role == CheckedOccurrenceRole::Declaration && refinement.is_some())
     {
@@ -366,7 +362,7 @@ pub fn select_contract(
     };
     match (role, node.as_ref()) {
         (CheckedOccurrenceRole::Declaration, None) => {
-            let refinement = refinement.ok_or(ContractSelection::NoForm)?;
+            let (_, refinement) = refinement.ok_or(ContractSelection::NoForm)?;
             if refinement.proof_eligible() {
                 return Err(ContractSelection::NoForm);
             }
@@ -449,7 +445,7 @@ pub fn select_contract(
         }
         (CheckedOccurrenceRole::Generated, _) => {
             let entry = graph
-                .refinements()
+                .refinement_facts()
                 .iter()
                 .enumerate()
                 .find_map(|(index, refinement)| {
@@ -548,13 +544,19 @@ fn not_step_simulable(
     claim: &OccurrenceKey,
 ) -> Result<(), ContractSelection> {
     let ordinal = claim.origin().ordinal();
-    let names = package.graph().refinements().iter().any(|refinement| {
-        !refinement.proof_eligible()
-            && usize::try_from(ordinal).is_ok_and(|ordinal| ordinal <= refinement.steps().len())
-            && refinement
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == *claim.node())
-    });
+    let graph = package.graph();
+    let names = graph
+        .refinements()
+        .iter()
+        .zip(graph.refinement_facts())
+        .any(|(refinement, facts)| {
+            !facts.proof_eligible()
+                && usize::try_from(ordinal)
+                    .is_ok_and(|ordinal| ordinal <= refinement.steps().len())
+                && facts
+                    .v2_emission()
+                    .is_ok_and(|emission| emission.identity == *claim.node())
+        });
     if names {
         Ok(())
     } else {

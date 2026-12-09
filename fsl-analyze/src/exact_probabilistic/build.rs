@@ -26,7 +26,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::ModelCheckLimit;
-use fsl_semantics::check::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedPredicate;
 use ix_trace_rs::implements;
 
 use super::digital::source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
@@ -250,7 +250,7 @@ fn build_configured(
     let probabilistic = subject.simulation.input.probabilistic;
     let automaton_meter = work.meter().with_cancel(cancel.clone());
     let system = admit_in_scope(subject.simulation, work, cancel)?;
-    match TimedSystem::for_subject(&system, &claim.subject) {
+    match TimedSystem::for_subject(&system, &claim.subject()) {
         Ok(timed) => {
             if key_policy.is_some() {
                 return Err(
@@ -284,21 +284,21 @@ fn build_configured(
             .into());
         }
     }
-    let (kind, workload) = match &claim.scheduler {
-        fsl_semantics::check::ProbScheduler::Workload(name) => {
+    let (kind, workload) = match &claim.scheduler() {
+        filament_checked::model::probabilistic::ProbScheduler::Workload(name) => {
             let workload = probabilistic.workload(name).ok_or_else(|| {
                 crate::exact_probabilistic::product_fault("claim-workload-is-declared")
             })?;
             (ProductKind::Dtmc, Some(workload))
         }
-        fsl_semantics::check::ProbScheduler::Every => (ProductKind::Mdp, None),
+        filament_checked::model::probabilistic::ProbScheduler::Every => (ProductKind::Mdp, None),
     };
     let (plan, reads) = Plan::of(claim, limits.max_automaton_states, automaton_meter)
-        .map_err(|fault| plan_refusal(fault, claim.occurrence(), claim.timed_form_member_path()))?;
-    let bindings = match &claim.over {
+        .map_err(|fault| plan_refusal(fault, claim.facts().occurrence(), fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts())))?;
+    let bindings = match &claim.over() {
         None => vec![(None, None)],
         Some(over) => {
-            let ValueType::Reference(object) = &over.value_type else {
+            let ValueType::Reference(object) = over.1 else {
                 return Err(
                     crate::exact_probabilistic::product_fault("over-is-an-object-type").into(),
                 );
@@ -307,7 +307,7 @@ fn build_configured(
             // is settled by the caller before this build reads a product,
             // so only the instances of a non-empty claim are read here.
             system
-                .claim_bindings(&over.value_type)
+                .claim_bindings(over.1)
                 .map_err(ProductRefusal::NotSimulated)?
                 .into_instances()
                 .into_iter()
@@ -325,16 +325,16 @@ fn build_configured(
         key_policy,
         target_mode: if key_policy.is_some()
             && matches!(
-                claim.form,
-                fsl_semantics::check::ProbForm::ExpectedReward { .. }
+                claim.form(),
+                filament_checked::model::probabilistic::ProbForm::ExpectedReward { .. }
             ) {
             CandidateTargetMode::FirstRewardTarget
         } else if key_policy.is_some()
-            && matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
+            && matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
             && matches!(
-                claim.form,
-                fsl_semantics::check::ProbForm::Reach {
-                    target: fsl_semantics::check::ReachTarget::Eventually(_),
+                claim.form(),
+                filament_checked::model::probabilistic::ProbForm::Reach {
+                    target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
                     ..
                 }
             )
@@ -346,9 +346,9 @@ fn build_configured(
         workload,
         kind,
         plan,
-        event_horizon: match &claim.form {
-            fsl_semantics::check::ProbForm::Probability {
-                event: fsl_semantics::check::Event::Formula { horizon, .. },
+        event_horizon: match &claim.form() {
+            filament_checked::model::probabilistic::ProbForm::Probability {
+                event: filament_checked::model::probabilistic::Event::Formula { horizon, .. },
                 ..
             } => Some(*horizon),
             _ => None,
@@ -365,7 +365,7 @@ fn build_configured(
         readings: BTreeMap::new(),
         queue: VecDeque::new(),
         fairness_operations: claim
-            .fairness
+            .fairness()
             .iter()
             .filter_map(|constraint| {
                 system
@@ -379,7 +379,7 @@ fn build_configured(
                     })
             })
             .collect(),
-        fairness: claim.fairness.clone(),
+        fairness: claim.fairness().to_vec(),
         partial: false,
         omitted: Vec::new(),
     };

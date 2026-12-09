@@ -52,10 +52,16 @@ use fsl_replay::{
     ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
     DEFAULT_MAX_AUTOMATON_STATES,
 };
-use fsl_semantics::check::{
-    Bound as CheckedBound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler,
-};
+use filament_checked::model::probabilistic::Bound as CheckedBound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
+use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::FractionMeasure;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::claim::{reduce_quantile, Bound, Comparison, MeasureEvent, QuantileComparison};
@@ -80,7 +86,7 @@ pub struct StatisticalRequest<'a> {
     /// FR-125's model subject.
     pub subject: ModelSubject<'a>,
     /// FR-186's checked claim: under a workload, with confidence parameters.
-    pub claim: &'a CheckedProbabilisticClaim,
+    pub claim: fsl_replay::ClaimRef<'a>,
     /// The method.
     pub method: StatisticalMethod,
     /// The seed.
@@ -111,7 +117,7 @@ pub struct StatisticalRequest<'a> {
 #[implements("FR-875-AC-1", "FR-875-AC-5")]
 fn read_on_each(
     simulation: ModelSimulationRequest<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> OnEachRead {
     if let Err(error) = crate::analyze::claim_identity(claim) {
@@ -294,7 +300,7 @@ fn check_statistical_inner(
     } = request;
     // The one gate for an `on each` claim, before any check that assumes a
     // claim a sample can decide.
-    if matches!(claim.activation, ClaimActivation::Each { .. }) {
+    if claim.activation().is_each() {
         let read = read_on_each(subject.simulation, claim, cancel);
         return Err(StatisticalRefusal::OnEach(Box::new(read)));
     }
@@ -515,13 +521,13 @@ fn check_statistical_inner(
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     _package: &'s CheckedPackage,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
     cancel: &'s Cancel,
 ) -> Result<(Shared<'s, 'a, 'c>, Vec<TestSubject>), StatisticalRefusal> {
-    let ProbScheduler::Workload(name) = &claim.scheduler else {
+    let ProbScheduler::Workload(name) = &claim.scheduler() else {
         return Err(crate::statistical::internal_refusal(
             "a-statistical-claim-is-under-a-workload",
         ));
@@ -532,11 +538,11 @@ fn open<'s, 'a, 'c>(
         .workload(name)
         .ok_or_else(|| crate::statistical::internal_refusal("claim-workload-is-declared"))?;
     let timed_system =
-        if fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(TemporalProfile::Timed)
         {
             Some(
-                TimedSystem::for_subject(system, &claim.subject).map_err(|_| {
+                TimedSystem::for_subject(system, &claim.subject()).map_err(|_| {
                     crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
                 })?,
             )
@@ -588,7 +594,7 @@ fn open<'s, 'a, 'c>(
 #[allow(clippy::too_many_arguments)] // each argument is a distinct shared input; a struct would add churn
 fn open_worker<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
@@ -597,7 +603,7 @@ fn open_worker<'s, 'a, 'c>(
     bindings: Vec<Binding>,
     sample_truths: SampleTruths,
 ) -> Result<Shared<'s, 'a, 'c>, StatisticalRefusal> {
-    let ProbScheduler::Workload(name) = &claim.scheduler else {
+    let ProbScheduler::Workload(name) = &claim.scheduler() else {
         return Err(crate::statistical::internal_refusal(
             "a-statistical-claim-is-under-a-workload",
         ));
@@ -608,10 +614,10 @@ fn open_worker<'s, 'a, 'c>(
         .workload(name)
         .ok_or_else(|| crate::statistical::internal_refusal("claim-workload-is-declared"))?;
     let timed_system =
-        if fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(TemporalProfile::Timed)
         {
-            Some(TimedSystem::new(system, &claim.subject.alias).map_err(|_| {
+            Some(TimedSystem::new(system, &claim.subject().alias).map_err(|_| {
                 crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
             })?)
         } else {
@@ -759,18 +765,18 @@ type Binding = (Option<ModelInstance>, Option<ObjectReference>);
 #[implements("FR-125-AC-9")]
 fn bindings(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<Vec<Binding>, StatisticalRefusal> {
-    let Some(over) = &claim.over else {
+    let Some(over) = &claim.over() else {
         return Ok(vec![(None, None)]);
     };
-    let ValueType::Reference(object) = &over.value_type else {
+    let ValueType::Reference(object) = over.1 else {
         return Err(crate::statistical::internal_refusal(
             "over-is-an-object-type",
         ));
     };
     let instances = system
-        .claim_instances(&over.value_type)
+        .claim_instances(over.1)
         .map_err(instancing_refusal)?;
     instances
         .as_slice()
@@ -1109,11 +1115,11 @@ fn measure_of(measure: &BoundedMeasure) -> Option<Measure<'_>> {
 
 /// `claim` as the statistics decide it, and what each sample reads.
 fn reduce(
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<(StatisticalClaim, Reading<'_>), StatisticalRefusal> {
+    let claim = claim.claim();
     let confidence = claim
-        .confidence
-        .as_ref()
+        .confidence()
         .ok_or(StatisticalRefusal::MissingConfidence)?;
     let confidence = Confidence::new(
         confidence.alpha().clone(),
@@ -1124,7 +1130,7 @@ fn reduce(
         crate::statistical::internal_refusal("checked-confidence-is-in-the-unit-interval")
     })?;
     let mut written_quantile = None;
-    let (form, bound, reading) = match &claim.form {
+    let (form, bound, reading) = match &claim.form() {
         ProbForm::Probability { bound, event } => {
             let reading = match event {
                 Event::Formula {
@@ -1133,7 +1139,7 @@ fn reduce(
                     timed_horizon,
                 } => {
                     let profile = fsl_semantics::check::temporal_profile_from_identity(
-                        claim.profile.identity(),
+                        claim.profile().identity(),
                     )
                     .ok_or_else(|| {
                         crate::statistical::internal_refusal("claim-profile-is-temporal")
@@ -1215,12 +1221,12 @@ fn reduce(
             return Err(StatisticalRefusal::ExactOnlyForm);
         }
     };
-    let is_timed = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+    let is_timed = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(TemporalProfile::Timed);
     let timed_horizon = match &reading {
         Reading::Formula { timed_horizon, .. } => timed_horizon.clone(),
         Reading::Measure { measure, .. } => measure.timed_within.clone(),
-        Reading::Fraction { fraction, .. } => fraction.timed_window.clone(),
+        Reading::Fraction { fraction, .. } => fraction.timed_window().cloned(),
         Reading::LongRun { .. } => None,
     };
     let built = match written_quantile {
@@ -1298,7 +1304,7 @@ fn model_worker_ceiling() -> usize {
 struct WorkerFactory<'a, 'c> {
     simulation: ModelSimulationRequest<'a>,
     scope: filament_exact::WorkScope,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: DefinitionRef,
     timed_sampling: TimedSampling,
@@ -1839,14 +1845,14 @@ impl<'c> Shared<'_, '_, 'c> {
         let (fraction, event) = (*fraction, event.clone());
         let reads = vec![(
             UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
-            &fraction.predicate,
+            fraction.predicate(),
         )];
         let zero = Rational::from_integer(Integer::zero());
         let (mut held, mut total) = (zero.clone(), zero);
         // The state key at the window's last position.
         let mut last = None;
-        for at in 0..=fraction.window {
-            if at > 0 && fraction.weight.is_none() {
+        for at in 0..=fraction.window() {
+            if at > 0 && fraction.weight().is_none() {
                 self.advance(cursor)?;
             }
             let truths = match self.read(binding, &cursor.position, at, &reads)? {
@@ -1855,7 +1861,7 @@ impl<'c> Shared<'_, '_, 'c> {
             };
             let holds = truths.first().copied().ok_or_else(broken)?;
             last = Some(cursor.position.key().clone());
-            let weight = match &fraction.weight {
+            let weight = match &fraction.weight() {
                 None => Rational::from_integer(Integer::one()),
                 // The step that leaves the position weighs it.
                 Some(Weighting::Reward(name)) => {
@@ -1875,7 +1881,7 @@ impl<'c> Shared<'_, '_, 'c> {
         let Some(value) = held.div(&total) else {
             return Ok(Read::Undefined(Box::new(UndefinedEvaluation {
                 site: UndefinedSite {
-                    position: fraction.window,
+                    position: fraction.window(),
                     state_key: last.ok_or_else(broken)?,
                     locus: UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
                     transition: None,
@@ -2461,7 +2467,7 @@ pub struct ModelWitnessReader<'s, 'a, 'c> {
 pub fn witness_reader<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     package: &'s CheckedPackage,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     sampler: &DefinitionRef,
     cancel: &'s Cancel,
 ) -> Result<ModelWitnessReader<'s, 'a, 'c>, StatisticalRefusal> {
@@ -2481,7 +2487,7 @@ pub fn witness_reader<'s, 'a, 'c>(
 pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     package: &'s CheckedPackage,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
     cancel: &'s Cancel,

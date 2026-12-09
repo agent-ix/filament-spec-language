@@ -347,7 +347,7 @@ pub(super) fn region(key: RegionKey) -> EncodeResult<ProbabilityProductKey> {
 /// key. The checker performs the same derivation independently.
 pub(crate) fn digital_clock_valuation(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     key: &ProbabilityProductKey,
 ) -> Option<fsl_eval::simulation::model::ClockValuation> {
     use fsl_eval::simulation::model::TimedSystem;
@@ -366,7 +366,7 @@ pub(crate) fn digital_clock_valuation(
     let encoded_clocks = digital.get(4)?.as_array()?;
     // The checker's `digital_key_clocks` resolves the subject the same way,
     // package identity included.
-    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject()).ok()?;
     if encoded_clocks.len() != timed.places().len() {
         return None;
     }

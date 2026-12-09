@@ -13,7 +13,9 @@ use fsl_replay::{
     ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
     ProbabilityRewardObjective,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, Workload};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::task::Workload;
 use ix_trace_rs::implements;
 
 test_support_public!(pub(super),
@@ -47,21 +49,21 @@ test_support_public!(pub(super),
 #[implements("FR-201-AC-48")]
 fn long_run_subject<'a>(
     system: &ModelSystem<'a>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut Meter,
     storage: &mut u64,
 ) -> Result<LongRunSubject<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    let ProbForm::LongRunFraction { weight, .. } = &claim.form else {
+    let ProbForm::LongRunFraction { weight, .. } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     if !matches!(
-        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity()),
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
         Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
     ) || !matches!(
-        TimedSystem::for_subject(system, &claim.subject),
+        TimedSystem::for_subject(system, &claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -73,7 +75,7 @@ fn long_run_subject<'a>(
         _ => None,
     };
     let workload = super::claim_subject::claim_workload(system, claim)?;
-    let fairness = if claim.fairness.is_empty() {
+    let fairness = if claim.fairness().is_empty() {
         Vec::new()
     } else {
         super::fairness_records::fair_records(system, claim, limits, cancel, meter, storage)?
@@ -94,7 +96,7 @@ fn long_run_subject<'a>(
         }
         None => None,
     };
-    if workload.is_none() && weight.is_some() && !claim.fairness.is_empty() {
+    if workload.is_none() && weight.is_some() && !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     Ok(LongRunSubject {

@@ -29,7 +29,8 @@ use fsl_replay::{
     RefinementReplayRequest, RefinementTraceSettlement, SimulationCertificateRequest,
     TemporalCounterexample,
 };
-use fsl_semantics::check::{AbstractSide, CheckedRefinement};
+use fsl_semantics::check::{AbstractSide};
+use filament_checked::model::refinement::CheckedRefinement;
 use fsl_semantics::model::state::ModelState;
 use serde_json::{json, Value};
 
@@ -45,12 +46,14 @@ use crate::model_check::{
 pub(super) fn refinement_at<'p>(
     package: &'p CheckedPackage,
     claim: &OccurrenceKey,
-) -> Option<&'p CheckedRefinement> {
-    package
-        .graph()
+) -> Option<fsl_replay::SourceRefinement<'p>> {
+    let graph = package.graph();
+    graph
         .refinements()
         .iter()
-        .find(|refinement| refinement.requirement_occurrence() == Some(claim))
+        .zip(graph.refinement_facts())
+        .find(|(_, facts)| facts.requirement_occurrence() == Some(claim))
+        .map(|(refinement, facts)| fsl_replay::SourceRefinement::new(refinement, facts))
 }
 
 /// The EN-1 refinement item at `claim` over the binding, with the item's
@@ -67,7 +70,7 @@ pub(super) fn refinement_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let refinement = refinement_at(package, claim)?;
-    if matches!(refinement.abstract_side(), AbstractSide::Protocol { .. })
+    if matches!(refinement.facts().abstract_side(), AbstractSide::Protocol { .. })
         && form.abstract_protocol_binding.is_none()
     {
         return None;
@@ -104,7 +107,7 @@ pub(super) fn refinement_item<'a>(
                 run(
                     index,
                     RefinementTarget {
-                        refinement,
+                        refinement: &refinement,
                         package,
                         claim: &output_claim,
                     },

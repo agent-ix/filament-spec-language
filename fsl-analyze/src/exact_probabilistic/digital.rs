@@ -46,7 +46,14 @@ use fsl_replay::{
     DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
     RegionKey, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
-use fsl_semantics::check::{Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -91,7 +98,7 @@ pub(crate) const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 pub(super) fn build<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
@@ -109,13 +116,13 @@ pub(super) fn build<'s, 'a>(
     // product is walked only so that an undefined read it reaches settles
     // first (FR-196-AC-21); a walk that reaches none is the form's
     // `TimedFormShape` refusal (FR-498-AC-3).
-    if matches!(claim.form, ProbForm::LongRunFraction { .. })
+    if matches!(claim.form(), ProbForm::LongRunFraction { .. })
         && matches!(built, ProbBuild::Built(_))
     {
         return Err(ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.timed_form_member_path(),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
         });
     }
     Ok(built)
@@ -126,12 +133,12 @@ pub(super) fn build<'s, 'a>(
 /// stop it hits (cancellation or a limit) is the build's stop, not a miss.
 fn lattice_undefined(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
 ) -> Result<Option<ProbBuild>, ProductRefusal> {
-    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject) else {
+    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject()) else {
         return Ok(None);
     };
     let Ok(mut builder) = configured(system, timed, claim, limits, cancel, decided) else {
@@ -168,7 +175,7 @@ pub(super) struct StartSeed {
 pub(super) fn build_with_starts<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
@@ -219,7 +226,7 @@ pub struct WindowKeyProbe {
 pub(super) fn probe_window_keys<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     depth: usize,
@@ -241,7 +248,7 @@ pub(super) fn probe_window_keys<'s, 'a>(
     let member = residual::monitor_key_bytes(&residual);
     let state = DState {
         model: initial.discrete().clone(),
-        activation: matches!(builder.claim.activation, ClaimActivation::Each { .. })
+        activation: builder.claim.activation.is_each()
             .then_some(ActivationPhase::Waiting),
         clocks: builder.digital(initial.clocks()).map_err(into_refusal)?,
         corner: None,
@@ -276,7 +283,7 @@ pub(super) fn probe_window_keys<'s, 'a>(
 fn configured<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     decided: Option<bool>,
@@ -305,7 +312,7 @@ fn configured<'s, 'a, 'c>(
 fn configured_with_starts<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     decided: Option<bool>,
@@ -317,7 +324,7 @@ fn configured_with_starts<'s, 'a, 'c>(
         activation_frontier,
     } = seed;
     let probabilistic = system.input().probabilistic;
-    let workload = match &claim.scheduler {
+    let workload = match &claim.scheduler() {
         ProbScheduler::Workload(name) => Some(
             probabilistic
                 .workload(name)
@@ -335,9 +342,9 @@ fn configured_with_starts<'s, 'a, 'c>(
     let symbolic_elapsed = symbolic_elapsed_claim(system, claim);
     if symbolic_elapsed && timed.carries_clocks() {
         return Err(ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.timed_form_member_path(),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
         });
     }
     let lattice_elapsed = symbolic_elapsed && super::route::every_delay_given(system, claim);
@@ -388,31 +395,31 @@ fn configured_with_starts<'s, 'a, 'c>(
         };
     let window_instance = binding_override.is_some()
         || (activation_frontier
-            && matches!(
-                (&claim.activation, &claim.over),
-                (ClaimActivation::Each { .. }, None)
-            ));
+            && claim.activation().is_each()
+            && claim.over().is_none());
     let over_bindings = if let Some((instance, reference)) = binding_override {
         vec![(Some(instance), Some(reference))]
-    } else if let (ClaimActivation::Each { value_type, .. }, None, true) =
-        (&claim.activation, &claim.over, activation_frontier)
-    {
+    } else if let (Some(value_type), None, true) = (
+        claim.activation().value_type(),
+        claim.over(),
+        activation_frontier,
+    ) {
         instance_bindings(value_type)?
     } else {
-        match &claim.over {
+        match &claim.over() {
             None => vec![(None, None)],
             Some(over) => {
                 // FR-125-AC-13: the empty claim (no initial state, no instance)
                 // is settled by the caller before this build reads a product,
                 // so only the instances of a non-empty claim are read here.
-                instance_bindings(&over.value_type)?
+                instance_bindings(over.1)?
             }
         }
     };
-    let each_bindings = match &claim.activation {
+    let each_bindings = match claim.activation().value_type() {
         _ if window_instance => vec![None],
-        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => {
-            let ValueType::Reference(object) = &**value_type else {
+        Some(value_type) => {
+            let ValueType::Reference(object) = value_type else {
                 return Err(fault("on-each-activation-is-an-object-type"));
             };
             system
@@ -428,7 +435,7 @@ fn configured_with_starts<'s, 'a, 'c>(
                 })
                 .collect::<Result<Vec<_>, ProductRefusal>>()?
         }
-        fsl_semantics::check::ClaimActivation::Origin => vec![None],
+        None => vec![None],
     };
     let bindings = over_bindings
         .into_iter()
@@ -448,7 +455,7 @@ fn configured_with_starts<'s, 'a, 'c>(
     // (FR-196 item 1): one `EnterIdleTail` move to a decided entry state.
     let plain_tail = subdivisions > 1 && plain_form(&form);
     let maximise = matches!(
-        &claim.form,
+        &claim.form(),
         ProbForm::Probability { bound, .. } if super::tail::maximises(bound)
     );
     let builder = Builder {
@@ -886,17 +893,19 @@ impl WindowForm<'_> {
 #[implements("FR-875-AC-11")]
 #[implements("FR-204-AC-55", "FR-204-AC-56")]
 #[implements("FR-204-AC-59")]
-fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c>> {
+fn window_form<'c>(
+    claim: &'c filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+) -> Option<WindowForm<'c>> {
     use filament_checked::model::probabilistic::Weighting;
-    use fsl_semantics::check::ClaimActivation;
+    use filament_checked::model::probabilistic::ClaimActivation;
     let timed_profile =
-        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(filament_checked::model::temporal::TemporalProfile::Timed);
     // Every activation is read: an `on each` window starts per instance at
     // its first activating position (FR-875-AC-11).
-    let weighted = |fraction: &'_ fsl_semantics::check::FractionMeasure| match (
-        &fraction.weight,
-        &fraction.timed_window,
+    let weighted = |fraction: &'_ filament_checked::model::probabilistic::FractionMeasure| match (
+        fraction.weight(),
+        fraction.timed_window(),
     ) {
         (Some(Weighting::Reward(name)), Some(h)) => {
             Some((Some(name.clone()), h.clone(), FractionWeight::Reward))
@@ -910,7 +919,7 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
             (UndefinedRead::Predicate(super::PredicateRole::Until), until),
         ]
     };
-    match &claim.form {
+    match &claim.form() {
         ProbForm::Probability {
             event: Event::Compare { measure, bound },
             ..
@@ -921,7 +930,7 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 within,
                 timed_within: None,
             } if timed_profile => Some(WindowForm {
-                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                on_each: claim.activation().is_each(),
                 measure: WindowMeasure::Steps {
                     bound: bound.clone(),
                 },
@@ -938,7 +947,7 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 within,
                 timed_within: None,
             } if timed_profile => Some(WindowForm {
-                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                on_each: claim.activation().is_each(),
                 measure: WindowMeasure::Accumulate {
                     bound: bound.clone(),
                 },
@@ -960,7 +969,7 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 horizon: WindowHorizon::Elapsed(h.clone()),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: None,
-                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                on_each: claim.activation().is_each(),
                 mean: false,
                 quantile: false,
             }),
@@ -977,19 +986,19 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 horizon: WindowHorizon::Elapsed(h.clone()),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: Some(reward.clone()),
-                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                on_each: claim.activation().is_each(),
                 mean: false,
                 quantile: false,
             }),
             BoundedMeasure::Fraction(fraction) => {
                 let (name, horizon, weight) = match weighted(fraction) {
                     Some((name, h, weight)) => (name, WindowHorizon::Elapsed(h), weight),
-                    None if timed_profile && fraction.timed_window.is_none() => (
+                    None if timed_profile && fraction.timed_window().is_none() => (
                         Some(
-                            fsl_semantics::check::weighting_reward(fraction.weight.as_ref()?)?
+                            fsl_semantics::check::weighting_reward(fraction.weight()?)?
                                 .clone(),
                         ),
-                        WindowHorizon::Positions(fraction.window),
+                        WindowHorizon::Positions(fraction.window()),
                         FractionWeight::Reward,
                     ),
                     None => return None,
@@ -1002,10 +1011,10 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                     horizon,
                     reads: vec![(
                         UndefinedRead::Predicate(super::PredicateRole::Target),
-                        &fraction.predicate,
+                        &fraction.predicate(),
                     )],
                     reward: name,
-                    on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                    on_each: claim.activation().is_each(),
                     mean: false,
                     quantile: false,
                 })
@@ -1015,11 +1024,11 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
         ProbForm::MeanOfFraction { fraction, .. } => {
             let (name, horizon, weight) = match weighted(fraction) {
                 Some((name, h, weight)) => (name, WindowHorizon::Elapsed(h), weight),
-                None if timed_profile && fraction.timed_window.is_none() => (
+                None if timed_profile && fraction.timed_window().is_none() => (
                     Some(
-                        fsl_semantics::check::weighting_reward(fraction.weight.as_ref()?)?.clone(),
+                        fsl_semantics::check::weighting_reward(fraction.weight()?)?.clone(),
                     ),
-                    WindowHorizon::Positions(fraction.window),
+                    WindowHorizon::Positions(fraction.window()),
                     FractionWeight::Reward,
                 ),
                 None => return None,
@@ -1032,10 +1041,10 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 horizon,
                 reads: vec![(
                     UndefinedRead::Predicate(super::PredicateRole::Target),
-                    &fraction.predicate,
+                    &fraction.predicate(),
                 )],
                 reward: name,
-                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                on_each: claim.activation().is_each(),
                 mean: true,
                 quantile: false,
             })
@@ -1051,7 +1060,7 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
             threshold,
             ..
         } if timed_profile => Some(WindowForm {
-            on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            on_each: claim.activation().is_each(),
             measure: WindowMeasure::Steps {
                 bound: threshold.clone(),
             },
@@ -1072,7 +1081,7 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
             threshold: threshold @ (Bound::AtMost(_) | Bound::AtLeast(_)),
             ..
         } => Some(WindowForm {
-            on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            on_each: claim.activation().is_each(),
             measure: WindowMeasure::Steps {
                 bound: threshold.clone(),
             },
@@ -1094,7 +1103,7 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
             threshold,
             ..
         } if timed_profile => Some(WindowForm {
-            on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            on_each: claim.activation().is_each(),
             measure: WindowMeasure::Accumulate {
                 bound: threshold.clone(),
             },
@@ -1116,7 +1125,7 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
             threshold,
             ..
         } => Some(WindowForm {
-            on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            on_each: claim.activation().is_each(),
             measure: WindowMeasure::Accumulate {
                 bound: threshold.clone(),
             },
@@ -1131,18 +1140,18 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
 }
 
 /// Whether `claim` is a time-window measure this route decides.
-pub(crate) fn is_window_claim(claim: &CheckedProbabilisticClaim) -> bool {
-    window_form(claim).is_some_and(|form| !form.quantile)
+pub(crate) fn is_window_claim(claim: fsl_replay::ClaimRef<'_>) -> bool {
+    window_form(claim.claim()).is_some_and(|form| !form.quantile)
 }
 
 /// Whether `claim` is a `mean of (fraction ...)` time-window measure.
-pub(crate) fn is_window_mean(claim: &CheckedProbabilisticClaim) -> bool {
-    window_form(claim).is_some_and(|form| form.mean)
+pub(crate) fn is_window_mean(claim: fsl_replay::ClaimRef<'_>) -> bool {
+    window_form(claim.claim()).is_some_and(|form| form.mean)
 }
 
 /// Whether `claim` is an activation-conditioned quantile over a timed window.
-pub(crate) fn is_window_quantile(claim: &CheckedProbabilisticClaim) -> bool {
-    window_form(claim).is_some_and(|form| form.quantile)
+pub(crate) fn is_window_quantile(claim: fsl_replay::ClaimRef<'_>) -> bool {
+    window_form(claim.claim()).is_some_and(|form| form.quantile)
 }
 
 /// The FR-196 monitor control of a window state.
@@ -1264,7 +1273,7 @@ fn window_members(
 /// from the checked subject: `[model, name]` and its unit.
 fn window_reward(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     form: &Form<'_>,
 ) -> Result<Option<(JsonValue, JsonValue)>, ProductRefusal> {
     let Form::Window(window) = form else {
@@ -1281,7 +1290,7 @@ fn window_reward(
         .find(|reward| {
             reward.name() == name.as_str()
                 && claim
-                    .subject
+                    .subject()
                     .owns_operation(reward.operation().model(), reward.operation().key())
         })
         .ok_or_else(|| fault("window-reward-is-declared"))?;
@@ -1291,9 +1300,9 @@ fn window_reward(
             let node = unit
                 .declared_key()
                 .ok_or_else(|| ProductRefusal::TimedFormShape {
-                    span: claim.span,
-                    claim: claim.occurrence().cloned(),
-                    member: claim.timed_form_member_path(),
+                    span: claim.facts().span(),
+                    claim: claim.facts().occurrence().cloned(),
+                    member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
                 })?;
             json!([
                 "declared",
@@ -1308,7 +1317,7 @@ fn window_reward(
         .ok_or_else(|| fault("window-subject-has-a-package"))?
         .graph()
         .model_roots()
-        .find(|(selection, _)| **selection == claim.subject.package)
+        .find(|(selection, _)| **selection == claim.subject().package)
         .map(|(_, node)| node)
         .ok_or_else(|| fault("window-model-is-a-root"))?;
     let model = fsl_foundation::node_wire::node_key_to_json(&model)
@@ -1320,25 +1329,27 @@ impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
     #[implements("FR-498-AC-3")]
     #[implements("FR-204-AC-58")]
-    fn of(claim: &'c CheckedProbabilisticClaim) -> Result<Self, ProductRefusal> {
+    fn of(claim: fsl_replay::ClaimRef<'c>) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.timed_form_member_path(),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
         };
         let shape_at = |chain: &[usize]| ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.formula_member_path(chain),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::formula_member_path(claim.facts(), chain),
         };
+        let claim_ref = claim;
+        let claim = claim.claim();
         if let Some(window) = window_form(claim) {
             return Ok(Self::Window(Box::new(window)));
         }
-        match &claim.form {
+        match &claim.form() {
             ProbForm::MeanTime { bound, until } => Ok(Self::MeanTime {
                 bound: match bound {
-                    fsl_semantics::check::Bound::AtLeast(value)
-                    | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
+                    filament_checked::model::probabilistic::Bound::AtLeast(value)
+                    | filament_checked::model::probabilistic::Bound::AtMost(value) => value.clone(),
                 },
                 reads: vec![(UndefinedRead::Predicate(super::PredicateRole::Until), until)],
             }),
@@ -1438,10 +1449,10 @@ impl<'c> Form<'c> {
                 ..
             } => Ok(Self::Elapsed {
                 threshold: match threshold {
-                    fsl_semantics::check::Bound::AtLeast(value)
-                    | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
+                    filament_checked::model::probabilistic::Bound::AtLeast(value)
+                    | filament_checked::model::probabilistic::Bound::AtMost(value) => value.clone(),
                 },
-                strict: matches!(threshold, fsl_semantics::check::Bound::AtLeast(_)),
+                strict: matches!(threshold, filament_checked::model::probabilistic::Bound::AtLeast(_)),
                 event_at_least: None,
                 window: within.clone(),
                 reads: vec![
@@ -1464,11 +1475,11 @@ impl<'c> Form<'c> {
                 ..
             } => Ok(Self::Elapsed {
                 threshold: match bound {
-                    fsl_semantics::check::Bound::AtLeast(value)
-                    | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
+                    filament_checked::model::probabilistic::Bound::AtLeast(value)
+                    | filament_checked::model::probabilistic::Bound::AtMost(value) => value.clone(),
                 },
                 strict: false,
-                event_at_least: Some(matches!(bound, fsl_semantics::check::Bound::AtLeast(_))),
+                event_at_least: Some(matches!(bound, filament_checked::model::probabilistic::Bound::AtLeast(_))),
                 window: within.clone(),
                 reads: vec![
                     (UndefinedRead::Predicate(super::PredicateRole::From), from),
@@ -1477,7 +1488,7 @@ impl<'c> Form<'c> {
             }),
             ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. } => {
                 let (plan, reads) = super::plan::Plan::of(
-                    claim,
+                    claim_ref,
                     1,
                     filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
                 )
@@ -1759,12 +1770,12 @@ pub(crate) fn model_constraints<'m>(
 #[implements("FR-940-AC-39")]
 fn admit(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<(), ProductRefusal> {
     let delays = system.input().probabilistic.delays();
     for delay in delays.iter().filter(|delay| {
         claim
-            .subject
+            .subject()
             .owns_operation(delay.operation().model(), delay.operation().key())
     }) {
         let admitted = matches!(delay.distribution(), DelayDistribution::Discrete(_));
@@ -2009,9 +2020,9 @@ fn scale_of_in(
 /// same closed subject and digital scale admission as the product builder.
 pub(super) fn timed_measure_objective(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<(TimedProbabilityObjective, u64), ProductRefusal> {
-    let timed = TimedSystem::for_subject(system, &claim.subject)
+    let timed = TimedSystem::for_subject(system, &claim.subject())
         .map_err(|_| fault("timed-subject-admitted"))?;
     let form = Form::of(claim)?;
     let Form::Window(window) = &form else {
@@ -2044,10 +2055,10 @@ pub(super) fn timed_measure_objective(
 
 /// Whether a product built with no route already read takes the region
 /// successor: a strict reading, or a formula that is not a deadline event.
-pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: &CheckedProbabilisticClaim) -> bool {
+pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     strict_reading(timed, claim)
         || matches!(
-            &claim.form,
+            &claim.form(),
             ProbForm::Probability {
                 event: Event::Formula { formula, .. },
                 ..
@@ -2061,23 +2072,23 @@ pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: &CheckedProbabili
 #[implements("FR-1042-AC-11")]
 pub(super) fn strict_reading(
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> bool {
     model_constraints(timed)
         .into_iter()
         .any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
-        || matches!(&claim.form, ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))))
+        || matches!(&claim.form(), ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))))
         // FR-877: `M < c` is strict, so a `>=` quantile takes the region route.
         || matches!(
-            &claim.form,
+            &claim.form(),
             ProbForm::Quantile {
                 measure: BoundedMeasure::Elapsed { .. },
-                threshold: fsl_semantics::check::Bound::AtLeast(_),
+                threshold: filament_checked::model::probabilistic::Bound::AtLeast(_),
                 ..
             }
         )
         || matches!(
-            &claim.form,
+            &claim.form(),
             ProbForm::Probability {
                 event: Event::Formula { formula, .. },
                 ..
@@ -2100,7 +2111,7 @@ pub(super) fn strict_reading(
 pub(super) fn certificate_scale(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     region: bool,
 ) -> Result<u64, ProductRefusal> {
     let form = Form::of(claim)?;
@@ -2125,7 +2136,7 @@ pub(super) fn certificate_scale(
 pub(super) fn residual_formula(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Option<residual::Formula> {
     let form = Form::of(claim).ok()?;
     let Form::WindowFormula { shape, .. } = &form else {
@@ -2136,17 +2147,17 @@ pub(super) fn residual_formula(
 }
 
 /// Whether the claim is a window form, read by FR-196's window monitor.
-pub(super) fn bounded_window_form(claim: &CheckedProbabilisticClaim) -> bool {
+pub(super) fn bounded_window_form(claim: fsl_replay::ClaimRef<'_>) -> bool {
     matches!(Form::of(claim), Ok(Form::WindowFormula { .. }))
 }
 
 #[implements("FR-877-AC-7", "FR-877-AC-14", "FR-877-AC-15")]
 pub(crate) fn symbolic_elapsed_claim(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> bool {
     matches!(
-        claim.form,
+        claim.form(),
         ProbForm::Quantile {
             measure: BoundedMeasure::Elapsed { .. },
             ..
@@ -2155,16 +2166,16 @@ pub(crate) fn symbolic_elapsed_claim(
 }
 
 #[implements("FR-877-AC-8", "FR-877-AC-15")]
-fn free_elapsed_claim(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {
+fn free_elapsed_claim(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     matches!(
-        claim.form,
+        claim.form(),
         ProbForm::Quantile {
             measure: BoundedMeasure::Elapsed { .. },
             ..
         }
     ) && system.input().probabilistic.delays().iter().all(|delay| {
         !claim
-            .subject
+            .subject()
             .owns_operation(delay.operation().model(), delay.operation().key())
     })
 }
@@ -2536,7 +2547,7 @@ pub(super) mod source_collections;
 use source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
 
 struct Builder<'r, 'a, 'c> {
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     system: &'r ModelSystem<'a>,
     timed: TimedSystem<'r, 'a>,
     workload: Option<&'r Workload>,
@@ -2990,9 +3001,9 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         if !equal {
             return Err(ProductRefusal::TimedFormShape {
-                span: self.claim.span,
-                claim: self.claim.occurrence().cloned(),
-                member: self.claim.timed_form_member_path(),
+                span: self.claim.facts().span(),
+                claim: self.claim.facts().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(self.claim.claim(), self.claim.facts()),
             }
             .into());
         }
@@ -3036,9 +3047,9 @@ impl<'c> Builder<'_, '_, 'c> {
 
     fn source_premise_refusal(&self) -> Halt {
         ProductRefusal::TimedFormShape {
-            span: self.claim.span,
-            claim: self.claim.occurrence().cloned(),
-            member: self.claim.timed_form_member_path(),
+            span: self.claim.facts().span(),
+            claim: self.claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(self.claim.claim(), self.claim.facts()),
         }
         .into()
     }
@@ -4461,9 +4472,9 @@ impl<'c> Builder<'_, '_, 'c> {
                     }
                     if self.symbolic_elapsed && !step.carries().is_empty() {
                         return Err(ProductRefusal::TimedFormShape {
-                            span: self.claim.span,
-                            claim: self.claim.occurrence().cloned(),
-                            member: self.claim.timed_form_member_path(),
+                            span: self.claim.facts().span(),
+                            claim: self.claim.facts().occurrence().cloned(),
+                            member: fsl_semantics::check::timed_form_member_path(self.claim.claim(), self.claim.facts()),
                         }
                         .into());
                     }
@@ -4682,9 +4693,9 @@ impl<'c> Builder<'_, '_, 'c> {
                     .any(|place| !self.timed.live(place, &state.model)))
         {
             return Err(ProductRefusal::TimedFormShape {
-                span: self.claim.span,
-                claim: self.claim.occurrence().cloned(),
-                member: self.claim.timed_form_member_path(),
+                span: self.claim.facts().span(),
+                claim: self.claim.facts().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(self.claim.claim(), self.claim.facts()),
             }
             .into());
         }
@@ -5331,14 +5342,14 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             _ => return Ok(Ok(true)),
         };
-        let Some(guard) = self.claim.activation.guard() else {
+        let Some(guard) = self.claim.activation().guard() else {
             return Ok(Ok(true));
         };
         let readings = self
             .system
             .state_predicates_bound_with_cancel(
                 state,
-                &[(&guard, over, vec![Value::Reference(instance.clone())])],
+                &[(guard, over, vec![Value::Reference(instance.clone())])],
                 self.cancel,
             )
             .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
@@ -5680,7 +5691,7 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             for binding in 0..self.bindings.len() {
                 let mut state = self.copy_state(&state)?;
-                state.activation = matches!(self.claim.activation, ClaimActivation::Each { .. })
+                state.activation = self.claim.activation().is_each()
                     .then_some(ActivationPhase::Waiting);
                 if state.activation.is_some() {
                     state.deadline = None;
@@ -7358,7 +7369,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 .all(|delay| {
                     !self
                         .claim
-                        .subject
+                        .subject()
                         .owns_operation(delay.operation().model(), delay.operation().key())
                 })
         {

@@ -11,7 +11,7 @@ use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::NotSimulated;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 
 /// Preserve the active source or package value owners when writing evidence.
@@ -36,10 +36,10 @@ test_support_public!(pub(crate),
 /// `ClaimOrdinalOutOfRange` for an ordinal past `u32::MAX`.
 #[implements("FR-201-AC-87")]
 fn claim_identity(
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
-        .occurrence()
+        .facts().occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let ordinal = occurrence.origin().ordinal();
     let ordinal = u32::try_from(ordinal).map_err(|_| {
@@ -68,7 +68,7 @@ test_support_public!(pub(crate),
 #[implements("FR-125-AC-9")]
 fn claim_binding(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
     let mut bindings = claim_bindings(system, claim)?;
     match bindings.len() {
@@ -85,16 +85,16 @@ fn claim_binding(
 #[implements("FR-196-AC-10", "FR-196-AC-15", "FR-203-AC-23", "FR-203-AC-27")]
 pub(super) fn claim_bindings(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
-    let Some(over) = &claim.over else {
+    let Some(over) = &claim.over() else {
         return Ok(Vec::new());
     };
-    let filament_exact::ValueType::Reference(object) = &over.value_type else {
+    let filament_exact::ValueType::Reference(object) = over.1 else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
     let listed = system
-        .claim_instances(&over.value_type)
+        .claim_instances(over.1)
         .map_err(|refusal| match refusal {
             NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
                 ExactProbabilityGraphError::RequiresBound
@@ -132,15 +132,15 @@ pub(super) fn claim_bindings(
 /// claim's model.
 pub(super) fn claim_workload<'a>(
     system: &ModelSystem<'a>,
-    claim: &CheckedProbabilisticClaim,
-) -> Result<Option<&'a fsl_semantics::check::Workload>, ExactProbabilityGraphError> {
-    match &claim.scheduler {
-        fsl_semantics::check::ProbScheduler::Every => Ok(None),
-        fsl_semantics::check::ProbScheduler::Workload(name) => system
+    claim: fsl_replay::ClaimRef<'_>,
+) -> Result<Option<&'a filament_checked::model::task::Workload>, ExactProbabilityGraphError> {
+    match &claim.scheduler() {
+        filament_checked::model::probabilistic::ProbScheduler::Every => Ok(None),
+        filament_checked::model::probabilistic::ProbScheduler::Workload(name) => system
             .input()
             .source_probabilistic
             .and_then(|model| model.workload(name))
-            .filter(|workload| claim.subject.owns_workload(workload))
+            .filter(|workload| claim.subject().owns_workload(workload))
             .map(Some)
             .ok_or(ExactProbabilityGraphError::UnsupportedClaimForm),
     }
@@ -149,7 +149,7 @@ pub(super) fn claim_workload<'a>(
 /// Resolve a source workload to its field-for-field evaluator projection.
 pub(super) fn evaluator_workload<'a>(
     system: &ModelSystem<'a>,
-    source: &fsl_semantics::check::Workload,
+    source: &filament_checked::model::task::Workload,
 ) -> Option<&'a filament_checked::model::task::Workload> {
     system
         .input()
@@ -167,19 +167,19 @@ test_support_public!(pub(super),
 /// `ClaimNotBound` for a claim with no occurrence, temporal profile or
 /// parameter node; `UnsupportedBinding` when `binding` and `over` disagree.
 fn monitor_context(
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     binding: Option<&ObjectReference>,
 ) -> Result<StateContext, ExactProbabilityGraphError> {
-    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let occurrence = claim
-        .occurrence()
+        .facts().occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    let binding = match (&claim.over, binding) {
+    let binding = match (&claim.over(), binding) {
         (None, None) => Vec::new(),
         (Some(over), Some(reference)) => {
             let parameter = over
-                .node()
+                .2
                 .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
             vec![ContextBinding::instance(
                 parameter.clone(),

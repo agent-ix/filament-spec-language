@@ -5,7 +5,7 @@
 
 use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
-use fsl_semantics::check::Bound;
+use filament_checked::model::probabilistic::Bound;
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,7 +14,10 @@ use filament_exact::ObjectReference;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use serde_json::{json, Value};
 
 use fsl_package::ObligationIdentity;
@@ -42,7 +45,7 @@ pub(crate) fn claims_match_evaluator(
             .iter()
             .zip(claims)
             .all(|(evaluator, source)| {
-                *evaluator == fsl_semantics::evaluator::probabilistic_claim(source)
+                evaluator == source
             })
 }
 
@@ -1732,7 +1735,7 @@ fn claim_workload<'a>(
     system: &ModelSystem<'a>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<&'a Workload>, ExactProbabilityGraphError> {
-    match &claim.scheduler {
+    match &claim.scheduler() {
         ProbScheduler::Every => Ok(None),
         ProbScheduler::Workload(name) => system
             .input()
@@ -1748,7 +1751,7 @@ fn claim_workload<'a>(
                             .map(|(operation, _)| operation.key())
                     })
                     .map(|key| key.package.as_str());
-                package.is_some_and(|package| claim.subject.owns(workload.model(), package))
+                package.is_some_and(|package| claim.subject().owns(workload.model(), package))
             })
             .map(Some)
             .ok_or(ExactProbabilityGraphError::UnsupportedClaimForm),
@@ -1817,7 +1820,7 @@ pub(crate) fn check_claim_exact_reachability(
     if !claims_match_evaluator(system, claims) {
         return Err(ExactProbabilityGraphError::ClaimNotBound);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     // The instancing outcomes come before the claim form is admitted.
     if let Some(outcome) = instancing_outcome(system, claim)? {
         return Ok(outcome);
@@ -1825,11 +1828,11 @@ pub(crate) fn check_claim_exact_reachability(
     let ProbForm::Reach {
         bound,
         target: ReachTarget::Eventually(predicate),
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
     };
-    let objective = claim_objective(&claim.scheduler, bound);
+    let objective = claim_objective(&claim.scheduler(), bound);
     let instance = claim_binding(system, claim)?;
     check_model_exact_reachability(
         system,
@@ -1854,11 +1857,9 @@ pub(crate) fn check_claim_exact_reachability(
 /// error when the occurrence ordinal cannot be represented.
 #[implements("FR-201-AC-87")]
 pub(crate) fn probabilistic_claim_identity(
-    claim: &CheckedProbabilisticClaim,
+    occurrence: Option<&filament_semantic_value::provenance::OccurrenceKey>,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
-    let occurrence = claim
-        .occurrence()
-        .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
+    let occurrence = occurrence.ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     // The checker derives the identity with its own code (FR-282): the
     // claim's node and ordinal, no owning model, and a typed refusal for an
     // ordinal that does not fit.
@@ -1875,19 +1876,46 @@ pub(crate) fn probabilistic_claim_identity(
     ))
 }
 
+/// The facts the checker keeps beside the source claims `system` evaluates,
+/// in claim order.
+pub(crate) fn claim_facts<'a>(
+    system: &'a ModelSystem<'_>,
+) -> &'a [fsl_semantics::source::ClaimFacts] {
+    system
+        .input()
+        .probabilistic_facts()
+        .map_or(&[], |facts| facts.claims())
+}
+
+/// The occurrence of source claim `claim` of `system`.
+pub(crate) fn claim_occurrence<'a>(
+    system: &'a ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Option<&'a filament_semantic_value::provenance::OccurrenceKey> {
+    system
+        .input()
+        .source_probabilistic?
+        .claims()
+        .iter()
+        .zip(claim_facts(system))
+        .find(|(candidate, _)| *candidate == claim)
+        .and_then(|(_, facts)| facts.occurrence())
+}
+
 fn bind_claim<'a>(
     claims: &'a [CheckedProbabilisticClaim],
+    facts: &[fsl_semantics::source::ClaimFacts],
     item: &ObligationIdentity,
     cancel: &Cancel,
 ) -> Result<&'a CheckedProbabilisticClaim, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
     let mut bound_claim = None;
-    for claim in claims {
+    for (claim, facts) in claims.iter().zip(facts) {
         poll_cancel(cancel)?;
-        if claim
+        if facts
             .occurrence()
             .is_some_and(|key| key.node() == item.node())
-            && (&probabilistic_claim_identity(claim)? != item
+            && (&probabilistic_claim_identity(facts.occurrence())? != item
                 || bound_claim.replace(claim).is_some())
         {
             return Err(ExactProbabilityGraphError::ClaimNotBound);
@@ -1939,14 +1967,14 @@ pub(crate) fn claim_bindings(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
-    let Some(over) = &claim.over else {
+    let Some(over) = &claim.over() else {
         return Ok(Vec::new());
     };
-    let filament_exact::ValueType::Reference(object) = &over.value_type else {
+    let filament_exact::ValueType::Reference(object) = over.1 else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
     let instances = system
-        .claim_instances(&over.value_type)
+        .claim_instances(over.1)
         .map_err(|refusal| match refusal {
             fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
                 instance_graph_error(error)
@@ -2009,23 +2037,20 @@ pub(crate) fn instancing_outcome(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ExactProbabilityGraphError> {
     use fsl_eval::simulation::model::NoClaimInstances;
-    let each = match &claim.activation {
-        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => Some(&**value_type),
-        _ => None,
-    };
+    let each = claim.activation().value_type();
     let mut no_initial = false;
     let mut no_instance = false;
     let mut typed = false;
     // A required bound of any of the claim's types precedes every other
     // outcome of any of them.
-    for value_type in claim.over.iter().map(|over| &over.value_type).chain(each) {
+    for value_type in claim.over().iter().map(|over| over.1).chain(each) {
         if let filament_exact::ValueType::Reference(object) = value_type {
             system
                 .check_parameter_bound(object)
                 .map_err(instance_graph_error)?;
         }
     }
-    for value_type in claim.over.iter().map(|over| &over.value_type).chain(each) {
+    for value_type in claim.over().iter().map(|over| over.1).chain(each) {
         typed = true;
         match system.claim_instances(value_type) {
             Ok(_) => {}

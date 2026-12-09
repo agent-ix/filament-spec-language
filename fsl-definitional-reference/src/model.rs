@@ -17,7 +17,9 @@ use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_semantics::check::{Bound, CheckedProbabilisticClaim, Event, ProbForm};
+use filament_checked::model::probabilistic::{
+    Bound, CheckedProbabilisticClaim, CheckedTemporalFormula, Event, ProbForm,
+};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
@@ -423,7 +425,7 @@ pub fn decide_bounded_probability_claim(
         event: Event::Formula {
             formula, horizon, ..
         },
-    } = &claim.form
+    } = claim.form()
     else {
         return Err(refuse(
             "probabilistic claim form outside bounded probability",
@@ -478,7 +480,7 @@ pub fn decide_bounded_probability_claim(
 /// Whether the formula node holds at position `at` of a finite trace.
 fn formula_holds(
     graph: &CheckedGraph,
-    checked: &fsl_semantics::check::CheckedTemporalFormula,
+    checked: &CheckedTemporalFormula,
     node: FormulaNodeId,
     at: usize,
     trace: &[&ReferenceFiniteState],
@@ -511,6 +513,7 @@ fn formula_holds(
                 .ok_or_else(|| refuse("holds atom without a checked condition"))?;
             let body = predicate
                 .body()
+                .map(|body| body.root())
                 .ok_or_else(|| refuse("claim predicate without a source body"))?;
             evaluate_boolean(
                 graph,

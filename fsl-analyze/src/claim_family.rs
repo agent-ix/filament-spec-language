@@ -194,11 +194,9 @@ fn node_form(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<(NodeTag, Fo
     if let Some(node) = graph.semantic_graph().node(key.clone()) {
         return Some((node.node_tag(), Form::from_wire(node.semantic_form())));
     }
-    let refinement = graph
-        .refinements()
-        .iter()
-        .any(|refinement| {
-            refinement
+    let refinement = crate::source_facts::refinements_with_facts(graph)
+        .any(|(_, facts)| {
+            facts
                 .v2_emission()
                 .is_ok_and(|emission| emission.identity == *key)
         })

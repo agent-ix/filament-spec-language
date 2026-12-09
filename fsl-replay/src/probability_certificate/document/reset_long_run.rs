@@ -1280,7 +1280,7 @@ impl Context<'_> {
 #[implements("FR-921-AC-25")]
 fn read_held(
     system: &ModelSystem<'_>,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     state: &ModelSimState,
     binding: Option<&ObjectReference>,
     cx: &mut Context<'_>,
@@ -1694,7 +1694,7 @@ fn law_at(
     action: &fsl_eval::simulation::model::Action,
     scheduled: &ModelTransition,
     binding: Option<&ObjectReference>,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     sample: &Rational,
     scale: u64,
     caps: &[u64],
@@ -1834,7 +1834,7 @@ fn source_graph(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     scale: u64,
     projection: ResetLongRunProjection,
     cx: &mut Context<'_>,
@@ -1880,15 +1880,15 @@ fn source_graph(
             facts.observed
         }
     };
-    let bindings = match &claim.over {
+    let bindings = match &claim.over() {
         None => vec![None],
         Some(over) => {
-            let filament_exact::ValueType::Reference(object) = &over.value_type else {
+            let filament_exact::ValueType::Reference(object) = over.1 else {
                 return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
             };
             let instances =
                 system
-                    .claim_instances(&over.value_type)
+                    .claim_instances(over.1)
                     .map_err(|error| match error {
                         fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
                             instance_graph_error(error)
@@ -2014,7 +2014,7 @@ fn source_graph(
             cx.work(1)?;
             if system.input().probabilistic.delays().iter().any(|delay| {
                 claim
-                    .subject
+                    .subject()
                     .owns_operation(delay.operation().model(), delay.operation().key())
                     && system.operation_text(
                         delay.operation().declaring().clone(),
@@ -2311,20 +2311,17 @@ pub(super) fn fairness_premises_hold(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let ProbForm::MeanTime { until, .. } = &claim.form else {
+    let ProbForm::MeanTime { until, .. } = &claim.form() else {
         return Ok(false);
     };
-    if !matches!(
-        claim.activation,
-        fsl_semantics::check::ClaimActivation::Origin
-    ) || !matches!(claim.scheduler, ProbScheduler::Every)
+    if claim.activation().is_each() || !matches!(claim.scheduler(), ProbScheduler::Every)
         || until.clock_parts().is_some()
     {
         return Ok(false);
     }
     let mut cx = Context::new(limits, cancel, work);
     let input = system.input();
-    let Some(model) = input.timed_model_in(&claim.subject.alias, &claim.subject.package.identity)
+    let Some(model) = input.timed_model_in(&claim.subject().alias, &claim.subject().package.identity)
     else {
         return Ok(false);
     };
@@ -2361,7 +2358,7 @@ pub(super) fn fairness_premises_hold(
     let worker = system
         .scoped_probability_worker(cx.scope.clone(), cx.cancel)
         .map_err(|failure| worker_failure(failure, cx.cancel))?;
-    let Ok(timed) = TimedSystem::for_subject(&worker, &claim.subject) else {
+    let Ok(timed) = TimedSystem::for_subject(&worker, &claim.subject()) else {
         return Ok(false);
     };
     let graph = match source_graph(
@@ -3159,30 +3156,27 @@ fn checked_subject(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cx.cancel)?;
-    if !matches!(
-        claim.activation,
-        fsl_semantics::check::ClaimActivation::Origin
-    ) {
+    let claim = bind_claim(claims, claim_facts(system), item, cx.cancel)?;
+    if claim.activation().is_each() {
         return Err(general_route());
     }
     let ProbForm::LongRunFraction {
         bound,
         predicate,
         weight: Some(filament_checked::model::probabilistic::Weighting::Delay),
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
-    if !matches!(claim.scheduler, ProbScheduler::Every)
-        || !claim.fairness.is_empty()
+    if !matches!(claim.scheduler(), ProbScheduler::Every)
+        || !claim.fairness().is_empty()
         || predicate.clock_parts().is_some()
     {
         return Err(general_route());
     }
     let input = system.input();
     let model = input
-        .timed_model_in(&claim.subject.alias, &claim.subject.package.identity)
+        .timed_model_in(&claim.subject().alias, &claim.subject().package.identity)
         .ok_or_else(general_route)?;
     let source = input
         .time_sources
@@ -3219,7 +3213,7 @@ fn checked_subject(
     let worker = system
         .scoped_probability_worker(cx.scope.clone(), cx.cancel)
         .map_err(|failure| worker_failure(failure, cx.cancel))?;
-    let timed = TimedSystem::for_subject(&worker, &claim.subject).map_err(|_| general_route())?;
+    let timed = TimedSystem::for_subject(&worker, &claim.subject()).map_err(|_| general_route())?;
     let graph = source_graph(
         &worker,
         &timed,

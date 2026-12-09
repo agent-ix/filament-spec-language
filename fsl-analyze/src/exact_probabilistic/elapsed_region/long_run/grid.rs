@@ -8,7 +8,8 @@ use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
 use fsl_replay::{
     ExactProbLimits, ModelCheckLimit, ProbabilityDocumentError, ProbabilityKeyAdmission,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -40,7 +41,7 @@ fn denied(budget: &mut ProbabilityKeyAdmission<'_>) -> ProbabilityDocumentError 
 #[implements("FR-196-AC-27", "FR-196-AC-30", "FR-204-AC-45", "FR-924-AC-10")]
 pub(crate) fn derive(
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
     budget: &mut ProbabilityKeyAdmission<'_>,
@@ -49,7 +50,7 @@ pub(crate) fn derive(
         predicate,
         weight: Some(Weighting::Delay),
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch.into());
     };
@@ -71,7 +72,7 @@ pub(crate) fn derive(
                     .saturating_mul(std::mem::size_of::<&filament_checked::model::timed::CheckedClockConstraint>()),
             )
             .map_err(|_| denied(budget))?;
-        constraints.extend(part.clocks().iter().map(|(constraint, _)| constraint));
+        constraints.extend(part.clocks().iter());
     }
     let resets = crate::exact_probabilistic::reset_long_run::source_reset_values_with_budget(
         timed,

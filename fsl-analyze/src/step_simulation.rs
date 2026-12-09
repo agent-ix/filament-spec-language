@@ -186,17 +186,13 @@ pub fn settle_step_simulations(
         certificate_limits,
         replay_initial,
     } = item;
-    let entries = request
-        .package
-        .graph()
-        .refinements()
-        .iter()
-        .find(|refinement| {
-            refinement
+    let entries = crate::source_facts::refinements_with_facts(request.package.graph())
+        .find(|(_, facts)| {
+            facts
                 .v2_emission()
                 .is_ok_and(|emission| emission.identity == request.refinement)
         })
-        .map(|refinement| refinement.step_simulations())
+        .map(|(_, facts)| facts.step_simulations())
         .filter(|entries| !entries.is_empty())
         .ok_or(StepSimulationRefusal::NoRecords)?;
     if records.len() != entries.len() {

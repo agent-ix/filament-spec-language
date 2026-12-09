@@ -623,7 +623,7 @@ pub(in super::super) fn has_competing_waiting_end(
     _scale: u64,
     budget: &mut Budget<'_>,
 ) -> Result<bool, Error> {
-    if !matches!(original.activation, ClaimActivation::Each { .. }) {
+    if !original.activation().is_each() {
         return Ok(false);
     }
     // Source facts concern the original physical continuation relation.
@@ -665,7 +665,7 @@ pub(in super::super) fn has_competing_waiting_end(
         |key, _| Ok(can_activate.contains(key)),
         budget,
     )?;
-    Ok(matches!(original.scheduler, ProbScheduler::Workload(_)) && competing)
+    Ok(matches!(original.scheduler(), ProbScheduler::Workload(_)) && competing)
 }
 
 /// Divergent never-activation components retain their existing eligibility.
@@ -748,10 +748,10 @@ pub(super) fn check(
     if activating.is_none() {
         return Err(Error::MalformedMember("conditional"));
     }
-    let ProbForm::LongRunFraction { bound, .. } = &original.form else {
+    let ProbForm::LongRunFraction { bound, .. } = &original.form() else {
         return Err(Error::ObjectiveMismatch);
     };
-    let minimum = matches!(bound, fsl_semantics::check::Bound::AtLeast(_));
+    let minimum = matches!(bound, filament_checked::model::probabilistic::Bound::AtLeast(_));
     let post = crate::probability_certificate::document::general_long_run::read_with_metadata(
         post,
         budget.limits,

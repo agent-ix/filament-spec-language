@@ -38,7 +38,14 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityProductKey, ProbabilityWitnessPath,
     ProbabilityWitnessStep, ProductAction,
 };
-use fsl_semantics::check::{ActivationGuard, Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ReachTarget, Workload};
+use fsl_semantics::check::{ActivationGuard};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
+use filament_checked::model::task::Workload;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -155,7 +162,7 @@ struct Subject<'a> {
 
 fn admit<'a>(
     system: &ModelSystem<'a>,
-    claim: &'a CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'a>,
 ) -> Result<Subject<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     let ProbForm::Reach {
@@ -198,14 +205,14 @@ impl Instances {
     /// Read the populations only; the claim's profile is not consulted.
     fn of(
         system: &ModelSystem<'_>,
-        claim: &CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'_>,
     ) -> Result<Self, ProbabilityDocumentError> {
-        let ClaimActivation::Each { value_type, .. } = &claim.activation else {
+        let Some(value_type) = claim.activation.value_type() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
         let overs = match &claim.over {
             None => vec![None],
-            Some(over) => references(system, &over.value_type)?
+            Some(over) => references(system, over.1)?
                 .into_iter()
                 .map(Some)
                 .collect(),
@@ -655,7 +662,7 @@ fn values(rows: &Rows) -> Vec<ExactProbabilityValue> {
 #[allow(clippy::too_many_arguments)]
 pub fn on_each_outcome(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     max_paths: u64,

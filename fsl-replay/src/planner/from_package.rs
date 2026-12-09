@@ -23,12 +23,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Code, Span};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CheckedComposition, CheckedImplementationGuarantee, ClauseConstraint, ClauseRef,
-    ComponentGuaranteeKey, CompositionRule, CompositionSlot, CompositionSlotKey,
-    Correspondence as SemCorrespondence, ExtentClass as SemExtent, GuaranteeSlot, ItemPlacement,
-    SlotBacking as SemBacking, SlotKey as SemSlotKey, SlotRole as SemRole, Supplies,
-};
+use fsl_semantics::check::{CheckedComposition, CheckedImplementationGuarantee, ClauseConstraint, ClauseRef, ComponentGuaranteeKey, CompositionRule, CompositionSlot, CompositionSlotKey, Correspondence as SemCorrespondence, ExtentClass as SemExtent, GuaranteeSlot, ItemPlacement, SlotBacking as SemBacking, SlotKey as SemSlotKey, SlotRole as SemRole, Supplies};
 use ix_trace_rs::implements;
 
 use super::declaration::{

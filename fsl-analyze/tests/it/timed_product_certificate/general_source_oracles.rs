@@ -844,7 +844,7 @@ fn observation_core_prototype() -> World {
 #[test]
 fn observation_core_source_preserves_held_letters_through_finite_timer_return_cycles() {
     use fsl_eval::simulation::model::PredicateReading;
-    use fsl_semantics::check::ProbForm;
+    use filament_checked::model::probabilistic::ProbForm;
 
     let world = observation_core_prototype();
     let system = world.system();
@@ -995,7 +995,7 @@ fn clock_predicate_idle() -> World {
 #[test]
 fn clock_predicate_source_tail_reads_advanced_ages_with_an_enabled_free_operation() {
     use fsl_eval::simulation::model::PredicateReading;
-    use fsl_semantics::check::ProbForm;
+    use filament_checked::model::probabilistic::ProbForm;
 
     let world = clock_predicate_idle();
     let system = world.system();
@@ -1259,7 +1259,7 @@ fn given_minimum_source_repeats_a_while_physical_b_remains_enabled() {
         .expect("the original strong-fair claim checks");
     assert!(matches!(
         &claim.scheduler,
-        fsl_semantics::check::ProbScheduler::Every
+        filament_checked::model::probabilistic::ProbScheduler::Every
     ));
     assert_eq!(claim.fairness.len(), 1);
     assert_eq!(claim.fairness[0].kind(), FairnessKind::Strong);
@@ -2399,7 +2399,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
 #[test]
 fn general_virtual_wait_clock_changes_do_not_create_predicate_observations() {
     use fsl_eval::simulation::model::PredicateReading;
-    use fsl_semantics::check::ProbForm;
+    use filament_checked::model::probabilistic::ProbForm;
 
     let world =
         forced_loser_source_with_predicate(false, "c.x >= rational(1, 2) ms", "<= rational(1, 4)");

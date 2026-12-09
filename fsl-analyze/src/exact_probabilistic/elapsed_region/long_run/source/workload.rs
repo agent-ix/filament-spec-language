@@ -214,7 +214,7 @@ where
         ready: usize,
         has_given: bool,
     ) -> Result<(), Error> {
-        if matches!(self.claim.scheduler, ProbScheduler::Every) || self.source.residual_choice {
+        if matches!(self.claim.scheduler(), ProbScheduler::Every) || self.source.residual_choice {
             return Ok(());
         }
         let windows = self.current_windows(ready)?;
@@ -278,7 +278,7 @@ where
         remaining: &[Schedule],
         laws: &[Law<E>],
     ) -> Result<Option<Vec<Rational>>, Error> {
-        let ProbScheduler::Workload(name) = &self.claim.scheduler else {
+        let ProbScheduler::Workload(name) = &self.claim.scheduler() else {
             return Ok(None);
         };
         let system = self.system;
@@ -487,7 +487,7 @@ mod tests {
                 .unwrap();
         let instance = claim.over.as_ref().map(|over| {
             system
-                .claim_bindings(&over.value_type)
+                .claim_bindings(over.1)
                 .unwrap()
                 .into_instances()
                 .pop()

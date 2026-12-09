@@ -3295,7 +3295,7 @@ fn resolve_item<'p, T: SubjectTransition>(
                 package
                     .graph()
                     .protocol_node_keys(name)
-                    .and_then(|keys| keys.clause.clone())
+                    .and_then(|keys| keys.clause().cloned())
                     .into_iter()
                     .collect::<Vec<_>>(),
                 "declaration",
@@ -3338,7 +3338,7 @@ fn resolve_item<'p, T: SubjectTransition>(
         let Some(clause_node) = package
             .graph()
             .protocol_node_keys(name)
-            .and_then(|keys| keys.clause.clone())
+            .and_then(|keys| keys.clause().cloned())
         else {
             return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
                 clause_node: item_node.clone(),
@@ -3346,8 +3346,8 @@ fn resolve_item<'p, T: SubjectTransition>(
         };
         let valid_repeat =
             package.graph().protocol(name).is_some_and(|protocol| {
-                protocol.slots.repeats.iter().any(|repeat| {
-                    repeat.node.index() == proof.repeat && repeat.loop_proof.is_some()
+                protocol.slots().repeats().iter().any(|repeat| {
+                    repeat.node().index() == proof.repeat && repeat.loop_proof().is_some()
                 })
             });
         if !valid_repeat {

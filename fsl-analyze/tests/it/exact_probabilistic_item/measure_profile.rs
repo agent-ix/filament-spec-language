@@ -65,7 +65,7 @@ fn check(
 /// The producer's objective for `payoff`, for a hand-assembled document.
 fn objective(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     payoff: fsl_replay::MeasurePayoffKind,
 ) -> fsl_replay::MeasureObjective {
     let limits = document_limits();
@@ -2869,7 +2869,7 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
             post,
             &[(
                 match &world.claim("Q").form {
-                    fsl_semantics::check::ProbForm::MeanOfFraction { fraction, .. } => {
+                    filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. } => {
                         &fraction.predicate
                     }
                     _ => unreachable!(),
@@ -2943,7 +2943,7 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
                 post,
                 &[(
                     match &world.claim("Q").form {
-                        fsl_semantics::check::ProbForm::MeanOfFraction { fraction, .. } => {
+                        filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. } => {
                             &fraction.predicate
                         }
                         _ => unreachable!(),

@@ -19,7 +19,7 @@ impl Source {
     pub(crate) fn mark_ready_source_locks(
         &mut self,
         timed: &TimedSystem<'_, '_>,
-        claim: &CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'_>,
         grid: &super::super::Grid,
         needed: &[bool],
         limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -198,7 +198,7 @@ mod tests {
         world: crate::timed_world::World,
         check: impl FnOnce(
             &TimedSystem<'_, '_>,
-            &CheckedProbabilisticClaim,
+            fsl_replay::ClaimRef<'_>,
             &super::super::super::Grid,
             &mut Source,
             &WorkScope,

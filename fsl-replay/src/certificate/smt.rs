@@ -709,16 +709,8 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck
 /// The number of step rows of the refinement `request` names.
 #[implements("FR-492-AC-8", "FR-492-AC-9", "FR-492-AC-13")]
 fn step_rows(request: &RefinementCertificateRequest<'_>) -> Result<u64, Halt> {
-    request
-        .package
-        .graph()
-        .refinements()
-        .iter()
-        .find(|refinement| {
-            refinement
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == request.refinement)
-        })
+    crate::source_facts::refinement_emitting(request.package.graph(), &request.refinement)
+        .map(|(refinement, _)| refinement)
         .and_then(|refinement| u64::try_from(refinement.steps().len()).ok())
         .ok_or_else(|| proof_fault("the request names a refinement of its package"))
 }

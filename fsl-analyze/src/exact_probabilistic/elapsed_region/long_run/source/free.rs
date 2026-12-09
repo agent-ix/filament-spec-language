@@ -60,7 +60,7 @@ where
         &mut self,
         eligible: &[bool],
     ) -> Result<(), Error> {
-        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+        if matches!(self.claim.scheduler(), ProbScheduler::Workload(_)) {
             return Ok(());
         }
         for at in 0..self.source.positions.len() {

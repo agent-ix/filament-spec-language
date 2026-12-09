@@ -525,7 +525,7 @@ mod eligible_map_tests {
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
     use fsl_replay::{ProbabilityDocumentLimits, ProbabilityKeyAdmission};
-    use fsl_semantics::check::ProbForm;
+    use filament_checked::model::probabilistic::ProbForm;
     use ix_trace_rs::trace;
 
     fn exercise(maximum: u64, all_ineligible: bool) {

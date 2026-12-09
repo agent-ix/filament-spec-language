@@ -8,7 +8,8 @@ use filament_exact::Rational;
 use fsl_replay::statistical::{
     BoundComparison, ClaimForm, Confidence, MeasureValue, StatisticalRefusal, VerdictBound,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbScheduler};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbScheduler;
 
 use super::bounds::int;
 
@@ -269,13 +270,13 @@ pub fn reduce_quantile(
 ///
 /// [`StatisticalRefusal::EveryScheduler`], [`StatisticalRefusal::ExactOnlyForm`]
 /// or [`StatisticalRefusal::MissingConfidence`].
-pub fn require_statistical(claim: &CheckedProbabilisticClaim) -> Result<(), StatisticalRefusal> {
-    if !claim.exact_only() {
+pub fn require_statistical(claim: fsl_replay::ClaimRef<'_>) -> Result<(), StatisticalRefusal> {
+    if !fsl_semantics::check::claim_exact_only(claim.claim()) {
         return Ok(());
     }
-    Err(if claim.scheduler == ProbScheduler::Every {
+    Err(if *claim.scheduler() == ProbScheduler::Every {
         StatisticalRefusal::EveryScheduler
-    } else if claim.exact_only_form() {
+    } else if fsl_semantics::check::claim_exact_only_form(claim.claim()) {
         StatisticalRefusal::ExactOnlyForm
     } else {
         StatisticalRefusal::MissingConfidence

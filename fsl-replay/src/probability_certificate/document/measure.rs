@@ -9,7 +9,9 @@ use fsl_eval::probabilistic::{
     Accumulator, MeasureComparison, MeasurePayoff, MeasurePlan, MonitorState,
 };
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, PredicateReading};
-use fsl_semantics::check::{BoundedMeasure, CheckedPredicate, Event};
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::Event;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -241,19 +243,19 @@ pub(super) fn plan<'a>(
     storage: &mut u64,
 ) -> Result<Plan<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity());
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity());
     let timed_profile = profile == Some(filament_checked::model::temporal::TemporalProfile::Timed)
-        && TimedSystem::for_subject(system, &claim.subject).is_ok();
+        && TimedSystem::for_subject(system, &claim.subject()).is_ok();
     let untimed_profile = profile
         == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
         && matches!(
-            TimedSystem::for_subject(system, &claim.subject),
+            TimedSystem::for_subject(system, &claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         );
     if !timed_profile && !untimed_profile {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let (measure, fraction, bound, q, comparison) = match (&claim.form, payoff) {
+    let (measure, fraction, bound, q, comparison) = match (&claim.form(), payoff) {
         (
             ProbForm::Probability {
                 event:
@@ -287,7 +289,7 @@ pub(super) fn plan<'a>(
         _ => return Err(ProbabilityDocumentError::ObjectiveMismatch),
     };
     let strict = matches!(
-        &claim.form,
+        &claim.form(),
         ProbForm::Quantile {
             threshold: Bound::AtLeast(_),
             ..
@@ -301,7 +303,7 @@ pub(super) fn plan<'a>(
     let threshold = comparison.map(|bound| match bound {
         Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
     });
-    let weight = |weight: &'a Option<Weighting>| match weight {
+    let weight = |weight: Option<&'a Weighting>| match weight {
         None => Ok(None),
         Some(Weighting::Reward(name)) => Ok(Some(name)),
         Some(Weighting::Delay) => Err(ProbabilityDocumentError::Unsupported),
@@ -351,19 +353,19 @@ pub(super) fn plan<'a>(
             Some(reward),
         ),
         (Some(BoundedMeasure::Fraction(fraction)), _) | (None, Some(fraction)) => {
-            let weight = weight(&fraction.weight)?;
+            let weight = weight(fraction.weight())?;
             (
                 MeasurePlan::Fraction {
-                    window: fraction.window,
+                    window: fraction.window(),
                     weight,
                 },
-                vec![&fraction.predicate],
+                vec![fraction.predicate()],
                 if weight.is_some() {
                     "weighted-fraction"
                 } else {
                     "fraction"
                 },
-                fraction.window,
+                fraction.window(),
                 weight,
             )
         }
@@ -372,15 +374,15 @@ pub(super) fn plan<'a>(
     let reward = reward_name
         .map(|name| super::super::reward::objective(system, claim, name, limits, cancel, storage))
         .transpose()?;
-    let optimization = match claim.scheduler {
+    let optimization = match claim.scheduler() {
         ProbScheduler::Workload(_) => ProbabilityObjective::Workload,
-        ProbScheduler::Every => match (&claim.form, &bound) {
+        ProbScheduler::Every => match (&claim.form(), &bound) {
             (ProbForm::Quantile { .. }, _) if strict => ProbabilityObjective::Maximum,
             (_, Bound::AtLeast(_)) => ProbabilityObjective::Minimum,
             (_, Bound::AtMost(_)) => ProbabilityObjective::Maximum,
         },
     };
-    let fairness = if claim.fairness.is_empty() {
+    let fairness = if claim.fairness().is_empty() {
         Vec::new()
     } else {
         fairness::checked(system, claim, limits, cancel, meter, storage)?
@@ -805,7 +807,7 @@ fn whole_or_lower_part(
     let Some((MeasurePayoffKind::Shifted | MeasurePayoffKind::Event, rows)) = lower else {
         return Err(exhausted);
     };
-    if !claim.fairness.is_empty() || rows.len() > limits.states {
+    if !claim.fairness().is_empty() || rows.len() > limits.states {
         return Err(exhausted);
     }
     let mut named = BTreeSet::new();
@@ -2328,8 +2330,8 @@ pub(super) fn check(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
-    if fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(filament_checked::model::temporal::TemporalProfile::Timed)
     {
         return super::timed::check_measure(
@@ -2363,7 +2365,7 @@ pub(super) fn check(
     }
     if let Some(conditional) = &document.conditional {
         if matches!(conditional.as_ref(), Conditional::Vacuous) {
-            if !matches!(claim.form, ProbForm::Quantile { .. })
+            if !matches!(claim.form(), ProbForm::Quantile { .. })
                 || document.payoff != MeasurePayoffKind::Satisfied
             {
                 return Err(ProbabilityDocumentError::MalformedMember("mode"));
@@ -2399,8 +2401,8 @@ pub(super) fn check(
         let Conditional::Ratio(numerator, denominator) = conditional.as_ref() else {
             return Err(ProbabilityDocumentError::MalformedMember("mode"));
         };
-        if !matches!(claim.scheduler, ProbScheduler::Workload(_))
-            || !matches!(claim.form, ProbForm::Quantile { .. })
+        if !matches!(claim.scheduler(), ProbScheduler::Workload(_))
+            || !matches!(claim.form(), ProbForm::Quantile { .. })
             || numerator.payoff != MeasurePayoffKind::Satisfied
             || denominator.payoff != MeasurePayoffKind::Activated
             || numerator.identity != document.identity
@@ -2621,7 +2623,7 @@ pub(super) fn check(
         }
         return Ok(accepted);
     }
-    if matches!(claim.form, ProbForm::Quantile { .. })
+    if matches!(claim.form(), ProbForm::Quantile { .. })
         && document.payoff != MeasurePayoffKind::Shifted
     {
         return Err(ProbabilityDocumentError::MalformedMember("conditional"));
@@ -2674,7 +2676,7 @@ pub(super) fn check(
     if graph.initials.len() != 1 {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if matches!(claim.form, ProbForm::Quantile { .. })
+    if matches!(claim.form(), ProbForm::Quantile { .. })
         && !graph.states.values().any(|state| state.activated)
     {
         return Ok(rejected(

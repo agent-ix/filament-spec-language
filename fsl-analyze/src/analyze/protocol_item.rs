@@ -268,15 +268,15 @@ pub(super) fn protocol_clause_item<'a>(
             let repeat = package
                 .graph()
                 .protocol_node_keys(&protocol.protocol)?
-                .nodes
+                .nodes()
                 .iter()
                 .find_map(|(repeat, node)| (node == claim.node()).then_some(*repeat))?;
             let checked = package.graph().protocol(&protocol.protocol)?;
             checked
-                .slots
-                .repeats
+                .slots()
+                .repeats()
                 .iter()
-                .any(|candidate| candidate.node == repeat && candidate.loop_proof.is_some())
+                .any(|candidate| candidate.node() == repeat && candidate.loop_proof().is_some())
                 .then_some(repeat)
         }
         _ => None,
@@ -512,10 +512,10 @@ fn replay_protocol(
                 .package
                 .graph()
                 .protocol_node_keys(protocol_name)
-                .and_then(|keys| keys.clause.clone())
+                .and_then(|keys| keys.clause().clone())
                 .ok_or_else(|| fault("loop-proof-protocol-identity"))?;
             OccurrenceKey::new(
-                protocol_node,
+                protocol_node.clone(),
                 filament_exact::Origin::new(
                     filament_exact::Role::new("repeat"),
                     u64::try_from(proof.repeat).map_err(|_| fault("loop-proof-repeat-ordinal"))?,

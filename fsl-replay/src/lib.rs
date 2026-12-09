@@ -78,6 +78,7 @@ macro_rules! test_support_public {
 #[path = "../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
 mod source_facts;
+pub use source_facts::ClaimRef;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -600,7 +601,7 @@ pub use refinement::{
     ProtocolPathNode, ProtocolPathRef, ProtocolRelationError, ProtocolStateRelation, ProtocolStep,
     ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure,
     RefinementOutcome, RefinementPosition, RefinementRead, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
+    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld, SourceRefinement,
     RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, StateIndex, StepArgument,
     StepMapping, StepRejection, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken,
     TerminalSuccessDirection, Undetermined, UnsteppedConstruct,

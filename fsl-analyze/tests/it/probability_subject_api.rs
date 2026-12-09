@@ -30,7 +30,7 @@ fn accepted(check: &Result<ExactProbabilityCertificateCheck, ProbabilityDocument
 }
 
 pub(crate) fn route_item(
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> ObligationIdentity {
     claim_identity(claim).expect("the claim's identity")
 }

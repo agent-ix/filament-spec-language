@@ -267,8 +267,8 @@ impl Context<'_, '_, '_> {
             return Ok(vec![(probability.clone(), point.clone())]);
         }
         let workload = matches!(
-            self.claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            self.claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         );
         if !workload && tied.len() > 1 {
             return Ok(vec![(
@@ -400,8 +400,8 @@ impl Context<'_, '_, '_> {
             .iter()
             .any(|action| discrete_delay(self.system, &action.identity.operation).is_some());
         let workload = matches!(
-            self.claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            self.claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         );
         if !has_given && !workload {
             return Ok(false);

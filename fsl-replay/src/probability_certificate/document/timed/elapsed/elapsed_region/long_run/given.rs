@@ -470,7 +470,7 @@ pub(super) fn commit_fixed_race(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
     current: &SourceNode,
-    _original: &fsl_semantics::check::CheckedProbabilisticClaim,
+    _original: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
@@ -625,11 +625,11 @@ pub(super) fn dispatch(
     key: &ProbabilityProductKey,
     current: &SourceNode,
     choices: Vec<PhysicalChoice>,
-    original: &fsl_semantics::check::CheckedProbabilisticClaim,
+    original: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    if let fsl_semantics::check::ProbScheduler::Workload(workload) = &original.scheduler {
+    if let filament_checked::model::probabilistic::ProbScheduler::Workload(workload) = &original.scheduler() {
         return super::workload::dispatch(graph, key, current, choices, workload, source, budget);
     }
     for choice in choices {
@@ -749,7 +749,7 @@ pub(super) fn tied(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
     current: &SourceNode,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
@@ -765,8 +765,8 @@ pub(super) fn tied(
         return Err(unavailable());
     };
     let workload = matches!(
-        claim.scheduler,
-        fsl_semantics::check::ProbScheduler::Workload(_)
+        claim.scheduler(),
+        filament_checked::model::probabilistic::ProbScheduler::Workload(_)
     );
     let (choices, disabled) = remaining_choices(
         &current.frame,
@@ -841,8 +841,8 @@ pub(super) fn tied(
             budget,
         )?;
         if matches!(
-            claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         ) {
             return Ok(());
         }
@@ -1040,7 +1040,7 @@ pub(super) fn ordered_trees_at_ready(
     ages: &[law_cell::Age],
     due: &[Schedule],
     inventory: &[PhysicalChoice],
-    scheduler: &fsl_semantics::check::ProbScheduler,
+    scheduler: &filament_checked::model::probabilistic::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<LawCell>, Error> {
@@ -1128,7 +1128,7 @@ fn ordered_trees_with(
     symbolic: Option<(
         &TimedState,
         &[PhysicalChoice],
-        &fsl_semantics::check::ProbScheduler,
+        &filament_checked::model::probabilistic::ProbScheduler,
     )>,
     before: &[law_cell::Age],
     remaining: &[Schedule],
@@ -1629,7 +1629,7 @@ fn symbolic_node(
     initial: bool,
     pending: Vec<PendingTree>,
     inventory: &[PhysicalChoice],
-    scheduler: &fsl_semantics::check::ProbScheduler,
+    scheduler: &filament_checked::model::probabilistic::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
     result: &mut Vec<(LawCell, Vec<PendingTree>)>,
     budget: &mut Budget<'_>,
@@ -1673,12 +1673,12 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
     inventory: &[PhysicalChoice],
     templates: &[PhysicalChoice<Post>],
     pre_live: &[bool],
-    scheduler: &fsl_semantics::check::ProbScheduler,
+    scheduler: &filament_checked::model::probabilistic::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
     result: &mut Vec<(LawCell, Vec<PendingTree>)>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    use fsl_semantics::check::ProbScheduler;
+    use filament_checked::model::probabilistic::ProbScheduler;
     let workload = match scheduler {
         ProbScheduler::Every => None,
         ProbScheduler::Workload(name) => Some(name.as_str()),

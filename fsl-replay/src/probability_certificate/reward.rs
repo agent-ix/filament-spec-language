@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_exact::{Identifier, Value as ExactValue, ValueType};
-use fsl_semantics::check::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedPredicate;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum RewardProfile {
@@ -92,7 +92,7 @@ pub(super) fn objective(
     storage: &mut u64,
 ) -> Result<ProbabilityRewardObjective, ProbabilityDocumentError> {
     let value_type = system
-        .reward_value_type(&claim.subject, name.as_str())
+        .reward_value_type(&claim.subject(), name.as_str())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
     let unit = match value_type {
@@ -125,7 +125,7 @@ pub(super) fn objective(
         package
             .graph()
             .model_roots()
-            .find(|(selection, _)| **selection == claim.subject.package)
+            .find(|(selection, _)| **selection == claim.subject().package)
             .map(|(_, node)| node)
             .ok_or(ProbabilityDocumentError::Unsupported)?
     } else {
@@ -134,8 +134,7 @@ pub(super) fn objective(
             .package_owner()
             .ok_or(ProbabilityDocumentError::Unsupported)?
             .package();
-        let occurrence = claim
-            .occurrence()
+        let occurrence = super::claim_occurrence(system, claim)
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         let read = package
             .package()

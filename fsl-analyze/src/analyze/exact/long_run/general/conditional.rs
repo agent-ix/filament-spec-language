@@ -17,7 +17,7 @@ use fsl_eval::simulation::model::ModelKeyError;
 use fsl_replay::{
     GeneralLongRunDocument, LongRunPolicyChoice, LongRunPolicyRow, ProbabilityConditional,
 };
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 
 #[derive(Debug)]
 pub(super) enum Failure {
@@ -447,7 +447,7 @@ fn reset(
 fn prepare(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
@@ -455,17 +455,17 @@ fn prepare(
     candidate: &mut CandidateBudget<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
-    let ClaimActivation::Each { value_type, .. } = &claim.activation else {
+    let Some(value_type) = claim.activation().value_type() else {
         return Err(Failure::Unavailable);
     };
-    let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
+    let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(Failure::Unavailable);
     };
     let identity = claim_subject::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
     let bindings = reset_long_run::bindings(system, claim)?;
     let instances = system
-        .claim_bindings(value_type.as_ref())
+        .claim_bindings(value_type)
         .map_err(ProductRefusal::NotSimulated)?
         .into_instances();
     candidate.reserve(
@@ -481,7 +481,7 @@ fn prepare(
                 .map_err(ProductRefusal::Internal)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let objective = match &claim.form {
+    let objective = match &claim.form() {
         ProbForm::LongRunFraction {
             bound: Bound::AtLeast(_),
             ..
@@ -529,7 +529,7 @@ fn prepare(
                         continue;
                     }
                     if source.waiting_physical_end(state, &mut candidate.admission())? {
-                        if matches!(claim.scheduler, ProbScheduler::Workload(_)) {
+                        if matches!(claim.scheduler(), ProbScheduler::Workload(_)) {
                             source.residual_choice = true;
                         }
                     } else if source.product.decided.iter().any(|(old, _)| *old == state) {
@@ -560,7 +560,7 @@ fn prepare(
             originals.push((source, reference.clone(), activation.clone()));
         }
     }
-    if matches!(claim.scheduler, ProbScheduler::Workload(_))
+    if matches!(claim.scheduler(), ProbScheduler::Workload(_))
         && originals
             .iter()
             .all(|(source, _, _)| !source.residual_choice)
@@ -987,7 +987,7 @@ pub(super) fn run_in_scope(
         )
     };
     if !matches!(
-        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity()),
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
         Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
     ) {
         return unavailable();
@@ -996,7 +996,7 @@ pub(super) fn run_in_scope(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::for_subject(&system, &claim.subject) {
+    let timed = match TimedSystem::for_subject(&system, &claim.subject()) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
     };
@@ -1072,7 +1072,7 @@ pub(super) fn run_in_scope(
             )
         }
     };
-    let ProbForm::LongRunFraction { bound, .. } = &claim.form else {
+    let ProbForm::LongRunFraction { bound, .. } = &claim.form() else {
         return broken();
     };
     let failing = parts.iter().enumerate().find_map(|(part, data)| {

@@ -1248,7 +1248,7 @@ fn settle_protocol_check_product(
             .input
             .protocol_definition(&certificate.subject.protocol)
             .is_some_and(|definition| match definition {
-                ProtocolDefinition::Source(protocol) => !protocol.channels.is_empty(),
+                ProtocolDefinition::Source(protocol) => !protocol.channels().is_empty(),
                 ProtocolDefinition::Package(form) => !form.channels.is_empty(),
             })
             .then_some(MemoryBound {

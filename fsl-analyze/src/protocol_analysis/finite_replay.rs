@@ -30,7 +30,7 @@ use fsl_replay::{
     ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, QualifiedName, ReplayTargetMembers,
     RequestTargetWire, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{CheckedProtocol};
+use filament_checked::model::protocol::CheckedProtocol;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -723,24 +723,24 @@ impl<'a> ReplaySubject<'a, '_> {
             .then(|| selected.iter().next().cloned())
             .flatten();
         self.protocol
-            .roles
+            .roles()
             .iter()
-            .filter(|role| !role.replicated && role.context.is_some())
+            .filter(|role| !role.replicated() && role.context().is_some())
             .filter_map(|role| {
                 let named = role
-                    .model_selection
+                    .model_selection()
                     .as_ref()
                     .and_then(|name| self.package.graph().model_package_identity(name))
                     .filter(|package| selected.contains(*package))
                     .map(str::to_owned);
                 let contextual = role
-                    .context
+                    .context()
                     .as_ref()
                     .map(|context| context.original().package())
                     .filter(|package| selected.contains(*package))
                     .map(str::to_owned);
                 Some(RoleBinding {
-                    role: role.name.clone(),
+                    role: role.name().to_owned(),
                     model: named.or(contextual).or_else(|| sole.clone())?,
                 })
             })
@@ -763,7 +763,7 @@ impl<'a> ReplaySubject<'a, '_> {
                 simulation: self.simulation(),
                 proof_bounds: Vec::new(),
             },
-            protocol: self.protocol.name.clone(),
+            protocol: self.protocol.name().to_owned(),
             over,
             roles: self.roles(),
             // No capacity binding: a symbolic capacity returned above.
@@ -776,17 +776,18 @@ impl<'a> ReplaySubject<'a, '_> {
     pub(crate) fn instances(&self) -> Result<Vec<ModelInstance>, ReplayFault> {
         let input = self
             .protocol
-            .slots
-            .binders
+            .slots()
+            .scopes()
+            .binders()
             .first()
-            .filter(|binder| binder.node.is_none())
+            .filter(|binder| binder.node().is_none())
             .ok_or(ReplayFault::Broken)?;
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
         // FR-125 "Instancing": an empty claim lists no instance, which the
         // replay reports as no initial state.
         model
-            .claim_bindings(&input.value_type)
+            .claim_bindings(input.value_type())
             .map(fsl_eval::simulation::model::ClaimBindings::into_instances)
             .map_err(ReplayFault::instancing)
     }
@@ -796,13 +797,13 @@ impl<'a> ReplaySubject<'a, '_> {
     pub(crate) fn required(&self) -> Result<Vec<&'a CheckedTemporalClauseNode>, ReplayFault> {
         let mut required = self
             .protocol
-            .requirements
+            .requirements()
             .iter()
             .map(|requirement| {
                 self.package
                     .graph()
                     .temporal_clauses()
-                    .get(requirement.temporal)
+                    .get(requirement.temporal())
                     .ok_or(ReplayFault::Broken)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -1052,7 +1053,7 @@ impl Run<'_, '_> {
                 expansion: self.limits.expansion,
                 stutter_closure: false,
             },
-            protocol: self.protocol.name.clone(),
+            protocol: self.protocol.name().to_owned(),
             over: over.clone(),
             roles: subject.roles.clone(),
             capacities: Vec::new(),
@@ -1160,9 +1161,9 @@ impl Run<'_, '_> {
         let record = record.map_err(RefutationRefusal::Settlement)?;
         let on_each = self.protocol_activates_on_each();
         let wire = record.counterexample.as_ref().and_then(|_| {
-            over_reference(self.subject.simulation(), &self.protocol.name, &over).map(|over| {
+            over_reference(self.subject.simulation(), &self.protocol.name(), &over).map(|over| {
                 ProtocolWire {
-                    protocol: self.protocol.name.clone(),
+                    protocol: self.protocol.name().to_owned(),
                     over,
                     roles,
                     capacities: Vec::new(),
@@ -1298,7 +1299,7 @@ pub(crate) fn finite_replay_item<'a>(
     let source_observation = analysis.source_observation.clone();
     let input = input.clone();
     let diagnostics =
-        trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, &protocol.name, &[]);
+        trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, &protocol.name(), &[]);
     AnalyzeItem::new_with_output_admission(
         index,
         Capability::FiniteReplay,

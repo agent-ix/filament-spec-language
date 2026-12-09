@@ -18,11 +18,11 @@ pub(super) fn refute(
     let ProbForm::MeanTime {
         bound: Bound::AtMost(threshold),
         ..
-    } = &request.claim.form
+    } = &request.claim.form()
     else {
         return None;
     };
-    if request.route != TimedProbabilityRoute::Digital || !request.claim.fairness.is_empty() {
+    if request.route != TimedProbabilityRoute::Digital || !request.claim.fairness().is_empty() {
         return None;
     }
     let [(_, _, start)] = product.initial.as_slice() else {

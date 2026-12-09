@@ -32,9 +32,12 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityObjective,
     ProbabilityProductKey, ProbabilityRewardObjective,
 };
-use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler,
-};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -62,7 +65,7 @@ test_support_public!(pub(super),
 #[implements("FR-203-AC-29")]
 fn measure_objective(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -72,12 +75,12 @@ fn measure_objective(
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     poll(cancel)?;
     let timed_profile =
-        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(TemporalProfile::Timed);
     let event_position_profile =
-        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(TemporalProfile::EventPositionFalseExtension);
-    let timed_subject = TimedSystem::for_subject(system, &claim.subject);
+    let timed_subject = TimedSystem::for_subject(system, &claim.subject());
     if !(timed_profile && timed_subject.is_ok())
         && !(event_position_profile
             && matches!(timed_subject, Err(TimedSubjectRefusal::NoTimedModel { .. })))
@@ -86,7 +89,7 @@ fn measure_objective(
     }
     // The measure, the claim's bound, the quantile level and the measure's
     // comparison `M op c`, by form and payoff.
-    let (measure, bound, level, compared) = match (&claim.form, payoff) {
+    let (measure, bound, level, compared) = match (&claim.form(), payoff) {
         (
             ProbForm::Probability {
                 event: Event::Compare { measure, bound: on },
@@ -130,9 +133,9 @@ fn measure_objective(
             ("accumulate", *within, Some(reward))
         }
         Measured::Bounded(BoundedMeasure::Fraction(fraction)) | Measured::Fraction(fraction) => {
-            match &fraction.weight {
-                None => ("fraction", fraction.window, None),
-                Some(Weighting::Reward(name)) => ("weighted-fraction", fraction.window, Some(name)),
+            match &fraction.weight() {
+                None => ("fraction", fraction.window(), None),
+                Some(Weighting::Reward(name)) => ("weighted-fraction", fraction.window(), Some(name)),
                 Some(Weighting::Delay) => return Err(ProbabilityDocumentError::Unsupported),
             }
         }
@@ -155,7 +158,7 @@ fn measure_objective(
     };
     // FR-1043 "Product and payoff": the minimum for `AtLeast` and the `<= c`
     // quantile, the maximum for `AtMost` and the `>= c` quantile.
-    let optimization = match (&claim.scheduler, level, bound) {
+    let optimization = match (&claim.scheduler(), level, bound) {
         (ProbScheduler::Workload(_), _, _) => ProbabilityObjective::Workload,
         (ProbScheduler::Every, Some(_), _) if at_least_quantile => ProbabilityObjective::Maximum,
         (ProbScheduler::Every, Some(_), _) | (ProbScheduler::Every, None, Bound::AtLeast(_)) => {
@@ -163,7 +166,7 @@ fn measure_objective(
         }
         (ProbScheduler::Every, None, Bound::AtMost(_)) => ProbabilityObjective::Maximum,
     };
-    let fairness = if claim.fairness.is_empty() {
+    let fairness = if claim.fairness().is_empty() {
         Vec::new()
     } else {
         super::fairness_records::admit_fair_profile(claim)?;
@@ -220,14 +223,14 @@ fn measure_objective(
 
 enum Measured<'a> {
     Bounded(&'a BoundedMeasure),
-    Fraction(&'a fsl_semantics::check::FractionMeasure),
+    Fraction(&'a filament_checked::model::probabilistic::FractionMeasure),
 }
 
 /// FR-196's `[model_node, identifier]` and unit of the claim's reward.
 #[implements("FR-940-AC-39")]
 fn reward_objective(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     name: &filament_exact::Identifier,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -401,7 +404,7 @@ fn ranking(
 #[implements("FR-203-AC-29")]
 pub(super) fn measure_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     product: &ProbProduct,
     certificate: &ExactProbabilityCertificate,
@@ -440,13 +443,13 @@ pub(super) fn measure_document(
 #[implements("FR-203-AC-29")]
 pub(super) fn vacuous_measure_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     work: &WorkScope,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    if !matches!(claim.form, ProbForm::Quantile { .. }) {
+    if !matches!(claim.form(), ProbForm::Quantile { .. }) {
         return Err(ProbabilityDocumentError::MalformedMember("mode"));
     }
     let mut meter = work.meter().with_cancel(cancel.clone());

@@ -1174,13 +1174,14 @@ fn probability_work<'a>(
     limits: &super::AnalyzeLimits,
 ) -> Option<ProbabilityWork<'a>> {
     let simulation = probability_simulation(&analysis.model, binding, limits);
-    let claim = analysis
-        .package
-        .graph()
+    let graph = analysis.package.graph();
+    let claim = graph
         .probabilistic_model()
         .claims()
         .iter()
-        .find(|claim| claim.occurrence() == Some(occurrence));
+        .zip(graph.probabilistic_facts().claims())
+        .find(|(_, facts)| facts.occurrence() == Some(occurrence))
+        .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts));
     match (claim, form.evidence, form.limits.under(&limits.engines)) {
         (Some(claim), EvidenceKind::Exact, ProbabilisticLimits::Exact(exact)) => Some(
             ProbabilityWork::Exact(crate::exact_probabilistic::ProductRequest {
@@ -1468,8 +1469,8 @@ fn work<'a>(
                 let protocol = package.graph().protocols().iter().find(|protocol| {
                     package
                         .graph()
-                        .protocol_node_keys(&protocol.name)
-                        .and_then(|keys| keys.clause.as_ref())
+                        .protocol_node_keys(&protocol.name())
+                        .and_then(|keys| keys.clause())
                         == Some(item.claim.node())
                 });
                 match protocol {
@@ -1482,8 +1483,8 @@ fn work<'a>(
                                 .iter()
                                 .map(|universe| universe.population.package.as_str())
                                 .collect();
-                            protocol.roles.iter().find(|role| {
-                                role.context.as_ref().is_some_and(|context| {
+                            protocol.roles().iter().find(|role| {
+                                role.context().as_ref().is_some_and(|context| {
                                     !selected_model_packages.contains(context.original().package())
                                 })
                             })
@@ -1491,7 +1492,7 @@ fn work<'a>(
                         if let Some(role) = missing_role {
                             crate::protocol_analysis::conformance::missing_role_item(
                                 item.request_index,
-                                &role.name,
+                                &role.name(),
                             )
                         } else {
                             let recording = item
@@ -1512,7 +1513,7 @@ fn work<'a>(
                                 crate::protocol_analysis::conformance::global_recording_item(
                                     item.request_index,
                                     package,
-                                    protocol.name.clone(),
+                                    protocol.name().to_owned(),
                                     _form.protocol.as_ref().map_or_else(Vec::new, |binding| {
                                         binding.capacities.clone()
                                     }),
@@ -1802,8 +1803,8 @@ fn work<'a>(
             let protocol = package.graph().protocols().iter().find(|protocol| {
                 package
                     .graph()
-                    .protocol_node_keys(&protocol.name)
-                    .and_then(|keys| keys.clause.as_ref())
+                    .protocol_node_keys(&protocol.name())
+                    .and_then(|keys| keys.clause())
                     == Some(item.claim.node())
             });
             match protocol {
@@ -2163,7 +2164,7 @@ fn names_other_occurrence(graph: &fsl_semantics::CheckedGraph, claim: &Occurrenc
     };
     let probabilistic = || {
         graph
-            .probabilistic_model()
+            .probabilistic_facts()
             .claims()
             .iter()
             .filter_map(|checked| checked.occurrence())

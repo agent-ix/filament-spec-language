@@ -10,7 +10,9 @@ use fsl_eval::simulation::ExpansionStop;
 use fsl_package::{
     BarePackage, BareWorld, ReaderProtocolProjection, RefinementRowRefusal, RefinementView,
 };
-use fsl_semantics::check::{AbstractSide, AbstractStepClass, HistoryRow, StepClass};
+use fsl_semantics::check::{AbstractSide, AbstractStepClass};
+use filament_checked::model::refinement::CheckedHistoryRow;
+use filament_checked::model::refinement::CheckedStepClass;
 use ix_trace_rs::implements;
 
 use super::read::{
@@ -229,7 +231,7 @@ pub enum Target<'a> {
 /// A concrete step class and its declared abstract target.
 pub struct RefinementPackageStep<'a> {
     /// The declared concrete operation or protocol step class.
-    pub class: StepClass,
+    pub class: CheckedStepClass,
     /// The abstract target written by this step row.
     pub target: Target<'a>,
     /// The original admitted concrete class spelling.
@@ -242,7 +244,7 @@ impl StepMapping for RefinementPackageStep<'_> {
     fn member_view(&self) -> read::StepMappingView<'_> {
         read::StepMappingView::Package(self)
     }
-    fn class(&self) -> &StepClass {
+    fn class(&self) -> &CheckedStepClass {
         &self.class
     }
     #[implements("FR-940-AC-54")]
@@ -598,7 +600,7 @@ impl<'a> PackageRefinement<'a> {
                 }
             };
             steps.push(RefinementPackageStep {
-                class: StepClass::Operation(concrete.key.clone()),
+                class: CheckedStepClass::Operation(concrete.key.clone()),
                 target,
                 source_class: &row.source_class,
                 source_node: row.source_node.as_ref(),
@@ -706,7 +708,7 @@ impl RefinementRead for PackageRefinement<'_> {
                 .then_some(("generated", occurrence.ordinal))
         }))
     }
-    fn history(&self) -> &[HistoryRow] {
+    fn history(&self) -> &[CheckedHistoryRow] {
         &[]
     }
     fn abstract_internal(&self) -> &[AbstractStepClass] {

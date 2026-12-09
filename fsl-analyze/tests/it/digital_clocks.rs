@@ -20,9 +20,11 @@ use fsl_analyze::exact_probabilistic::{
 use fsl_analyze::exact_probabilistic::{DeadlinePhase, MonitorState};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{NotStochasticState, OutcomeItem, TerminalValue, UnavailabilityCause};
-use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckCause, Event, ProbForm, ProbabilisticCause, TimeTypeMismatchReason,
-};
+use fsl_semantics::check::{CheckCause, ProbabilisticCause, TimeTypeMismatchReason};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
 use ix_trace_rs::trace;
 use serde_json::json;
 

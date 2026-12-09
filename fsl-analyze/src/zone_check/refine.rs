@@ -68,7 +68,7 @@ use fsl_replay::{
     Taken, TemporalCounterexample, UndefinedEvaluation, Undetermined, ZoneCertificate,
 };
 use fsl_route::deadlock::ItemObligation;
-use fsl_semantics::check::CheckedRefinement;
+use filament_checked::model::refinement::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 
@@ -90,7 +90,7 @@ pub struct TimedRefinementRequest<'a, S> {
     /// The refinement item's obligation, which a proof's certificate names.
     pub obligation: ItemObligation<S>,
     /// The checked refinement, whose concrete model is timed.
-    pub refinement: &'a CheckedRefinement,
+    pub refinement: fsl_replay::SourceRefinement<'a>,
     /// FR-120's request of the concrete subject.
     pub concrete: ModelSimulationRequest<'a>,
     /// The package holding the abstract model.
@@ -314,7 +314,7 @@ fn check_refinement_with_time_source<'a, S>(
         abstract_system,
         ..
     } = open_systems(
-        refinement,
+        &refinement,
         &request.concrete,
         request.abstract_package,
         request.abstract_initial.clone(),
@@ -379,6 +379,7 @@ fn check_refinement_with_time_source<'a, S>(
             } => {
                 let certified = product.certificate(&mut run, &initial, root, &witness)?;
                 let refinement_node = refinement
+                    .facts()
                     .requirement_occurrence()
                     .ok_or(Halt::from(ZoneCheckRefusal::Fault("refinement-record")))?
                     .node();
@@ -415,7 +416,7 @@ fn check_refinement_with_time_source<'a, S>(
                 }
             },
         };
-        let liveness = if refinement.abstract_operation_fairness().next().is_some()
+        let liveness = if refinement.facts().abstract_operation_fairness().next().is_some()
             && matches!(safety, TimedSafetyOutcome::Holds { .. })
         {
             Some(TimedLivenessHalf::Checked(liveness(
@@ -486,7 +487,7 @@ type PositionKey = (Vec<u8>, Vec<u8>, Vec<Vec<u8>>, Vec<usize>);
 /// FR-142's discrete product over EN-6's run: the positions the run's
 /// nodes carry as their `q`.
 struct Product<'p, 'a> {
-    refinement: &'p CheckedRefinement,
+    refinement: fsl_replay::SourceRefinement<'p>,
     abstract_system: &'p ModelSystem<'a>,
     /// Each position, by the index a node's `q` names.
     positions: Vec<RefinementPosition>,
@@ -635,7 +636,7 @@ impl Product<'_, '_> {
             run.poll()?;
             let discrete = state.discrete().clone();
             let verdict = check_initial(
-                self.refinement,
+                &self.refinement,
                 concrete,
                 self.abstract_system,
                 index,
@@ -917,7 +918,7 @@ impl Product<'_, '_> {
             let (lower, upper) = run.bounds_for(successor.zone.dim())?;
             if let std::collections::btree_map::Entry::Vacant(slot) = judged.entry(successor.step) {
                 let result = check_step(
-                    self.refinement,
+                    &self.refinement,
                     run.timed.system(),
                     self.abstract_system,
                     &self.positions[q],

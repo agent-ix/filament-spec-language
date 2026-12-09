@@ -5,7 +5,8 @@ use super::{reset_long_run, unavailable, Budget, Error};
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::Rational;
 use fsl_eval::simulation::model::TimedSystem;
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
 use ix_trace_rs::implements;
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
@@ -28,7 +29,7 @@ pub(super) fn reconstruct(
         predicate,
         weight: Some(Weighting::Delay),
         ..
-    } = &original.form
+    } = &original.form()
     else {
         return Err(Error::ObjectiveMismatch);
     };
@@ -52,7 +53,7 @@ pub(super) fn reconstruct(
             budget.retain(part.clocks().len().saturating_mul(std::mem::size_of::<
                 &filament_checked::model::timed::CheckedClockConstraint,
             >()))?;
-            compared.extend(part.clocks().iter().map(|(constraint, _)| constraint));
+            compared.extend(part.clocks().iter());
         }
     }
     let mut lcd = num_bigint::BigInt::from(1_u64);
@@ -67,7 +68,7 @@ pub(super) fn reconstruct(
         budget.work(1)?;
         let operation = delay.operation();
         if !original
-            .subject
+            .subject()
             .owns(operation.model(), &operation.key().package)
         {
             continue;

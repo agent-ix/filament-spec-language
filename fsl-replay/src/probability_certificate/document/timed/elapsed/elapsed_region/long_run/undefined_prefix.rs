@@ -29,13 +29,13 @@ pub(in crate::probability_certificate) fn first_free_undefined_race(
     storage: &mut u64,
 ) -> Result<bool, Error> {
     if !matches!(
-        original.form,
+        original.form(),
         ProbForm::LongRunFraction {
             weight: Some(Weighting::Delay),
             ..
         }
-    ) || !matches!(original.scheduler, ProbScheduler::Every)
-        || !matches!(original.activation, ClaimActivation::Origin)
+    ) || !matches!(original.scheduler(), ProbScheduler::Every)
+        || original.activation().is_each()
         || crate::probability_certificate::document::timed::admission::delays_of(
             timed.system(),
             original,
