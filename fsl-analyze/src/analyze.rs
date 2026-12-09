@@ -33,6 +33,7 @@
 //! with the cancellation cause kept.
 
 pub(crate) mod accounting;
+test_support_public!(pub(crate), mod settlement;);
 mod clause_item;
 pub(crate) const DEFAULT_CLAUSE_MAX_CANDIDATES: u64 = clause_item::DEFAULT_MAX_CANDIDATES;
 mod derived_item;
@@ -155,11 +156,11 @@ pub use simulation_item::{SimulationItem, SimulationMode, SimulationSelection};
 pub use state_graph_item::AlterEvidence;
 pub use state_graph_item::PackageStateGraphSubject;
 
+use crate::analyze::settlement::zone_check::ZoneCheckRecord;
 use crate::provider::{
     ExternalProvider, ProviderOptions, ProviderRegistrationCause, ProviderRegistrationRefusal,
     ProviderReport,
 };
-use crate::zone_check::ZoneCheckRecord;
 use crate::{contract_check, model_check, statistical, value_check, zone_check};
 
 pub use fsl_replay::outcome::accounting::{BackendTool, EmptyToolMember};
@@ -5707,7 +5708,7 @@ fn settle_finished_report(
                 *cancelled.accounting = Ok(owner);
             }
         }
-        accounting::finish(&mut cancelled, engine, output_admission);
+        settlement::accounting::finish(&mut cancelled, engine, output_admission);
         return Ok(cancelled);
     }
     let mut record = AnalyzeRecord {
@@ -5715,7 +5716,7 @@ fn settle_finished_report(
         diagnostic_route,
         ..settle(index, kind, engine, report, output_admission)?
     };
-    accounting::finish(&mut record, engine, output_admission);
+    settlement::accounting::finish(&mut record, engine, output_admission);
     Ok(record)
 }
 
@@ -6110,7 +6111,7 @@ fn settle(
             fallible_arm(|| settle_model_record(model, index, backend, output_admission))?
         }
         EngineReport::Value(report) => boxed_arm(|| {
-            let (settled_record, counterexample) = value_check::settle(*report, index, backend);
+            let (settled_record, counterexample) = settlement::value(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
             settled.value_check = counterexample.map(Box::new);
             settled
@@ -6141,7 +6142,7 @@ fn settle(
             settled
         }),
         EngineReport::Contract(report) => boxed_arm(|| {
-            let (settled_record, counterexample) = contract_check::settle(*report, index, backend);
+            let (settled_record, counterexample) = settlement::contract(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
             settled.contract_check = counterexample.map(|(found, wire)| Spelled {
                 found: Box::new(found),

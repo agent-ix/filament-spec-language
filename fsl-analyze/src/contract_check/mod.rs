@@ -33,7 +33,6 @@ pub use selection::select_contract;
 
 use std::num::NonZeroU64;
 
-use filament_exact::{CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
@@ -41,11 +40,11 @@ use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{
-    CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
-    ContractForm, ContractSelection, ContractSimulationInput, ContractSubject,
-    ReproducedContractViolation,
+    CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractForm,
+    ContractSelection, ContractSimulationInput, ContractSubject, ReproducedContractViolation,
 };
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+use fsl_replay::outcome::engine::{ContractOutcome, ContractWire};
 use fsl_replay::{Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, SubjectRefusal};
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
@@ -55,42 +54,6 @@ use ix_trace_rs::implements;
 
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
-
-/// A reproduced counterexample's FR-286 spelling, written where the item's
-/// system is at hand.
-pub type ContractWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
-
-/// What the arm found, before settlement.
-#[derive(Debug)]
-pub enum ContractOutcome {
-    /// The goal holds at every check of all `cases`.
-    Proved {
-        /// The cases evaluated.
-        cases: u64,
-    },
-    /// A violation the native replay reproduced.
-    Refuted(Box<ReproducedContractViolation>, Box<ContractWire>),
-    /// A candidate violation the native replay did not reproduce.
-    ReplayParity,
-    /// No case satisfied the premises: zero checks.
-    Vacuous,
-    /// A premise or the goal decided no Boolean, and no violation was found.
-    Undecided,
-    /// The case budget was reached before the cases were exhausted.
-    MaxCases(u64),
-    /// The caller cancelled, or its deadline ended the run.
-    Cancelled(CancelCause),
-    /// A budget of the evaluation stopped it: the stop, and the meter and
-    /// candidate bound it ran under.
-    Stopped {
-        /// The stop.
-        stop: ExpansionStop,
-        /// The evaluation meter's limits.
-        meter: ScalarLimits,
-        /// The per-expansion candidate bound.
-        max_candidates: u64,
-    },
-}
 
 /// The abstract side of a simulation item: the package that holds the
 /// abstract model and the abstract subject's initial snapshots.
@@ -719,105 +682,6 @@ fn check_item(index: RequestIndex, request: ContractRequest<'_>, cancel: &Cancel
         }
     };
     report.with_accounting(accounting)
-}
-
-/// Settle the arm's report as the item's FR-331 terminal record (FSpec
-/// FR-483 "Outcomes and their mapping"), with the counterexample a
-/// `refuted` item keeps.
-pub(crate) fn settle(
-    report: ContractReport,
-    index: RequestIndex,
-    backend: fsl_foundation::BackendId,
-) -> (
-    fsl_replay::TerminalRecord,
-    Option<(ContractCounterexample, ContractWire)>,
-) {
-    use fsl_replay::{
-        IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord, UnavailabilityCause,
-    };
-
-    let outcome = match report {
-        ContractReport::Unsupported(form, reason) => {
-            return (
-                TerminalRecord::unsupported(
-                    index,
-                    backend,
-                    UnavailabilityCause::ContractCheck { form, reason },
-                ),
-                None,
-            );
-        }
-        ContractReport::CrossModelState(form, models) => {
-            return (
-                TerminalRecord::unsupported(
-                    index,
-                    backend,
-                    UnavailabilityCause::ContractCrossModelState { form, models },
-                ),
-                None,
-            );
-        }
-        ContractReport::Found(outcome) => outcome,
-    };
-    let incomplete = |cause| {
-        (
-            TerminalRecord::incomplete(index, backend.clone(), cause),
-            None,
-        )
-    };
-    match outcome {
-        ContractOutcome::Proved { .. } => (TerminalRecord::exhaustive(index, backend), None),
-        ContractOutcome::Refuted(reproduced, wire) => (
-            TerminalRecord::refuted_by_contract(index, backend, &reproduced),
-            Some((reproduced.counterexample().clone(), *wire)),
-        ),
-        ContractOutcome::ReplayParity => (
-            TerminalRecord::inconclusive(
-                index,
-                backend,
-                fsl_replay::contract_check::ReadDocument::NotReproduced(None)
-                    .inconclusive_cause()
-                    .unwrap_or(InconclusiveCause::MappingUndetermined),
-            ),
-            None,
-        ),
-        // A zero-check proof is the vacuity cause `kani_vacuous_proof`.
-        ContractOutcome::Vacuous => (TerminalRecord::proved(index, backend, 0), None),
-        ContractOutcome::Undecided => (
-            TerminalRecord::inconclusive(
-                index,
-                backend,
-                InconclusiveCause::SolverInconclusive {
-                    trace: None,
-                    replay: None,
-                },
-            ),
-            None,
-        ),
-        ContractOutcome::MaxCases(value) => incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ContractCheckMaxCases,
-            value,
-            required: None,
-        }),
-        ContractOutcome::Cancelled(source) => incomplete(IncompleteCause::Cancelled { source }),
-        ContractOutcome::Stopped {
-            stop,
-            meter,
-            max_candidates,
-        } => incomplete(match stop.limit {
-            Some(ExpansionLimit::EvaluationMeter(counter)) => IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter { counter },
-                value: fsl_replay::meter_bound(&meter, counter),
-                required: None,
-            },
-            Some(ExpansionLimit::MaxCandidates) => IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: max_candidates,
-                required: None,
-            },
-            None => IncompleteCause::ResourceExhausted,
-        }),
-    }
 }
 
 /// The target of an executable refinement simulation over its route-owned

@@ -203,6 +203,7 @@ can also be enabled without `test`.
 | FR-059-AC-20 | The layering command reads each configured module-direction rule and its module ownership plan, resolves Rust source references including re-exports and `super::` paths, and fails when upward or sideways references exceed the rule's configured ratchets. References toward lower-ranked modules pass. Changes to the committed module ratchets are reviewed as baseline changes and may only lower or remove them. | Test and policy review |
 | FR-059-AC-21 | `arch-lint trace-ids` gets live and retired acceptance-criterion ids from the Quire traceability model and parsed corpus, and reports unknown ids, retired ids and path-qualified Rust `trace` attributes with distinct findings. A bare marker for a live criterion passes. | Test |
 | FR-059-AC-22 | `arch-lint default-feature-lib` checks each workspace package with a library target alone, as `cargo check -p <package> --lib` with default features, and fails naming every package that does not compile. A library that calls an item another workspace member only enables behind a feature fails, although the workspace build passes. `arch-lint guards` runs it. | Test |
+| FR-059-AC-23 | For a plan file's settlement-vocabulary table, the source check reports a forbidden engine crate when it names a listed settlement item in a definition, path, `use` import (including aliases), or method call; the adapter line ratchet and named checker exception still apply. | Test |
 
 ## Dependencies
 

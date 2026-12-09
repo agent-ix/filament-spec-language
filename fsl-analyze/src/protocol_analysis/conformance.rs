@@ -3037,7 +3037,12 @@ fn every_behavior_result(
         }
     };
     crate::analyze::accounting::update(accounting, |accounting| {
-        crate::analyze::accounting::model_metadata(accounting, &record, output_owner)
+        crate::analyze::accounting::model_metadata(
+            accounting,
+            &record,
+            crate::analyze::settlement::accounting::exploration_method(&record.value),
+            output_owner,
+        )
     });
     // FR-896-AC-11: the closure check reads neither a requirement nor the
     // exactly-once-premise channel premise, so a proof over a protocol with

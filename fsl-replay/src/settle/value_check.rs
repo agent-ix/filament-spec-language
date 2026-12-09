@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-483's mapping from value-validity outcomes to terminal records.
+
+use crate::outcome::engine::{Stop, ValueOutcome};
+use crate::value_check::ReproducedViolation;
+use crate::{
+    DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, ReplayResultVerdict,
+    TerminalRecord,
+};
+use filament_semantic_value::catalog::Category;
+
+/// Settle one value-validity engine outcome as its FR-331 terminal record.
+pub(super) fn settle_value_outcome(
+    index: fsl_foundation::RequestIndex,
+    backend: fsl_foundation::BackendId,
+    outcome: ValueOutcome,
+) -> (TerminalRecord, Option<ReproducedViolation>) {
+    let (record, reproduced) = match outcome {
+        ValueOutcome::Proved { .. } => (TerminalRecord::exhaustive(index, backend), None),
+        ValueOutcome::Refuted(reproduced) => (
+            TerminalRecord::refuted_by_assignment(index, backend, &reproduced),
+            Some(*reproduced),
+        ),
+        ValueOutcome::ReplayParity => (
+            TerminalRecord::inconclusive(
+                index,
+                backend,
+                InconclusiveCause::ReplayParity(DisagreementCause::Verdicts {
+                    proved: ReplayResultVerdict::from_category(Category::Violation),
+                    replayed: ReplayResultVerdict::from_category(Category::Success),
+                }),
+            ),
+            None,
+        ),
+        // FSpec FR-483 gives a no-assignment run an inconclusive result with
+        // the shared vacuity cause; it is distinct from a Kani proof with
+        // zero SUCCESS checks.
+        ValueOutcome::Vacuous => (
+            TerminalRecord::inconclusive(index, backend, InconclusiveCause::KaniVacuousProof),
+            None,
+        ),
+        ValueOutcome::Undecided => (
+            TerminalRecord::inconclusive(
+                index,
+                backend,
+                InconclusiveCause::SolverInconclusive {
+                    trace: None,
+                    replay: None,
+                },
+            ),
+            None,
+        ),
+        ValueOutcome::MaxCases(value) => (
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ValueCheckMaxCases,
+                    value,
+                    required: None,
+                },
+            ),
+            None,
+        ),
+        ValueOutcome::Stopped(Stop::Cancelled(source)) => (
+            TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
+            None,
+        ),
+        ValueOutcome::Stopped(Stop::Meter(incomplete)) => (
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::EvaluationMeter {
+                        counter: incomplete.limit_kind,
+                    },
+                    value: incomplete.limit,
+                    required: None,
+                },
+            ),
+            None,
+        ),
+        ValueOutcome::Stopped(Stop::Limit(limit)) => (
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::from_setting(limit.setting())
+                        .unwrap_or(ModelCheckLimit::ValueCheckMaxCases),
+                    value: limit.configured_bound(),
+                    required: None,
+                },
+            ),
+            None,
+        ),
+        ValueOutcome::Unsupported { form, reason } => (
+            TerminalRecord::unsupported(
+                index,
+                backend,
+                crate::UnavailabilityCause::ValueCheck { form, reason },
+            ),
+            None,
+        ),
+    };
+    (record, reproduced)
+}

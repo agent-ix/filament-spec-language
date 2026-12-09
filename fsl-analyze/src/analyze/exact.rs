@@ -116,13 +116,13 @@ use region_walk::initial_walk;
 use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
+use crate::analyze::settlement::settle_product_refusal;
 use crate::exact_probabilistic::{
     admit_in_scope, build_retaining_monitor_in_scope, build_retaining_monitor_routed,
     decide_always_with_budget, decide_bounded_event, decide_expected_reward,
     decide_expected_reward_with_budget, decide_reachability_with_budget, decide_until_with_budget,
-    manifest as en5, settle_product_refusal, ExtRational, FhError, FhResult, ProbBuild,
-    ProbProduct, ProductRefusal, ProductRequest, ProductStop, TimedRoute, UnboundedError,
-    UnboundedObjective,
+    manifest as en5, ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal,
+    ProductRequest, ProductStop, TimedRoute, UnboundedError, UnboundedObjective,
 };
 use crate::model_check::parameter_instances;
 

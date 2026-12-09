@@ -39,6 +39,7 @@ use ix_trace_rs::implements;
 use filament_exact::{Cancel, ObjectReference, ValueType};
 
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
+use crate::analyze::settlement::zone_check::{settle_timed_refinement, settle_zone_check, ZoneItem};
 use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
@@ -52,9 +53,8 @@ use crate::statistical::{
 };
 use crate::zone_check::{
     check_timed_model, check_timed_refinement_retaining_systems, manifest as en6,
-    settle_timed_refinement, settle_zone_check, TimedLivenessHalf, TimedRefinementOutcome,
-    TimedRefinementRefusal, TimedRefinementRequest, TimedSafetyOutcome, ZoneCheckItem,
-    ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest, ZoneItem,
+    TimedLivenessHalf, TimedRefinementRefusal, TimedRefinementRequest, TimedSafetyOutcome,
+    ZoneCheckItem, ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest,
 };
 
 /// The FR-396/FR-399 negotiation seam for a routed hyper item. HP-4 calls
@@ -316,7 +316,7 @@ fn settle_model_item_inner(
                 }
                 record.method = method;
                 super::accounting::update(&mut accounting, |core| {
-                    super::accounting::model_parameters(core, &record, owner)?;
+                    super::settlement::accounting::model_parameters(core, &record, owner)?;
                     if let Some(constraint) = &constraint {
                         core.set_constraint(fsl_semantics::check::wire_id::structural_id(
                             constraint,
@@ -487,7 +487,7 @@ pub(super) fn settle_protocol_item(
     )?;
     if let EngineReport::Protocol(record, _) = &report {
         super::accounting::update(&mut accounting, |core| {
-            super::accounting::model_parameters(core, record, owner)?;
+            super::settlement::accounting::model_parameters(core, record, owner)?;
             if let Some(constraint) = &constraint_node {
                 core.set_constraint(fsl_semantics::check::wire_id::structural_id(constraint))?;
             }
@@ -891,7 +891,7 @@ pub fn statistical_item<'a>(
                     };
                     let accounting = (|| {
                         use fsl_replay::outcome::accounting::ItemAccounting;
-                        use fsl_replay::statistical::{StatisticalMethod, StatisticalOutcome};
+                        use fsl_replay::statistical::StatisticalMethod;
                         let mut accounting = ItemAccounting::new(index, settlement)?;
                         if settlement
                             == fsl_replay::outcome::accounting::AccountingSettlement::Result

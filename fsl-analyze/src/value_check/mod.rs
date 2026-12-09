@@ -30,6 +30,7 @@ use fsl_foundation::budget::BudgetStop;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+use fsl_replay::outcome::engine::{Stop, ValueOutcome};
 use fsl_replay::value_check::{
     integers, ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckSelection,
     ValueCheckVerdict, ValueTarget,
@@ -43,30 +44,6 @@ use fsl_semantics::check::Capability;
 
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
-
-/// What the arm found, before settlement.
-#[derive(Debug)]
-pub enum ValueOutcome {
-    /// The goal holds throughout enumeration; `cases` counts charged
-    /// assignments and function-body evaluations.
-    Proved {
-        /// The assignments evaluated.
-        cases: u64,
-    },
-    /// A violation the native replay reproduced.
-    Refuted(Box<ReproducedViolation>),
-    /// A candidate violation the native replay did not reproduce.
-    ReplayParity,
-    /// No assignment satisfies the premises or reaches the selected
-    /// scalar-operation occurrence.
-    Vacuous,
-    /// The arm neither established the goal nor found a violation.
-    Undecided,
-    /// The case budget was reached before the domain was exhausted.
-    MaxCases(u64),
-    /// The evaluation was stopped.
-    Stopped(BudgetStop),
-}
 
 /// Why the arm settles without a check.
 #[derive(Debug)]
@@ -193,7 +170,15 @@ pub(crate) fn confirm_reported(
         Step::Continue | Step::NotReached | Step::Unlocated => {
             Ok((ValueOutcome::ReplayParity, body_cases))
         }
-        Step::Stop(stop) => Ok((ValueOutcome::Stopped(stop), body_cases)),
+        Step::Stop(BudgetStop::Limit(limit)) => {
+            Ok((ValueOutcome::Stopped(Stop::Limit(limit)), body_cases))
+        }
+        Step::Stop(BudgetStop::Accounting(incomplete)) => {
+            Ok((ValueOutcome::Stopped(Stop::Meter(incomplete)), body_cases))
+        }
+        Step::Stop(BudgetStop::Cancelled(source)) => {
+            Ok((ValueOutcome::Stopped(Stop::Cancelled(source)), body_cases))
+        }
         Step::CaseLimit => Ok((ValueOutcome::MaxCases(budget), body_cases)),
         Step::CallNotEvaluable => Err(ValueRefusal::Unsupported(
             target.form(),
@@ -403,7 +388,15 @@ fn check_target(
                     reproduce(target, &assignment, &violation, cancel, budget, cases)?;
                 return Ok(outcome);
             }
-            Step::Stop(stop) => return Ok(ValueOutcome::Stopped(stop)),
+            Step::Stop(BudgetStop::Limit(limit)) => {
+                return Ok(ValueOutcome::Stopped(Stop::Limit(limit)))
+            }
+            Step::Stop(BudgetStop::Accounting(incomplete)) => {
+                return Ok(ValueOutcome::Stopped(Stop::Meter(incomplete)))
+            }
+            Step::Stop(BudgetStop::Cancelled(source)) => {
+                return Ok(ValueOutcome::Stopped(Stop::Cancelled(source)))
+            }
             Step::CaseLimit => return Ok(ValueOutcome::MaxCases(budget)),
             Step::CallNotEvaluable => {
                 return Err(ValueRefusal::Unsupported(
@@ -568,118 +561,6 @@ pub(crate) fn value_item_in<'a>(
     )
 }
 
-/// Settle the arm's report as the item's FR-331 terminal record (FSpec
-/// FR-483 "Outcomes and their mapping"), with the counterexample a
-/// `refuted` item keeps.
-pub(crate) fn settle(
-    report: ValueReport,
-    index: RequestIndex,
-    backend: fsl_foundation::BackendId,
-) -> (fsl_replay::TerminalRecord, Option<ValueCounterexample>) {
-    use filament_semantic_value::catalog::Category;
-    use fsl_replay::{
-        DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord,
-        UnavailabilityCause,
-    };
-
-    let (outcome, parameters, claim) = match report {
-        ValueReport::Unsupported(form, reason) => {
-            return (
-                TerminalRecord::unsupported(
-                    index,
-                    backend,
-                    UnavailabilityCause::ValueCheck { form, reason },
-                ),
-                None,
-            )
-        }
-        ValueReport::Found(outcome, parameters, claim) => (outcome, parameters, claim),
-    };
-    match outcome {
-        ValueOutcome::Proved { .. } => (TerminalRecord::exhaustive(index, backend), None),
-        ValueOutcome::Refuted(reproduced) => (
-            TerminalRecord::refuted_by_assignment(index, backend, &reproduced),
-            Some(ValueCounterexample {
-                claim,
-                parameters,
-                reproduced: *reproduced,
-            }),
-        ),
-        ValueOutcome::ReplayParity => (
-            TerminalRecord::inconclusive(
-                index,
-                backend,
-                InconclusiveCause::ReplayParity(DisagreementCause::Verdicts {
-                    proved: fsl_replay::ReplayResultVerdict::from_category(Category::Violation),
-                    replayed: fsl_replay::ReplayResultVerdict::from_category(Category::Success),
-                }),
-            ),
-            None,
-        ),
-        // FSpec FR-483 gives a no-assignment run an inconclusive result with
-        // the shared vacuity cause; it is distinct from a Kani proof with
-        // zero SUCCESS checks.
-        ValueOutcome::Vacuous => (
-            TerminalRecord::inconclusive(index, backend, InconclusiveCause::KaniVacuousProof),
-            None,
-        ),
-        ValueOutcome::Undecided => (
-            TerminalRecord::inconclusive(
-                index,
-                backend,
-                InconclusiveCause::SolverInconclusive {
-                    trace: None,
-                    replay: None,
-                },
-            ),
-            None,
-        ),
-        ValueOutcome::MaxCases(value) => (
-            TerminalRecord::incomplete(
-                index,
-                backend,
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ValueCheckMaxCases,
-                    value,
-                    required: None,
-                },
-            ),
-            None,
-        ),
-        ValueOutcome::Stopped(BudgetStop::Cancelled(source)) => (
-            TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
-            None,
-        ),
-        ValueOutcome::Stopped(BudgetStop::Limit(limit)) => (
-            TerminalRecord::incomplete(
-                index,
-                backend,
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::from_setting(limit.setting())
-                        .unwrap_or(ModelCheckLimit::ValueCheckMaxCases),
-                    value: limit.configured_bound(),
-                    required: None,
-                },
-            ),
-            None,
-        ),
-        ValueOutcome::Stopped(BudgetStop::Accounting(incomplete)) => (
-            TerminalRecord::incomplete(
-                index,
-                backend,
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::EvaluationMeter {
-                        counter: incomplete.limit_kind,
-                    },
-                    value: incomplete.limit,
-                    required: None,
-                },
-            ),
-            None,
-        ),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,7 +608,7 @@ mod tests {
         use fsl_replay::{InconclusiveCause, TerminalValue};
         let settle_one = |outcome| {
             let report = ValueReport::Found(outcome, Vec::new(), claim_key());
-            settle(
+            crate::analyze::settlement::value(
                 report,
                 RequestIndex::new(0),
                 fsl_foundation::BackendId::new("value-checker"),

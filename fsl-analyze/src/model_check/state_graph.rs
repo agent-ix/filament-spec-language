@@ -1255,10 +1255,7 @@ fn check_and_settle_state_graph_until(
             };
             capture_accounting(accounting.as_deref_mut(), |core| {
                 crate::analyze::accounting::reached(core, record.limit_reached)?;
-                core.set_method(
-                    crate::analyze::accounting::exploration_method(&record.value),
-                    record.max_depth,
-                )?;
+                core.set_method(AccountingMethod::Exploration, record.max_depth)?;
                 Ok(())
             });
             if let Some(admission) = replay_admission {

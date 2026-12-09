@@ -205,6 +205,7 @@ pub use shared_wire::{
     DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticCause,
     RecordedDiagnosticStream,
 };
+pub mod settle;
 pub mod source_inventory;
 pub mod spine;
 mod spine_eval_api;

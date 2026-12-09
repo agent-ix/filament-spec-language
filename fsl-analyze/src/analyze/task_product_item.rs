@@ -913,7 +913,7 @@ fn prove<'a>(
         Ok(certificate) => certificate,
         Err(crate::zone_check::ZoneCheckRefusal::Stopped(cause)) => {
             return TaskProof {
-                verdict: crate::zone_check::stop_cause(cause, cancel)
+                verdict: crate::analyze::settlement::zone_check::stop_cause(cause, cancel)
                     .map_or(ProofVerdict::Fault, ProofVerdict::Stopped),
                 certificate: None,
                 native_certificate: None,

@@ -6,6 +6,7 @@ mod planner
 mod protocol_analysis
 mod refinement
 mod replay
+mod settle
 mod shared_wire
 mod source_inventory
 mod spine

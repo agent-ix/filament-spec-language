@@ -3360,7 +3360,7 @@ pub(crate) fn settle_record(
         ),
         ProviderReport::Failed(cause) => (TerminalRecord::tool_failed(index, backend, cause), None),
         ProviderReport::Replayed(report) => {
-            let (record, found) = crate::value_check::settle(report, index, backend);
+            let (record, found) = crate::analyze::settlement::value(report, index, backend);
             (
                 record,
                 found.map(|found| ProviderCounterexample::Assignments(Box::new(found))),
@@ -3371,7 +3371,7 @@ pub(crate) fn settle_record(
             Some(ProviderCounterexample::Mismatch(Box::new(found))),
         ),
         ProviderReport::Contract(report) => {
-            let (record, found) = crate::contract_check::settle(report, index, backend);
+            let (record, found) = crate::analyze::settlement::contract(report, index, backend);
             (
                 record,
                 found.map(|(found, wire)| {
@@ -3433,7 +3433,8 @@ fn read_contract(
     received: &fsl_replay::contract_check::ContractCounterexampleDocument,
 ) -> EngineReport {
     use crate::contract_check::ContractRefusal;
-    use crate::contract_check::{read_received, ContractOutcome, ContractReport, ReceivedContract};
+    use crate::contract_check::{read_received, ContractReport, ReceivedContract};
+    use fsl_replay::outcome::engine::ContractOutcome;
     let found = |outcome| EngineReport::Provider(Box::new(ProviderReport::Contract(outcome)));
     match read_received(request, received) {
         Ok(ReceivedContract::Reproduced(reproduced, wire)) => found(ContractReport::Found(

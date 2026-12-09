@@ -316,10 +316,13 @@ impl CheckMeter<'_> {
     }
 }
 
-/// The core checker (FSpec FR-650): re-derive every entry's successors by
-/// exact evaluation of the model's operations and the policy monitors,
-/// and check the certificate's rules. `plan_value` is the reported plan's
-/// objective value, `None` for a certificate of infeasibility.
+/// The current producer-local FR-650 check: re-derive every entry's
+/// successors by exact evaluation of the model's operations and the policy
+/// monitors, and check the certificate's rules through the producer's
+/// [`PlanRules`] implementation. This is the named temporary exception in
+/// ADR-040 D-9; the independent checked-package reader is tracked by
+/// QSL-4411. `plan_value` is the reported plan's objective value, `None` for
+/// a certificate of infeasibility.
 ///
 /// # Errors
 /// [`PlanStopCause`] when `max_check_work`, the evaluation meter or a
