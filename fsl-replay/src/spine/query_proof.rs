@@ -69,7 +69,7 @@ pub fn select_query_proof(
         .graph()
         .state_clause(clause_name)
         .ok_or_else(|| QueryProofSelectionError::MissingClause(clause_name.to_owned()))?;
-    let Some(query) = unsupported_collection_query(clause.identity(), clause.body().root()) else {
+    let Some(query) = unsupported_collection_query(clause.identity().clone(), clause.body().root()) else {
         return Ok(QueryProofDisposition::NoCollectionQuery);
     };
     Ok(QueryProofDisposition::Unsupported(Box::new(

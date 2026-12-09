@@ -380,7 +380,7 @@ pub fn select_contract(
             if graph
                 .step_relations()
                 .iter()
-                .any(|relation| relation.identity() == Some(node.clone())) =>
+                .any(|relation| relation.identity() == Some(node)) =>
         {
             step_relation(package, claim, node.clone())
         }
@@ -503,7 +503,7 @@ fn step_relation(
     let relation = graph
         .step_relations()
         .iter()
-        .find(|relation| relation.identity() == Some(node.clone()))
+        .find(|relation| relation.identity() == Some(&node))
         .ok_or(ContractSelection::NoForm)?;
     let code = graph
         .requirements()
@@ -519,8 +519,8 @@ fn step_relation(
         .unwrap_or_default();
     let relation_bindings = package.abstraction();
     let mut bound = true;
-    for (_, operation) in relation.executions() {
-        bound &= binding(relation_bindings, operation, elements.iter().cloned())?;
+    for execution in relation.executions() {
+        bound &= binding(relation_bindings, execution.operation(), elements.iter().cloned())?;
     }
     if !bound {
         // FSL writes the code claim only over bound executions.

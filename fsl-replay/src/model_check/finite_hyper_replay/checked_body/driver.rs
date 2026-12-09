@@ -85,7 +85,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         Self::root(
             graph,
-            expression.root(),
+            expression.body().root(),
             expression.slots(),
             expression.formed_units(),
             arguments,

@@ -161,7 +161,7 @@ fn has_reference_literal(
         node.conditions()
             .get(&atom.index())
             .map(|(body, slots)| (body.root(), *slots))
-            .is_some_and(|(root, _)| node_has_reference_literal(graph, root.root()))
+            .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
             || node.aggregates().get(&atom.index()).map(|aggregate| aggregate.read()).is_some_and(|conditions| {
                 [conditions.value, conditions.filter, conditions.predicate]
                     .into_iter()
