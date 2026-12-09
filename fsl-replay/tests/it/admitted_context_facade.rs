@@ -9,9 +9,9 @@ use filament_exact::Cancel;
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
-    compile_admitted, compile_package, AdmittedCompilation, AdmittedLookupRefusal, AdmittedRefusal,
-    AdmittedResource, Code, DependencyInput, Identifier, NodeKey, ReplayLimits, ReplayRefusal,
-    SourceIdentity, StageLimits, SuppliedLibrary,
+    compile_admitted, compile_package, AdmittedContext, AdmittedLookupRefusal, AdmittedRefusal,
+    AdmittedResource, Code, DependencyInput, EmittedUnit, Identifier, NodeKey, ReplayLimits,
+    ReplayRefusal, SourceIdentity, StageLimits, SuppliedLibrary,
 };
 use fsl_semantics::value::enumeration::EnumMemberPreimage;
 use fsl_semantics::value::nominal_payload::NominalPayload;
@@ -65,7 +65,7 @@ fn admit(
     dependencies: &DependencyInput,
     stages: StageLimits,
     replay: ReplayLimits,
-) -> Result<AdmittedCompilation, AdmittedRefusal> {
+) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: unit_identity(),
@@ -80,7 +80,7 @@ fn admit(
     ))
 }
 
-fn admit_ok(text: &str) -> AdmittedCompilation {
+fn admit_ok(text: &str) -> EmittedUnit<AdmittedContext> {
     admit(
         text,
         &DependencyInput::default(),
@@ -164,7 +164,7 @@ fn the_context_holds_every_case_with_the_keys_the_check_minted() {
         ReplayLimits::default(),
     ))
     .expect("compile_package compiles the unit");
-    assert_eq!(admitted.package().bytes(), plain.bytes());
+    assert_eq!(admitted.package().bytes(), plain.package().bytes());
     assert_eq!(
         admitted.context().package_bytes(),
         admitted.package().bytes()
@@ -246,7 +246,10 @@ fn lookups_find_admitted_keys_and_refuse_unknown_ones() {
 
 /// A library compiled alone: its context names the package id and
 /// the wire id of its one enum.
-fn alone(library: &SuppliedLibrary, dependencies: &DependencyInput) -> AdmittedCompilation {
+fn alone(
+    library: &SuppliedLibrary,
+    dependencies: &DependencyInput,
+) -> EmittedUnit<AdmittedContext> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: library.source.clone(),

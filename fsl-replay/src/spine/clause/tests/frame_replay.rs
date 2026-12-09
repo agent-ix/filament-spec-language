@@ -287,7 +287,7 @@ pub(super) fn request(
     ))
     .expect("actual frame source package");
     request_from_package(
-        package.bytes(),
+        package.package().bytes(),
         source_bytes,
         domain_document,
         documents,

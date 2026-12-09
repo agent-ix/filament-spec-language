@@ -308,7 +308,7 @@ fn qualify_compiles_a_language_vector_through_the_public_entry_point() {
         fsl_replay::ReplayLimits::default(),
     ))
     .expect("the compile fixture is admitted");
-    let package: Value = serde_json::from_slice(compiled.bytes()).unwrap();
+    let package: Value = serde_json::from_slice(compiled.package().bytes()).unwrap();
     let mut value: Value =
         serde_json::from_slice(&fs::read(corpus.join("complete-v1.json")).unwrap()).unwrap();
     value["coverage"]["primary"][0]["applicability"]["consumer_types"] =

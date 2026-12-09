@@ -32,10 +32,10 @@ use fsl_foundation::source::MAX_SOURCE_BYTES;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_replay::{
     spine::{
-        self, CheckedUnit, DependencyInput, DependencyInputRefusal, EmittedUnit, ParseRequest,
-        SpineLimits, StateClauseExecutionPoints, SuppliedLibrary,
+        self, CheckedUnit, DependencyInput, DependencyInputRefusal, ParseRequest, SpineLimits,
+        StateClauseExecutionPoints, SuppliedLibrary,
     },
-    ReplayRefusal,
+    EmittedUnit, ReplayRefusal,
 };
 use fsl_semantics::library::LibraryName;
 
