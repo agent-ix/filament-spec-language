@@ -89,7 +89,8 @@ pub use temporal::{
 };
 pub(crate) use temporal::{trace_refusal, verdict};
 pub use trace_refusal::profile_reads;
-pub use trace_refusal::{TraceRefusal, REASONS as TRACE_REFUSAL_REASONS};
+pub use trace_refusal::TraceRefusal;
+pub(crate) use trace_refusal::REASONS as TRACE_REFUSAL_REASONS;
 pub use trace_subject::{
     run_package_trace_subject, run_trace_subject_clause, PackageTraceSubjectRequest,
     TraceSubjectClauseRequest,
