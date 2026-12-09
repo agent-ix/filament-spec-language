@@ -26,7 +26,9 @@ use serde_json::{json, Value};
 use super::{CandidateRecord, Entry, Item, Negotiated, Provider, Recheck, Settlement};
 use crate::error::{Error, Result};
 use crate::Outcome;
-use fsl_qualification::qualification::{self as corpus, ConsumerType, InputKind, Vector};
+use fsl_qualification::qualification::{
+    self as corpus, gate_front_end_failure, ConsumerType, InputKind, Vector,
+};
 
 pub(super) struct Driver {
     executable: PathBuf,
@@ -501,7 +503,7 @@ fn compile(
         } else {
             Settlement::NotCompiled
         };
-        let detail = match corpus::gate_front_end_failure(error) {
+        let detail = match gate_front_end_failure(error) {
             Ok(actual) => actual,
             Err(error) => error,
         };

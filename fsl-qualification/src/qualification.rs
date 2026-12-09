@@ -1081,8 +1081,12 @@ pub struct Args {
     pub text: bool,
 }
 
-/// Translate a compiler front-end refusal through the corpus adapter used by
-/// the repository's backend-agreement command.
+/// Translate parser, selection, or check failures through the qualification
+/// front-end adapter for the repository's backend-agreement driver.
+///
+/// This doc-hidden entry point keeps the error projection owned by the
+/// qualification product crate; developer tooling should not copy the
+/// adapter's wire mapping.
 #[doc(hidden)]
 pub fn gate_front_end_failure(
     failure: fsl_replay::spine::FrontEndFailure,
