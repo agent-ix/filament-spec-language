@@ -804,6 +804,7 @@ impl<O> ZoneCertificate<O> {
     }
 }
 
+#[implements("FSpec-FR-418-AC-11")]
 fn read_witness<E: From<TaskProductShapeRefusal>>(
     value: &Value,
     edges: &[CertEdge],
@@ -811,12 +812,23 @@ fn read_witness<E: From<TaskProductShapeRefusal>>(
 ) -> Result<DivergenceWitness, E> {
     let map = resources.object(value, "/admitted", &["start", "edges"], &[])?;
     let start = usize::try_from(resources.count(member(map, "start"), "/admitted/start")?)
-        .unwrap_or(usize::MAX);
+        .map_err(|_| TaskProductShapeRefusal {
+            pointer: "/admitted/start".to_owned(),
+            reason: TaskProductShapeReason::NotCanonical,
+        })
+        .map_err(Into::into)?;
     let rows = resources.array(member(map, "edges"), "/admitted/edges")?;
     let mut path = resources.vec(rows.len(), "/admitted/edges")?;
     for (index, edge) in rows.iter().enumerate() {
         let at = resources.child("/admitted/edges", index)?;
-        path.push(usize::try_from(resources.count(edge, &at)?).unwrap_or(usize::MAX));
+        path.push(
+            usize::try_from(resources.count(edge, &at)?)
+                .map_err(|_| TaskProductShapeRefusal {
+                    pointer: at,
+                    reason: TaskProductShapeReason::NotCanonical,
+                })
+                .map_err(Into::into)?,
+        );
     }
     let Some(&last) = path.last() else {
         return Ok(DivergenceWitness {
@@ -825,21 +837,24 @@ fn read_witness<E: From<TaskProductShapeRefusal>>(
             target: DivergentTarget::Quiescent(start),
         });
     };
-    let mut valid = true;
     for edge in &path {
         resources.work("/admitted/edges", 1)?;
         if *edge >= edges.len() {
-            valid = false;
-            break;
+            return Err(TaskProductShapeRefusal {
+                pointer: "/admitted/edges".to_owned(),
+                reason: TaskProductShapeReason::Inconsistent,
+            }
+            .into());
         }
     }
-    let (Some(end), true) = (edges.get(last).map(|edge| edge.to), valid) else {
-        return Ok(DivergenceWitness {
-            start,
-            path,
-            target: DivergentTarget::Quiescent(start),
-        });
-    };
+    let end = edges
+        .get(last)
+        .map(|edge| edge.to)
+        .ok_or_else(|| TaskProductShapeRefusal {
+            pointer: "/admitted/edges".to_owned(),
+            reason: TaskProductShapeReason::Inconsistent,
+        })
+        .map_err(Into::into)?;
     for k in (0..path.len()).rev() {
         resources.work("/admitted/edges", 1)?;
         if edges[path[k]].from == end {
@@ -857,4 +872,26 @@ fn read_witness<E: From<TaskProductShapeRefusal>>(
         path,
         target: DivergentTarget::Quiescent(end),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-418-AC-11")]
+    fn admitted_witness_refuses_an_edge_index_outside_the_certificate() {
+        let value = serde_json::json!({"start": 0, "edges": [1]});
+        let mut resources = WireResources::legacy(Into::into);
+        let refusal = read_witness::<ZoneCertificateWireError>(&value, &[], &mut resources)
+            .expect_err("an input path cannot refer outside its certificate");
+        assert!(matches!(
+            refusal,
+            ZoneCertificateWireError::Shape(TaskProductShapeRefusal {
+                reason: TaskProductShapeReason::Inconsistent,
+                ..
+            })
+        ));
+    }
 }
