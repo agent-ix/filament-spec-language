@@ -548,15 +548,11 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     assert_eq!(package.stdout, source.stdout, "whole serialized result");
 
     let checked = compiled.checked();
-    let claim = checked
-        .graph()
-        .probabilistic_model()
-        .claim("Eventually")
-        .expect("the exact claim is checked");
+    let claim = crate::claims::claim_ref(checked.graph(), "Eventually");
     let ProbForm::Reach {
         target: ReachTarget::Eventually(predicate),
         ..
-    } = &claim.form
+    } = claim.form()
     else {
         panic!("the fixture is an exact eventuality");
     };

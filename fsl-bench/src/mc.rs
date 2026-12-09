@@ -951,9 +951,8 @@ pub fn service(epsilon_ten_thousandths: u32, parser: &ParserContext) -> Result<W
 /// [`AxisError`] when the claim does not complete.
 #[implements("FR-191-AC-6")]
 pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
-    let claim = world
-        .package
-        .graph()
+    let graph = world.package.graph();
+    let claim = graph
         .probabilistic_model()
         .claims()
         .iter()
