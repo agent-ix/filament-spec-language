@@ -405,8 +405,8 @@ exact_normal = [
 
 [[module_rules]]
 name = "fsl-semantics"
-plan = "spec/architecture/semantics-module-direction.toml"
-upward = 21
+plan = "spec/architecture/semantics-split.toml"
+upward = 19
 sideways = 0
 
 [[module_rules]]
