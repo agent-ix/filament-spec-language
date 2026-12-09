@@ -288,7 +288,11 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         }
         OpKind::Literal(value) => store_value(values, value.clone()),
         OpKind::MaterializeInteger => store_integer(values, integer_operand(op, values, a, 0)?),
-        OpKind::FrameStart => start_frame(call_arguments, call_argument_occurrences, call_slots),
+        OpKind::FrameStart => Ok(start_frame(
+            call_arguments,
+            call_argument_occurrences,
+            call_slots,
+        )),
         OpKind::FrameArgument {
             boolean,
             integer: is_integer,
