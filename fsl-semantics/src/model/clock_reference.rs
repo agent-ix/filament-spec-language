@@ -6,6 +6,29 @@ use ix_trace_rs::implements;
 
 mod membership;
 
+/// One row of a clock place's `resolved_path` (FSpec FR-322 "Timed-model
+/// nodes"): for one path step, its declaring type, the member it resolves
+/// to and that member's declared type, and for a step a slot follows, the
+/// collection's kind and bounds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlaceRow {
+    /// The declaring object, record, variant or collection type.
+    pub declaring_type: String,
+    /// The member identity: a field's declaration key, `<type>/union/<case>`
+    /// (`<type>/<case>` of a source timed model) or `<collection>[slot]`.
+    pub member_identity: String,
+    /// The member's declared type, rendered.
+    pub member_type: String,
+    /// `sequence`, `set`, `bag`, `ordered_set` when a slot step follows,
+    /// else `none`.
+    pub collection_kind: String,
+    /// The collection's minimum when a slot step follows, else empty.
+    pub minimum: String,
+    /// The collection's maximum (`unbounded` with none) when a slot step
+    /// follows, else empty.
+    pub maximum: String,
+}
+
 /// Effective object type identity carried by a canonical clock-place reference.
 pub fn clock_reference_target() -> filament_exact::EffectiveId {
     filament_exact::EffectiveId::new(

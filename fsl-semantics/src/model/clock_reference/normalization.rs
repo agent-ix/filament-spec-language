@@ -549,7 +549,7 @@ impl SourceDeclarations {
     pub fn clock_template_rows(
         &self,
         steps: &[filament_checked::model::timed::ClockPlaceStep],
-        rows: &[crate::check::PlaceRow],
+        rows: &[crate::model::clock_reference::PlaceRow],
     ) -> Result<PlaceTemplate, ClockDeclarationResolutionError> {
         let first = rows
             .first()
@@ -584,7 +584,7 @@ impl SourceDeclarations {
     pub fn clock_origin_rows(
         &self,
         steps: &[filament_checked::model::timed::ClockPlaceStep],
-        rows: &[crate::check::PlaceRow],
+        rows: &[crate::model::clock_reference::PlaceRow],
     ) -> Result<ClockDeclarationOrigin, ClockDeclarationResolutionError> {
         if steps.len() != rows.len() {
             return Err(fault("clock-path-and-resolution-rows-correspond").into());

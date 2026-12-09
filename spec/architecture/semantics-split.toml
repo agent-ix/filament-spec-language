@@ -9,7 +9,7 @@ source = "fsl-semantics/src"
 surface = "spec/architecture/semantics-root-surface.txt"
 
 [ratchet]
-upward = 7
+upward = 6
 sideways = 0
 scc_modules = 5
 

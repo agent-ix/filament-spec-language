@@ -6,7 +6,7 @@
 use crate::model::fault::clock_path as fault;
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::check::PlaceRow;
+use super::PlaceRow;
 use filament_checked::model::timed::{
     ClockCollectionShape as CheckedCollectionShape, ClockPlaceStep,
 };

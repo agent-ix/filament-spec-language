@@ -121,9 +121,10 @@ pub(crate) use model::{
     bound_origin, clock_type_identity, equivalence_origin, quantity_origin, strictly_below,
     QuantityKind, SourceClockLayout, SourceClockPlace,
 };
+pub use crate::model::clock_reference::PlaceRow;
 pub use model::{
     clock_field_member_type, collection_kind, model_root_key, source_object_owner_chain,
-    AdmittedModel, ForeignView, ModelClause, PlaceRow, SelectedModelEnumDeclaration,
+    AdmittedModel, ForeignView, ModelClause, SelectedModelEnumDeclaration,
     SelectedModelEnumMember, SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload,
     SelectedOperationMember, SourceClockEntry, SourceClockMembers,
 };
