@@ -605,7 +605,7 @@ impl FslCheckedGraph {
     /// from the refinement's normalized body.
     pub fn refinement_declaration_region(
         &self,
-        refinement: &super::RefinementDraft,
+        refinement: &super::source_facts::RefinementFacts,
     ) -> Option<SourceRegion> {
         region(
             &self.source,
@@ -627,7 +627,7 @@ impl FslCheckedGraph {
     /// position among the authored rows, FSpec FR-375-AC-22).
     pub fn refinement_step_region(
         &self,
-        refinement: &super::RefinementDraft,
+        refinement: &super::source_facts::RefinementFacts,
         source: usize,
     ) -> Option<SourceRegion> {
         let span = refinement.step_sources().get(source)?.span();
