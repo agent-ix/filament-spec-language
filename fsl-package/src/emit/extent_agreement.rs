@@ -162,7 +162,7 @@ fn emit_and_read(types: TypeEnvironment) -> (Value, Box<CheckedPackageV2>, Vec<O
     )
     .expect("the package emits");
     let (wire, admitted) = read_emission(&emission);
-    (wire, admitted, emission.into_outcome().omitted)
+    (wire, admitted, emission.omitted)
 }
 
 /// The checked, linked package declaring `types`.

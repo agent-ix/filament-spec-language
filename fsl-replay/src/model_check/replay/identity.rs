@@ -13,7 +13,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
     read_import_view, resolve_clause_root, resolve_hyper_root, resolve_state_graph_root,
-    AdmittedPackages, AnalysisOutcome, CheckedPackage, CheckedPackageV2, ClauseRootUnresolved,
+    AdmittedPackages, AnalysisEmission, CheckedPackage, CheckedPackageV2, ClauseRootUnresolved,
     EmissionGraph, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
     V2ReadLimits,
 };
@@ -33,7 +33,7 @@ pub(crate) fn emit_owned_for_analysis(
     selections: &[TemporalClockSelection],
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
-) -> fsl_package::Emission<AnalysisOutcome> {
+) -> AnalysisEmission {
     if !package.has_original_source_operation() {
         return fsl_package::emit(
             package,
@@ -55,7 +55,7 @@ pub(crate) fn emit_owned_for_analysis(
             }
             .analysis(),
         ),
-        Err(refusal) => fsl_package::Emission::new(AnalysisOutcome::Refused(refusal)),
+        Err(refusal) => AnalysisEmission::Refused(refusal),
     };
     emission
 }
@@ -242,15 +242,13 @@ fn read_back(
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
 ) -> Result<Read, ClauseRootRefusal> {
-    let emission = match emit_owned_for_analysis(package, temporal_clock_selections, cancel, emit)
-        .into_outcome()
-    {
-        AnalysisOutcome::Complete(emission) => emission,
-        AnalysisOutcome::GraphOnly { graph, .. } => return Ok(Read::Retained(Box::new(graph))),
-        AnalysisOutcome::Refused(EmitRefusal::Cancelled { cause }) => {
+    let emission = match emit_owned_for_analysis(package, temporal_clock_selections, cancel, emit) {
+        AnalysisEmission::Complete(emission) => emission,
+        AnalysisEmission::GraphOnly { graph, .. } => return Ok(Read::Retained(Box::new(graph))),
+        AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
             return Err(ClauseRootRefusal::Cancelled(cause))
         }
-        AnalysisOutcome::Refused(other) => {
+        AnalysisEmission::Refused(other) => {
             return Err(ClauseRootRefusal::Package(other.to_string()))
         }
     };

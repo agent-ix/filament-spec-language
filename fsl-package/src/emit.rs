@@ -75,12 +75,12 @@ use crate::checked_v2::{
 use crate::source_operation::{
     declared_source_operations, source_identity_segment, source_node_for_declaration,
 };
+use crate::wire_form::{OperationSuffix, WireForm};
 #[cfg(any(test, feature = "test-support"))]
 use crate::test_support::{
     DocumentNodeDiagnostics, EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts,
     WriteIndexDiagnostics,
 };
-use crate::wire_form::{OperationSuffix, WireForm};
 
 /// Whether a member binding is named `body`, the binding that carries a
 /// function's body term.
@@ -1163,7 +1163,7 @@ pub struct SelectedSourceCollectionRow {
 
 /// The emitted package and the nodes it omits.
 #[derive(Clone)]
-pub struct CompleteEmission {
+pub struct Emission {
     /// The v2 bytes and their manifest package name.
     pub(crate) package: EmittedPackage,
     /// The FR-001 identity of the source whose checked graph produced these bytes.
@@ -1253,58 +1253,6 @@ pub struct CompleteEmission {
     /// The clause references, `profile_selections` and `temporal_bindings`
     /// rows exactly as written into [`Self::package`] (FR-337).
     pub(crate) temporal_rows: TemporalRows,
-}
-
-/// An emission result. The default payload is a complete checked-package
-/// emission; other emitter routes use the same carrier with typed outcome data.
-#[derive(Clone)]
-pub struct Emission<T = CompleteEmission>(T);
-
-impl<T> Emission<T> {
-    /// Wrap one emitter outcome in the shared result type.
-    pub fn new(outcome: T) -> Self {
-        Self(outcome)
-    }
-
-    /// Borrow the typed emitter outcome.
-    pub fn outcome(&self) -> &T {
-        &self.0
-    }
-
-    /// Consume the shared result and return its typed emitter outcome.
-    pub fn into_outcome(self) -> T {
-        self.0
-    }
-}
-
-impl<T> std::ops::Deref for Emission<T> {
-    type Target = T;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<T> std::ops::DerefMut for Emission<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<T: std::fmt::Debug> std::fmt::Debug for Emission<T> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
-
-impl<T: DebugWith> DebugWith for Emission<T> {
-    fn fmt_with(
-        &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-        table: &DebugTable,
-    ) -> std::fmt::Result {
-        self.0.fmt_with(formatter, table)
-    }
 }
 
 /// One declaration of a checked temporal clause as the emitter wrote it
@@ -1481,14 +1429,13 @@ pub enum ProtocolEmissionAggregate<'a> {
 }
 
 /// Per-protocol results and the aggregate emission decision.
-#[derive(Debug)]
-pub struct ProtocolOutcome<'a> {
+pub struct ProtocolEmission<'a> {
     results: Vec<ProtocolEmissionResult<'a>>,
     aggregate: ProtocolEmissionAggregate<'a>,
     emission: Option<Emission>,
 }
 
-impl ProtocolOutcome<'_> {
+impl ProtocolEmission<'_> {
     /// Protocol results in source declaration order.
     pub fn results(&self) -> &[ProtocolEmissionResult<'_>] {
         &self.results
@@ -1531,7 +1478,7 @@ impl ProtocolOutcome<'_> {
 
 /// Debug writes the source map's node keys into the enclosing table, so a
 /// package that retains its emission stays linear.
-impl DebugWith for CompleteEmission {
+impl DebugWith for Emission {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
         let Self {
             package,
@@ -1631,7 +1578,7 @@ impl DebugWith for CompleteEmission {
     }
 }
 
-impl std::fmt::Debug for CompleteEmission {
+impl std::fmt::Debug for Emission {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         scoped(f, self)
     }
@@ -1780,7 +1727,7 @@ impl EqualityProducerEmissionRow {
     }
 }
 
-impl CompleteEmission {
+impl Emission {
     /// The v2 bytes and their manifest package name.
     pub fn package(&self) -> &EmittedPackage {
         &self.package
@@ -6699,7 +6646,7 @@ fn emit_checked_protocol_results_impl<'a>(
     limits: EmitLimits,
     probe: &mut dyn EmitProbe,
     source_owner: Option<&mut UseEmissionBudget>,
-) -> Result<Emission<ProtocolOutcome<'a>>, EmitRefusal> {
+) -> Result<ProtocolEmission<'a>, EmitRefusal> {
     let graph = package.graph();
     let (emission, structural_nodes) = match emit_package_nodes(
         package,
@@ -6814,11 +6761,11 @@ fn emit_checked_protocol_results_impl<'a>(
         ProtocolEmissionAggregate::Refused { .. }
         | ProtocolEmissionAggregate::Incomplete { .. } => None,
     };
-    Ok(Emission::new(ProtocolOutcome {
+    Ok(ProtocolEmission {
         results,
         aggregate,
         emission,
-    }))
+    })
 }
 
 fn emit_checked_for_analysis_impl(
@@ -6827,9 +6774,9 @@ fn emit_checked_for_analysis_impl(
     cancel: &Cancel,
     limits: EmitLimits,
     source_owner: Option<&mut UseEmissionBudget>,
-) -> Emission<crate::AnalysisOutcome> {
+) -> crate::AnalysisEmission {
     if let Err(refusal) = require_protocol_results_for_refusals(package) {
-        return Emission::new(crate::AnalysisOutcome::Refused(refusal));
+        return crate::AnalysisEmission::Refused(refusal);
     }
     let graph = package.graph();
     let mut retained = AnalysisGraphCapture::default();
@@ -6858,11 +6805,11 @@ fn emit_checked_for_analysis_impl(
         }
     });
     match (result, retained.graph) {
-        (Ok(emission), _) => Emission::new(crate::AnalysisOutcome::Complete(emission)),
+        (Ok(emission), _) => crate::AnalysisEmission::Complete(emission),
         (Err(refusal @ EmitRefusal::MissingTemporalClockSelection { .. }), Some(graph)) => {
-            Emission::new(crate::AnalysisOutcome::GraphOnly { graph, refusal })
+            crate::AnalysisEmission::GraphOnly { graph, refusal }
         }
-        (Err(refusal), _) => Emission::new(crate::AnalysisOutcome::Refused(refusal)),
+        (Err(refusal), _) => crate::AnalysisEmission::Refused(refusal),
     }
 }
 
@@ -8694,42 +8641,40 @@ pub fn emit_timed_models(
         )
         .map_err(EmitRefusal::from)
     })?;
-    Ok(Emission::new(
-        CompleteEmission {
-            package,
-            artifact_identity,
-            omitted: Vec::new(),
-            evidence: own_evidence(&lock),
-            capability_report,
-            source_map: Arc::new(inspection_source_map),
-            selected_operation_member_rows: Vec::new(),
-            selected_tuple_declaration_rows: Vec::new(),
-            selected_source_unit_rows: Vec::new(),
-            selected_model_enum_declaration_rows: Vec::new(),
-            selected_model_enum_member_rows: Vec::new(),
-            selected_enum_declaration_rows: Vec::new(),
-            selected_enum_member_rows: Vec::new(),
-            selected_source_union_rows: Vec::new(),
-            selected_source_record_rows: Vec::new(),
-            selected_source_object_rows: Vec::new(),
-            source_object_member_facts: Vec::new(),
-            source_object_operations: Vec::new(),
-            selected_source_operation_rows: Vec::new(),
-            selected_source_tuple_rows: Vec::new(),
-            selected_model_enum_shape_rows: Vec::new(),
-            selected_model_union_rows: Vec::new(),
-            selected_source_collection_rows: Vec::new(),
-            selected_exact_declaration_rows: Vec::new(),
-            selected_exact_field_rows: Vec::new(),
-            identity_row_selection: identity_rows::IdentityRowSelection::default(),
-            equality_producer_identity_rows: Vec::new(),
-            equality_fact_witness_rows: Vec::new(),
-            retained_nodes: RetainedNodes::of(&semantic_graph),
-            temporal_binding_rows: TemporalBindingRows::default(),
-            temporal_rows: TemporalRows::default(),
-        }
-        .with_identity_row_selection(&[]),
-    ))
+    Ok(Emission {
+        package,
+        artifact_identity,
+        omitted: Vec::new(),
+        evidence: own_evidence(&lock),
+        capability_report,
+        source_map: Arc::new(inspection_source_map),
+        selected_operation_member_rows: Vec::new(),
+        selected_tuple_declaration_rows: Vec::new(),
+        selected_source_unit_rows: Vec::new(),
+        selected_model_enum_declaration_rows: Vec::new(),
+        selected_model_enum_member_rows: Vec::new(),
+        selected_enum_declaration_rows: Vec::new(),
+        selected_enum_member_rows: Vec::new(),
+        selected_source_union_rows: Vec::new(),
+        selected_source_record_rows: Vec::new(),
+        selected_source_object_rows: Vec::new(),
+        source_object_member_facts: Vec::new(),
+        source_object_operations: Vec::new(),
+        selected_source_operation_rows: Vec::new(),
+        selected_source_tuple_rows: Vec::new(),
+        selected_model_enum_shape_rows: Vec::new(),
+        selected_model_union_rows: Vec::new(),
+        selected_source_collection_rows: Vec::new(),
+        selected_exact_declaration_rows: Vec::new(),
+        selected_exact_field_rows: Vec::new(),
+        identity_row_selection: identity_rows::IdentityRowSelection::default(),
+        equality_producer_identity_rows: Vec::new(),
+        equality_fact_witness_rows: Vec::new(),
+        retained_nodes: RetainedNodes::of(&semantic_graph),
+        temporal_binding_rows: TemporalBindingRows::default(),
+        temporal_rows: TemporalRows::default(),
+    }
+    .with_identity_row_selection(&[]))
 }
 
 /// [`emit`] against an IR whose v2 vocabulary `decodes` describes in place of
@@ -9819,7 +9764,7 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseStarted(
         S4Phase::RetainedEmissionAssembly,
     ));
-    let emission = Emission::new(CompleteEmission {
+    let emission = Emission {
         package,
         artifact_identity: graph.source().clone(),
         omitted,
@@ -9855,18 +9800,14 @@ fn emit_package_nodes(
             profile_selections: lock.profile_selections,
             bindings: temporal_bindings,
         },
-    });
+    };
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::RetainedEmissionAssembly,
     ));
     probe.event(EmitProbeEvent::PhaseStarted(
         S4Phase::RetainedIdentitySelection,
     ));
-    let emission = Emission::new(
-        emission
-            .into_outcome()
-            .with_identity_row_selection(&document),
-    );
+    let emission = emission.with_identity_row_selection(&document);
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::RetainedIdentitySelection,
     ));

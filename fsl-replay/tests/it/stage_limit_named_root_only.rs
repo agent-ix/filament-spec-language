@@ -113,15 +113,7 @@ fn a_raised_s1_input_limit_and_reader_limit_admit_a_comment_padded_source() {
         ReplayLimits::default().with_input_bytes(BOUND),
     )
     .expect("the raised limits admit the source");
-    assert_eq!(
-        admitted
-            .into_parts()
-            .expect("admitted context")
-            .1
-            .enums()
-            .count(),
-        1
-    );
+    assert_eq!(admitted.into_parts().1.enums().count(), 1);
 }
 
 #[trace("TC-1093", "FR-399-AC-4")]
@@ -155,15 +147,7 @@ fn a_source_of_declarations_needs_s1_tokens_and_s1_nodes_raised_as_well() {
         .with_named("emit.output_bytes", 1 << 30)
         .expect("a request carries the emit limit");
     let admitted = admit(&text, all, replay).expect("all required limits raised admit the source");
-    assert!(
-        admitted
-            .into_parts()
-            .expect("admitted context")
-            .1
-            .enums()
-            .count()
-            > 10_000
-    );
+    assert!(admitted.into_parts().1.enums().count() > 10_000);
 }
 
 #[trace("TC-1093", "FR-399-AC-5")]

@@ -23,7 +23,6 @@ use ActivationPhase
 use ActivationToken
 use AdmissionFailure
 use AdmissionRecord
-use AdmittedCompilation
 use AdmittedComposite
 use AdmittedCompositeForm
 use AdmittedContext
@@ -177,7 +176,6 @@ use CommandErrorRecord
 use CompileRefusal
 use CompileRequest
 use CompileUnit
-use CompiledPackage
 use Component
 use ComponentCertificate
 use ComponentReason
@@ -267,6 +265,7 @@ use DomainKind
 use DomainPackageRef
 use EXPLICIT_STATE
 use EdgeEffect
+use EmittedUnit
 use EmptyFiniteBound
 use EmptyInterval
 use EngineLimits

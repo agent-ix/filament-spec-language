@@ -407,6 +407,7 @@ fn unknown_what(declaration: &NodeKey, case: &Option<Identifier>) -> String {
 #[derive(Clone, Debug)]
 pub struct AdmittedContext {
     package: LibraryName,
+    package_bytes: fsl_package::EmittedPackage,
     enums: BTreeMap<NodeKey, AdmittedEnum>,
     foreign: BTreeMap<NodeKey, LibraryName>,
     composites: BTreeMap<NodeKey, AdmittedComposite>,
@@ -437,6 +438,11 @@ impl AdmittedContext {
     /// each key, its operands written as index segments into this graph.
     pub fn wire_graph(&self) -> &WireGraph {
         &self.graph
+    }
+
+    /// The exact checked-package bytes admitted by this context.
+    pub fn package_bytes(&self) -> &[u8] {
+        self.package_bytes.bytes()
     }
 
     /// Every enum declaration this package admitted, ascending by key.
@@ -746,7 +752,7 @@ pub fn compile_admitted(
     let context = context_of(
         compiled.checked.package(),
         &compiled.package,
-        compiled.emitted.package().bytes(),
+        compiled.emitted.package(),
     )
     .map_err(AdmittedRefusal::Fault)?;
     Ok(compiled.emitted.with_context(context))
@@ -755,7 +761,7 @@ pub fn compile_admitted(
 pub(crate) fn context_of(
     package: &CheckedPackage,
     name: &LibraryName,
-    package_bytes: &[u8],
+    package_bytes: &fsl_package::EmittedPackage,
 ) -> Result<AdmittedContext, FaultEnvelope> {
     let enums = enum_table(package.graph())?;
     let composites = composite_table(package.graph())?;
@@ -806,10 +812,11 @@ pub(crate) fn context_of(
         }
         pending.extend(dependency.dependencies().iter());
     }
-    let graph = WireGraph::read_package_bytes(package_bytes)
+    let graph = WireGraph::read_package_bytes(package_bytes.bytes())
         .map_err(|_| InternalFault::new("replay", "emitted-node-ids-rebuild-structural-keys"))?;
     Ok(AdmittedContext {
         package: name.clone(),
+        package_bytes: package_bytes.clone(),
         graph,
         enums,
         foreign,

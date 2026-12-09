@@ -113,20 +113,11 @@ fn enum_by_wire_is_found() {
 #[test]
 fn enum_by_wire_refuses_foreign() {
     let (unit, lib) = importing();
-    let shade = lib
-        .context()
-        .expect("admitted context")
-        .enums()
-        .next()
-        .expect("the library enum");
+    let shade = lib.context().enums().next().expect("the library enum");
     let declaration = shade.key().clone();
     let foreign = Err(AdmittedLookupRefusal::Foreign {
         declaration,
-        package: lib
-            .context()
-            .expect("admitted context")
-            .package_name()
-            .clone(),
+        package: lib.context().package_name().clone(),
     });
     let context = unit.context();
     let key = resolve(context, &wire(shade.key()));
@@ -193,7 +184,6 @@ fn composite_by_wire_refuses_foreign() {
     let (unit, lib) = importing();
     let point = lib
         .context()
-        .expect("admitted context")
         .composites()
         .next()
         .expect("the library record");
@@ -202,11 +192,7 @@ fn composite_by_wire_refuses_foreign() {
         context.composite_declaration(&resolve(context, &wire(point.node()))),
         Err(AdmittedLookupRefusal::Foreign {
             declaration: point.node().clone(),
-            package: lib
-                .context()
-                .expect("admitted context")
-                .package_name()
-                .clone(),
+            package: lib.context().package_name().clone(),
         })
     );
 }

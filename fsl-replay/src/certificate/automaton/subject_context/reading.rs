@@ -6,8 +6,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
-    read_import_view, resolve_clause_root, AdmittedPackages, AnalysisOutcome, EmissionIdentityKind,
-    EmitRefusal, ImportViewRefusal, TemporalClockSelection, V2ReadLimits,
+    read_import_view, resolve_clause_root, AdmittedPackages, AnalysisEmission,
+    EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection, V2ReadLimits,
 };
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
@@ -61,11 +61,9 @@ pub(crate) fn over_for_run(
             .map(|root| (root.over().cloned(), root.captures().to_vec()))
             .map_err(Into::into);
     }
-    let emission = match emit_owned_for_analysis(package, selections, cancel, simulation.emit)
-        .into_outcome()
-    {
-        AnalysisOutcome::Complete(emission) => emission,
-        AnalysisOutcome::GraphOnly { graph, .. } => {
+    let emission = match emit_owned_for_analysis(package, selections, cancel, simulation.emit) {
+        AnalysisEmission::Complete(emission) => emission,
+        AnalysisEmission::GraphOnly { graph, .. } => {
             let identity = graph
                 .identity(EmissionIdentityKind::Temporal, claim)
                 .map_err(|error| ClauseRootRefusal::Package(error.to_string()))?
@@ -81,10 +79,10 @@ pub(crate) fn over_for_run(
                     .collect(),
             ));
         }
-        AnalysisOutcome::Refused(EmitRefusal::Cancelled { cause }) => {
+        AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
             return Err(ClauseRootRefusal::Cancelled(cause));
         }
-        AnalysisOutcome::Refused(other) => {
+        AnalysisEmission::Refused(other) => {
             return Err(ClauseRootRefusal::Package(other.to_string()));
         }
     };

@@ -165,25 +165,17 @@ fn the_context_holds_every_case_with_the_keys_the_check_minted() {
     ))
     .expect("compile_package compiles the unit");
     assert_eq!(admitted.package().bytes(), plain.bytes());
-    assert_eq!(admitted.context().package_name().as_str(), "fixture");
     assert_eq!(
-        admitted
-            .context()
-            .expect("admitted context")
-            .package_name()
-            .as_str(),
-        "fixture"
+        admitted.context().package_bytes(),
+        admitted.package().bytes()
     );
+    assert_eq!(admitted.context().package_name().as_str(), "fixture");
 
     let expected = spine_enums(&text);
     let [(declaration, cases)] = expected.as_slice() else {
         panic!("one enum declared");
     };
-    let table: Vec<_> = admitted
-        .context()
-        .expect("admitted context")
-        .enums()
-        .collect();
+    let table: Vec<_> = admitted.context().enums().collect();
     let [color] = table.as_slice() else {
         panic!("one enum admitted");
     };
@@ -199,18 +191,23 @@ fn the_context_holds_every_case_with_the_keys_the_check_minted() {
     assert_eq!(&keys, cases);
 }
 
-/// The emitted unit keeps its exact bytes once while its type carries the
-/// lookup context admitted from those bytes.
+/// A context binds the entire emitted package, so equal names cannot make
+/// different checked bodies interchangeable before a consumer looks up nodes.
 #[trace("FR-394-AC-6")]
 #[test]
-fn admitted_unit_keeps_exact_package_bytes_once() {
+fn admitted_context_exposes_exact_package_bytes() {
     let colors = admit_ok(&format!("{HEADER}{COLORS}"));
     let shades = admit_ok(&format!("{HEADER}{SHADES}"));
     assert_eq!(
         colors.context().package_name(),
         shades.context().package_name()
     );
-    assert_ne!(colors.bytes(), shades.bytes());
+    assert_eq!(colors.context().package_bytes(), colors.package().bytes());
+    assert_eq!(shades.context().package_bytes(), shades.package().bytes());
+    assert_ne!(
+        colors.context().package_bytes(),
+        shades.context().package_bytes()
+    );
 }
 
 /// A declaration and a case are found by wire node id; an id nobody admitted
@@ -277,12 +274,7 @@ fn alone(
 fn a_dependencys_enum_is_foreign() {
     let shades = library("test/shades", "shades", SHADES);
     let alone_shades = alone(&shades, &DependencyInput::default());
-    let shade = alone_shades
-        .context()
-        .expect("admitted context")
-        .enums()
-        .next()
-        .expect("an enum");
+    let shade = alone_shades.context().enums().next().expect("an enum");
     let shade_id = wire(shade.key().clone());
 
     let text = format!("{HEADER}import \"test/shades\" as s;\n{COLORS}");
@@ -298,11 +290,7 @@ fn a_dependencys_enum_is_foreign() {
         context.enum_declaration(&shade_id),
         Err(AdmittedLookupRefusal::Foreign {
             declaration: shade_id,
-            package: alone_shades
-                .context()
-                .expect("admitted context")
-                .package_name()
-                .clone(),
+            package: alone_shades.context().package_name().clone(),
         })
     );
     let color = context.enums().next().expect("the unit's enum");
@@ -320,7 +308,6 @@ fn a_transitive_dependencys_enum_is_foreign() {
     let shade_id = wire(
         alone_shades
             .context()
-            .expect("admitted context")
             .enums()
             .next()
             .expect("an enum")
@@ -342,17 +329,10 @@ fn a_transitive_dependencys_enum_is_foreign() {
     )
     .expect("the unit compiles against the libraries");
     assert_eq!(
-        admitted
-            .context()
-            .expect("admitted context")
-            .enum_declaration(&shade_id),
+        admitted.context().enum_declaration(&shade_id),
         Err(AdmittedLookupRefusal::Foreign {
             declaration: shade_id,
-            package: alone_shades
-                .context()
-                .expect("admitted context")
-                .package_name()
-                .clone(),
+            package: alone_shades.context().package_name().clone(),
         })
     );
 }

@@ -199,7 +199,6 @@ fn unit_named<'a>(
 ) -> &'a fsl_replay::AdmittedUnit {
     admitted
         .context()
-        .expect("admitted context")
         .units()
         .find(|unit| unit.qualified_name().last().map(|n| n.as_str()) == Some(name))
         .expect("the unit is admitted")
@@ -301,12 +300,7 @@ fn unit_ids_are_the_spines_distinct_and_stable() {
     }
     let recompiled = admit(&text, &DependencyInput::default());
     assert_eq!(
-        recompiled
-            .context()
-            .expect("admitted context")
-            .units()
-            .cloned()
-            .collect::<Vec<_>>(),
+        recompiled.context().units().cloned().collect::<Vec<_>>(),
         context.units().cloned().collect::<Vec<_>>()
     );
 }
@@ -406,28 +400,18 @@ fn a_dependencys_unit_is_foreign() {
         ReplayLimits::default(),
     ))
     .expect("the library compiles");
-    let kg = alone
-        .context()
-        .expect("admitted context")
-        .units()
-        .next()
-        .expect("the unit");
+    let kg = alone.context().units().next().expect("the unit");
     let kg_id = wire(kg.node().clone());
     let mass_dimension = wire(
         alone
             .context()
-            .expect("admitted context")
             .dimensions()
             .next()
             .expect("dimension")
             .node()
             .clone(),
     );
-    let package = alone
-        .context()
-        .expect("admitted context")
-        .package_name()
-        .clone();
+    let package = alone.context().package_name().clone();
     let mid = library(
         "test/mid",
         "mid",

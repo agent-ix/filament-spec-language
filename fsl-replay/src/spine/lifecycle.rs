@@ -2661,7 +2661,7 @@ fn merge_emission_results(
 }
 
 fn lifecycle_emission_results(
-    emission: &fsl_package::Emission<fsl_package::ProtocolOutcome<'_>>,
+    emission: &fsl_package::ProtocolEmission<'_>,
     source: &Source,
 ) -> Vec<super::ProtocolResult> {
     emission

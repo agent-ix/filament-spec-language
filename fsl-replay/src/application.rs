@@ -168,7 +168,8 @@ pub enum ClosureOwnerRefusal {
 
 type Adapter = PackageClosure<Arc<CheckedPackage>, Arc<CheckedExpression>>;
 
-/// An emitted package, its admitted tables, and its retained checked closure.
+/// The emitted package for one checked closure acquisition, its admitted
+/// tables, and its retained checked closure.
 pub struct CheckedClosureCompilation {
     package: EmittedUnit,
     context: AdmittedContext,
@@ -176,7 +177,7 @@ pub struct CheckedClosureCompilation {
 }
 
 impl CheckedClosureCompilation {
-    /// The same emitted package that `compile_admitted` returns.
+    /// The emitted package produced by this checked-closure acquisition.
     pub fn package(&self) -> &EmittedUnit {
         &self.package
     }
@@ -835,7 +836,7 @@ fn retain_compiled_closure(
     let context = context_of(
         compiled.checked.package(),
         &package_name,
-        compiled.emitted.package().bytes(),
+        compiled.emitted.package(),
     )
     .map_err(AdmittedRefusal::Fault)?;
     Ok(CheckedClosureCompilation {
