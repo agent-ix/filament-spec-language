@@ -73,6 +73,8 @@ build = []
 name = "xtask"
 layer = "repository-tool"
 core = false
+# QSL-4431: backend_agreement and refinement are repository gates retained in
+# xtask; fsl-model-intake and fsl-cst are allowed for those gates.
 normal = [
     "arch-lint",
     "filament-contract-model",
@@ -245,6 +247,8 @@ build = []
 name = "fsl-conformance"
 layer = "acceptance-support"
 core = false
+# QSL-4465: this package owns the acceptance corpus. These ratified direct
+# dependencies are only for its tests and must never become normal dependencies.
 normal = []
 dev = [
     "fsl-qualification",
@@ -256,6 +260,17 @@ dev = [
     "fsl-analyze",
     "fsl-package",
     "fsl-semantics",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-route",
+    "fsl-replay",
+    "fsl-model-intake",
+    "filament-checked",
+    "filament-eval",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-canonical",
+    "fsl-conformance",
 ]
 build = []
 
