@@ -205,18 +205,23 @@ fn duration_wire_payloads_keep_exact_magnitudes_and_require_the_declared_unit() 
         call.wire_arguments.push(WireArgument {parameter:"d".into(),selected_object:None,value:json!({
             "kind":"quantity","unit":unit,"magnitude":{"kind":"rational","numerator":numerator.to_string(),"denominator":denominator.to_string()}
         })});
-        spine::run(
-            fsl_foundation::SourceIdentity::new("boundary-tests", "original:duration-payload"),
-            "duration-payload".into(),
-            "duration.native",
-            source.as_bytes(),
+        spine::run(spine::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: fsl_foundation::SourceIdentity::new(
+                    "boundary-tests",
+                    "original:duration-payload",
+                ),
+                package_name: "duration-payload".into(),
+                path: "duration.native",
+                bytes: source.as_bytes(),
+            },
             &ModelPackageInput::default(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
     };
     for (n, d, expected_n, expected_d) in [
         (-1_i64, 4_i64, 0_i64, 1_i64),

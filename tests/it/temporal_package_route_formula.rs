@@ -524,7 +524,7 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
         )
         .unwrap()
         .into_value();
-        let emission = fsl_package::fsl_package::emit(
+        let emission = fsl_package::emit(
             checked.package(),
             &fsl_package::EmitRequest {
                 temporal_selections: Some(&selections),

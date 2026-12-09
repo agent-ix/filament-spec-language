@@ -181,10 +181,10 @@ fn parts_saga_observations_distinguish_tracked_untracked_and_third_rework() {
         ("jobs-third-rework", 10, "refuted"),
     ] {
         let request = authoritative_request(&saga().join(format!("requests/{name}.json")));
-        let output = command::run(
+        let output = command::run(&command::RunRequest::new(
             &write(directory.path(), &request),
             &crate::negotiation::Fr290,
-        )
+        ))
         .unwrap_or_else(|error| panic!("{name}: {error}"));
         let native = output.value.as_value();
         fsl_replay::spine::read_native_run_result(&serde_json::to_vec(native).unwrap())
