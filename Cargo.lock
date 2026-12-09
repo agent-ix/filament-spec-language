@@ -1438,6 +1438,7 @@ version = "0.1.0"
 dependencies = [
  "filament-contract-model",
  "filament-exact",
+ "filament-semantic-value",
  "filament-walk",
  "fsl-analyze",
  "fsl-eval",

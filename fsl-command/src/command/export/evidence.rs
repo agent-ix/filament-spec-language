@@ -2,12 +2,10 @@
 //! FR-1022: admission, binding, and settlement of export evidence.
 
 mod binding;
-mod replay;
 mod result;
 
 use super::super::{CommandRunLimits, RequestOverrides, Result, RunCause, RunResult};
-use crate::command::export::Assembled;
-use fsl_export::evidence::{artifact, tlc};
+use fsl_export::evidence::{artifact, replay, tlc, Assembled};
 use ix_trace_rs::implements;
 use serde_json::Value;
 use sha2::Digest;

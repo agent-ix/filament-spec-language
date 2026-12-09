@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One typed adapter from evidence settlement to the native run value.
 
-use super::super::Assembled;
 use crate::command::{NativeResult, RunResult};
+use fsl_export::evidence::Assembled;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 

@@ -10,6 +10,7 @@ description = "ADR-043 producer-side TLA+ and Lean export lowering"
 [dependencies]
 filament-contract-model = { workspace = true }
 filament-exact = { workspace = true }
+filament-semantic-value = { workspace = true }
 filament-walk = { workspace = true }
 fsl-analyze = { path = "../fsl-analyze" }
 fsl-eval = { path = "../fsl-eval" }

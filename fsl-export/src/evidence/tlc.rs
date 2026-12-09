@@ -20,7 +20,9 @@ pub struct InvalidConfig(pub String);
 /// One TLC counterexample state, retaining each admitted variable's value.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TraceState {
+    /// One-based state number from TLC's trace.
     pub number: u64,
+    /// Variable names and values in this state.
     pub variables: BTreeMap<String, Value>,
 }
 
@@ -28,7 +30,9 @@ pub struct TraceState {
 /// re-derived module's name map.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Trace {
+    /// Variable names present across the trace.
     pub variables: Vec<String>,
+    /// Decoded counterexample states in trace order.
     pub states: Vec<TraceState>,
     /// TLC's action labels, retained and checked against adjacent states.
     pub actions: Vec<String>,

@@ -2,7 +2,10 @@
 //! Producer-side validation of external evidence artifacts.
 
 pub mod artifact;
+mod derivation;
 mod lean;
+pub mod replay;
 pub mod tlc;
 
+pub use derivation::{Assembled, InitialSnapshot, ReplayDerivation};
 pub use lean::{check as check_lean_artifact, StructuralFault};

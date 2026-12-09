@@ -6,9 +6,10 @@
 //! no artifact is read here.
 
 use super::super::request;
-use super::super::{assemble_for_evidence, Assembled, Disposition, Rederived};
+use super::super::{assemble_for_evidence, Disposition, Rederived};
 use super::refuse;
-use crate::command::{RequestOverrides, Result, RunCause, CommandRunLimits, RunResult};
+use crate::command::{CommandRunLimits, RequestOverrides, Result, RunCause, RunResult};
+use fsl_export::evidence::Assembled;
 use fsl_export::{Floor, Target};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
