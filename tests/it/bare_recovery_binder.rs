@@ -741,11 +741,13 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
         .into_value();
     let checked = spine::check(
         &parsed,
-        request.emit.package_name.clone(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        spine::UnitCheckOptions::new(
+            request.emit.package_name.clone(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("the genuine case-arm unit checks")
     .into_value();
