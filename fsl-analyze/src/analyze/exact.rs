@@ -3238,7 +3238,7 @@ fn run(
     // claim predicate at a timed state's clocks, so none is read as discrete.
     // FR-125 instancing precedes every form check (FR-203 "Initial states
     // and instances"), these two included.
-    if request.fsl_semantics::check::claim_reads_clock(claim)
+    if fsl_semantics::check::claim_reads_clock(request.claim.claim())
         && !matches!(
             &request.claim.form(),
             ProbForm::MeanTime { .. }
@@ -3334,7 +3334,7 @@ fn run(
     if crate::exact_probabilistic::is_window_claim(request.claim) {
         return run_timed(request, cancel, region, tamper, tamper_witness, accounting);
     }
-    if request.fsl_semantics::check::claim_bounded_measure(claim) {
+    if fsl_semantics::check::claim_bounded_measure(request.claim.claim()) {
         return measure::run(request, cancel, tamper, tamper_witness, accounting);
     }
     if matches!(&request.claim.form(), ProbForm::MeanTime { .. }) {

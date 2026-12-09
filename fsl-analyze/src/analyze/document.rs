@@ -2013,7 +2013,10 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
             .probabilistic_model()
             .claims()
             .iter()
-            .filter_map(|claim| Some((claim.name().clone(), claim.facts().occurrence()?.node().clone()))),
+            .zip(graph.probabilistic_facts().claims())
+            .filter_map(|(claim, facts)| {
+                Some((claim.name().to_owned(), facts.occurrence()?.node().clone()))
+            }),
     );
     // FR-1044: a component composition is named by its declared name.
     names.extend(
@@ -2843,12 +2846,7 @@ fn resolve_one_at_occurrence(
         .as_ref()
         .or((kind == Capability::ProbabilisticSatisfaction).then_some(&empty_member));
     let probabilistic = if let Some(value) = probabilistic_member {
-        let checked = package
-            .graph()
-            .probabilistic_model()
-            .claims()
-            .iter()
-            .find(|checked| checked.facts().occurrence() == Some(&claim));
+        let checked = crate::source_facts::claim_at(package.graph(), &claim);
         let default_evidence = match checked {
             Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => EvidenceKind::Exact,
             _ => EvidenceKind::Statistical,
@@ -2919,16 +2917,13 @@ fn resolve_one_at_occurrence(
         None if protocol_analysis_kind => ExtentClassification::Unbounded {
             finite_bound_available: false,
         },
-        None if kind == Capability::ProbabilisticSatisfaction => package
-            .graph()
-            .probabilistic_model()
-            .claims()
-            .iter()
-            .find(|checked| checked.facts().occurrence() == Some(&claim))
+        None if kind == Capability::ProbabilisticSatisfaction => {
+            crate::source_facts::claim_at(package.graph(), &claim)
             .map(|checked| {
                 ExtentClassification::of(checked.requirements(claim.node().clone()).extent())
             })
-            .unwrap_or(ExtentClassification::Bounded),
+            .unwrap_or(ExtentClassification::Bounded)
+        }
         None if kind == Capability::ValueValidity => {
             value_clause_extent(package, name, &node, &claim)
         }

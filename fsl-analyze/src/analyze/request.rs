@@ -1174,13 +1174,14 @@ fn probability_work<'a>(
     limits: &super::AnalyzeLimits,
 ) -> Option<ProbabilityWork<'a>> {
     let simulation = probability_simulation(&analysis.model, binding, limits);
-    let claim = analysis
-        .package
-        .graph()
+    let graph = analysis.package.graph();
+    let claim = graph
         .probabilistic_model()
         .claims()
         .iter()
-        .find(|claim| claim.facts().occurrence() == Some(occurrence));
+        .zip(graph.probabilistic_facts().claims())
+        .find(|(_, facts)| facts.occurrence() == Some(occurrence))
+        .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts));
     match (claim, form.evidence, form.limits.under(&limits.engines)) {
         (Some(claim), EvidenceKind::Exact, ProbabilisticLimits::Exact(exact)) => Some(
             ProbabilityWork::Exact(crate::exact_probabilistic::ProductRequest {
@@ -2163,10 +2164,10 @@ fn names_other_occurrence(graph: &fsl_semantics::CheckedGraph, claim: &Occurrenc
     };
     let probabilistic = || {
         graph
-            .probabilistic_model()
+            .probabilistic_facts()
             .claims()
             .iter()
-            .filter_map(|checked| checked.facts().occurrence())
+            .filter_map(|checked| checked.occurrence())
             .filter(|checked| checked.node() == claim.node())
     };
     (temporal().next().is_some() && !temporal().any(|clause| clause.claim() == claim.origin()))

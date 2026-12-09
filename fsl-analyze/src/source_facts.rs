@@ -170,3 +170,17 @@ pub(crate) fn claim_ref<'a>(
         .into_iter()
         .find(|candidate| candidate.claim() == claim)
 }
+
+/// The source claim of `graph` declared at `occurrence`, with its facts.
+pub(crate) fn claim_at<'g>(
+    graph: &'g CheckedGraph,
+    occurrence: &filament_semantic_value::provenance::OccurrenceKey,
+) -> Option<fsl_replay::ClaimRef<'g>> {
+    graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .zip(graph.probabilistic_facts().claims())
+        .find(|(_, facts)| facts.occurrence() == Some(occurrence))
+        .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
+}
