@@ -1315,7 +1315,7 @@ mod bounded_input_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-895-AC-58")]
+    #[trace("FR-896-AC-6")]
     fn prefix_assessment_refuses_a_correlation_outside_the_observation_array() {
         let bytes = br#"{"format":"fsl-recording/v1","protocol":"P","observations":[],"local_order":{},"correlations":[{"send":0,"receive":0}],"closure":{"state":"open","premises":[]}}"#;
         let refusal = assess_prefixes(bytes, |_, _, _| Ok::<_, RecordingRefusal>(()))
