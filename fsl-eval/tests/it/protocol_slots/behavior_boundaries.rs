@@ -23,8 +23,7 @@ fn activation(package: &CheckedPackage) -> ProtocolSlot {
             .graph()
             .protocol_node_keys("P")
             .expect("P exists")
-            .clause
-            .clone()
+            .clause().cloned()
             .expect("P has a clause"),
         member: "activation.guard".to_owned(),
         index: None,
@@ -55,11 +54,11 @@ fn booleans(package: &CheckedPackage, values: [bool; 3]) -> ProtocolSupply<'stat
         )
         .expect("each bit has its declared Boolean type");
     let opened = keys
-        .binders
+        .binders()
         .iter()
-        .find(|binder| binder.name == "opened")
+        .find(|binder| binder.name() == "opened")
         .expect("the single written event binder")
-        .node
+        .node()
         .clone();
     ProtocolSupply {
         binders: vec![(opened, protocol_value(SuppliedValue::Value(record)))],
@@ -137,13 +136,13 @@ fn a_structured_activation_source_refuses_wrong_shape_before_helper_execution() 
 fn recovery_uses_each_supplied_frozen_capture_and_activation_flag() {
     let package = compensation_package();
     let keys = package.graph().protocol_node_keys("P").expect("P exists");
-    let node = keys.compensations[&0].clone();
+    let node = keys.compensations()[&0].clone();
     let binder = |name: &str| {
-        keys.binders
+        keys.binders()
             .iter()
-            .find(|binder| binder.name == name)
+            .find(|binder| binder.name() == name)
             .expect("the compensation binds its input")
-            .node
+            .node()
             .clone()
     };
     let slot = ProtocolSlot {

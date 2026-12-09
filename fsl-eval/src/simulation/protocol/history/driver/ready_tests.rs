@@ -128,8 +128,8 @@ fn deferred_actual_source_dependency_restores_its_point_after_another_native_inv
         let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
         let mut producers = Producers::new(&owner);
         let protocol = source.graph().protocol("Frames").expect("original source");
-        let first_body = &protocol.obligations.captures[2].initializer;
-        let other_body = &protocol.obligations.captures[1].initializer;
+        let first_body = &protocol.obligations().captures()[2].initializer();
+        let other_body = &protocol.obligations().captures()[1].initializer();
         let points = prepare_source_points(
             source.graph(),
             &[first_body, other_body],

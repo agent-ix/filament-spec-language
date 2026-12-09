@@ -20,26 +20,26 @@ fn actual_native_unavailable_slot_resolves_without_post_stop_work_or_key_search(
                 .graph()
                 .protocol("Frames")
                 .expect("actual source protocol");
-            let body = &protocol.obligations.captures[2].initializer;
+            let body = &protocol.obligations().captures()[2].initializer();
             let keys = source
                 .graph()
                 .protocol_node_keys("Frames")
                 .expect("actual native keys");
             let expression = keys
-                .expressions
+                .expressions()
                 .iter()
-                .find(|expression| &expression.location == body.root().location())
+                .find(|expression| expression.location() == body.root().location())
                 .expect("original body binder inputs");
             let flag = expression
-                .binders
+                .binders()
                 .iter()
-                .find(|binder| binder.level == 2)
+                .find(|binder| binder.level() == 2)
                 .expect("native flag local slot");
             let points =
                 prepare_source_points(source.graph(), &[body], &owner, &mut producers, SESSION)
                     .unwrap_or_else(|_| panic!("real source point preparation"));
             producers
-                .retain_node(&flag.node)
+                .retain_node(&flag.node())
                 .expect("actual binder input");
             let observation = ObjectEnvironment::default();
             // This is a native runner component control. Fixture frame buffers
@@ -48,8 +48,8 @@ fn actual_native_unavailable_slot_resolves_without_post_stop_work_or_key_search(
             let frame = ProtocolFrame {
                 frame: vec![None, None, None],
                 reference_origins: vec![ReferenceOrigins::default(); 3],
-                unavailable: BTreeMap::from([(2, (flag.node.clone(), unavailable_marker()))]),
-                binder_slots: BTreeMap::from([(2, flag.node.clone())]),
+                unavailable: BTreeMap::from([(2, (flag.node().clone(), unavailable_marker()))]),
+                binder_slots: BTreeMap::from([(2, flag.node().clone())]),
             };
             let original = producers
                 .with_copy_inputs(|budget| {
@@ -165,21 +165,21 @@ protocol Lazy using p over (input: Boolean) on origin {
                 .protocol_node_keys("Lazy")
                 .expect("original native keys");
             let input = &keys
-                .binders
+                .binders()
                 .iter()
-                .find(|binder| binder.name == "input")
+                .find(|binder| binder.name() == "input")
                 .expect("original input source")
-                .node;
+                .node();
             let protocol = source.graph().protocol("Lazy").expect("actual protocol");
             for (index, expected_read) in [(0, false), (1, true)] {
                 let slot = ProtocolSlot {
-                    node: keys.clause.clone().expect("actual protocol owner"),
+                    node: keys.clause().cloned().expect("actual protocol owner"),
                     member: "captures".to_owned(),
                     index: Some(index),
                 };
                 let supply = ProtocolSupply {
                     binders: vec![(
-                        input.clone(),
+                        (*input).clone(),
                         SuppliedValue::Unavailable(unavailable_marker()).into(),
                     )],
                     observation: None,
@@ -206,7 +206,7 @@ protocol Lazy using p over (input: Boolean) on origin {
                         else {
                             panic!("the second branch genuinely reads original input");
                         };
-                        assert_eq!(&binder, input);
+                        assert_eq!(&binder, *input);
                         assert!(charges.binder(input).is_some());
                     } else {
                         let ProtocolSlotEvaluation::Evaluated(evaluation, charges) = evaluated
@@ -230,7 +230,7 @@ protocol Lazy using p over (input: Boolean) on origin {
                 // The actual diagnostic Source adapter uses that SAME Machine.
                 let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
                 let mut producers = Producers::new(&owner);
-                let body = &protocol.obligations.captures[index].initializer;
+                let body = &protocol.obligations().captures()[index].initializer();
                 let points =
                     prepare_source_points(source.graph(), &[body], &owner, &mut producers, SESSION)
                         .unwrap_or_else(|_| panic!("same original point preparation"));

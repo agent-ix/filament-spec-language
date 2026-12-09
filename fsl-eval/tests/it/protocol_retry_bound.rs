@@ -617,21 +617,21 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     assert!(scheduler.iter().all(|member| actual.contains(member)));
 
     let checked = fixture.package.graph().protocol("Refunds").unwrap();
-    let controls = &checked.controls.controls;
+    let controls = &checked.controls().controls();
     let attempt = controls
         .iter()
         .find(|control| {
-            control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Attempt
+            control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Attempt
         })
         .expect("checked attempt target")
-        .node;
+        .node();
     let parallel = controls
         .iter()
         .find(|control| {
-            control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Parallel
+            control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Parallel
         })
         .expect("checked parallel target")
-        .node;
+        .node();
     let target_kind = filament_semantic_value::fairness::FairnessKind::Weak;
     let target_granularity = filament_semantic_value::fairness::FairnessGranularity::Whole;
     let valid_targets = [
@@ -671,10 +671,10 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
             .graph()
             .protocol("Refunds")
             .unwrap()
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
-            .all(|control| control.node.index() != absent.index()),
+            .all(|control| control.node().index() != absent.index()),
         "the negative target is genuinely absent"
     );
     for target in [
@@ -1001,7 +1001,7 @@ fn compensation_attempt_bound_admits_n_and_refuses_attempt_n_plus_one() {
             )
             .expect("strict reader admits the protocol");
             let compensation_key = keys
-                .compensations
+                .compensations()
                 .get(&0)
                 .unwrap_or_else(|| panic!("compensation {name} has an emitted node"));
             let compensation = fsl_semantics::check::wire_id::structural_id(compensation_key);
