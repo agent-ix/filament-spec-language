@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FCD-backed inventory intake into FSL model packages.
-#![expect(clippy::result_large_err, reason = "ModelRefusal retains declaration-key context on the cold typed-refusal path")]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

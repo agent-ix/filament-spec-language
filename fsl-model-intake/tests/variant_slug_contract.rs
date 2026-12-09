@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Contract coverage for variant case identity and its extracted slug.
 
 use ix_trace_rs::trace;
 

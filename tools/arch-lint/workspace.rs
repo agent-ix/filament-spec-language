@@ -160,10 +160,6 @@ pub struct SourceIndex {
 }
 
 impl SourceIndex {
-    #[expect(
-        clippy::arc_with_non_send_sync,
-        reason = "the guard snapshot is shared by clone across single-threaded source walkers"
-    )]
     fn new(workspace_root: &Path) -> Result<Arc<Self>> {
         let root = absolute(workspace_root).map_err(|error| Error::io(workspace_root, error))?;
         let files = crate::walk::rs_files(&root, |path, kind| match kind {

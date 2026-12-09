@@ -268,60 +268,6 @@ fn has_trace_marker(source: &str) -> bool {
     compact.contains("#[trace") || (compact.contains("#[") && compact.contains("::trace"))
 }
 
-/// Check workspace Rust trace attributes against Quire's minted targets.
-///
-/// # Errors
-///
-/// Returns an error if files or the traceability model cannot be read.
-#[implements("FR-059-AC-21")]
-pub fn check(workspace_root: &Path) -> Result<(String, bool), ScanError> {
-    let found = scan(workspace_root)?;
-    let mut report = String::new();
-    for finding in &found {
-        let _ = writeln!(
-            report,
-            "{}:{}: {}: {}",
-            finding.path,
-            finding.line,
-            finding.kind.message(),
-            finding.id
-        );
-    }
-    let mut counts = BTreeMap::from([("unknown", 0usize), ("retired", 0), ("path-qualified", 0)]);
-    for finding in &found {
-        let key = match finding.kind {
-            FindingKind::Unknown => "unknown",
-            FindingKind::Retired => "retired",
-            FindingKind::Qualified => "path-qualified",
-        };
-        *counts.get_mut(key).expect("fixed finding kind") += 1;
-    }
-    let _ = writeln!(
-        report,
-        "trace-ids: {} findings ({} unknown, {} retired, {} path-qualified)",
-        found.len(),
-        counts["unknown"],
-        counts["retired"],
-        counts["path-qualified"]
-    );
-    Ok((report, found.is_empty()))
-}
-
-/// Return the report or fail with its findings.
-///
-/// # Errors
-///
-/// Returns an error if files or the traceability model cannot be read, or if
-/// any invalid marker is found.
-pub fn run(workspace_root: &Path) -> Result<String, ScanError> {
-    let (report, passed) = check(workspace_root)?;
-    if passed {
-        Ok(report)
-    } else {
-        Err(ScanError::Dangling { summary: report })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{FindingKind, TraceVisitor};
@@ -405,5 +351,59 @@ mod tests {
             live.iter().take(8).collect::<Vec<_>>()
         );
         assert!(retired.contains("FR-051-AC-1"));
+    }
+}
+
+/// Check workspace Rust trace attributes against Quire's minted targets.
+///
+/// # Errors
+///
+/// Returns an error if files or the traceability model cannot be read.
+#[implements("FR-059-AC-21")]
+pub fn check(workspace_root: &Path) -> Result<(String, bool), ScanError> {
+    let found = scan(workspace_root)?;
+    let mut report = String::new();
+    for finding in &found {
+        let _ = writeln!(
+            report,
+            "{}:{}: {}: {}",
+            finding.path,
+            finding.line,
+            finding.kind.message(),
+            finding.id
+        );
+    }
+    let mut counts = BTreeMap::from([("unknown", 0usize), ("retired", 0), ("path-qualified", 0)]);
+    for finding in &found {
+        let key = match finding.kind {
+            FindingKind::Unknown => "unknown",
+            FindingKind::Retired => "retired",
+            FindingKind::Qualified => "path-qualified",
+        };
+        *counts.get_mut(key).expect("fixed finding kind") += 1;
+    }
+    let _ = writeln!(
+        report,
+        "trace-ids: {} findings ({} unknown, {} retired, {} path-qualified)",
+        found.len(),
+        counts["unknown"],
+        counts["retired"],
+        counts["path-qualified"]
+    );
+    Ok((report, found.is_empty()))
+}
+
+/// Return the report or fail with its findings.
+///
+/// # Errors
+///
+/// Returns an error if files or the traceability model cannot be read, or if
+/// any invalid marker is found.
+pub fn run(workspace_root: &Path) -> Result<String, ScanError> {
+    let (report, passed) = check(workspace_root)?;
+    if passed {
+        Ok(report)
+    } else {
+        Err(ScanError::Dangling { summary: report })
     }
 }
