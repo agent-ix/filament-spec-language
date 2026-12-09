@@ -801,7 +801,7 @@ pub(crate) fn reachable(
 fn game_and_job_state_graph_claims_check_at_s3() {
     let game = game_world(false, false, CAN_STILL_WIN);
     assert!(matches!(
-        game.claim("CanStillWin").form(),
+        game.claim("CanStillWin").form().view(),
         StateGraphFormView::AlwaysPossible { from, target }
             if from.is_constant_true()
                 && target.body().is_some_and(|body| body.value_type() == &filament_exact::ValueType::Boolean)
@@ -809,7 +809,7 @@ fn game_and_job_state_graph_claims_check_at_s3() {
 
     let job = job_world(false, false);
     assert!(matches!(
-        job.claim("InOneWay").form(),
+        job.claim("InOneWay").form().view(),
         StateGraphFormView::UniquePath { from, to }
             if from.body().is_some_and(|body| body.value_type() == &filament_exact::ValueType::Boolean)
                 && to.body().is_some_and(|body| body.value_type() == &filament_exact::ValueType::Boolean)

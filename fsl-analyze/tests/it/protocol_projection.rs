@@ -190,7 +190,11 @@ fn checked_dispatch(
             }
         }
     }
-    for temporal in graph.temporal_clauses() {
+    for (temporal, temporal_facts) in graph
+        .temporal_clauses()
+        .iter()
+        .zip(graph.temporal_clause_facts())
+    {
         if matches!(
             temporal.clause().profile(),
             filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
@@ -199,12 +203,12 @@ fn checked_dispatch(
         ) {
             selections.push(fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
-                temporal.clause().span(),
+                temporal_facts.span(),
                 clock.clone(),
             ));
         }
     }
-    for hyper in graph.hyper_clauses() {
+    for (hyper, hyper_facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
         if matches!(
             hyper.profile(),
             filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
@@ -213,7 +217,7 @@ fn checked_dispatch(
         ) {
             selections.push(fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
-                hyper.span(),
+                hyper_facts.span(),
                 clock.clone(),
             ));
         }

@@ -4,7 +4,7 @@
 
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_forms::QuantifierKind;
+use filament_checked::model::hyper::QuantifierKind;
 use fsl_semantics::check::{check_hyper_clauses, CheckedHyper};
 use ix_trace_rs::trace;
 

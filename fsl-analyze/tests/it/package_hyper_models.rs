@@ -157,9 +157,10 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let binding = selection.binding(&packages, &snapshots);
     let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
         .expect("package input");
-    let (package_source_clause, clause, package_metadata) = input
+    let (package_source_clause, package_facts, package_metadata) = input
         .hyper_clause_with_source(&occurrence, 10_000)
         .expect("checked package form");
+    let clause = &package_source_clause;
     let simulation = ModelSimulationRequest {
         input: input.input(),
         packages: &packages,
@@ -193,7 +194,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         })
         .collect();
     let source_systems: Vec<_> = source_clause
-        .identity().identity().aliases()
+        .identity().aliases()
         .iter()
         .map(|alias| {
             ModelSystem::for_hyper_alias(
@@ -229,7 +230,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             .next()
             .expect("one Vault");
         instance.push(ParameterBinding {
-            parameter: parameter.name().clone(),
+            parameter: parameter.name().to_owned(),
             instance: binding,
         });
     }
@@ -277,7 +278,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let mut readings = 0;
     for left in &reachable[0] {
         for right in &reachable[1] {
-            for (index, formula) in package_source_clause.body().nodes().iter().enumerate() {
+            for (index, formula) in package_source_clause.formula().nodes().iter().enumerate() {
                 if !matches!(formula, filament_checked::model::temporal::FormulaNode::Holds { .. }) {
                     continue;
                 }
@@ -331,18 +332,22 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         },
         meter: UNLIMITED,
     };
-    let independently_read = input
+    let (independently_read, independent_facts, _) = input
         .hyper_clause_with_source(&occurrence, 10_000)
-        .expect("independently rebuilt model roots")
-        .0;
+        .expect("independently rebuilt model roots");
     // The independent rebuild holds the same parameters, each with the one
     // population of its own model that overlaps its type.
     assert_eq!(
         independently_read.parameters(),
         package_source_clause.parameters()
     );
-    for parameter in independently_read.parameters() {
-        assert_eq!(parameter.populations.len(), 1, "{}", parameter.name());
+    for (index, parameter) in independently_read.parameters().iter().enumerate() {
+        assert_eq!(
+            independent_facts.parameter_populations(index).len(),
+            1,
+            "{}",
+            parameter.name()
+        );
     }
     let matcher = CheckedStepMatch::for_evaluator(&bare, &clause);
     let outcome = check_hyper(
@@ -350,6 +355,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause: &package_source_clause,
+            facts: &package_facts,
             evaluator_clause: &clause,
             subjects: subjects
                 .iter()

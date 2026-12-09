@@ -760,7 +760,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     );
     let clauses = package.graph().hyper_clauses();
     assert_eq!(clauses.len(), 2);
-    let thing_clause = clauses[0];
+    let thing_clause = &clauses[0];
     let thing_index = thing_clause
         .formula()
         .nodes()
@@ -783,7 +783,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
             .expect("the held Switch reference is read"),
         AtomReading::True,
     );
-    let lamp_clause = clauses[1];
+    let lamp_clause = &clauses[1];
     let lamp_index = lamp_clause
         .formula()
         .nodes()
@@ -822,7 +822,9 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     let [unrelated] = graph.hyper_clauses() else {
         panic!("one hyper clause");
     };
-    assert!(unrelated.parameters()[0].populations.is_empty());
+    assert!(graph.hyper_clause_facts()[0]
+        .parameter_populations(0)
+        .is_empty());
 }
 
 /// FR-125-AC-8: a population that admits `T` and has no universe is
@@ -1660,7 +1662,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         let bytes_system = ModelSystem::new(bytes.simulation.clone()).expect("package admits");
         let node = &package.graph().temporal_clauses()[0];
         let key = node.identity();
-        let (package_source_clause, package_evaluator_clause) = input
+        let (package_source_clause, _) = input
             .temporal_clause_with_source(
                 &OccurrenceKey::new(key.clone(), node.claim().clone()),
                 CheckingLimits::default().nodes(),
@@ -1711,7 +1713,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
             "package",
             &bytes_letters,
             &bytes_system,
-            &package_evaluator_clause,
+            &package_source_clause,
         );
         assert_eq!(
             from_bytes, from_source,
@@ -1934,8 +1936,26 @@ fn the_populations_a_guard_names_join_the_clauses() {
             })
             .sum::<usize>()
     };
-    let populations =
-        |package: &CheckedPackage| package.graph().temporal_clauses()[0].named_populations();
+    let populations = |package: &CheckedPackage| {
+        let node = &package.graph().temporal_clauses()[0];
+        let mut named: Vec<String> = node
+            .conditions()
+            .values()
+            .map(|(body, _)| body)
+            .chain(node.guard().map(|(body, _)| body))
+            .chain(node.captures().iter().map(|(body, _)| body))
+            .flat_map(|body| body.root().descendants())
+            .filter_map(|node| match node.kind() {
+                filament_checked::node::NodeKind::NamedPopulation { population, .. } => {
+                    Some(population.node.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        named.sort();
+        named.dedup();
+        named
+    };
 
     let plain = world.clause_text(
         "M::Dog",

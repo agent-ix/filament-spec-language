@@ -378,8 +378,8 @@ mod direction_tests {
         };
         let node = match choice {
             0 => FormulaNode::Constant(rng.below(2) == 0),
-            1 => FormulaNode::Holds { span: SPAN },
-            2 => FormulaNode::Aggregate { span: SPAN },
+            1 => FormulaNode::Holds,
+            2 => FormulaNode::Aggregate,
             3 => FormulaNode::Not(id(child(rng, nodes))),
             4 => FormulaNode::Implies(id(child(rng, nodes)), id(child(rng, nodes))),
             5 | 6 => FormulaNode::And(id(child(rng, nodes)), id(child(rng, nodes))),
@@ -439,7 +439,7 @@ mod direction_tests {
                 // Node 0 is a `holds` atom and node 1 `eventually` over it;
                 // each later node joins the previous one with node 1.
                 let mut nodes = vec![
-                    FormulaNode::Holds { span: SPAN },
+                    FormulaNode::Holds,
                     timed(UnaryTemporal::Eventually, 0),
                 ];
                 for level in 0..DEPTH {

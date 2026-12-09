@@ -1633,6 +1633,7 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
     for formula in formulas {
         let world = windowed(&[], &[("go", &["phase"])], "", formula);
         let node = &world.package.graph().temporal_clauses()[0];
+        let facts = &world.package.graph().temporal_clause_facts()[0];
         let clause = node.clause();
         let evaluator_clause = clause;
         let mut atoms: Vec<(usize, FormulaNodeId)> = clause
@@ -1641,9 +1642,9 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
             .iter()
             .enumerate()
             .filter_map(|(index, node)| match node {
-                FormulaNode::Holds { span } => {
-                    Some((span.start, FormulaNodeId::from_arena_index(index)))
-                }
+                FormulaNode::Holds => facts
+                    .atom_span(index)
+                    .map(|span| (span.start, FormulaNodeId::from_arena_index(index))),
                 _ => None,
             })
             .collect();

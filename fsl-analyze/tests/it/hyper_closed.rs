@@ -461,7 +461,7 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
         let slot = world
             .extra
             .clause
-            .identity().identity().aliases()
+            .identity().aliases()
             .iter()
             .position(|candidate| candidate.as_str() == alias)
             .expect("the alias is the clause's");
@@ -488,7 +488,7 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
         let slot = world
             .extra
             .clause
-            .identity().identity().aliases()
+            .identity().aliases()
             .iter()
             .position(|candidate| candidate.as_str() == alias)
             .expect("the clause's alias");

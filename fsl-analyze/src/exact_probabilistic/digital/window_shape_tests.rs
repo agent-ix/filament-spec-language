@@ -269,9 +269,9 @@ fn random(rng: &mut Rng, nodes: &mut Vec<FormulaNode>, depth: usize) -> usize {
     };
     let node = match choice {
         0 => FormulaNode::Constant(rng.below(2) == 0),
-        1 => FormulaNode::Holds { span: SPAN },
-        2 if rng.below(10) == 0 => FormulaNode::Aggregate { span: SPAN },
-        2 => FormulaNode::Holds { span: SPAN },
+        1 => FormulaNode::Holds,
+        2 if rng.below(10) == 0 => FormulaNode::Aggregate,
+        2 => FormulaNode::Holds,
         3 => FormulaNode::Not(id(child(rng, nodes))),
         4 => FormulaNode::And(id(child(rng, nodes)), id(child(rng, nodes))),
         5 => FormulaNode::Or(id(child(rng, nodes)), id(child(rng, nodes))),
@@ -390,7 +390,7 @@ fn a_deep_window_formula_is_shaped_on_a_small_stack() {
                     TimedInterval::new(half(0), true, half(2), true).expect("[0, 1]"),
                 ))
             };
-            let mut nodes = vec![FormulaNode::Holds { span: SPAN }];
+            let mut nodes = vec![FormulaNode::Holds];
             for level in 0..DEPTH {
                 let previous = id(nodes.len() - 1);
                 nodes.push(match level % 7 {

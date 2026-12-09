@@ -1723,7 +1723,7 @@ fn decide_listing(
         divergence: None,
         admitted: None,
         state_graph: matches!(
-            claim.form(),
+            claim.form().view(),
             filament_checked::model::state_graph::StateGraphFormView::AlwaysPossible { .. }
         )
         .then(|| fsl_replay::StateGraphPart {

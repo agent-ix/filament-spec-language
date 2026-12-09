@@ -401,7 +401,7 @@ impl<'w> Oracle<'w> {
             seams: &self.seams,
             states: positions.iter().map(|node| node.state.clone()).collect(),
         };
-        let evaluator_clause = self.world.extra.clause;
+        let evaluator_clause = &self.world.extra.clause;
         let outcome = evaluate_tuple(
             &evaluator_clause,
             &[component],

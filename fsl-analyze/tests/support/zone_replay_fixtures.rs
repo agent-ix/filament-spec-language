@@ -41,7 +41,7 @@ pub(crate) fn replay_with_hints(
     let (key, occurrence) = if derived {
         crate::model_settle_support::model_anchor(crate::timed_world::PACKAGE)
     } else {
-        (node.identity(), fsl_replay::node_occurrence(node))
+        (node.identity().clone(), fsl_replay::node_occurrence(node))
     };
     let replayed = fsl_replay::replay_timed_counterexample(
         &subject,

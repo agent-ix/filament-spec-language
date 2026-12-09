@@ -1135,7 +1135,7 @@ fn package_frame_equals_source_frame() {
 fn package_operations(
     bare: &BarePackage<'_>,
     handoff: &Handoff,
-) -> fsl_semantics::model::operation::OperationTable {
+) -> filament_checked::model::operation::OperationTable {
     let world = bare.world().expect("the package's declarations read");
     let selections = fsl_package::AnalysisView::model_selections(bare);
     fsl_semantics::model::state::StateModel::new(
@@ -1371,7 +1371,7 @@ fn admit_clause(
     let facts = ClauseFacts {
         identity: clause.identity().clone(),
         kind: clause.kind(),
-        context: clause.context(),
+        context: clause.context().clone(),
         operation: clause.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
             declaration: operation.declaration().clone(),
@@ -1978,9 +1978,10 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
             let source_id =
                 filament_checked::model::temporal::FormulaNodeId::from_arena_index(id.index());
             let (condition, _) = clause
-                .condition(source_id)
+                .conditions()
+                .get(&source_id.index())
                 .expect("a holds atom has a condition");
-            let expected = derive_atom_reads(graph, &model, clause.clause().over(), condition)
+            let expected = derive_atom_reads(graph, &model, clause.clause().over(), condition.root())
                 .expect("the source atom reads");
             let read = package
                 .holds_reads(&model, &key, atom.position)
@@ -1997,7 +1998,7 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
         );
         if let Some((guard, _)) = clause.guard() {
             let expected =
-                derive_guard_reads(graph, &model, &binders, guard).expect("the source guard reads");
+                derive_guard_reads(graph, &model, &binders, guard.root()).expect("the source guard reads");
             let read = package
                 .activation_guard_reads(&model, &key)
                 .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", clause.clause().name()))

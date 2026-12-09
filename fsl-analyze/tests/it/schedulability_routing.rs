@@ -676,8 +676,10 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
 fn schedulability_candidate_sets_ignore_registration_order() {
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the engines register");
     let world = World::new();
-    let claim = world.package.graph().task_sets().fsl_semantics::source::schedule_claim_occurrence(&claims()[0])
-        .expect("the checked claim has an occurrence");
+    let claim = fsl_semantics::source::schedule_claim_occurrence(
+        &world.package.graph().task_sets().claims()[0],
+    )
+    .expect("the checked claim has an occurrence");
     let descriptors = engines
         .registrations()
         .filter(|descriptor| {

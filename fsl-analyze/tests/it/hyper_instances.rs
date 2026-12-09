@@ -904,6 +904,11 @@ fn run_universal(
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
+            facts: package
+                .graph()
+                .hyper_clause_facts()
+                .first()
+                .expect("the clause has facts"),
             evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
             letters: &letters,
@@ -940,6 +945,12 @@ fn run_single(
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
+            facts: world
+                .package
+                .graph()
+                .hyper_clause_facts()
+                .first()
+                .expect("the clause has facts"),
             evaluator_clause: &evaluator_clause,
             subject: subject(),
             letters: &letters,
@@ -1295,12 +1306,12 @@ fn a_parameter_holds_every_overlapping_population() {
     let [thing, lamp, switch] = clause.parameters() else {
         panic!("three parameters");
     };
-    let members: BTreeSet<_> = thing
-        .populations
+    let populations = package.graph().hyper_clause_facts()[0].parameter_populations(0);
+    let members: BTreeSet<_> = populations
         .iter()
         .map(|population| population.object())
         .collect();
-    assert_eq!(thing.populations.len(), 2);
+    assert_eq!(populations.len(), 2);
     assert_eq!(
         members,
         BTreeSet::from([lamp.object().clone(), switch.object().clone()])
