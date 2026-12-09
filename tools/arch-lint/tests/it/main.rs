@@ -2,4 +2,5 @@
 //! Integration checks for the repository architecture tool.
 
 mod layering;
+mod read_errors;
 mod string_errors;

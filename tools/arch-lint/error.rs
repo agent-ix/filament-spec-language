@@ -31,6 +31,8 @@ pub enum Code {
     CanonicalTypes,
     /// The string-error scan could not be completed.
     StringErrors,
+    /// The read-error scan could not be completed.
+    ReadErrors,
 }
 
 impl Code {
@@ -49,6 +51,7 @@ impl Code {
             Self::CheckedInput => "checked-input",
             Self::CanonicalTypes => "canonical-types",
             Self::StringErrors => "string-errors",
+            Self::ReadErrors => "read-errors",
         }
     }
 }
@@ -97,7 +100,7 @@ impl Error {
             | Code::PanicRatchet
             | Code::CheckedInput
             | Code::CanonicalTypes => 1,
-            Code::Usage | Code::LayeringPolicy | Code::StringErrors => 2,
+            Code::Usage | Code::LayeringPolicy | Code::StringErrors | Code::ReadErrors => 2,
             Code::Io | Code::CargoMetadata | Code::InvalidMetadata | Code::SourceParse => 3,
         }
     }
