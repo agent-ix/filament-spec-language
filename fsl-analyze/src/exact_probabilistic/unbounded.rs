@@ -4,6 +4,8 @@
 use super::rows::Evaluation;
 use super::{ProbEdge, ProbProduct, ProbStateId, ProductAction, ProductKind};
 use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Integer, Meter, Rational, Value};
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::Setting;
 use fsl_replay::ExactProbLimits;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -108,11 +110,12 @@ impl<'a> Dense<'a> {
 }
 
 /// The bounds one policy iteration runs under.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct PolicyBudget<'a> {
     pub(crate) max_iterations: u64,
     pub(crate) max_rational_bits: u64,
     pub(crate) dense: Dense<'a>,
+    pub(crate) shared: Option<Budget>,
 }
 
 impl<'a> PolicyBudget<'a> {
@@ -121,16 +124,31 @@ impl<'a> PolicyBudget<'a> {
             max_iterations: limits.max_policy_iterations,
             max_rational_bits: limits.max_rational_bits,
             dense: Dense::new(limits, cancel),
+            shared: None,
+        }
+    }
+
+    pub(crate) fn with_shared(
+        limits: &ExactProbLimits,
+        cancel: &'a Cancel,
+        shared: &Budget,
+    ) -> Self {
+        Self {
+            max_iterations: shared.bound(Setting::ExactProbMaxPolicyIterations),
+            max_rational_bits: shared.bound(Setting::ExactProbMaxRationalBits),
+            dense: Dense::new(limits, cancel),
+            shared: Some(shared.clone()),
         }
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct PolicyLimits<'a> {
     objective: UnboundedObjective,
     max_iterations: u64,
     max_rational_bits: u64,
     dense: Dense<'a>,
+    shared: Option<Budget>,
 }
 
 /// A finite exact value or positive infinity (FR-198).
@@ -288,7 +306,26 @@ pub fn decide_reachability(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<UnboundedResult, UnboundedError> {
-    decide_reachability_with_blocked(product, target, None, objective, limits, cancel)
+    decide_reachability_with_blocked(product, target, None, objective, limits, cancel, None)
+}
+
+pub(crate) fn decide_reachability_with_budget(
+    product: &ProbProduct,
+    target: &[bool],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    budget: &Budget,
+) -> Result<UnboundedResult, UnboundedError> {
+    decide_reachability_with_blocked(
+        product,
+        target,
+        None,
+        objective,
+        limits,
+        cancel,
+        Some(budget),
+    )
 }
 
 /// Optimize terminal rewards over proper memoryless policies.
@@ -399,7 +436,43 @@ pub fn decide_until(
         .zip(target)
         .map(|(from, target)| !from && !target)
         .collect::<Vec<_>>();
-    decide_reachability_with_blocked(product, target, Some(&blocked), objective, limits, cancel)
+    decide_reachability_with_blocked(
+        product,
+        target,
+        Some(&blocked),
+        objective,
+        limits,
+        cancel,
+        None,
+    )
+}
+
+pub(crate) fn decide_until_with_budget(
+    product: &ProbProduct,
+    from: &[bool],
+    target: &[bool],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    budget: &Budget,
+) -> Result<UnboundedResult, UnboundedError> {
+    if from.len() != target.len() {
+        return Err(UnboundedError::InvalidState);
+    }
+    let blocked = from
+        .iter()
+        .zip(target)
+        .map(|(from, target)| !from && !target)
+        .collect::<Vec<_>>();
+    decide_reachability_with_blocked(
+        product,
+        target,
+        Some(&blocked),
+        objective,
+        limits,
+        cancel,
+        Some(budget),
+    )
 }
 
 /// Decide `always P` as the complement of eventual `not P`, exchanging the
@@ -422,6 +495,39 @@ pub fn decide_always(
     };
     let mut result =
         decide_reachability(product, &complement, complement_objective, limits, cancel)?;
+    for value in &mut result.values {
+        *value = match value {
+            ExtRational::Finite(value) => ExtRational::Finite(one().sub(value)),
+            ExtRational::PlusInfinity => return Err(UnboundedError::InvalidState),
+        };
+    }
+    Ok(result)
+}
+
+pub(crate) fn decide_always_with_budget(
+    product: &ProbProduct,
+    predicate: &[bool],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    budget: &Budget,
+) -> Result<UnboundedResult, UnboundedError> {
+    if predicate.len() != product.states.len() {
+        return Err(UnboundedError::InvalidState);
+    }
+    let complement = predicate.iter().map(|value| !value).collect::<Vec<_>>();
+    let complement_objective = match objective {
+        UnboundedObjective::Min => UnboundedObjective::Max,
+        UnboundedObjective::Max => UnboundedObjective::Min,
+    };
+    let mut result = decide_reachability_with_budget(
+        product,
+        &complement,
+        complement_objective,
+        limits,
+        cancel,
+        budget,
+    )?;
     for value in &mut result.values {
         *value = match value {
             ExtRational::Finite(value) => ExtRational::Finite(one().sub(value)),
@@ -486,6 +592,7 @@ fn decide_reachability_with_blocked(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    shared_budget: Option<&Budget>,
 ) -> Result<UnboundedResult, UnboundedError> {
     let (evaluation, target, blocked) = evaluation_of(product, target, blocked)?;
     let mut result = reachability(
@@ -495,6 +602,7 @@ fn decide_reachability_with_blocked(
         objective,
         limits,
         cancel,
+        shared_budget,
     )?;
     result.values = evaluation.restrict(result.values);
     Ok(result)
@@ -507,6 +615,7 @@ fn reachability(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    shared_budget: Option<&Budget>,
 ) -> Result<UnboundedResult, UnboundedError> {
     if target.len() != product.states.len() {
         return Err(UnboundedError::InvalidState);
@@ -582,7 +691,10 @@ fn reachability(
         &fixed,
         objective,
         initial_policy,
-        PolicyBudget::new(limits, cancel),
+        shared_budget.map_or_else(
+            || PolicyBudget::new(limits, cancel),
+            |budget| PolicyBudget::with_shared(limits, cancel, budget),
+        ),
     )?;
     Ok(UnboundedResult {
         values: values.into_iter().map(ExtRational::Finite).collect(),
@@ -776,7 +888,7 @@ fn reachability_threshold(
                 });
             }
         }
-        match reachability(product, target, blocked, objective, limits, cancel) {
+        match reachability(product, target, blocked, objective, limits, cancel, None) {
             Ok(result) => return Ok(UnboundedOutcome::Exact(result)),
             Err(UnboundedError::MaxPolicyIterations) => {
                 return Ok(UnboundedOutcome::Stopped(
@@ -817,6 +929,38 @@ pub fn decide_expected_reward(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<UnboundedResult, UnboundedError> {
+    decide_expected_reward_using_budget(product, target, reward, objective, limits, cancel, None)
+}
+
+pub(crate) fn decide_expected_reward_with_budget(
+    product: &ProbProduct,
+    target: &[bool],
+    reward: &str,
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    budget: &Budget,
+) -> Result<UnboundedResult, UnboundedError> {
+    decide_expected_reward_using_budget(
+        product,
+        target,
+        reward,
+        objective,
+        limits,
+        cancel,
+        Some(budget),
+    )
+}
+
+fn decide_expected_reward_using_budget(
+    product: &ProbProduct,
+    target: &[bool],
+    reward: &str,
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    shared_budget: Option<&Budget>,
+) -> Result<UnboundedResult, UnboundedError> {
     let (evaluation, target, _) = evaluation_of(product, target, None)?;
     let mut result = expected_reward(
         &evaluation.product,
@@ -825,6 +969,7 @@ pub fn decide_expected_reward(
         objective,
         limits,
         cancel,
+        shared_budget,
     )?;
     result.values = evaluation.restrict(result.values);
     Ok(result)
@@ -837,6 +982,7 @@ fn expected_reward(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    shared_budget: Option<&Budget>,
 ) -> Result<UnboundedResult, UnboundedError> {
     if target.len() != product.states.len() {
         return Err(UnboundedError::InvalidState);
@@ -907,6 +1053,7 @@ fn expected_reward(
             max_iterations: limits.max_policy_iterations,
             max_rational_bits: limits.max_rational_bits,
             dense: Dense::new(limits, cancel),
+            shared: shared_budget.cloned(),
         },
         initial_policy,
     )?;
@@ -1182,6 +1329,43 @@ pub(crate) fn decide_long_run_mdp_with_meter(
     cancel: &Cancel,
     meter: &mut Meter,
 ) -> Result<LongRunResult, UnboundedError> {
+    decide_long_run_mdp_internal(
+        product, predicate, weight, objective, limits, cancel, meter, None,
+    )
+}
+
+pub(crate) fn decide_long_run_mdp_with_budget_and_meter(
+    product: &ProbProduct,
+    predicate: &[bool],
+    weight: Option<&str>,
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    meter: &mut Meter,
+    budget: &Budget,
+) -> Result<LongRunResult, UnboundedError> {
+    decide_long_run_mdp_internal(
+        product,
+        predicate,
+        weight,
+        objective,
+        limits,
+        cancel,
+        meter,
+        Some(budget),
+    )
+}
+
+fn decide_long_run_mdp_internal(
+    product: &ProbProduct,
+    predicate: &[bool],
+    weight: Option<&str>,
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    meter: &mut Meter,
+    shared_budget: Option<&Budget>,
+) -> Result<LongRunResult, UnboundedError> {
     long_run_mdp(
         product,
         predicate,
@@ -1190,6 +1374,7 @@ pub(crate) fn decide_long_run_mdp_with_meter(
         limits,
         cancel,
         meter,
+        shared_budget,
     )
 }
 
@@ -1211,6 +1396,7 @@ pub(crate) fn decide_delay_long_run_mdp(
         limits,
         cancel,
         meter,
+        None,
     )
 }
 
@@ -1224,6 +1410,7 @@ fn long_run_mdp(
     limits: &ExactProbLimits,
     cancel: &Cancel,
     meter: &mut Meter,
+    shared_budget: Option<&Budget>,
 ) -> Result<LongRunResult, UnboundedError> {
     if predicate.len() != product.states.len() || product.kind != ProductKind::Mdp {
         return Err(UnboundedError::InvalidState);
@@ -1242,7 +1429,7 @@ fn long_run_mdp(
     let mut gain_bias = Vec::new();
     let mut zero_elapsed = Vec::new();
     for component in mecs {
-        let optimized = optimize_mec_fraction(
+        let optimized = optimize_mec_fraction_with_budget(
             &graph,
             &component,
             predicate,
@@ -1250,6 +1437,7 @@ fn long_run_mdp(
             limits,
             cancel,
             meter,
+            shared_budget,
         );
         let (rho, component_policy, bias, _) = match optimized {
             Err(UnboundedError::ZeroWeightComponent)
@@ -1285,7 +1473,10 @@ fn long_run_mdp(
         &zero_elapsed,
         &selected_policy,
         objective,
-        PolicyBudget::new(limits, cancel),
+        shared_budget.map_or_else(
+            || PolicyBudget::new(limits, cancel),
+            |budget| PolicyBudget::with_shared(limits, cancel, budget),
+        ),
         meter,
     )?;
     Ok(LongRunResult {
@@ -1319,6 +1510,7 @@ fn solve_long_run_quotient(
         max_iterations,
         max_rational_bits,
         dense,
+        shared,
     } = budget;
     let count = graph.product.states.len();
     let mecs = components.len().saturating_add(zero_elapsed.len());
@@ -1454,6 +1646,16 @@ fn solve_long_run_quotient(
         {
             return Err(UnboundedError::MaxRationalBits);
         }
+        if let Some(shared) = &shared {
+            for value in &values {
+                shared
+                    .admit_size(Setting::ExactProbMaxRationalBits, value.max_part_bits())
+                    .map_err(|stop| match stop {
+                        BudgetStop::Cancelled(cause) => UnboundedError::Cancelled(cause),
+                        _ => UnboundedError::MaxRationalBits,
+                    })?;
+            }
+        }
         let mut improved = false;
         for node in transient {
             let value_of = |action: &[(usize, Rational)]| {
@@ -1485,6 +1687,14 @@ fn solve_long_run_quotient(
         iterations += 1;
         if iterations > max_iterations {
             return Err(UnboundedError::MaxPolicyIterations);
+        }
+        if let Some(shared) = &shared {
+            shared
+                .admit_size(Setting::ExactProbMaxPolicyIterations, iterations)
+                .map_err(|stop| match stop {
+                    BudgetStop::Cancelled(cause) => UnboundedError::Cancelled(cause),
+                    _ => UnboundedError::MaxPolicyIterations,
+                })?;
         }
     };
     // The scheduler: a state outside every component takes its chosen action;
@@ -1931,6 +2141,7 @@ pub(crate) fn policy_iteration(
         max_iterations,
         max_rational_bits,
         dense,
+        shared,
     } = budget;
     let count = graph.product.states.len();
     if graph.product.kind == ProductKind::Mdp && max_iterations == 0 {
@@ -1981,6 +2192,17 @@ pub(crate) fn policy_iteration(
         }
         if iterations >= max_iterations {
             return Err(UnboundedError::MaxPolicyIterations);
+        }
+        if let Some(shared) = &shared {
+            shared
+                .admit_size(
+                    Setting::ExactProbMaxPolicyIterations,
+                    iterations.saturating_add(1),
+                )
+                .map_err(|stop| match stop {
+                    BudgetStop::Cancelled(cause) => UnboundedError::Cancelled(cause),
+                    _ => UnboundedError::MaxPolicyIterations,
+                })?;
         }
         iterations += 1;
         if iterations
@@ -2064,6 +2286,17 @@ fn policy_iteration_reward(
         }
         if iterations >= limits.max_iterations {
             return Err(UnboundedError::MaxPolicyIterations);
+        }
+        if let Some(shared) = &limits.shared {
+            shared
+                .admit_size(
+                    Setting::ExactProbMaxPolicyIterations,
+                    iterations.saturating_add(1),
+                )
+                .map_err(|stop| match stop {
+                    BudgetStop::Cancelled(cause) => UnboundedError::Cancelled(cause),
+                    _ => UnboundedError::MaxPolicyIterations,
+                })?;
         }
         iterations += 1;
         if iterations
@@ -2868,8 +3101,25 @@ pub(crate) fn optimize_mec_fraction(
     cancel: &Cancel,
     meter: &mut Meter,
 ) -> Result<MecOptimization, UnboundedError> {
+    optimize_mec_fraction_with_budget(
+        graph, component, predicate, fraction, limits, cancel, meter, None,
+    )
+}
+
+pub(crate) fn optimize_mec_fraction_with_budget(
+    graph: &Graph<'_>,
+    component: &[usize],
+    predicate: &[bool],
+    fraction: FractionObjective<'_>,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    meter: &mut Meter,
+    shared_budget: Option<&Budget>,
+) -> Result<MecOptimization, UnboundedError> {
     let FractionObjective { weight, objective } = fraction;
-    let limit = limits.max_policy_iterations;
+    let limit = shared_budget.map_or(limits.max_policy_iterations, |budget| {
+        budget.bound(Setting::ExactProbMaxPolicyIterations)
+    });
     let max_rational_bits = limits.max_rational_bits;
     if limit == 0 && !matches!(weight, FractionWeight::Elapsed) {
         return Err(UnboundedError::MaxPolicyIterations);
@@ -2984,6 +3234,14 @@ pub(crate) fn optimize_mec_fraction(
         examined = examined.saturating_add(1);
         if examined > limit {
             return Err(UnboundedError::MaxPolicyIterations);
+        }
+        if let Some(budget) = shared_budget {
+            budget
+                .admit_size(Setting::ExactProbMaxPolicyIterations, examined)
+                .map_err(|stop| match stop {
+                    BudgetStop::Cancelled(cause) => UnboundedError::Cancelled(cause),
+                    _ => UnboundedError::MaxPolicyIterations,
+                })?;
         }
         let policy_bytes = graph
             .product
@@ -5343,6 +5601,39 @@ mod tests {
         assert_eq!(exact.values[0], ExtRational::Finite(ratio(1, 2)));
     }
 
+    /// Trace: FR-198-AC-4.
+    #[trace("TC-633", "FR-198-AC-4")]
+    #[test]
+    fn shared_budget_enforces_policy_iteration_bound() {
+        let product = graph(
+            ProductKind::Mdp,
+            vec![
+                edge(0, 0, ratio(1, 3)),
+                edge(0, 1, ratio(1, 3)),
+                edge(0, 2, ratio(1, 3)),
+                edge(1, 1, one()),
+                edge(2, 2, one()),
+            ],
+        );
+        let limits = ExactProbLimits {
+            max_policy_iterations: 0,
+            ..ExactProbLimits::default()
+        };
+        let cancel = Cancel::new();
+        let budget = Budget::from_settings(&limits, crate::test_support::scalar_limits(), &cancel);
+
+        let error = decide_reachability_with_budget(
+            &product,
+            &[false, true, false],
+            UnboundedObjective::Max,
+            &limits,
+            &cancel,
+            &budget,
+        )
+        .expect_err("the shared policy-iteration allowance is exhausted");
+        assert_eq!(error, UnboundedError::MaxPolicyIterations);
+    }
+
     /// `Loop`: the live state steps to itself, to the goal and to failure.
     fn loop_product() -> ProbProduct {
         graph(
@@ -5610,6 +5901,41 @@ mod tests {
         )
         .expect("the target is reached almost surely");
         assert_eq!(result.values[0], ExtRational::Finite(ratio(2, 1)));
+    }
+
+    /// Trace: FR-198-AC-2.
+    #[trace("TC-633", "FR-198-AC-2")]
+    #[test]
+    fn shared_budget_enforces_expected_reward_iteration_bound() {
+        let action_a = 7;
+        let mut a_loop = choice_edge(0, 0, ratio(1, 11), action_a);
+        a_loop.rewards.push((
+            filament_exact::Identifier::new("cost").expect("identifier"),
+            Value::Integer(Integer::one()),
+        ));
+        let mut a_goal = choice_edge(0, 1, ratio(10, 11), action_a);
+        a_goal.rewards.push((
+            filament_exact::Identifier::new("cost").expect("identifier"),
+            Value::Integer(Integer::one()),
+        ));
+        let product = graph(ProductKind::Mdp, vec![a_loop, a_goal, edge(1, 1, one())]);
+        let limits = ExactProbLimits {
+            max_policy_iterations: 0,
+            ..ExactProbLimits::default()
+        };
+        let cancel = Cancel::new();
+        let budget = Budget::from_settings(&limits, crate::test_support::scalar_limits(), &cancel);
+        let error = decide_expected_reward_with_budget(
+            &product,
+            &[false, true],
+            "cost",
+            UnboundedObjective::Min,
+            &limits,
+            &cancel,
+            &budget,
+        )
+        .expect_err("the shared policy-iteration allowance is exhausted");
+        assert_eq!(error, UnboundedError::MaxPolicyIterations);
     }
 
     /// Trace: FR-198-AC-2.

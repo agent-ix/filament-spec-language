@@ -9,7 +9,7 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::diagnostic::{LimitExceeded, LimitKind, Locus, RequestKind, StageFailure};
 use fsl_foundation::{Setting, SettingLimits, SourceIdentity};
 use fsl_replay::spine::{
-    self, CheckedUnit, DependencyInput, FrontEndFailure, PackageLimits, ParseRequest,
+    self, CheckedUnit, DependencyInput, FrontEndFailure, PackageEmissionLimits, ParseRequest,
     ParsedUnitSource, SpineLimits,
 };
 use ix_trace_rs::trace;
@@ -110,7 +110,7 @@ fn changing_one_compile_setting_preserves_other_bounds_and_emit_rejects_source_s
             .collect::<BTreeMap<_, _>>(),
         expected
     );
-    let original_emit = PackageLimits::default();
+    let original_emit = PackageEmissionLimits::default();
     let mut unchanged_emit = original_emit;
     assert!(!unchanged_emit.set_bound(Setting::S1InputBytes, 0));
     assert_eq!(unchanged_emit, original_emit);
@@ -175,7 +175,7 @@ fn the_fifth_expression_node_names_its_s3_setting_and_source_locus() {
 #[trace("FR-255-AC-1", "FR-277-AC-1")]
 fn package_output_ceiling_is_inclusive_and_never_returns_a_truncated_artifact() {
     let checked = checked();
-    let complete = spine::package(&checked, PackageLimits::default(), &Cancel::new())
+    let complete = spine::package(&checked, PackageEmissionLimits::default(), &Cancel::new())
         .expect("the real checked source emits")
         .into_value();
     let bytes = complete.package().bytes();
@@ -183,7 +183,7 @@ fn package_output_ceiling_is_inclusive_and_never_returns_a_truncated_artifact() 
     let denied = limit(
         spine::package(
             &checked,
-            PackageLimits::default().with_output_bytes(length - 1),
+            PackageEmissionLimits::default().with_output_bytes(length - 1),
             &Cancel::new(),
         )
         .expect_err("one byte below the actual canonical artifact denies emission"),
@@ -194,7 +194,7 @@ fn package_output_ceiling_is_inclusive_and_never_returns_a_truncated_artifact() 
     assert_eq!(denied.actual(), u128::from(length));
     let exact = spine::package(
         &checked,
-        PackageLimits::default().with_output_bytes(length),
+        PackageEmissionLimits::default().with_output_bytes(length),
         &Cancel::new(),
     )
     .expect("the exact byte bound admits the whole artifact")
@@ -284,7 +284,7 @@ fn emission_cancellation_at_its_first_charge_produces_no_package() {
     let checked = checked();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancellation = at_charge(1, cause);
-        let result = spine::package(&checked, PackageLimits::default(), &cancellation.handle);
+        let result = spine::package(&checked, PackageEmissionLimits::default(), &cancellation.handle);
         assert!(
             matches!(result, Err(StageFailure::Cancelled(found)) if found == cause),
             "{result:?}"

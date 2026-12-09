@@ -340,7 +340,7 @@ fn compile_parsed(unit: &str, packages: &Packages) -> Compiled {
         fsl_foundation::SourceIdentity::new("test", "tc1050"),
         "tc1050.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the unit parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -352,11 +352,11 @@ fn compile_parsed(unit: &str, packages: &Packages) -> Compiled {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
     })
     .expect("the kept operation clauses parse");
     let models = match models.with_parsed_type_invariants(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
     }) {
         Ok(models) => models,
         Err(failure) => return Compiled::Unparsed(failure.clause, failure.member),

@@ -23,7 +23,7 @@ fn parse(declarations: &str) -> (String, ParsedSource) {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     (text, parsed)
@@ -866,7 +866,7 @@ fn s1_bounds_the_body_and_s2_builds_it() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default().with_nodes(nodes - 1),
+        fsl_cst::SyntaxLimits::default().with_nodes(nodes - 1),
     )
     .expect_err("one node below the unit's count refuses");
     assert_eq!(
@@ -1330,7 +1330,7 @@ fn deep_bodies_build_clone_compare_format_and_drop_on_a_small_stack() {
                     SourceIdentity::new("a", "u"),
                     "unit.native",
                     text.as_bytes(),
-                    fsl_cst::Limits::default()
+                    fsl_cst::SyntaxLimits::default()
                         .with_source_bytes(usize::MAX)
                         .with_tokens(usize::MAX)
                         .with_nodes(usize::MAX),
@@ -1373,7 +1373,7 @@ fn a_deep_parameter_type_builds_clones_compares_formats_and_drops_on_a_small_sta
                 SourceIdentity::new("a", "u"),
                 "unit.native",
                 text.as_bytes(),
-                fsl_cst::Limits::default()
+                fsl_cst::SyntaxLimits::default()
                     .with_source_bytes(usize::MAX)
                     .with_tokens(usize::MAX)
                     .with_nodes(usize::MAX),
@@ -1869,7 +1869,7 @@ fn compound_quantity_type_products_remain_subject_to_the_existing_syntax_node_ce
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default().with_nodes(nodes - 1),
+        fsl_cst::SyntaxLimits::default().with_nodes(nodes - 1),
     )
     .expect_err("no partial compound type at the node ceiling");
     assert_eq!(

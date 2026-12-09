@@ -21,7 +21,7 @@
 //! A fieldless enum (closed vocabulary such as `QuantifierKind`) is outside
 //! the set, and so is configuration: a type a `pub` free function of those
 //! crates (a pre-check stage) takes as a parameter and no such function's
-//! return type names, even when a stage output holds it (`fsl_cst::Limits`,
+//! return type names, even when a stage output holds it (`fsl_cst::SyntaxLimits`,
 //! which `ParsedSource` keeps as its effective limits).
 //!
 //! **Signature rule (CK-3).** A stage entry whose receiver, parameter types
@@ -408,7 +408,7 @@ impl PreCheck {
             }
         }
         // Configuration: what a stage function takes and no stage function
-        // returns, though a stage output may hold it (`fsl_cst::Limits` in
+        // returns, though a stage output may hold it (`fsl_cst::SyntaxLimits` in
         // `ParsedSource`).
         let stage_returns: BTreeSet<&String> = collectors
             .iter()
@@ -1673,15 +1673,15 @@ mod tests {
             ),
             (
                 REPLAY_PLANT,
-                "fn plant() -> fsl_cst::Limits {\n    \
-                 fsl_cst::Limits { source_bytes: 1, ..fsl_cst::Limits::default() }\n}\n",
+                "fn plant() -> fsl_cst::SyntaxLimits {\n    \
+                 fsl_cst::SyntaxLimits { source_bytes: 1, ..fsl_cst::SyntaxLimits::default() }\n}\n",
             ),
             (
                 EVAL_PLANT,
                 "#[cfg(test)]\nmod t {\n    pub fn t(e: fsl_forms::Expression) {}\n}\n",
             ),
             // Configuration: a stage takes it and none returns it.
-            (EVAL_PLANT, "pub fn plant(l: fsl_cst::Limits) {}\n"),
+            (EVAL_PLANT, "pub fn plant(l: fsl_cst::SyntaxLimits) {}\n"),
             // Building configuration: a method of a configuration type that
             // returns no pre-check representation.
             (
@@ -1691,8 +1691,8 @@ mod tests {
             ),
             (
                 REPLAY_PLANT,
-                "fn plant() -> (fsl_cst::Limits, fsl_cst::format::FormatLimits) {\n    \
-                 (\n        fsl_cst::Limits::default().with_tokens(1).with_nodes(1),\n        \
+                "fn plant() -> (fsl_cst::SyntaxLimits, fsl_cst::format::FormatLimits) {\n    \
+                 (\n        fsl_cst::SyntaxLimits::default().with_tokens(1).with_nodes(1),\n        \
                  fsl_cst::format::FormatLimits::default().with_output_bytes(1),\n    )\n}\n",
             ),
             // An argument-free `.parse()` is `str::parse`, not a parser.

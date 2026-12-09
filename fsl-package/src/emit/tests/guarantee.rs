@@ -83,7 +83,7 @@ fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPackage, Failu
         fsl_foundation::SourceIdentity::new("agent-ix", "test:guarantee"),
         "program.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     if !parsed.is_admissible() {

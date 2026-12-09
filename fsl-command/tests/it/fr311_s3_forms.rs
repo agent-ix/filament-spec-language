@@ -52,7 +52,7 @@ fn assert_s2_builds(text: &str, declaration: &str, is_random: bool) {
         SourceIdentity::new("test", "fr-311-ac-3"),
         "program.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the declaration");
     assert!(

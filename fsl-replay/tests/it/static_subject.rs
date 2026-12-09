@@ -113,7 +113,7 @@ fn raised_limits_change_provenance_without_changing_subject() {
 fn emitted_unit_retains_the_same_static_subject() {
     let checked = checked(SOURCE, MODEL, SpineLimits::default(), vec![]);
     let before = checked.static_subject().unwrap().clone();
-    let emitted = spine::package(&checked, spine::PackageLimits::default(), &Cancel::new())
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &Cancel::new())
         .expect("emit")
         .into_value();
     assert_eq!(&before, emitted.static_subject().unwrap());

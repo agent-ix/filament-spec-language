@@ -31,7 +31,7 @@ fn declarations(unit_text: &str) -> PackageDeclarations {
         SourceIdentity::new("test", "abstraction-rust-model"),
         "shop.fsl",
         SHOP.as_bytes(),
-        fsl_cst::Limits::default().source_bytes,
+        fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .expect("model source metadata is admitted");
     let packages = package_input_from_sources([("example/shop", &model)])
@@ -43,7 +43,7 @@ fn declarations(unit_text: &str) -> PackageDeclarations {
         SourceIdentity::new("test", "abstraction-rust-unit"),
         "unit.native",
         unit_text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

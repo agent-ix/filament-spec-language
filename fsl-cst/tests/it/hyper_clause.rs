@@ -3,7 +3,7 @@
 //! parameters, `of` quantifiers with fairness, `align skip`, `match` with step
 //! labels and `stutter`, and trace-indexed reads -- parses to its productions,
 //! and the finite trace domain keeps its meaning (TC-596).
-use fsl_cst::{Limits, ParsedSource, Production};
+use fsl_cst::{SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -23,7 +23,7 @@ fn parse(text: &str) -> ParsedSource {
         },
         "hyper.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("S1 reads the unit")
 }

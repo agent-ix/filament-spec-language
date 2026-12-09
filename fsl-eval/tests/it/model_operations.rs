@@ -62,7 +62,7 @@ fn package() -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("test", "tc-2054-refunds"),
         "tc-2054-refunds.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source reads");
     assert!(

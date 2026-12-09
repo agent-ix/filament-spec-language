@@ -9,8 +9,8 @@
 use super::candidate::{rational_bytes, sort, CandidateBudget};
 use super::*;
 use crate::exact_probabilistic::{
-    avoiding_policy, bottom_components, induced_chain, policy_action, ExactProbLimits, ProbStateId,
-    ProductAction,
+    avoiding_policy, bottom_components, decide_reachability, decide_until, induced_chain,
+    policy_action, ExactProbLimits, ProbStateId, ProductAction,
 };
 use fsl_replay::{ProbabilitySubsystemCertificate, SubsystemBoundKind};
 use ix_trace_rs::implements;

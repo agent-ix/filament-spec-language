@@ -11,7 +11,7 @@ use super::cst::{
 use super::diagnostic::{CompleteCause, HostCause};
 use super::grammar::{self, Grammar, Rule, Terminal};
 use super::{CompleteCode, CompleteDiagnostic, ExtensionForms, ParsedSource, ParserContext};
-use crate::lexer::Limits;
+use crate::lexer::SyntaxLimits;
 use crate::token::{Kind, LexError};
 use filament_exact::Cancel;
 use filament_semantic_value::selection::valid_selection_identity;
@@ -254,7 +254,7 @@ fn format_expected(
 #[ix_trace_rs::string_edge]
 pub(super) fn parse(
     source: Source,
-    limits: Limits,
+    limits: SyntaxLimits,
     cancel: &Cancel,
     forms: &ExtensionForms,
     context: &ParserContext,
@@ -568,7 +568,7 @@ fn parse_with_declaration_recovery(
     significant: Vec<Significant>,
     scanned: &[CompleteDiagnostic],
     reserved_words: &std::collections::BTreeSet<&'static str>,
-    limits: Limits,
+    limits: SyntaxLimits,
     cancel: &Cancel,
 ) -> Result<DeclarationRecovery, Box<CompleteDiagnostic>> {
     let lexical_spans: Vec<_> = scanned
@@ -1321,7 +1321,7 @@ fn recover_at_protocol_delimiter(
     grammar: &Grammar,
     reserved_words: &BTreeSet<&'static str>,
     significant: &[Significant],
-    limits: Limits,
+    limits: SyntaxLimits,
     cancel: &Cancel,
     failure_position: usize,
 ) -> Option<(Forest, Vec<Significant>, Span, Span)> {
@@ -1410,7 +1410,7 @@ fn selection_prelude_nodes(
     grammar: &Grammar,
     reserved_words: &BTreeSet<&'static str>,
     tokens: &[Significant],
-    limits: Limits,
+    limits: SyntaxLimits,
     cancel: &Cancel,
 ) -> Vec<RawNode> {
     fn raw(source: &Source, tokens: &[Significant], node: &Matched) -> RawNode {
@@ -1793,7 +1793,7 @@ fn enforce_leaf_budget(
 
 fn scan(
     source: &Source,
-    limits: Limits,
+    limits: SyntaxLimits,
     compounds: &[&'static str],
     cancel: &Cancel,
 ) -> Result<Scan, Box<CompleteDiagnostic>> {
@@ -2527,13 +2527,13 @@ pub(crate) const DEFAULT_WORK_UNITS: usize = 288;
 /// bytes per token for the memo heads. At the default ceilings
 /// (100,000 tokens, so 28,800,288 steps) that is about 1 GiB in the worst
 /// case. The measured inputs at the default
-/// [`Limits::work_units`] store at most 0.17
+/// [`SyntaxLimits::work_units`] store at most 0.17
 /// matches and 0.17 links per step, about 14 bytes per step.
 struct Engine<'a> {
     grammar: &'a Grammar,
     reserved_words: &'a std::collections::BTreeSet<&'static str>,
     tokens: &'a [Significant],
-    limits: Limits,
+    limits: SyntaxLimits,
     cancel: &'a Cancel,
     frames: Vec<Frame<'a>>,
     matches: Vec<Matched>,
@@ -2561,14 +2561,14 @@ struct Engine<'a> {
 }
 
 impl<'a> Engine<'a> {
-    /// The work budget is [`Limits::work_units`] steps per significant
+    /// The work budget is [`SyntaxLimits::work_units`] steps per significant
     /// token, plus one token's worth for the end of input, so parsing work
     /// is linear in the input.
     fn new(
         grammar: &'a Grammar,
         reserved_words: &'a std::collections::BTreeSet<&'static str>,
         tokens: &'a [Significant],
-        limits: Limits,
+        limits: SyntaxLimits,
         cancel: &'a Cancel,
     ) -> Self {
         Self {
@@ -3248,13 +3248,13 @@ mod tests {
         let reserved_words = grammar::complete_reserved_words(&grammar);
         let cancel = Cancel::new();
         let (_, significant, diagnostics, _) =
-            scan(&source, Limits::default(), &compounds, &cancel).expect("scan");
+            scan(&source, SyntaxLimits::default(), &compounds, &cancel).expect("scan");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let mut engine = Engine::new(
             &grammar,
             &reserved_words,
             &significant,
-            Limits::default(),
+            SyntaxLimits::default(),
             &cancel,
         );
         let outcome = engine.production(Production::CompleteUnit, 0);
@@ -3319,7 +3319,7 @@ mod tests {
     #[test]
     fn the_parser_stacks_grow_by_a_constant_per_charged_token() {
         const DEPTH: usize = 100_000;
-        let unlimited = Limits::default()
+        let unlimited = SyntaxLimits::default()
             .with_source_bytes(usize::MAX)
             .with_tokens(usize::MAX)
             .with_nodes(usize::MAX);
@@ -3421,12 +3421,12 @@ mod tests {
             let source = source(&nested_trailing_comma(depth));
             let cancel = Cancel::new();
             let (_, significant, _, _) =
-                scan(&source, Limits::default(), &compounds, &cancel).expect("scan");
+                scan(&source, SyntaxLimits::default(), &compounds, &cancel).expect("scan");
             let mut engine = Engine::new(
                 &grammar,
                 &reserved_words,
                 &significant,
-                Limits::default(),
+                SyntaxLimits::default(),
                 &cancel,
             );
             let outcome = engine.production(Production::CompleteUnit, 0);
@@ -3461,7 +3461,7 @@ mod tests {
     fn deep_brackets_never_overflow_the_stack() {
         on_bounded_stack(|| {
             let parser_context = ParserContext::new();
-            let limits = Limits::default();
+            let limits = SyntaxLimits::default();
             // Deeper than the node ceiling can hold for parentheses.
             let depth = 6_000;
             let temporal = format!(
@@ -3488,7 +3488,7 @@ mod tests {
                 ) {
                     Ok(parsed) => assert!(parsed.is_admissible()),
                     Err(refusal) => {
-                        let defaults = Limits::default();
+                        let defaults = SyntaxLimits::default();
                         assert!(
                             refusal.limit()
                                 == Some(SyntaxLimit::Nodes {

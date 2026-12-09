@@ -48,7 +48,7 @@ fn with_source_absent(use_value: impl FnOnce(&Value)) {
         fsl_foundation::SourceIdentity::new("test", "chooser-absent"),
         "chooser-absent.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the native source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

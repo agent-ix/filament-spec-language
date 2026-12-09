@@ -46,7 +46,7 @@ function spelling using v(): Text[0, 8; unicode-scalars] pure { Text("\u0061") }
         fsl_foundation::SourceIdentity::new("test", "domain-copy-work"),
         "domain-copy-work.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("authored native source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

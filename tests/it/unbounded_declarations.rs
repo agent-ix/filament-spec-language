@@ -35,7 +35,7 @@ fn try_assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefus
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -130,7 +130,7 @@ fn config_graph(declaration: &str) -> CheckedGraph {
         SourceIdentity::new("agent-ix", "test:fr334-type-vectors"),
         "types.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the model type unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -266,7 +266,7 @@ fn an_inverted_bound_refuses_and_a_non_numeric_bound_fails_at_s1() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(!parsed.is_admissible());

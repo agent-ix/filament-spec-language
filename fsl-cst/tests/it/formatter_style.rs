@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-003 "Canonical style" (TC-2783, TC-2784): the formatter prints the
 //! canonical line layout and spacing and keeps every significant token.
-use fsl_cst::{Limits, ParsedSource, TokenClass};
+use fsl_cst::{SyntaxLimits, ParsedSource, TokenClass};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
@@ -22,7 +22,7 @@ fn parse(text: &str) -> ParsedSource {
         },
         "formatter-style.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("S1 reads the unit")
 }

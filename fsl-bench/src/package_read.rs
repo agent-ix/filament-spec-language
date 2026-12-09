@@ -13,7 +13,7 @@ use fsl_package::{
     V2ReadLimits,
 };
 use fsl_replay::spine::{
-    self, Call, CallOutcome, DependencyInput, DomainPackages, PackageLimits, ParseRequest,
+    self, Call, CallOutcome, DependencyInput, DomainPackages, PackageEmissionLimits, ParseRequest,
     RunRefusal, SpineLimits,
 };
 use fsl_semantics::library::bundle::DefinitionCatalog;
@@ -209,7 +209,7 @@ fn compile_seed(
     )
     .map_err(|error| format!("{name}: check {error:?}"))?
     .into_value();
-    let emitted = spine::package(&checked, PackageLimits::default(), &cancel)
+    let emitted = spine::package(&checked, PackageEmissionLimits::default(), &cancel)
         .map_err(|error| format!("{name}: emit {error:?}"))?
         .into_value();
     Ok(Seed {

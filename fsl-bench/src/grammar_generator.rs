@@ -58,7 +58,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("agent-ix", "grammar-generator-test"),
             "extension.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
             &forms,
             &filament_exact::Cancel::new(),
         )
@@ -81,7 +81,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("agent-ix", "grammar-generator-test"),
             "swapped.native",
             invalid.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("the source is read");
         assert!(!parsed.is_admissible());

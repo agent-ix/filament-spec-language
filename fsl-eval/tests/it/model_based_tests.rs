@@ -23,7 +23,7 @@ fn a_model_based_test_plan_preserves_step_clause_domain_and_case_bound() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         UNIT.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

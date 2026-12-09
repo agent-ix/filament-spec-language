@@ -823,7 +823,7 @@ fn the_two_scopes_of_one_field_differ_in_the_node_and_both_at_once_refuse_at_int
         fsl_foundation::SourceIdentity::new("agent-ix", "test:tc-573"),
         "program.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");

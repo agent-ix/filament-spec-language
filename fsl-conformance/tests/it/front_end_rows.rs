@@ -124,7 +124,7 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
         };
         if verb == Verb::Package {
             use fsl_replay::spine::{
-                check, package, parse, select, DependencyInput, PackageLimits, ParseRequest,
+                check, package, parse, select, DependencyInput, PackageEmissionLimits, ParseRequest,
                 SpineLimits,
             };
             let cancel = filament_exact::Cancel::new();
@@ -162,7 +162,7 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
             )
             .expect("the package checks")
             .into_value();
-            let emitted = package(&checked, PackageLimits::default(), &cancel)
+            let emitted = package(&checked, PackageEmissionLimits::default(), &cancel)
                 .expect("the package emits without a byte limit")
                 .into_value();
             // The size is measured here by reading the emitted package back

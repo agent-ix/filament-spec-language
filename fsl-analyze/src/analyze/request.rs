@@ -471,7 +471,7 @@ impl Default for TemporalItem {
             max_depth: None,
             limits: fsl_replay::ModelCheckLimits::default(),
             requested_limits: Vec::new(),
-            max_candidates: super::clause_item::DEFAULT_MAX_CANDIDATES,
+            max_candidates: super::DEFAULT_CLAUSE_MAX_CANDIDATES,
             smt_encoding: None,
             reductions: fsl_route::reductions::Reductions::default(),
             constraint_node_key: None,
@@ -1368,7 +1368,7 @@ pub(super) fn protocol_analysis_item<'a>(
         model_input,
         binding,
         limits,
-        super::clause_item::DEFAULT_MAX_CANDIDATES,
+        super::DEFAULT_CLAUSE_MAX_CANDIDATES,
         protocol_binding,
         &over,
     ) else {
@@ -1697,10 +1697,11 @@ fn work<'a>(
                 *limits,
                 provision,
                 &item.claim,
-                super::ClauseLimits {
+                super::ClauseExplorationLimits {
                     limits: form.limits.limits,
                     max_depth: form.max_depth,
                     max_candidates: form.max_candidates,
+                    ..super::ClauseExplorationLimits::default()
                 },
                 form.proof_bounds.clone(),
             ) {
@@ -2671,7 +2672,7 @@ mod dependency_walk_tests {
             SourceIdentity::new("test", name),
             "library.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the library");
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the library");

@@ -2,7 +2,7 @@
 //! FR-982 (TC-2776, TC-2777): a window-aggregate threshold ends at the next
 //! `and`, `or` or `implies`, an aggregate atom stands in any temporal operand
 //! position, and `holds(count where ..)` is no aggregate atom.
-use fsl_cst::{CompleteCause, CompleteCode, Limits, ParsedSource, Production};
+use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -25,7 +25,7 @@ fn parse(text: &str) -> ParsedSource {
         },
         "aggregate-connectives.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("S1 reads the unit")
 }

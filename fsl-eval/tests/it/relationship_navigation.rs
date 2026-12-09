@@ -172,7 +172,7 @@ fn orders_package(shape: Shape) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("test", "tc-1034"),
         "unit.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");

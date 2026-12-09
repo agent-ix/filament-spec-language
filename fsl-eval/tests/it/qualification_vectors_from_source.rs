@@ -3691,7 +3691,7 @@ fn observed(case: &SourceCase) -> Observation {
         fsl_foundation::SourceIdentity::new("qualification", "source"),
         "vector.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source intake");
     if !parsed.is_admissible() {
@@ -4745,7 +4745,7 @@ fn unit_graph_rows_retain_the_names_the_standard_states() {
             fsl_foundation::SourceIdentity::new("qualification", "unit-names"),
             "vector.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("source intake");
         assert!(parsed.is_admissible(), "{id}: {:?}", parsed.diagnostics());

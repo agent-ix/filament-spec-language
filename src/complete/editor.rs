@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use super::SourceEdit;
 use fsl_cst::{
-    CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, Limits, NodeIdentity, ParsedSource,
+    CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, SyntaxLimits, NodeIdentity, ParsedSource,
     Production, TokenClass,
 };
 use fsl_foundation::selection::ProfileCatalog;
@@ -200,7 +200,7 @@ pub fn format_document(
     parsed: &ParsedSource,
     binding: DocumentBinding,
     catalog: &ProfileCatalog,
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<FormatResponse, Box<CompleteDiagnostic>> {
     validate_binding(parsed, &binding, catalog)?;
     if !parsed.is_admissible() {

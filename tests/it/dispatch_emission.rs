@@ -10,7 +10,7 @@ use filament_contract_model::{
 use filament_exact::{Cancel, EffectiveId, NodeKey};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, CheckedUnit, DependencyInput, PackageLimits, ParseRequest, SpineLimits,
+    self, CheckedUnit, DependencyInput, PackageEmissionLimits, ParseRequest, SpineLimits,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -225,7 +225,7 @@ fn capture_dispatch_decisions(checked: &CheckedUnit) -> Vec<CapturedDecision> {
 
 fn emit_checked(checked: &CheckedUnit) -> Vec<u8> {
     let failure = |failure| spine::refusal_or_fault(failure).expect("no internal package fault");
-    spine::package(checked, PackageLimits::default(), &Cancel::new())
+    spine::package(checked, PackageEmissionLimits::default(), &Cancel::new())
         .map_err(failure)
         .expect("package emits")
         .into_value()

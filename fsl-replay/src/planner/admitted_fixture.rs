@@ -139,7 +139,7 @@ fn compile(
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
         "composition.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the actual unit parses");
     assert!(

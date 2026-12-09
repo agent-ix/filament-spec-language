@@ -1273,7 +1273,7 @@ fn native_plan_world_with_clauses(
         fsl_foundation::SourceIdentity::new("test", "native-plan-model"),
         "native-plan-model.fsl",
         model.as_bytes(),
-        fsl_cst::Limits::default().source_bytes,
+        fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .expect("the authored native model source admits");
     let packages = fsl_model_intake::package_input_from_sources([("test/native-plan", &source)])
@@ -1309,7 +1309,7 @@ fn finite_argument_world(
         fsl_foundation::SourceIdentity::new("test", "finite-arguments-model"),
         "finite-arguments-model.fsl",
         model.as_bytes(),
-        fsl_cst::Limits::default().source_bytes,
+        fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .expect("the authored finite model source admits");
     let packages = fsl_model_intake::package_input_from_sources([("test/native-plan", &source)])

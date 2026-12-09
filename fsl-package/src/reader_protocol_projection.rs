@@ -8185,7 +8185,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             fsl_foundation::SourceIdentity::new("agent-ix", "test:population-projection"),
             "population.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
         assert_eq!(parsed.diagnostics(), []);

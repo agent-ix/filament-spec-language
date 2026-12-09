@@ -35,7 +35,7 @@ fn checked_source_object(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:public-source-object-rows"),
         "program.native",
         source,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source parses");
     assert_eq!(parsed.diagnostics(), []);

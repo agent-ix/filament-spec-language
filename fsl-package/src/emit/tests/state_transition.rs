@@ -928,7 +928,7 @@ fn an_execution_point_on_a_clause_of_the_operation_gives_no_transition() {
             fsl_foundation::SourceIdentity::new("agent-ix", "test:tc-1271"),
             "program.native",
             unit.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 admits the unit");
         let raw = parsed.source().reference().clone();
