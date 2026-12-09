@@ -36,13 +36,13 @@ ticket = "QSL-4411"
 [ratchet]
 upward = 22
 sideways = 18
-scc_modules = 14
+scc_modules = 13
 
 [[crates]]
 name = "fsl-engine-kernel"
 rank = 0
 paths = [
-    "analyze::accounting", "analyze::claim_family", "analyze::fault",
+    "analyze::claim_family", "analyze::fault",
     "analyze::extent_failure", "claim_family", "fault", "extent_failure",
     "model_check::graph", "model_check::scc", "model_check::reduction",
     "model_check::fair", "model_check::refinement_kernel",
@@ -93,7 +93,7 @@ paths = ["value_check", "contract_check"]
 name = "fsl-analyze"
 rank = 3
 paths = [
-    "analyze", "provider", "plan", "step_simulation", "monitor_root",
+    "analyze", "analyze::accounting", "analyze_tests", "provider", "plan", "step_simulation", "monitor_root",
     "protocol_analysis::item", "protocol_analysis::conformance",
     "protocol_analysis::recording_workflow_bindings",
     "shared_world", "test_support", "native_allocation_location_fixture",
