@@ -415,6 +415,12 @@ plan = "spec/architecture/replay-split.toml"
 upward = 126
 sideways = 11
 
+[[module_rules]]
+name = "fsl-eval"
+plan = "spec/architecture/eval-split.toml"
+upward = 16
+sideways = 0
+
 [[packages]]
 name = "fsl-route"
 layer = "R"
