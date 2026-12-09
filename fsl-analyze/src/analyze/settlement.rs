@@ -16,7 +16,7 @@ use fsl_replay::{
 
 pub(crate) mod zone_check;
 pub(crate) use zone_check::{
-    settle_timed_refinement, settle_zone_check, ZoneCheckRecord, ZoneItem, ZONE_CERTIFIED,
+    settle_timed_refinement, settle_zone_check, ZoneCheckRecord, ZoneItem,
 };
 
 /// Settle a product build refusal. A request refusal has no terminal record;

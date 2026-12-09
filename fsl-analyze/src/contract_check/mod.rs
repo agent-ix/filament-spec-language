@@ -40,9 +40,8 @@ use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{
-    CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
-    ContractForm, ContractSelection, ContractSimulationInput, ContractSubject,
-    ReproducedContractViolation,
+    CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractForm,
+    ContractSelection, ContractSimulationInput, ContractSubject, ReproducedContractViolation,
 };
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, SubjectRefusal};

@@ -1,9 +1,10 @@
 #[cfg(test)]
 mod tests {
     use crate::analyze::settlement::settle_product_refusal;
+    use crate::exact_probabilistic::{ProductRefusal, ProductStop};
     use filament_exact::ScalarLimits;
     use filament_semantic_value::catalog::CatalogCode;
-    use fsl_eval::simulation::model::ExpansionLimits;
+    use fsl_eval::simulation::{model::ExpansionLimits, NotSimulated};
     use fsl_replay::statistical::SubjectLimits;
     use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue, UnavailabilityCause};
     use ix_trace_rs::trace;

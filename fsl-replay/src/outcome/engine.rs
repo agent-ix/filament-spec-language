@@ -5,10 +5,13 @@ use crate::contract_check::{ContractWire, ReproducedContractViolation};
 use crate::value_check::ReproducedViolation;
 use filament_exact::{CancelCause, Incomplete, ScalarLimits};
 use fsl_eval::simulation::ExpansionStop;
+use fsl_foundation::diagnostic::LimitExceeded;
 
 /// Why a value-validity engine evaluation stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Stop {
+    /// A setting's configured bound was exceeded.
+    Limit(LimitExceeded),
     /// A scalar accounting counter was denied.
     Meter(Incomplete),
     /// The caller cancelled, or its deadline ended the run.

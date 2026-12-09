@@ -31,7 +31,7 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::value_check::{
-    integers, ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckSelection,
+    integers, ClaimForm, ParameterDomain, ReproducedViolation, Stop, ValueCheckSelection,
     ValueCheckVerdict, ValueTarget,
 };
 use fsl_replay::{
@@ -171,7 +171,15 @@ pub(crate) fn confirm_reported(
         Step::Continue | Step::NotReached | Step::Unlocated => {
             Ok((ValueOutcome::ReplayParity, body_cases))
         }
-        Step::Stop(stop) => Ok((ValueOutcome::Stopped(stop), body_cases)),
+        Step::Stop(BudgetStop::Limit(limit)) => {
+            Ok((ValueOutcome::Stopped(Stop::Limit(limit)), body_cases))
+        }
+        Step::Stop(BudgetStop::Accounting(incomplete)) => {
+            Ok((ValueOutcome::Stopped(Stop::Meter(incomplete)), body_cases))
+        }
+        Step::Stop(BudgetStop::Cancelled(source)) => {
+            Ok((ValueOutcome::Stopped(Stop::Cancelled(source)), body_cases))
+        }
         Step::CaseLimit => Ok((ValueOutcome::MaxCases(budget), body_cases)),
         Step::CallNotEvaluable => Err(ValueRefusal::Unsupported(
             target.form(),
@@ -381,7 +389,15 @@ fn check_target(
                     reproduce(target, &assignment, &violation, cancel, budget, cases)?;
                 return Ok(outcome);
             }
-            Step::Stop(stop) => return Ok(ValueOutcome::Stopped(stop)),
+            Step::Stop(BudgetStop::Limit(limit)) => {
+                return Ok(ValueOutcome::Stopped(Stop::Limit(limit)))
+            }
+            Step::Stop(BudgetStop::Accounting(incomplete)) => {
+                return Ok(ValueOutcome::Stopped(Stop::Meter(incomplete)))
+            }
+            Step::Stop(BudgetStop::Cancelled(source)) => {
+                return Ok(ValueOutcome::Stopped(Stop::Cancelled(source)))
+            }
             Step::CaseLimit => return Ok(ValueOutcome::MaxCases(budget)),
             Step::CallNotEvaluable => {
                 return Err(ValueRefusal::Unsupported(

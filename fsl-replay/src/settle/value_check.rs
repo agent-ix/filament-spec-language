@@ -3,7 +3,8 @@
 
 use crate::value_check::{ClaimForm, ReproducedViolation, Stop, ValueOutcome};
 use crate::{
-    DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord, Verdict,
+    DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, ReplayResultVerdict,
+    TerminalRecord,
 };
 use filament_semantic_value::catalog::Category;
 
@@ -24,8 +25,8 @@ pub fn settle_value_outcome(
                 index,
                 backend,
                 InconclusiveCause::ReplayParity(DisagreementCause::Verdicts {
-                    proved: Verdict::from_category(Category::Violation),
-                    replayed: Verdict::from_category(Category::Success),
+                    proved: ReplayResultVerdict::from_category(Category::Violation),
+                    replayed: ReplayResultVerdict::from_category(Category::Success),
                 }),
             ),
             None,
@@ -70,6 +71,19 @@ pub fn settle_value_outcome(
                         counter: incomplete.limit_kind,
                     },
                     value: incomplete.limit,
+                    required: None,
+                },
+            ),
+            None,
+        ),
+        ValueOutcome::Stopped(Stop::Limit(limit)) => (
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::from_setting(limit.setting())
+                        .unwrap_or(ModelCheckLimit::ValueCheckMaxCases),
+                    value: limit.configured_bound(),
                     required: None,
                 },
             ),

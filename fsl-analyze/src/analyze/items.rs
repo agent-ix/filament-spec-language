@@ -53,8 +53,8 @@ use crate::statistical::{
 };
 use crate::zone_check::{
     check_timed_model, check_timed_refinement_retaining_systems, manifest as en6,
-    TimedLivenessHalf, TimedRefinementOutcome, TimedRefinementRefusal, TimedRefinementRequest,
-    TimedSafetyOutcome, ZoneCheckItem, ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest,
+    TimedLivenessHalf, TimedRefinementRefusal, TimedRefinementRequest, TimedSafetyOutcome,
+    ZoneCheckItem, ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest,
 };
 
 /// The FR-396/FR-399 negotiation seam for a routed hyper item. HP-4 calls
@@ -891,7 +891,7 @@ pub fn statistical_item<'a>(
                     };
                     let accounting = (|| {
                         use fsl_replay::outcome::accounting::ItemAccounting;
-                        use fsl_replay::statistical::{StatisticalMethod, StatisticalOutcome};
+                        use fsl_replay::statistical::StatisticalMethod;
                         let mut accounting = ItemAccounting::new(index, settlement)?;
                         if settlement
                             == fsl_replay::outcome::accounting::AccountingSettlement::Result
