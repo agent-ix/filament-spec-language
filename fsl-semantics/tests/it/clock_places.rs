@@ -8,9 +8,9 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    BindingValue, BodyTerm, ClockCollectionShape, ClockPlaceStep, LeafTerm, LiteralValue,
-    MemberTerm, NodeRef, NodeTag, SlotRef,
+    BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeRef, NodeTag,
 };
+use filament_checked::model::timed::ClockSlotRef as SlotRef;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -676,7 +676,7 @@ fn held(slot: SlotRef) -> u64 {
 /// slots, op, bound).
 #[allow(clippy::type_complexity)]
 fn slot_parts(
-    model: &fsl_semantics::check::TimedModel,
+    model: &filament_checked::model::timed::CheckedTimedModel,
 ) -> Vec<(
     bool,
     Vec<(String, u64)>,
@@ -998,7 +998,7 @@ fn timer_sequence_and_set() -> Vec<u8> {
 #[trace("TC-685")]
 #[test]
 fn a_collection_write_records_the_provenance_of_each_occurrence() {
-    use fsl_semantics::check::Written;
+    use filament_checked::model::timed::CheckedClockWritten as Written;
 
     let document = timer_sequence_and_set();
     let written = |clause: &str| -> (Vec<(String, Written)>, Vec<String>) {
@@ -1234,7 +1234,7 @@ fn a_package_sequence_type_is_an_unbounded_clock_collection() {
     let ds = graph
         .scope()
         .types()
-        .attribute(q.owner(), "ds")
+        .attribute(q.owner().clone(), "ds")
         .expect("Call.ds")
         .field()
         .value_type()
@@ -1421,7 +1421,7 @@ fn an_alias_of_a_clock_or_a_unit_types_its_members() {
         graph
             .scope()
             .types()
-            .attribute(s.owner(), name)
+            .attribute(s.owner().clone(), name)
             .unwrap_or_else(|| panic!("Call.{name}"))
             .field()
             .value_type()
@@ -2597,7 +2597,7 @@ fn present_is_a_data_predicate_beyond_a_guard_conjunct() {
         .map(|alternative| alternative.presences().to_vec())
         .collect();
     assert_eq!(alternatives, [vec![(v, false)], vec![]]);
-    let [fsl_semantics::check::Urgency::When { alternatives, .. }] = model.urgency() else {
+    let [filament_checked::model::timed::CheckedUrgency::When { alternatives, .. }] = model.urgency() else {
         panic!("one urgent when");
     };
     let urgent: Vec<_> = alternatives
@@ -2776,7 +2776,9 @@ fn a_sequence_of_option_clocks_is_a_place_with_a_bit() {
         .find(|clock| clock.name() == "q.[slot]")
         .unwrap_or_else(|| panic!("q's place: {:?}", model.clocks()));
     assert!(q.presence_bit());
-    let rows: Vec<(&str, &str, &str, &str, &str, &str)> = q
+    let rows: Vec<(&str, &str, &str, &str, &str, &str)> = graph.timed_model_facts()[0]
+        .clock(model.clocks().iter().position(|clock| clock.name() == "q.[slot]").expect("q's place"))
+        .expect("q's facts")
         .resolved_path()
         .iter()
         .map(|row| {

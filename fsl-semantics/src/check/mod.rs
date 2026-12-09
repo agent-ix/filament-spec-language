@@ -829,7 +829,7 @@ pub use timed_model::{
     written_of_pre_state, AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, TimedModelDraft, ConstraintEntry, ConstraintNodes,
     ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes, PartEntry,
     PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
-    TimedClauseNodes, TimedSite,
+    TimedClauseNodes, TimedSite, timed_by,
 };
 
 /// Every checked function with its signature, index-aligned by construction:

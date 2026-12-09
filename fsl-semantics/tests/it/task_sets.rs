@@ -10,8 +10,9 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    CheckCause, ScheduleClaim, SchedulingPolicy, TaskSetDefect, TemporalCause, TimedConstruct, Wcet,
+    CheckCause, TaskSetDefect, TemporalCause, TimedConstruct,
 };
+use filament_checked::model::task::{ScheduleClaim, SchedulingPolicy, Wcet};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -137,35 +138,35 @@ fn ctl_checks_and_its_claims_carry_the_schedulability_kind() {
     let [set] = sets.task_sets() else {
         panic!("one task set: {:?}", sets.task_sets());
     };
-    assert_eq!(set.name, "Ctl");
-    assert_eq!(set.unit.as_ref().map(|unit| unit.name.as_str()), Some("ms"));
-    let [a, b, c] = &set.tasks[..] else {
+    assert_eq!(set.name(), "Ctl");
+    assert_eq!(set.unit(), Some("ms"));
+    let [a, b, c] = &set.tasks()[..] else {
         panic!("three tasks");
     };
     assert_eq!(
-        (a.priority, b.priority, c.priority),
+        (a.priority(), b.priority(), c.priority()),
         (Some(1), Some(2), Some(3))
     );
-    assert_eq!(c.wcet, Wcet::Single(int(5)));
-    assert_eq!(c.bcet, int(0));
-    assert_eq!(c.deadline, int(12));
-    assert_eq!(c.jitter, int(0));
+    assert_eq!(*c.wcet(), Wcet::Single(int(5)));
+    assert_eq!(*c.bcet(), int(0));
+    assert_eq!(*c.deadline(), int(12));
+    assert_eq!(*c.jitter(), int(0));
     let [fp, edf] = sets.claims() else {
         panic!("two claims: {:?}", sets.claims());
     };
-    assert_eq!(fp.name, "CtlFp");
+    assert_eq!(fp.name(), "CtlFp");
     assert_eq!(
-        fp.claim,
+        *fp.claim(),
         ScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
     );
-    assert_eq!(edf.claim, ScheduleClaim::Schedulable(SchedulingPolicy::Edf));
+    assert_eq!(*edf.claim(), ScheduleClaim::Schedulable(SchedulingPolicy::Edf));
     for claim in [fp, edf] {
         assert_eq!(
-            claim.requirements().kind(),
+            fsl_semantics::check::schedule_claim_requirements(claim).kind(),
             filament_checked::model::capability::Capability::Schedulability
         );
         assert!(matches!(
-            claim.requirements().extent(),
+            fsl_semantics::check::schedule_claim_requirements(claim).extent(),
             fsl_semantics::family::ClaimExtent::Bounded
         ));
     }
@@ -181,12 +182,12 @@ fn fixed_work_requires_bcet_to_equal_the_applicable_budget() {
          task variable periodic 4 ms deadline 4 ms bcet 1 ms wcet 2 ms lo;\n\
          }\n",
     );
-    let [lo, hi, variable] = &graph.task_sets().task_sets()[0].tasks[..] else {
+    let [lo, hi, variable] = &graph.task_sets().task_sets()[0].tasks()[..] else {
         panic!("three checked task rows");
     };
-    assert_eq!(lo.fixed_work(), Some(&int(1)));
-    assert_eq!(hi.fixed_work(), Some(&int(2)));
-    assert_eq!(variable.fixed_work(), None);
+    assert_eq!(fsl_semantics::check::task_fixed_work(lo), Some(&int(1)));
+    assert_eq!(fsl_semantics::check::task_fixed_work(hi), Some(&int(2)));
+    assert_eq!(fsl_semantics::check::task_fixed_work(variable), None);
 }
 
 /// FR-246-AC-2: each defect refuses with its catalog code, naming the task
@@ -357,9 +358,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
     ));
     assert_eq!(
         default.task_sets().task_sets()[0]
-            .unit
-            .as_ref()
-            .map(|unit| unit.name.as_str()),
+            .unit(),
         Some("ms")
     );
 
@@ -369,58 +368,58 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
     ));
     let sets = graph.task_sets();
     let set = &sets.task_sets()[0];
-    assert_eq!(set.unit.as_ref().map(|unit| unit.name.as_str()), Some("us"));
+    assert_eq!(set.unit(), Some("us"));
     assert_eq!(
-        set.tasks[0].arrival,
+        *set.tasks()[0].arrival(),
         filament_checked::model::task::Arrival::Periodic { period: int(4000) }
     );
-    assert_eq!(set.tasks[0].deadline, int(4000));
-    assert_eq!(set.tasks[0].bcet, int(0));
-    assert_eq!(set.tasks[0].wcet, Wcet::Single(int(1000)));
-    assert_eq!(set.tasks[0].priority, Some(1));
+    assert_eq!(*set.tasks()[0].deadline(), int(4000));
+    assert_eq!(*set.tasks()[0].bcet(), int(0));
+    assert_eq!(*set.tasks()[0].wcet(), Wcet::Single(int(1000)));
+    assert_eq!(set.tasks()[0].priority(), Some(1));
     assert_eq!(
-        set.tasks[0].criticality,
+        set.tasks()[0].criticality(),
         filament_checked::model::task::Criticality::Lo
     );
-    assert_eq!(set.tasks[0].jitter, int(0));
-    assert_eq!(set.tasks[0].blocking, int(0));
+    assert_eq!(*set.tasks()[0].jitter(), int(0));
+    assert_eq!(*set.tasks()[0].blocking(), int(0));
     assert_eq!(
-        set.tasks[1].arrival,
+        *set.tasks()[1].arrival(),
         filament_checked::model::task::Arrival::Periodic { period: int(6000) }
     );
-    assert_eq!(set.tasks[1].deadline, int(6000));
-    assert_eq!(set.tasks[1].bcet, int(0));
-    assert_eq!(set.tasks[1].wcet, Wcet::Single(int(2000)));
-    assert_eq!(set.tasks[1].priority, Some(2));
+    assert_eq!(*set.tasks()[1].deadline(), int(6000));
+    assert_eq!(*set.tasks()[1].bcet(), int(0));
+    assert_eq!(*set.tasks()[1].wcet(), Wcet::Single(int(2000)));
+    assert_eq!(set.tasks()[1].priority(), Some(2));
     assert_eq!(
-        set.tasks[1].criticality,
+        set.tasks()[1].criticality(),
         filament_checked::model::task::Criticality::Lo
     );
-    assert_eq!(set.tasks[1].jitter, int(0));
-    assert_eq!(set.tasks[1].blocking, int(0));
+    assert_eq!(*set.tasks()[1].jitter(), int(0));
+    assert_eq!(*set.tasks()[1].blocking(), int(0));
     assert_eq!(
-        set.tasks[2].arrival,
+        *set.tasks()[2].arrival(),
         filament_checked::model::task::Arrival::Periodic {
             period: int(12_000)
         }
     );
-    assert_eq!(set.tasks[2].deadline, int(12_000));
-    assert_eq!(set.tasks[2].bcet, int(0));
-    assert_eq!(set.tasks[2].wcet, Wcet::Single(int(5000)));
-    assert_eq!(set.tasks[2].priority, Some(3));
+    assert_eq!(*set.tasks()[2].deadline(), int(12_000));
+    assert_eq!(*set.tasks()[2].bcet(), int(0));
+    assert_eq!(*set.tasks()[2].wcet(), Wcet::Single(int(5000)));
+    assert_eq!(set.tasks()[2].priority(), Some(3));
     assert_eq!(
-        set.tasks[2].criticality,
+        set.tasks()[2].criticality(),
         filament_checked::model::task::Criticality::Lo
     );
-    assert_eq!(set.tasks[2].jitter, int(0));
-    assert_eq!(set.tasks[2].blocking, int(0));
+    assert_eq!(*set.tasks()[2].jitter(), int(0));
+    assert_eq!(*set.tasks()[2].blocking(), int(0));
     let response = sets
         .claims()
         .iter()
-        .find(|claim| claim.name == "R")
+        .find(|claim| claim.name() == "R")
         .expect("the response claim");
     assert_eq!(
-        response.claim,
+        *response.claim(),
         ScheduleClaim::Response {
             task: "c".to_owned(),
             bound: int(12_000)
@@ -429,7 +428,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
     let schedulability = sets
         .claims()
         .iter()
-        .find(|claim| claim.name == "CtlFp")
+        .find(|claim| claim.name() == "CtlFp")
         .expect("the fixed-priority claim");
     // Listing the tasks in another order leaves the unit and every value
     // unchanged (FSpec FR-482).
@@ -445,35 +444,35 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
     let reordered_sets = reordered.task_sets();
     let reordered_set = &reordered_sets.task_sets()[0];
     assert_eq!(
-        reordered_set.unit.as_ref().map(|unit| unit.name.as_str()),
+        reordered_set.unit(),
         Some("us")
     );
     for name in ["a", "b", "c"] {
         let task = set
-            .tasks
+            .tasks()
             .iter()
-            .find(|task| task.name == name)
+            .find(|task| task.name() == name)
             .expect("the original task exists");
         let reordered_task = reordered_set
-            .tasks
+            .tasks()
             .iter()
-            .find(|task| task.name == name)
+            .find(|task| task.name() == name)
             .expect("the reordered task exists");
         assert_eq!(reordered_task, task, "all checked values for task {name}");
     }
     assert_eq!(
-        reordered_set.unit, set.unit,
+        reordered_set.unit(), set.unit(),
         "the complete unit value is unchanged"
     );
     let reordered_response = reordered_sets
         .claims()
         .iter()
-        .find(|claim| claim.name == "R")
+        .find(|claim| claim.name() == "R")
         .expect("the reordered response claim");
     let reordered_schedulability = reordered_sets
         .claims()
         .iter()
-        .find(|claim| claim.name == "CtlFp")
+        .find(|claim| claim.name() == "CtlFp")
         .expect("the reordered fixed-priority claim");
     assert_eq!(
         response.occurrence(),
@@ -659,15 +658,15 @@ fn fractional_and_decimal_values_convert_exactly() {
          }\n",
     );
     let set = &graph.task_sets().task_sets()[0];
-    assert_eq!(set.unit.as_ref().map(|unit| unit.name.as_str()), Some("ms"));
-    let [a, b] = &set.tasks[..] else {
+    assert_eq!(set.unit(), Some("ms"));
+    let [a, b] = &set.tasks()[..] else {
         panic!("two tasks");
     };
-    assert_eq!(a.deadline, ratio(3, 2000));
-    assert_eq!(a.wcet, Wcet::Single(ratio(1, 2)));
-    assert_eq!(b.deadline, ratio(5, 4));
-    assert_eq!(b.wcet, Wcet::Single(ratio(1, 3)));
-    assert_eq!(b.jitter, ratio(1, 2));
+    assert_eq!(*a.deadline(), ratio(3, 2000));
+    assert_eq!(*a.wcet(), Wcet::Single(ratio(1, 2)));
+    assert_eq!(*b.deadline(), ratio(5, 4));
+    assert_eq!(*b.wcet(), Wcet::Single(ratio(1, 3)));
+    assert_eq!(*b.jitter(), ratio(1, 2));
     let found =
         causes("taskset S { task a periodic 4 ms deadline 4 ms wcet rational(1, 0) ms lo; }\n");
     assert!(

@@ -13,8 +13,9 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
     AggregateTerm, BodyTerm, CheckCause, CheckingLimitKind, MeasureObligation,
-    SemanticCheckRefusal, StatePredicate, TemporalCause, TimeSourceKind, TimedModel,
+    SemanticCheckRefusal, StatePredicate, TemporalCause, TimeSourceKind,
 };
+use filament_checked::model::timed::CheckedTimedModel as TimedModel;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -293,6 +294,7 @@ fn rpc_checks_to_its_clocks_guards_resets_and_invariants() {
                 .expect("the part keeps `self.inflight`")
                 .body()
                 .expect("the checked source guard retains its body")
+                .root()
         ),
         ["inflight"]
     );
@@ -446,7 +448,7 @@ fn timed_predicates_name_the_models_own_population() {
         let model = timed(&graph);
         let alternatives = if predicate.starts_with("urgent") {
             match model.urgency().last() {
-                Some(fsl_semantics::check::Urgency::When { alternatives, .. }) => alternatives,
+                Some(filament_checked::model::timed::CheckedUrgency::When { alternatives, .. }) => alternatives,
                 other => panic!("an `urgent when`: {other:?}"),
             }
         } else {
@@ -456,7 +458,8 @@ fn timed_predicates_name_the_models_own_population() {
             panic!("one alternative");
         };
         let nodes = descendants(alternative.predicate().body()
-            .expect("the checked source alternative retains its body"));
+            .expect("the checked source alternative retains its body")
+                .root());
         let reads: Vec<_> = nodes
             .iter()
             .filter_map(|node| match node.kind() {
@@ -691,7 +694,8 @@ fn a_disjunctive_guard_splits_into_convex_parts() {
                     part.data()
                         .expect("a data predicate")
                         .body()
-                        .expect("the checked source predicate retains its body"),
+                        .expect("the checked source predicate retains its body")
+                .root(),
                 ),
                 constraint.op(),
                 constraint.bound().clone(),
@@ -933,7 +937,8 @@ fn parts(model: &TimedModel, guard: usize) -> Vec<(Vec<String>, Vec<Bound>)> {
                     .map(|data| {
                         attributes(
                             data.body()
-                                .expect("the checked source predicate retains its body"),
+                                .expect("the checked source predicate retains its body")
+                .root(),
                         )
                     })
                     .unwrap_or_default(),
@@ -1176,7 +1181,8 @@ pub(super) fn shown_parts(model: &TimedModel, guard: usize) -> Vec<(Option<Strin
                 part.data().map(|data| {
                     shown(
                         data.body()
-                            .expect("the checked source predicate retains its body"),
+                            .expect("the checked source predicate retains its body")
+                .root(),
                     )
                 }),
                 part.clocks()
@@ -1643,7 +1649,7 @@ fn each_units_time_source_times_its_own_units_package() {
             let model = graph
                 .timed_models()
                 .iter()
-                .find(|model| model.is_timed_by(source))
+                .find(|model| fsl_semantics::check::timed_by(model, source))
                 .expect("each time source has its timed model");
             model.clocks().iter().map(|clock| clock.name()).collect()
         })

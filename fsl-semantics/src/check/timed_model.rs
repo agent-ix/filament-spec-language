@@ -88,7 +88,7 @@ mod reading;
 mod stack_safe_fixture;
 
 /// Whether `source` is the time source of `model`.
-pub(crate) fn timed_by(
+pub fn timed_by(
     model: &filament_checked::model::timed::CheckedTimedModel,
     source: &ModelTimeSource,
 ) -> bool {
