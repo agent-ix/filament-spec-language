@@ -819,15 +819,15 @@ fn tables(graph: &CheckedGraph) -> Vec<Vec<CandidateShape<Declared>>> {
                         .trim_end_matches("\" }])")
                         .to_owned();
                     let mut clauses: Vec<_> = candidate
-                        .precondition_clauses
+                        .precondition_clauses()
                         .iter()
                         .map(|&index| declared(graph, index))
                         .collect();
                     clauses.sort();
                     (
                         name,
-                        declared(graph, candidate.body),
-                        candidate.precondition.map(|index| declared(graph, index)),
+                        declared(graph, candidate.body()),
+                        candidate.precondition().map(|index| declared(graph, index)),
                         clauses,
                     )
                 })
