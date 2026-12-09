@@ -175,14 +175,14 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
     let evaluate =
         |package: &CheckedPackage, clause: &filament_checked::model::hyper::CheckedHyperClause| {
             let atom_index = clause
-                .body()
+                .formula()
                 .nodes()
                 .iter()
                 .position(|node| matches!(node, FormulaNode::Holds { .. }))
                 .expect("one holds atom");
             let atom =
                 filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             let mut meter = Meter::new(UNLIMITED);
             let result = package
                 .evaluate_hyper_holds(
@@ -278,7 +278,7 @@ fn linked_ledger_clause(
     let [Ok(CheckedHyper::Behaviours(clause))] = checked.as_slice() else {
         panic!("one checked behaviours clause: {checked:?}");
     };
-    (package, clause.as_ref().clone())
+    (package, clause.as_ref().0.clone())
 }
 
 /// The declaration key of the model record `name`.

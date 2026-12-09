@@ -1475,7 +1475,7 @@ fn root_admission_disagreement_is_a_failed_result_record() {
         .graph()
         .state_clause("Inc")
         .expect("checked Inc postcondition")
-        .identity();
+        .identity().clone();
     let subject = ModelBasedTestSubject {
         packages: &world.packages,
         snapshots: &world.snapshots,
@@ -1658,7 +1658,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         .graph()
         .state_clause("Inc")
         .expect("checked postcondition")
-        .identity();
+        .identity().clone();
     let subject = ModelBasedTestSubject {
         packages: &world.packages,
         snapshots: &world.snapshots,
@@ -1828,7 +1828,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             .graph()
             .state_clause("Inc")
             .expect("checked Inc postcondition")
-            .identity(),
+            .identity().clone(),
     );
     request.subject = Some(ModelBasedTestSubject {
         packages: &world.packages,
@@ -2541,7 +2541,7 @@ fn stepped_temporal_run(max_steps: u64) -> fsl_eval::simulation::model::ModelBas
     let mut world = counter_temporal_world("eventually[0,5] holds(c.value >= 4)");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let request = ModelBasedTestRequest {
-        clause: Some(world.package.graph().temporal_clauses()[0].identity()),
+        clause: Some(world.package.graph().temporal_clauses()[0].identity().clone()),
         profile: sampler(),
         seed: 7,
         max_cases: 4,
@@ -3374,7 +3374,7 @@ fn no_initial_subject_requires_a_population_bound_before_generation() {
                 .graph()
                 .state_clause("Safe")
                 .unwrap()
-                .identity(),
+                .identity().clone(),
         ),
         profile: sampler(),
         seed: 7,
