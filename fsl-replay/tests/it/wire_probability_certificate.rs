@@ -100,7 +100,7 @@ fn wire_and_item(
     let item_node = checked
         .package()
         .graph()
-        .probabilistic_model()
+        .probabilistic_facts()
         .claims()
         .get(claim_index)
         .and_then(|claim| claim.occurrence())
@@ -263,7 +263,7 @@ fn conflicting_identity_wire(
     let item_node = checked
         .package()
         .graph()
-        .probabilistic_model()
+        .probabilistic_facts()
         .claims()
         .first()
         .and_then(|claim| claim.occurrence())

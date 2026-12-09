@@ -289,8 +289,8 @@ mod tests {
         );
         let system = world.system();
         let claims = world.package.graph().probabilistic_model().claims();
-        let later = claims.iter().find(|claim| claim.name == "Later").unwrap();
-        let timed = TimedSystem::for_subject(&system, &later.subject).unwrap();
+        let later = claims.iter().find(|claim| claim.name() == "Later").unwrap();
+        let timed = TimedSystem::for_subject(&system, &later.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -303,7 +303,7 @@ mod tests {
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
-        let Some(value_type) = later.activation.value_type() else {
+        let Some(value_type) = later.activation().value_type() else {
             panic!("Each fixture");
         };
         let instance = references(&system, value_type, &mut budget)
@@ -364,7 +364,7 @@ mod tests {
         );
         let immediate = claims
             .iter()
-            .find(|claim| claim.name == "Immediate")
+            .find(|claim| claim.name() == "Immediate")
             .unwrap();
         let (phase, read) = observation_at_point(
             &initial,
@@ -385,7 +385,7 @@ mod tests {
         ));
         let guard = claims
             .iter()
-            .find(|claim| claim.name == "GuardUndefined")
+            .find(|claim| claim.name() == "GuardUndefined")
             .unwrap();
         let (phase, read) =
             observation_at_point(&initial, &timed, guard, None, waiting.as_ref(), &mut budget)
@@ -434,9 +434,9 @@ mod tests {
         );
         let system = world.system();
         let claims = world.package.graph().probabilistic_model().claims();
-        let claim = claims.iter().find(|claim| claim.name == "Bound").unwrap();
-        let clock = claims.iter().find(|claim| claim.name == "Clock").unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let claim = claims.iter().find(|claim| claim.name() == "Bound").unwrap();
+        let clock = claims.iter().find(|claim| claim.name() == "Clock").unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -449,7 +449,7 @@ mod tests {
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
-        let Some(value_type) = claim.activation.value_type() else {
+        let Some(value_type) = claim.activation().value_type() else {
             panic!("Each fixture");
         };
         let instances = references(&system, value_type, &mut budget).unwrap();

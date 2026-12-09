@@ -2729,13 +2729,13 @@ mod tests {
         let limits = crate::probability_certificate::document::tests::limits();
         let cancel = Cancel::new();
         let mut storage = 0;
-        let clock = claims.iter().find(|claim| claim.name == "Clock").unwrap();
-        assert!(clock.reads_clock());
+        let clock = claims.iter().find(|claim| claim.name() == "Clock").unwrap();
+        assert!(fsl_semantics::check::claim_reads_clock(clock));
         assert!(matches!(
             window_claim(&system, clock, 1, limits, &cancel, &mut storage),
             Err(ProbabilityDocumentError::Unsupported)
         ));
-        let huge = claims.iter().find(|claim| claim.name == "Huge").unwrap();
+        let huge = claims.iter().find(|claim| claim.name() == "Huge").unwrap();
         let (horizon, ..) = claim_measure(huge).unwrap();
         assert!(horizon.numerator().magnitude_bits() > 128);
         let mut oversize_storage = 0;
@@ -2747,12 +2747,12 @@ mod tests {
             oversize_storage, 0,
             "oversize stops before retaining the new Delay query"
         );
-        let data = claims.iter().find(|claim| claim.name == "Data").unwrap();
-        assert!(!data.reads_clock());
+        let data = claims.iter().find(|claim| claim.name() == "Data").unwrap();
+        assert!(!fsl_semantics::check::claim_reads_clock(data));
         let admitted = window_claim(&system, data, 1, limits, &cancel, &mut storage)
             .unwrap()
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &data.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &data.subject()).unwrap();
         let initial = timed
             .initial()
             .expect("the timed initial states construct")

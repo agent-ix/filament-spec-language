@@ -27,7 +27,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedRefinement, PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -898,11 +898,11 @@ impl<'u> World<'u> {
     }
 
     /// The unit's one refinement.
-    pub fn refinement(&self) -> &CheckedRefinement {
+    pub fn refinement(&self) -> fsl_replay::SourceRefinement<'_> {
         let [refinement] = self.package.graph().refinements() else {
             panic!("one refinement");
         };
-        refinement
+        fsl_replay::SourceRefinement::new(refinement, &self.package.graph().refinement_facts()[0])
     }
 
     /// The abstract subject's initial snapshot.
