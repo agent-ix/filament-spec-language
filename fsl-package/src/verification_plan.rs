@@ -8,7 +8,7 @@ use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use serde::{Deserialize, Serialize};
 
 use crate::{CheckedPackage, EmitRefusal};
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use fsl_semantics::check::claim_reads_clock;
 use ix_trace_rs::implements;
 
 mod native;
@@ -403,8 +403,10 @@ pub fn emit_verification_plans(
         .any(|step| {
             graph
                 .probabilistic_model()
-                .claim(&step.claim.name)
-                .is_some_and(CheckedProbabilisticClaim::reads_clock)
+                .claims()
+                .iter()
+                .find(|claim| claim.name() == step.claim.name)
+                .is_some_and(claim_reads_clock)
         })
     {
         return Err(clock_claim_unnamed());
@@ -578,16 +580,18 @@ fn claim_site_in_graph(
             graph
                 .refinements()
                 .iter()
-                .find(|refinement| refinement.name() == name)
-                .and_then(|refinement| refinement.requirement_occurrence())
+                .zip(graph.refinement_facts())
+                .find(|(refinement, _)| refinement.name() == name)
+                .and_then(|(_, facts)| facts.requirement_occurrence())
         })
         .or_else(|| {
             graph
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .find(|claim| claim.name == name)
-                .and_then(|claim| claim.occurrence())
+                .zip(graph.probabilistic_facts().claims())
+                .find(|(claim, _)| claim.name() == name)
+                .and_then(|(_, facts)| facts.occurrence())
         })
         .map(split)
 }

@@ -53,16 +53,16 @@ pub(crate) use claim::{
 pub(crate) use model::{
     check, precondition_reads, site_spans, PreconditionRead, ProbabilisticInput, Unresolved,
 };
-pub(crate) use model::{
-    declaration_location, evaluation_location, ProbabilisticModelDraft, RewardDraft,
-};
+pub use model::declaration_location;
+pub(crate) use model::{evaluation_location, ProbabilisticModelDraft, RewardDraft};
 pub use model::{
     package_probabilistic_model, PackageDelay, PackageDelayFamily, PackageLiteral,
     PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter, PackageReward,
     PackageSupport, PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticFeature,
 };
 pub use node_key::{
-    reward_node_key, ClaimReadFault, ClaimReads, FairnessRead, SchedulerRead, Statement,
+    claim_reads, claim_reward_read, delay_node_key, random_parameter_node_key, reward_node_key,
+    workload_model_node_key, workload_node_key, ClaimReadFault, ClaimReads, FairnessRead, SchedulerRead, Statement,
 };
 
 use filament_exact::Integer;

@@ -331,7 +331,8 @@ mod time_units;
 pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
-    admit_confidence, claim_application_location, claim_bounded_measure,
+    claim_reads, claim_reward_read, declaration_location, delay_node_key,
+    random_parameter_node_key, workload_model_node_key, workload_node_key, admit_confidence, claim_application_location, claim_bounded_measure,
     claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
     claim_over_location, claim_reads_clock, formula_member_path, package_claim,
     package_probabilistic_model, package_temporal_formula, probabilistic_claim_requirements,
