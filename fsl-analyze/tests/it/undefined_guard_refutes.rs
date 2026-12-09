@@ -6,8 +6,8 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
+use fsl_analyze::analyze::settlement::zone_check::{settle_zone_check, ZoneItem};
 use fsl_analyze::model_check::digital::{check_digital, DigitalLimits, DigitalRequest};
-use fsl_analyze::analyze::settlement::{settle_zone_check, ZoneItem};
 use fsl_analyze::zone_check::ZoneCheckLimits;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay::{

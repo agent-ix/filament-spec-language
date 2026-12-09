@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-483's mapping from value-validity outcomes to terminal records.
 
-use crate::value_check::{ClaimForm, ReproducedViolation, Stop, ValueOutcome};
+use crate::outcome::engine::{Stop, ValueOutcome};
+use crate::value_check::{ClaimForm, ReproducedViolation};
 use crate::{
     DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, ReplayResultVerdict,
     TerminalRecord,

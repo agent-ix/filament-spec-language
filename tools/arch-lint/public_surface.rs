@@ -971,6 +971,7 @@ fn set_public_visibility(item: &mut Item) {
     match item {
         Item::Enum(item) => item.vis = public,
         Item::Fn(item) => item.vis = public,
+        Item::Mod(item) => item.vis = public,
         Item::Struct(item) => item.vis = public,
         Item::Trait(item) => item.vis = public,
         _ => {}
@@ -1738,7 +1739,11 @@ mod tests {
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
         fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
         fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\ntest_support_public!(pub(crate), mod module_only { pub struct NestedOnly; });\ntest_support_public!(pub(crate), mod external_only;);\n").unwrap();
-        fs::write(root.path().join("provider/src/external_only.rs"), "pub struct NestedExternalOnly;\n").unwrap();
+        fs::write(
+            root.path().join("provider/src/external_only.rs"),
+            "pub struct NestedExternalOnly;\n",
+        )
+        .unwrap();
         fs::create_dir_all(root.path().join("consumer/src")).unwrap();
         fs::create_dir_all(root.path().join("consumer/tests")).unwrap();
         fs::write(root.path().join("consumer/Cargo.toml"), "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n[dev-dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n").unwrap();

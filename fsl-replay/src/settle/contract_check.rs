@@ -2,9 +2,9 @@
 //! FR-286's mapping from operation-contract outcomes to terminal records.
 
 use crate::contract_check::{
-    ContractCheckUnsupported, ContractCounterexample, ContractForm, ContractOutcome, ContractWire,
-    ReadDocument,
+    ContractCheckUnsupported, ContractCounterexample, ContractForm, ReadDocument,
 };
+use crate::outcome::engine::{ContractOutcome, ContractWire};
 use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord};
 use fsl_eval::simulation::ExpansionLimit;
 

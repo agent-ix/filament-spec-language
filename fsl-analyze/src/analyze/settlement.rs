@@ -17,8 +17,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
-mod zone_check;
-pub use zone_check::{settle_timed_refinement, settle_zone_check, ZoneCheckRecord, ZoneItem};
+test_support_public!(pub(crate), mod zone_check;);
 
 /// Settle a product build refusal. A request refusal has no terminal record;
 /// every run stop or settled build failure has an FR-331 result.
