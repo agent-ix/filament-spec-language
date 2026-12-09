@@ -17,11 +17,11 @@ use crate::outcome::ItemLabel;
 use crate::proof_result::CertificationPolicy;
 
 /// The QSL planner result envelope format.
-pub(crate) const PAIR_FORMAT: &str = "quire.planner-result/v1";
+pub const PAIR_FORMAT: &str = "quire.planner-result/v1";
 
 /// Why an envelope could not be read or emitted.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum PlannerResultPairError {
+pub enum PlannerResultPairError {
     /// The envelope or one of its cross-document references is invalid.
     #[error("invalid planner result pair at `{0}`")]
     Invalid(&'static str),
@@ -41,14 +41,14 @@ pub(crate) enum PlannerResultPairError {
 
 /// A complete original request and its existing planner result.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PlannerResultPair {
+pub struct PlannerResultPair {
     request: Value,
     result: Value,
 }
 
 /// The relation of the stored request to the producer's current request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PairFreshness {
+pub enum PairFreshness {
     /// The producer supplied a current request with the same canonical value.
     Current,
     /// The producer supplied a different current request; retained evidence
@@ -96,7 +96,7 @@ impl PlannerResultPair {
     /// The bytes are first admitted by FR-492, then the admitted request is
     /// settled and its existing FR-492 result is retained verbatim.
     #[implements("FR-530-AC-14", "FR-530-AC-18")]
-    pub(crate) fn settle_pair(
+    pub fn settle_pair(
         package: &CheckedPackage,
         dependencies: &DependencyGraphs,
         request_bytes: &[u8],
@@ -123,7 +123,7 @@ impl PlannerResultPair {
     /// Call [`Self::admit_request`] with the owning package before treating a
     /// result as admitted evidence or persisting it.
     #[implements("FR-530-AC-15", "FR-530-AC-16")]
-    pub(crate) fn read(document: Value) -> Result<Self, PlannerResultPairError> {
+    pub fn read(document: Value) -> Result<Self, PlannerResultPairError> {
         let top = object(&document, "")?;
         exact_members(top, &["format", "request", "result"], "")?;
         if top.get("format").and_then(Value::as_str) != Some(PAIR_FORMAT) {
@@ -143,18 +143,18 @@ impl PlannerResultPair {
     }
 
     /// The complete admitted FSpec request value.
-    pub(crate) fn request(&self) -> &Value {
+    pub fn request(&self) -> &Value {
         &self.request
     }
 
     /// The unchanged FSpec planner result value.
-    pub(crate) fn result(&self) -> &Value {
+    pub fn result(&self) -> &Value {
         &self.result
     }
 
     /// The three-member QSL envelope.
     #[implements("FR-530-AC-14", "FR-530-AC-18")]
-    pub(crate) fn to_wire(&self) -> Value {
+    pub fn to_wire(&self) -> Value {
         serde_json::json!({
             "format": PAIR_FORMAT,
             "request": self.request,
@@ -165,7 +165,7 @@ impl PlannerResultPair {
     /// Compare complete request values by RFC 8785 canonical JSON bytes.
     #[implements("FR-530-AC-15")]
     #[implements("FSpec-FR-492-AC-20", "FSpec-FR-492-AC-22")]
-    pub(crate) fn same_request(
+    pub fn same_request(
         &self,
         current_request: &Value,
     ) -> Result<bool, PlannerResultPairError> {
@@ -175,7 +175,7 @@ impl PlannerResultPair {
     /// Classify retained evidence against an optional producer-supplied
     /// current request. This comparison never changes the stored result.
     #[implements("FR-530-AC-17", "FSpec-FR-492-AC-22")]
-    pub(crate) fn freshness(
+    pub fn freshness(
         &self,
         current_request: Option<&Value>,
     ) -> Result<PairFreshness, PlannerResultPairError> {
@@ -189,7 +189,7 @@ impl PlannerResultPair {
     /// Re-admit the stored request and verify discharge selections using the
     /// existing FR-489 matching rule, without settling the request again.
     #[implements("FR-530-AC-16", "FSpec-FR-492-AC-20", "FSpec-FR-492-AC-21")]
-    pub(crate) fn admit_request(
+    pub fn admit_request(
         &self,
         package: &CheckedPackage,
         dependencies: &DependencyGraphs,

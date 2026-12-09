@@ -91,7 +91,7 @@ pub use request::{
     ReadLimits, RecordSupplies, RequestRefusal, RequestSlot, SettlementRequest, SlotFill,
     DEFAULT_MAX_WORK, FORMAT,
 };
-pub(crate) use result_pair::{
+pub use result_pair::{
     PairFreshness, PlannerResultPair, PlannerResultPairError, PAIR_FORMAT,
 };
 pub use settle::{
