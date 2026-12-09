@@ -221,7 +221,7 @@ fn invalid_row(line: usize) -> String {
 }
 
 /// Stable FNV-1a fingerprint over one row section, including line endings.
-fn fingerprint(text: &str, section: &str) -> u64 {
+pub(crate) fn fingerprint(text: &str, section: &str) -> u64 {
     let mut hash = 0xcbf29ce484222325_u64;
     let prefix = format!("{section}\t");
     for line in text.lines().filter(|line| line.starts_with(&prefix)) {
