@@ -161,7 +161,6 @@ impl std::fmt::Display for ApiKey {
 struct ApiItem {
     key: ApiKey,
     path: Vec<String>,
-    owner: Option<Vec<String>>,
     test_support: bool,
     alias_of: Option<ApiKey>,
 }
@@ -587,7 +586,6 @@ fn insert_reexport(
     items.entry(key.clone()).or_insert(ApiItem {
         key,
         path,
-        owner: None,
         test_support: reexport.test_support,
         alias_of,
     });
@@ -625,13 +623,7 @@ struct ExportCollector<'a> {
 }
 
 impl ExportCollector<'_> {
-    fn add(
-        &mut self,
-        path: Vec<String>,
-        kind: &str,
-        owner: Option<Vec<String>>,
-        test_support: bool,
-    ) {
+    fn add(&mut self, path: Vec<String>, kind: &str, test_support: bool) {
         let key = ApiKey {
             package: self.package.to_owned(),
             kind: kind.to_owned(),
@@ -640,7 +632,6 @@ impl ExportCollector<'_> {
         self.items.entry(key.clone()).or_insert(ApiItem {
             key,
             path,
-            owner,
             test_support,
             alias_of: None,
         });
@@ -664,7 +655,6 @@ impl ExportCollector<'_> {
             self.add(
                 module_path,
                 "module",
-                None,
                 self.test_support || has_test_support(&module.attrs),
             );
         }
@@ -699,7 +689,6 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             self.add(
                 self.item_path(&item.sig.ident.to_string()),
                 "function",
-                None,
                 self.test_support || has_test_support(&item.attrs),
             );
         }
@@ -710,7 +699,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         if is_public(&item.vis) {
             let type_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
-            self.add(type_path.clone(), "struct", None, support);
+            self.add(type_path.clone(), "struct", support);
             for (index, field) in item.fields.iter().enumerate() {
                 if is_public(&field.vis) && !has_cfg_test(&field.attrs) {
                     let mut path = type_path.clone();
@@ -720,12 +709,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                         .map(ToString::to_string)
                         .unwrap_or_else(|| index.to_string());
                     path.push(name);
-                    self.add(
-                        path,
-                        "field",
-                        Some(type_path.clone()),
-                        support || has_test_support(&field.attrs),
-                    );
+                    self.add(path, "field", support || has_test_support(&field.attrs));
                 }
             }
         }
@@ -736,11 +720,11 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         if is_public(&item.vis) {
             let type_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
-            self.add(type_path.clone(), "enum", None, support);
+            self.add(type_path.clone(), "enum", support);
             for variant in &item.variants {
                 let mut path = type_path.clone();
                 path.push(variant.ident.to_string());
-                self.add(path, "variant", Some(type_path.clone()), support);
+                self.add(path, "variant", support);
             }
         }
         syn::visit::visit_item_enum(self, item);
@@ -750,7 +734,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         if is_public(&item.vis) {
             let type_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
-            self.add(type_path.clone(), "union", None, support);
+            self.add(type_path.clone(), "union", support);
             for (index, field) in item.fields.named.iter().enumerate() {
                 if is_public(&field.vis) {
                     let mut path = type_path.clone();
@@ -761,7 +745,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                             .map(ToString::to_string)
                             .unwrap_or_else(|| index.to_string()),
                     );
-                    self.add(path, "field", Some(type_path.clone()), support);
+                    self.add(path, "field", support);
                 }
             }
         }
@@ -772,7 +756,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         if is_public(&item.vis) {
             let trait_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
-            self.add(trait_path.clone(), "trait", None, support);
+            self.add(trait_path.clone(), "trait", support);
             for member in &item.items {
                 let name = match member {
                     syn::TraitItem::Fn(function) => Some(function.sig.ident.to_string()),
@@ -783,7 +767,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                 if let Some(name) = name {
                     let mut path = trait_path.clone();
                     path.push(name);
-                    self.add(path, "trait-item", Some(trait_path.clone()), support);
+                    self.add(path, "trait-item", support);
                 }
             }
         }
@@ -806,7 +790,6 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                             self.add(
                                 path,
                                 "method",
-                                Some(owner.clone()),
                                 self.test_support || has_test_support(&function.attrs),
                             );
                         }
@@ -840,7 +823,6 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             self.add(
                 self.item_path(&item.ident.to_string()),
                 "const",
-                None,
                 self.test_support || has_test_support(&item.attrs),
             );
         }
@@ -852,7 +834,6 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             self.add(
                 self.item_path(&item.ident.to_string()),
                 "static",
-                None,
                 self.test_support || has_test_support(&item.attrs),
             );
         }
@@ -864,7 +845,6 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             self.add(
                 self.item_path(&item.ident.to_string()),
                 "type",
-                None,
                 self.test_support || has_test_support(&item.attrs),
             );
         }
@@ -874,7 +854,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
     fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
         if has_macro_export(&item.attrs) {
             if let Some(name) = &item.ident {
-                self.add(vec![name.to_string()], "macro", None, self.test_support);
+                self.add(vec![name.to_string()], "macro", self.test_support);
             }
         }
         syn::visit::visit_item_macro(self, item);
