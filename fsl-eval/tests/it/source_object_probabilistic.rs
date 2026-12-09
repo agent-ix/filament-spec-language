@@ -14,6 +14,7 @@ use fsl_package::{
     BarePackage, BareSupply, CheckedPackage, EmitLimits, SourceModelFault, UnreadModelForm,
     V2ReadLimits,
 };
+use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_units_with_cancel, ModelPackageInput};
