@@ -39,7 +39,7 @@ fn claim_identity(
     claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
-        .occurrence()
+        .facts().occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let ordinal = occurrence.origin().ordinal();
     let ordinal = u32::try_from(ordinal).map_err(|_| {
@@ -173,7 +173,7 @@ fn monitor_context(
     let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let occurrence = claim
-        .occurrence()
+        .facts().occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let binding = match (&claim.over(), binding) {
         (None, None) => Vec::new(),

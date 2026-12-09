@@ -2429,9 +2429,9 @@ where
     } = &claim.form()
     else {
         return Err(Error::Product(ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.timed_form_member_path(),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
         }));
     };
     if !matches!(
@@ -2439,9 +2439,9 @@ where
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return Err(Error::Product(ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.timed_form_member_path(),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
         }));
     }
     if scale == 0 || caps.len() != timed.places().len() {

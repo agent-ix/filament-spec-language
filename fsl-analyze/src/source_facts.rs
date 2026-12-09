@@ -114,9 +114,6 @@ pub(crate) fn probabilistic_claim_facts<'g>(
 
 /// The facts of source claim `claim` of the model-check `input`'s source
 /// package.
-// gap: a package-route input holds no source package, so its claims have no
-// facts here (fsl-eval does not keep the facts `package_probabilistic_model`
-// returns).
 pub(crate) fn input_claim_facts<'g>(
     input: &fsl_eval::simulation::model::ModelCheckInput<'g>,
     claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
@@ -149,26 +146,22 @@ pub(crate) fn protocol_facts<'g>(
 }
 
 /// The source claims of `input` paired with their facts, in claim order.
-// gap: `ModelCheckInput::probabilistic_facts()` (fsl-eval, pending) replaces
-// this source-route lookup; a package-route input yields no claims here.
 pub(crate) fn claim_refs<'a>(
     input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
 ) -> Vec<fsl_replay::ClaimRef<'a>> {
-    let Some(package) = input.source else {
+    let (Some(model), Some(facts)) = (input.source_probabilistic, input.probabilistic_facts())
+    else {
         return Vec::new();
     };
-    let graph = package.graph();
-    graph
-        .probabilistic_model()
+    model
         .claims()
         .iter()
-        .zip(graph.probabilistic_facts().claims())
+        .zip(facts.claims())
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .collect()
 }
 
 /// `claim` of `input` paired with its facts.
-// gap: see `claim_refs`.
 pub(crate) fn claim_ref<'a>(
     input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
     claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,

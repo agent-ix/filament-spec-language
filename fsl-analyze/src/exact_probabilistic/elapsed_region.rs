@@ -682,9 +682,9 @@ impl SourceGraph {
             )
         {
             return Err(ProductRefusal::TimedFormShape {
-                span: claim.span,
-                claim: claim.occurrence().cloned(),
-                member: claim.timed_form_member_path(),
+                span: claim.facts().span(),
+                claim: claim.facts().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
             });
         }
         let scoped = system
@@ -706,9 +706,9 @@ impl SourceGraph {
             .map_err(|_| fault("elapsed-source-timed-system"))?;
         if timed.carries_clocks() {
             return Err(ProductRefusal::TimedFormShape {
-                span: claim.span,
-                claim: claim.occurrence().cloned(),
-                member: claim.timed_form_member_path(),
+                span: claim.facts().span(),
+                claim: claim.facts().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
             });
         }
         // The existing source cap owner converts every model bound to an
@@ -729,9 +729,9 @@ impl SourceGraph {
             .any(|constraint| constraint.bound().numerator().is_negative())
         {
             return Err(ProductRefusal::TimedFormShape {
-                span: claim.span,
-                claim: claim.occurrence().cloned(),
-                member: claim.timed_form_member_path(),
+                span: claim.facts().span(),
+                claim: claim.facts().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
             });
         }
         let form = Form::Labels(Vec::new());
@@ -944,9 +944,9 @@ impl SourceGraph {
                         .map_err(|_| Builder::admission_denied(&mut admission))?;
                     if identity == earlier {
                         return Err(ProductRefusal::TimedFormShape {
-                            span: claim.span,
-                            claim: claim.occurrence().cloned(),
-                            member: claim.timed_form_member_path(),
+                            span: claim.facts().span(),
+                            claim: claim.facts().occurrence().cloned(),
+                            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
                         }
                         .into());
                     }

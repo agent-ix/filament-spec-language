@@ -332,7 +332,7 @@ fn finish_undefined(
             else {
                 return super::not_yet(NOT_YET);
             };
-            let Some(occurrence) = claim.occurrence() else {
+            let Some(occurrence) = claim.facts().occurrence() else {
                 return broken();
             };
             let input = system.input();
@@ -618,9 +618,9 @@ fn on_each_window_document(
     if claim.over().is_some() {
         return Err(WindowDocumentFailure::Product(
             ProductRefusal::TimedFormShape {
-                span: claim.span,
-                claim: claim.occurrence().cloned(),
-                member: claim.timed_form_member_path(),
+                span: claim.facts().span(),
+                claim: claim.facts().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
             },
         ));
     }

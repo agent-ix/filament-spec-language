@@ -1180,7 +1180,7 @@ fn probability_work<'a>(
         .probabilistic_model()
         .claims()
         .iter()
-        .find(|claim| claim.occurrence() == Some(occurrence));
+        .find(|claim| claim.facts().occurrence() == Some(occurrence));
     match (claim, form.evidence, form.limits.under(&limits.engines)) {
         (Some(claim), EvidenceKind::Exact, ProbabilisticLimits::Exact(exact)) => Some(
             ProbabilityWork::Exact(crate::exact_probabilistic::ProductRequest {
@@ -2166,7 +2166,7 @@ fn names_other_occurrence(graph: &fsl_semantics::CheckedGraph, claim: &Occurrenc
             .probabilistic_model()
             .claims()
             .iter()
-            .filter_map(|checked| checked.occurrence())
+            .filter_map(|checked| checked.facts().occurrence())
             .filter(|checked| checked.node() == claim.node())
     };
     (temporal().next().is_some() && !temporal().any(|clause| clause.claim() == claim.origin()))

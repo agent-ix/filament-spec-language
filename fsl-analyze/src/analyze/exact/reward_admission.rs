@@ -498,7 +498,7 @@ pub(super) fn reward_objective(
             .ok_or(ProbabilityDocumentError::Unsupported)?
             .package();
         let occurrence = claim
-            .occurrence()
+            .facts().occurrence()
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         let read = package
             .package()

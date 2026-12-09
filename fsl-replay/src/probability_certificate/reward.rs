@@ -134,8 +134,6 @@ pub(super) fn objective(
             .package_owner()
             .ok_or(ProbabilityDocumentError::Unsupported)?
             .package();
-        // gap: a package-route system keeps no claim facts, so the claim has
-        // no occurrence here (see `claim_facts`).
         let occurrence = super::claim_occurrence(system, claim)
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         let read = package

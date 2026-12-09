@@ -271,12 +271,12 @@ pub fn reduce_quantile(
 /// [`StatisticalRefusal::EveryScheduler`], [`StatisticalRefusal::ExactOnlyForm`]
 /// or [`StatisticalRefusal::MissingConfidence`].
 pub fn require_statistical(claim: fsl_replay::ClaimRef<'_>) -> Result<(), StatisticalRefusal> {
-    if !claim.exact_only() {
+    if !fsl_semantics::check::claim_exact_only(claim.claim()) {
         return Ok(());
     }
     Err(if claim.scheduler() == ProbScheduler::Every {
         StatisticalRefusal::EveryScheduler
-    } else if claim.exact_only_form() {
+    } else if fsl_semantics::check::claim_exact_only_form(claim.claim()) {
         StatisticalRefusal::ExactOnlyForm
     } else {
         StatisticalRefusal::MissingConfidence

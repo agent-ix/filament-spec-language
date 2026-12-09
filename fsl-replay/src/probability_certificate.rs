@@ -1876,16 +1876,15 @@ pub(crate) fn probabilistic_claim_identity(
     ))
 }
 
-/// The facts the checked graph keeps beside the source claims `system`
-/// evaluates, in claim order; empty when `system` holds no source package.
-// gap: a package-route system keeps no claim facts (fsl-eval drops the facts
-// `package_probabilistic_model` returns), so its claims bind to no item.
+/// The facts the checker keeps beside the source claims `system` evaluates,
+/// in claim order.
 pub(crate) fn claim_facts<'a>(
     system: &'a ModelSystem<'_>,
 ) -> &'a [fsl_semantics::source::ClaimFacts] {
     system
-        .source_package()
-        .map_or(&[], |package| package.graph().probabilistic_facts().claims())
+        .input()
+        .probabilistic_facts()
+        .map_or(&[], |facts| facts.claims())
 }
 
 /// The occurrence of source claim `claim` of `system`.
@@ -1894,9 +1893,13 @@ pub(crate) fn claim_occurrence<'a>(
     claim: &CheckedProbabilisticClaim,
 ) -> Option<&'a filament_semantic_value::provenance::OccurrenceKey> {
     system
-        .source_package()
-        .and_then(|package| crate::source_facts::probabilistic_claim_facts(package.graph(), claim))
-        .and_then(fsl_semantics::source::ClaimFacts::occurrence)
+        .input()
+        .source_probabilistic?
+        .claims()
+        .iter()
+        .zip(claim_facts(system))
+        .find(|(candidate, _)| *candidate == claim)
+        .and_then(|(_, facts)| facts.occurrence())
 }
 
 fn bind_claim<'a>(

@@ -126,16 +126,16 @@ impl<'c> Plan<'c> {
             ProbForm::Probability {
                 event: Event::Compare { measure, bound },
                 ..
-            } => Self::of_measure(measure, threshold(bound), claim.span)?,
+            } => Self::of_measure(measure, threshold(bound), claim.facts().span())?,
             ProbForm::Quantile {
                 measure,
                 threshold: bound,
                 ..
-            } => Self::of_measure(measure, threshold(bound), claim.span)?,
+            } => Self::of_measure(measure, threshold(bound), claim.facts().span())?,
             ProbForm::MeanOfFraction { fraction, .. } => (
                 Self::Bounded(fsl_eval::probabilistic::MeasurePlan::Fraction {
                     window: fraction.window(),
-                    weight: reward_weight(fraction.weight().as_ref(), claim.span)?,
+                    weight: reward_weight(fraction.weight().as_ref(), claim.facts().span())?,
                 }),
                 vec![role(PredicateRole::Target, &fraction.predicate())],
             ),

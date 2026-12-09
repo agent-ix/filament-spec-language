@@ -172,7 +172,7 @@ pub(super) fn item<'a>(
             let Some(claim) = probabilistic
                 .claims()
                 .iter()
-                .find(|claim| claim.occurrence() == Some(&occurrence))
+                .find(|claim| claim.facts().occurrence() == Some(&occurrence))
             else {
                 return super::super::super::EngineReport::Refused(
                     super::super::super::Refusal::Failed(super::super::super::items::BROKEN),

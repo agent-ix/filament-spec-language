@@ -1234,7 +1234,7 @@ fn unsupported_graph_failure(
         let Some(claim) = claim else {
             return Some(not_yet(NOT_YET));
         };
-        let Some(occurrence) = claim.occurrence() else {
+        let Some(occurrence) = claim.facts().occurrence() else {
             return Some(broken());
         };
         let Ok(locus) = fsl_replay::claim_locus_wire(occurrence) else {

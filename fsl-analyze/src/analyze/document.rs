@@ -2013,7 +2013,7 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
             .probabilistic_model()
             .claims()
             .iter()
-            .filter_map(|claim| Some((claim.name().clone(), claim.occurrence()?.node().clone()))),
+            .filter_map(|claim| Some((claim.name().clone(), claim.facts().occurrence()?.node().clone()))),
     );
     // FR-1044: a component composition is named by its declared name.
     names.extend(
@@ -2848,9 +2848,9 @@ fn resolve_one_at_occurrence(
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|checked| checked.occurrence() == Some(&claim));
+            .find(|checked| checked.facts().occurrence() == Some(&claim));
         let default_evidence = match checked {
-            Some(checked) if checked.exact_only() => EvidenceKind::Exact,
+            Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => EvidenceKind::Exact,
             _ => EvidenceKind::Statistical,
         };
         let long_run = checked.is_some_and(|checked| {
@@ -2924,7 +2924,7 @@ fn resolve_one_at_occurrence(
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|checked| checked.occurrence() == Some(&claim))
+            .find(|checked| checked.facts().occurrence() == Some(&claim))
             .map(|checked| {
                 ExtentClassification::of(checked.requirements(claim.node().clone()).extent())
             })

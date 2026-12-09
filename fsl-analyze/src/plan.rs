@@ -839,7 +839,7 @@ impl Execution<'_> {
                     .claims()
                     .iter()
                     .any(|claim| {
-                        claim.occurrence() == Some(&key)
+                        claim.facts().occurrence() == Some(&key)
                             && matches!(
                                 claim.form(),
                                 filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }

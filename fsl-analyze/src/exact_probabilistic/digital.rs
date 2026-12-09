@@ -120,9 +120,9 @@ pub(super) fn build<'s, 'a>(
         && matches!(built, ProbBuild::Built(_))
     {
         return Err(ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.timed_form_member_path(),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
         });
     }
     Ok(built)
@@ -342,9 +342,9 @@ fn configured_with_starts<'s, 'a, 'c>(
     let symbolic_elapsed = symbolic_elapsed_claim(system, claim);
     if symbolic_elapsed && timed.carries_clocks() {
         return Err(ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.timed_form_member_path(),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
         });
     }
     let lattice_elapsed = symbolic_elapsed && super::route::every_delay_given(system, claim);
@@ -1298,9 +1298,9 @@ fn window_reward(
             let node = unit
                 .declared_key()
                 .ok_or_else(|| ProductRefusal::TimedFormShape {
-                    span: claim.span,
-                    claim: claim.occurrence().cloned(),
-                    member: claim.timed_form_member_path(),
+                    span: claim.facts().span(),
+                    claim: claim.facts().occurrence().cloned(),
+                    member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
                 })?;
             json!([
                 "declared",
@@ -1329,14 +1329,14 @@ impl<'c> Form<'c> {
     #[implements("FR-204-AC-58")]
     fn of(claim: fsl_replay::ClaimRef<'c>) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.timed_form_member_path(),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
         };
         let shape_at = |chain: &[usize]| ProductRefusal::TimedFormShape {
-            span: claim.span,
-            claim: claim.occurrence().cloned(),
-            member: claim.formula_member_path(chain),
+            span: claim.facts().span(),
+            claim: claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::formula_member_path(claim.facts(), chain),
         };
         if let Some(window) = window_form(claim) {
             return Ok(Self::Window(Box::new(window)));
@@ -2997,9 +2997,9 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         if !equal {
             return Err(ProductRefusal::TimedFormShape {
-                span: self.claim.span,
-                claim: self.claim.occurrence().cloned(),
-                member: self.claim.timed_form_member_path(),
+                span: self.claim.facts().span(),
+                claim: self.claim.facts().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(self.claim.claim(), self.claim.facts()),
             }
             .into());
         }
@@ -3043,9 +3043,9 @@ impl<'c> Builder<'_, '_, 'c> {
 
     fn source_premise_refusal(&self) -> Halt {
         ProductRefusal::TimedFormShape {
-            span: self.claim.span,
-            claim: self.claim.occurrence().cloned(),
-            member: self.claim.timed_form_member_path(),
+            span: self.claim.facts().span(),
+            claim: self.claim.facts().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(self.claim.claim(), self.claim.facts()),
         }
         .into()
     }
@@ -4468,9 +4468,9 @@ impl<'c> Builder<'_, '_, 'c> {
                     }
                     if self.symbolic_elapsed && !step.carries().is_empty() {
                         return Err(ProductRefusal::TimedFormShape {
-                            span: self.claim.span,
-                            claim: self.claim.occurrence().cloned(),
-                            member: self.claim.timed_form_member_path(),
+                            span: self.claim.facts().span(),
+                            claim: self.claim.facts().occurrence().cloned(),
+                            member: fsl_semantics::check::timed_form_member_path(self.claim.claim(), self.claim.facts()),
                         }
                         .into());
                     }
@@ -4689,9 +4689,9 @@ impl<'c> Builder<'_, '_, 'c> {
                     .any(|place| !self.timed.live(place, &state.model)))
         {
             return Err(ProductRefusal::TimedFormShape {
-                span: self.claim.span,
-                claim: self.claim.occurrence().cloned(),
-                member: self.claim.timed_form_member_path(),
+                span: self.claim.facts().span(),
+                claim: self.claim.facts().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(self.claim.claim(), self.claim.facts()),
             }
             .into());
         }
