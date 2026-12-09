@@ -237,7 +237,6 @@ fn positive(chain: &Chain) -> Value {
 #[trace("FSpec-TC-983", "FSpec-FR-489-AC-1")]
 #[trace("FSpec-TC-985", "FSpec-FR-491-AC-1")]
 #[test]
-#[ignore = "QSL-4360: stale composition result fixture fails strict assumption-key reconciliation"]
 fn a_discharged_producer_consumer_composition_settles_proved_with_its_discharge_record() {
     let world = World::new();
     let chain = world.chain("assume-guarantee", CASE_ONE_MEMBERS);
@@ -260,7 +259,6 @@ fn a_discharged_producer_consumer_composition_settles_proved_with_its_discharge_
 #[trace("TC-1330", "FR-530-AC-2")]
 #[trace("FSpec-TC-983", "FSpec-FR-489-AC-2")]
 #[test]
-#[ignore = "QSL-4360: stale composition result fixture fails strict assumption-key reconciliation"]
 fn a_guarantee_of_another_subject_clause_kind_or_package_leaves_the_slot_undischarged() {
     let world = World::new();
     let chain = world.chain("assume-guarantee", CASE_ONE_MEMBERS);
@@ -367,7 +365,6 @@ fn an_absent_peer_interface_refutes_the_composition_with_its_full_slot_list() {
 /// `weaker`; supplying the constraint removes the mismatch.
 #[trace("TC-1330", "FR-530-AC-9")]
 #[test]
-#[ignore = "QSL-4360: stale composition result fixture fails strict assumption-key reconciliation"]
 fn a_peer_guarantee_conditional_on_unsupplied_fairness_is_weaker() {
     let world = World::new();
     let members = "guarantee Producer::Sends; guarantee Consumer::Done; \
@@ -437,7 +434,6 @@ fn only_a_declared_peer_is_an_assumption_of_the_slot_key() {
 /// interface is never a mismatch (FSpec FR-492 "Interface mismatch").
 #[trace("TC-1330", "FR-530-AC-9")]
 #[test]
-#[ignore = "QSL-4360: stale composition result fixture fails strict assumption-key reconciliation"]
 fn a_supplied_result_that_does_not_prove_a_declared_interface_is_not_a_mismatch() {
     let world = World::new();
     let chain = world.chain("assume-guarantee", CASE_ONE_MEMBERS);
@@ -454,7 +450,6 @@ fn a_supplied_result_that_does_not_prove_a_declared_interface_is_not_a_mismatch(
 /// from a trusted fold; a certified fold is unchanged.
 #[trace("TC-3240", "FR-1052-AC-12")]
 #[test]
-#[ignore = "QSL-4360: stale composition result fixture fails strict assumption-key reconciliation"]
 fn require_certified_withholds_a_trusted_planner_result() {
     let world = World::new();
     let chain = world.chain("assume-guarantee", CASE_ONE_MEMBERS);
@@ -507,7 +502,6 @@ fn require_certified_withholds_a_trusted_planner_result() {
 #[trace("TC-1330", "FR-530-AC-6")]
 #[trace("FSpec-TC-983", "FSpec-FR-489-AC-5")]
 #[test]
-#[ignore = "QSL-4360: stale composition result fixture fails strict assumption-key reconciliation"]
 fn each_outcome_keeps_its_own_trust_basis_and_extent() {
     let world = World::new();
     let chain = world.chain("assume-guarantee", CASE_ONE_MEMBERS);
@@ -613,7 +607,6 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
 #[trace("TC-1330", "FR-530-AC-7")]
 #[trace("FSpec-TC-983", "FSpec-FR-489-AC-10")]
 #[test]
-#[ignore = "QSL-4360: stale composition result fixture fails strict assumption-key reconciliation"]
 fn a_discharge_record_is_admitted_against_the_pool_and_discharges_only_a_proved_result() {
     let world = World::new();
     let chain = world.chain("assume-guarantee", CASE_ONE_MEMBERS);
