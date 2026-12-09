@@ -19,7 +19,7 @@ mod command_harness;
 pub(crate) mod examples;
 #[path = "negotiation.rs"]
 pub(crate) mod negotiation;
-#[path = "../support/mod.rs"]
+#[path = "../support/run_support.rs"]
 pub(crate) mod support;
 
 mod clock_derivation;

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Single integration-test binary. Every module below was
+//! The root crate's main integration-test binary (`it`); `request_binary.rs`
+//! (`it_request`) and `handoff_binary.rs` (`it_handoff`) hold the rest, and
+//! every integration test binary stays under 60,000 lines (NFR-145). Every
+//! module below was
 //! formerly its own `tests/<name>.rs` cargo test target, statically linking
 //! the whole `filament-spec-language` crate plus its dependencies on its own
 //! (measured, #306: 426 test executables across 109 targets took 106.6 GiB
@@ -15,7 +18,8 @@
 //! (`DeclarationKey::fixture`, `ReaderAuthority::fixture` and friends) reach
 //! them through this crate's `fsl-semantics` dev-dependency, which enables
 //! that crate's `test-support` feature in every test build, so no
-//! `mod` line here is feature-gated. The integration tests that exercise
+//! `mod` line here is feature-gated (the `checked-handoff` modules are the
+//! `it_handoff` binary). The integration tests that exercise
 //! only layer 3 live in `fsl-semantics/tests/it/`.
 //!
 //! No test here needs its own process. There is no `trybuild` compile-fail
