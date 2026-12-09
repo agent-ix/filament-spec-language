@@ -2,7 +2,7 @@
 //! FR-248's settlement of EN-7's outcome: the checker's recomputation gates
 //! every claimed verdict, and an owned stop is retained without copying.
 
-use super::{settle_analyzed, ClosedFormRetentionError};
+use super::{settle_analyzed, stopped_outcome, ClosedFormRetentionError};
 use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use fsl_replay::{
@@ -90,6 +90,15 @@ fn retaining_denial_returns_original_native_cause() {
         matches!(failure, OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested > 0)
     );
     assert_eq!(output.output_bytes(), 0);
+}
+
+#[test]
+#[trace("FSpec-FR-331-AC-87")]
+fn non_incomplete_retention_terminal_is_returned_as_typed_error() {
+    assert!(matches!(
+        stopped_outcome(TerminalValue::Refuted),
+        Err(TerminalValue::Refuted)
+    ));
 }
 
 #[test]
