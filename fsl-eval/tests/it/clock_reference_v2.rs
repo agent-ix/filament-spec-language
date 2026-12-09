@@ -668,7 +668,7 @@ fn capture(
         .protocol_node_keys("Places")
         .expect("protocol keys");
     let binder = keys
-        .binders
+        .binders()
         .iter()
         .find(|binder| binder.name == "call")
         .expect("owner binder");
@@ -689,7 +689,7 @@ fn capture(
         observation: Some(&observation),
     };
     let slot = ProtocolSlot {
-        node: keys.clause.clone().expect("protocol root"),
+        node: keys.clause().clone().expect("protocol root"),
         member: "captures".to_owned(),
         index: Some(index),
     };
@@ -903,13 +903,13 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
         .with_call_model(&checked.packages, ModelNormalizationLimits::default());
     let keys = package.graph().protocol_node_keys("Places").expect("keys");
     let binder = &keys
-        .binders
+        .binders()
         .iter()
         .find(|binder| binder.name == "chosen")
         .expect("Clock DATA binder")
         .node;
     let slot = ProtocolSlot {
-        node: keys.clause.clone().expect("protocol"),
+        node: keys.clause().clone().expect("protocol"),
         member: "captures".to_owned(),
         index: Some(4),
     };
@@ -1025,14 +1025,14 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
     );
     let keys = package.graph().protocol_node_keys("Places").expect("keys");
     let binder = keys
-        .binders
+        .binders()
         .iter()
         .find(|binder| binder.name == "chosen")
         .expect("Clock DATA binder")
         .node
         .clone();
     let slot = ProtocolSlot {
-        node: keys.clause.clone().expect("protocol root"),
+        node: keys.clause().clone().expect("protocol root"),
         member: "captures".to_owned(),
         index: Some(4),
     };
@@ -1615,13 +1615,13 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
         .protocol_node_keys("Places")
         .expect("protocol keys");
     let binder = &keys
-        .binders
+        .binders()
         .iter()
         .find(|binder| binder.name == "chosen")
         .expect("Clock DATA binder")
         .node;
     let slot = ProtocolSlot {
-        node: keys.clause.clone().expect("protocol root"),
+        node: keys.clause().clone().expect("protocol root"),
         member: "captures".to_owned(),
         index: Some(4),
     };
@@ -2386,14 +2386,14 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
     let row_value = |state: &_, name: &str| {
         let field = key(QUEUE, &format!("Queue/{name}"));
         let expression = &queue
-            .fields
+            .fields()
             .iter()
             .find(|row| row.field == field)
             .unwrap_or_else(|| {
                 panic!(
                     "aggregate row {name} not found among {:?}",
                     queue
-                        .fields
+                        .fields()
                         .iter()
                         .map(|row| &row.field)
                         .collect::<Vec<_>>()

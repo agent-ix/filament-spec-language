@@ -590,7 +590,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("Even workload");
     let mut seen = BTreeMap::new();
@@ -732,7 +732,7 @@ fn timed_sample_stops_at_its_transition_budget() {
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("Even workload");
     assert!(matches!(
@@ -781,7 +781,7 @@ fn timed_sampling_refuses_a_free_delay_race() {
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("Even workload");
     let scheduler_choice = (0..512)
@@ -1717,7 +1717,7 @@ protocol Gate using p over (input: M::Call) on origin {
     };
     let binder = graph
         .protocol_node_keys("Gate")
-        .and_then(|keys| keys.binders.iter().find(|binder| binder.name == "tally"))
+        .and_then(|keys| keys.binders().iter().find(|binder| binder.name() == "tally"))
         .expect("actual checked binder");
     let actual: Vec<_> = required
         .domains
@@ -1731,14 +1731,14 @@ protocol Gate using p over (input: M::Call) on origin {
         [
             (
                 DomainKey::Node {
-                    node: binder.node.clone(),
+                    node: binder.node().clone(),
                     path: vec![0]
                 },
                 DomainKind::Integer
             ),
             (
                 DomainKey::Node {
-                    node: binder.node.clone(),
+                    node: binder.node().clone(),
                     path: vec![1]
                 },
                 DomainKind::Integer
