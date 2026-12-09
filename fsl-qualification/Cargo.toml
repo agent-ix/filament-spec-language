@@ -58,3 +58,7 @@ missing_docs = "warn"
 
 [lints.clippy]
 all = "deny"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

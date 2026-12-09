@@ -26,7 +26,6 @@ fsl-replay = { path = "../fsl-replay" }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 filament-checked = { workspace = true }
 filament-contract-model = { workspace = true }
-filament-observation = { workspace = true, features = ["test-support"] }
 filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
