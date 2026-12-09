@@ -213,6 +213,8 @@ pub struct ModelCheckInput<'a> {
     /// the source route. Package claims are projected from admitted nodes;
     /// package reward bodies are read from provider projections instead.
     pub source_probabilistic: Option<&'a SourceProbabilisticModel>,
+    /// The source facts beside `probabilistic`'s claims, in claim order.
+    probabilistic_facts: Option<&'a fsl_semantics::source::ProbabilisticModelFacts>,
     /// The state clauses, in the package's order.
     pub state_clauses: Vec<StateClauseEntry>,
     /// The `terminal` declarations (FR-411), or the refusal of their
@@ -259,6 +261,11 @@ pub type ReferenceBudget = (
 );
 
 impl<'a> ModelCheckInput<'a> {
+    /// The facts beside the claims of the probabilistic model, when the route has one.
+    pub fn probabilistic_facts(&self) -> Option<&'a fsl_semantics::source::ProbabilisticModelFacts> {
+        self.probabilistic_facts
+    }
+
     /// The original checked identity of a selectable current-state constraint.
     pub fn constraint_node(&self, name: &str) -> Option<NodeKey> {
         self.state_clauses
@@ -322,6 +329,7 @@ impl<'a> ModelCheckInput<'a> {
             time_sources: graph.time_sources(),
             probabilistic: graph.probabilistic_model(),
             source_probabilistic: Some(graph.probabilistic_model()),
+            probabilistic_facts: Some(graph.probabilistic_facts()),
             state_clauses: graph
                 .state_clauses()
                 .iter()
@@ -931,6 +939,7 @@ pub struct PackageModelInput<'p> {
     operations: OperationTable,
     probabilistic: CheckedProbabilisticModel,
     source_probabilistic: SourceProbabilisticModel,
+    probabilistic_facts: fsl_semantics::source::ProbabilisticModelFacts,
     rewards: PackageRewards,
     terminals: Vec<fsl_package::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
@@ -1301,7 +1310,7 @@ impl<'p> PackageModelInput<'p> {
                 }
             }
         }
-        let (source_probabilistic, source_probabilistic_facts) =
+        let (source_probabilistic, probabilistic_facts) =
             package_probabilistic_model(&model, &operations, &probabilistic_nodes, claim_forms)
                 .map_err(PendingPackageForm::Probabilistic)?;
         let (timed_models, time_sources) = if timed_trace {
@@ -1363,6 +1372,7 @@ impl<'p> PackageModelInput<'p> {
             operations,
             probabilistic,
             source_probabilistic,
+            probabilistic_facts,
             rewards,
             state_clauses,
             terminals,
@@ -1792,6 +1802,7 @@ impl<'p> PackageModelInput<'p> {
             time_sources: &self.time_sources,
             probabilistic: &self.probabilistic,
             source_probabilistic: Some(&self.source_probabilistic),
+            probabilistic_facts: Some(&self.probabilistic_facts),
             state_clauses: self.state_clauses.clone(),
             terminals: Ok(self
                 .terminals
