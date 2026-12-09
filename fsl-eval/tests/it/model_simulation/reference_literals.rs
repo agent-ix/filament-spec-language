@@ -59,7 +59,7 @@ fn hyper_fixture(
     .expect("the unit assembles");
     let mut checked = check_hyper_clauses(&declarations);
     let clause = match checked.pop() {
-        Some(Ok(CheckedHyper::Behaviours(clause))) if checked.is_empty() => *clause,
+        Some(Ok(CheckedHyper::Behaviours(clause))) if checked.is_empty() => (*clause).0,
         other => panic!("one checked hyper clause: {other:?}"),
     };
     (super::world_with_level_bound(operations, "", 5), clause)
@@ -85,7 +85,7 @@ fn a_fixed_reference_literal_is_constant_in_hyper_evaluation() {
     // so True requires the fixed literal branch.
     let body = "always holds(c.value @ a <= 3 or c.value @ b <= 3 or c = M::Counter#\"a\")";
     let (mut world, clause) = hyper_fixture(body, Vec::new());
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let start_a = world.start("reference-literal-fixed-a", &[Obj("a", 4, 0, None)]);
     let start_b = world.start("reference-literal-fixed-b", &[Obj("a", 5, 0, None)]);
     let system_a = system(&world, vec![start_a], &["a", "b"], UNLIMITED);
@@ -136,7 +136,7 @@ fn a_created_reference_literal_uses_its_indexed_hyper_component() {
         "always holds((deref(M::Counter#\"b\").value) @ a = c.value @ b)",
     ] {
         let (mut world, clause) = hyper_fixture(body, vec![spawn.clone()]);
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let start = world.start("reference-literal-created", &[Obj("a", 0, 0, None)]);
         let system = system(&world, vec![start], &["a", "b"], UNLIMITED);
         let letters =

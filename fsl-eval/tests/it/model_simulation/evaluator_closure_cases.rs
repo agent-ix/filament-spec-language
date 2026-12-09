@@ -8,7 +8,7 @@ use fsl_eval::value::{
     evaluate_state_predicate, evaluate_terminal_predicate, CheckedPackageEvaluation,
 };
 use fsl_foundation::QualifiedName;
-use fsl_semantics::check::TerminalDeclaration;
+use filament_checked::model::terminal::TerminalDeclaration;
 use fsl_semantics::model::observation::{AdmittedObservations, SelfKind};
 
 #[test]
@@ -49,19 +49,21 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
         else {
             panic!("the authored terminal predicate is retained");
         };
-        let (_, target) = world
-            .package
-            .graph()
-            .state_graph_claim("One")
-            .expect("the authored claim checks")
-            .node_predicates();
+        let (_, target) = fsl_semantics::source::node_predicates(
+            world
+                .package
+                .graph()
+                .state_graph_claim("One")
+                .expect("the authored claim checks")
+                .form(),
+        );
         let predicate = target
             .predicate_body()
             .expect("the target has a checked body");
         let mut terminal_meter = Meter::new(UNLIMITED);
         let terminal = evaluate_terminal_predicate(
             &world.package,
-            &terminal.evaluator_view(),
+            terminal,
             &current.environment,
             Some(reference.clone()),
             &mut terminal_meter,
@@ -83,7 +85,8 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
                 .graph()
                 .state_clause("OneNow")
                 .unwrap()
-                .identity(),
+                .identity()
+                .clone(),
             current: Some(current),
             pre: None,
             post: None,
