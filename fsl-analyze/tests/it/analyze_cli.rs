@@ -1036,19 +1036,26 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
     )
     .expect("the conforming recording has a covering prefix");
     ws.write("recording.json", recording.to_string().as_bytes());
-    let item = crate::recording_fixture::complete_item(
-        json!({"claim": "Flow", "kind": "global-conformance",
-            "recording": {"authority": "test", "identity": "recording"}}),
-        crate::recording_fixture::litmus_root(&unit, "Flow", "Core", "cores", "core"),
-        instance,
-        Some(crate::recording_fixture::litmus_subject(
-            &unit, "Flow", "cores", "core",
-        )),
-    );
-    let mut documents: Vec<Value> = (0..crate::litmus::Documents::new().snapshots.len())
-        .map(|n| json!({"file": format!("snapshot-{n}.json")}))
-        .collect();
-    documents.push(json!({"file": "recording.json", "identity": {
+    let selected = |identity: &str| {
+        crate::recording_fixture::complete_item(
+            json!({"claim": "Flow", "kind": "global-conformance",
+                "recording": {"authority": "test", "identity": identity}}),
+            crate::recording_fixture::litmus_root(&unit, "Flow", "Core", "cores", "core"),
+            instance.clone(),
+            Some(crate::recording_fixture::litmus_subject(
+                &unit, "Flow", "cores", "core",
+            )),
+        )
+    };
+    let item = selected("recording");
+    let documents_with = |recording: Value| {
+        let mut documents: Vec<Value> = (0..crate::litmus::Documents::new().snapshots.len())
+            .map(|n| json!({"file": format!("snapshot-{n}.json")}))
+            .collect();
+        documents.push(recording);
+        documents
+    };
+    let documents = documents_with(json!({"file": "recording.json", "identity": {
         "authority": "test", "identity": "recording"
     }}));
     let run = analyze(&litmus_request(
@@ -1099,9 +1106,8 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
     let declared_run = analyze(&litmus_request(
         &declared_ws,
         &order_protocol(true),
-        json!({"items": [{"claim": "Flow", "kind": "global-conformance",
-                   "recording": {"authority": "test", "identity": "recording"}}],
-         "documents": [{"file": "recording.json"}]}),
+        json!({"items": [selected("recording")],
+         "documents": documents_with(json!({"file": "recording.json"}))}),
     ));
     let declared_item = declared_run.item(0);
     assert_eq!(label(&declared_item), "proved", "{declared_item}");
@@ -1117,11 +1123,10 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
     let other_run = analyze(&litmus_request(
         &other_ws,
         &order_protocol(true),
-        json!({"items": [{"claim": "Flow", "kind": "global-conformance",
-                  "recording": {"authority": "test", "identity": "other"}}],
-        "documents": [{"file": "recording.json", "identity": {
+        json!({"items": [selected("other")],
+        "documents": documents_with(json!({"file": "recording.json", "identity": {
             "authority": "test", "identity": "other"
-        }}]}),
+        }}))}),
     ));
     let other_item = other_run.item(0);
     assert_eq!(label(&other_item), "proved", "{other_item}");
@@ -1144,15 +1149,14 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
         let declined = analyze(&litmus_request(
             &declined_ws,
             &order_protocol(true),
-            json!({"items": [{"claim":"Flow", "kind":"global-conformance",
-                "recording":{"authority":"test", "identity":"admitted"}}],
-                "documents":[{"file":"recording.json", "identity":{"authority":"test", "identity":"admitted"}}]}),
+            json!({"items": [selected("admitted")],
+                "documents": documents_with(json!({"file":"recording.json", "identity":{"authority":"test", "identity":"admitted"}}))}),
         ));
         let declined_item = declined.item(0);
         assert_eq!(label(&declined_item), "declined", "{declined_item}");
         assert_eq!(declined_item["record"]["settled_by"], "result");
         assert_eq!(
-            declined_item["recording"],
+            declined_item["request"]["recording"],
             json!({"authority":"test", "identity":"admitted"})
         );
         for absent in ["obligations", "closure", "global", "replay"] {

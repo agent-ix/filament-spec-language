@@ -80,7 +80,13 @@ fn conformance(name: &str, unit: &str, members: Value, documents: &[(&str, Value
                     crate::recording_fixture::workflow_instance(),
                     &[],
                 )
-                .unwrap_or_else(|_| {
+                .unwrap_or_else(|none| {
+                    // Only a recording the model cannot cover is assessed raw, and
+                    // it is declined `incomplete-input` with its rows kept.
+                    assert!(
+                        matches!(none, crate::recording_fixture::NoPrefix::Exhausted { .. }),
+                        "{name}: no covering native prefix: {none:?}"
+                    );
                     crate::recording_fixture::complete_origin_document(
                         document.clone(),
                         crate::recording_fixture::workflow_instance(),

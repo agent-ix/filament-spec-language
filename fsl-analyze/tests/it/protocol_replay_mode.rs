@@ -722,13 +722,25 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
                 "registration":registration
             }, "occurrence":{"path":[],"ordinal":ordinal}})
     };
+    // The request analyzes the body as the unit `analyze-unit`, so the recording
+    // names the definition under that package.
+    let mut definition = fsl_foundation::node_wire::node_key_to_json(
+        checked
+            .graph()
+            .protocol_node_keys("Pay")
+            .and_then(|keys| keys.compensations.get(&0))
+            .expect("the first compensation definition key"),
+    )
+    .expect("the definition key is a wire node");
+    definition["package"] = json!("analyze-unit");
     let attempt = |identity: &str, retry_of: Option<&str>| {
         let mut keys = json!({"compensation_attempt":identity,"registration":"r-1"});
         if let Some(retry_of) = retry_of {
             keys["retry_of"] = json!(retry_of);
         }
         json!({"kind":"compensation-attempt", "node":"Pay::Main::Paid", "role":"w",
-            "instance": workflow_key(), "keys":keys, "outcome":"successful"})
+            "instance": workflow_key(), "keys":keys, "outcome":"successful",
+            "evidence": {"definition": definition}})
     };
     let observations = json!([
         effect("business-1", "r-1", 0),
@@ -764,7 +776,8 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
     let entry = json!({"file":"recording.json","identity":recording_identity()});
     let scopes = [
         ("max_compensation_definitions", definitions),
-        ("max_compensation_registrations", 2),
+        // One registration per (definition, effect registration) pair of the shared effect.
+        ("max_compensation_registrations", 2 * definitions),
         ("max_compensation_order_nodes", order_nodes),
         ("max_compensation_order_edges", order_edges),
         ("max_compensation_attempts", 2),
@@ -816,16 +829,15 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
     for (index, (name, ceiling)) in scopes.iter().enumerate() {
         let batch = run.item(index);
         let incremental = run.item(index + scopes.len());
-        // The two `Refund` templates share one effect, so the evidence-less
-        // attempts of this recording are ambiguous between them and no
-        // prefix is assessed; the exact ceiling must still never be the
-        // refusal.
-        for (kind, item) in [("batch", &batch), ("incremental", &incremental)] {
-            assert_ne!(
-                item["record"]["cause"]["kind"], "limit-reached",
-                "exact {name} ceiling, {kind}: {item}"
-            );
-        }
+        assert_ne!(label(&batch), "incomplete", "exact {name} ceiling: {batch}");
+        let prefixes = incremental["prefixes"]
+            .as_array()
+            .unwrap_or_else(|| panic!("incremental {name} prefixes: {incremental}"));
+        assert_eq!(
+            prefixes.last().expect("final prefix")["obligations"],
+            batch["obligations"],
+            "incremental/batch {name}: {incremental}"
+        );
 
         let over = run.item(index + 2 * scopes.len());
         assert_eq!(label(&over), "incomplete", "one over {name}: {over}");
