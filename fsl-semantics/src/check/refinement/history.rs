@@ -36,7 +36,7 @@ use filament_checked::key::DeclarationKey;
 
 /// One concrete operation's update of a history field, resolved.
 #[derive(Debug)]
-pub struct HistoryUpdateDraft {
+pub(crate) struct HistoryUpdateDraft {
     /// The concrete operation.
     pub operation: DeclarationKey,
     /// The new value over the step: `self` is the receiver, then the
@@ -47,7 +47,7 @@ pub struct HistoryUpdateDraft {
 /// `history C::T.field : Type = initial { on C::T::op : e; ... }`, resolved
 /// (FR-138 `HistoryRowDraft`).
 #[derive(Debug)]
-pub struct HistoryRowDraft {
+pub(crate) struct HistoryRowDraft {
     /// The concrete object type the field is added to.
     pub object_type: DeclarationKey,
     /// The field's name.

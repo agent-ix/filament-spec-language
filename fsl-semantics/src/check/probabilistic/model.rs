@@ -493,7 +493,7 @@ pub(crate) fn evaluation_location(declared: usize) -> Location {
 }
 
 /// The location of the declaration at `declared`.
-pub(crate) fn declaration_location(declared: usize) -> Location {
+pub fn declaration_location(declared: usize) -> Location {
     site_location(declared, Site::Declaration)
 }
 
