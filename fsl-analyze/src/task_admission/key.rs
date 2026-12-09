@@ -26,7 +26,7 @@ pub(crate) fn live_job_rank(jobs: &[LiveJob], position: usize) -> Option<u64> {
 
 /// FSpec FR-418's task-product state key `s`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TaskProductKey {
+pub(crate) struct TaskProductKey {
     source: StateKey,
     control: TaskSchedulerControl,
 }
@@ -41,7 +41,7 @@ impl TaskProductKey {
     /// [`TaskProductKeyRefusal`] when the control's jobs, queue or changes
     /// are not a consistent finite renaming.
     #[implements("FSpec-FR-418-AC-13")]
-    pub fn new(
+    pub(crate) fn new(
         source: StateKey,
         mut control: TaskSchedulerControl,
     ) -> Result<Self, TaskProductKeyRefusal> {
@@ -124,12 +124,12 @@ impl TaskProductKey {
     }
 
     /// The source model state's key.
-    pub fn source(&self) -> &StateKey {
+    pub(crate) fn source(&self) -> &StateKey {
         &self.source
     }
 
     /// The scheduler control.
-    pub fn control(&self) -> &TaskSchedulerControl {
+    pub(crate) fn control(&self) -> &TaskSchedulerControl {
         &self.control
     }
 
@@ -142,7 +142,7 @@ impl TaskProductKey {
     /// [`TaskProductKeyRefusal::Transition`] when a transition identity has
     /// no canonical spelling.
     #[implements("FSpec-FR-418-AC-12", "FSpec-FR-418-AC-13")]
-    pub fn octets(&self) -> Result<StateKey, TaskProductKeyRefusal> {
+    pub(crate) fn octets(&self) -> Result<StateKey, TaskProductKeyRefusal> {
         let control = &self.control;
         let key_control = TaskKeyControl {
             arrivals: control
@@ -196,7 +196,7 @@ impl TaskProductKey {
     ///
     /// [`TaskProductKeyRefusal::Transition`] when the octets cannot be
     /// written.
-    pub fn wire(&self) -> Result<serde_json::Value, TaskProductKeyRefusal> {
+    pub(crate) fn wire(&self) -> Result<serde_json::Value, TaskProductKeyRefusal> {
         let octets = self.octets()?;
         fsl_replay::state_key_wire(&octets).map_err(|_| TaskProductKeyRefusal::Transition)
     }

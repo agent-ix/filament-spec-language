@@ -35,8 +35,8 @@ use super::expression::read_expression;
 use super::history::history_environment;
 use fsl_replay::HistoryValues;
 
-pub use fsl_replay::refinement_data::Lifting;
-pub use fsl_replay::{
+pub(super) use fsl_replay::refinement_data::Lifting;
+pub(super) use fsl_replay::{
     EvalFailure, HiddenSlot, MappedState, MappingFailure, MappingRowRef, MappingUndetermined,
     ObjectKey, StepArgument,
 };
@@ -103,7 +103,7 @@ impl Outcomes {
     reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
 )]
 #[implements("FR-140-AC-1")]
-pub fn map_state(
+pub(crate) fn map_state(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,

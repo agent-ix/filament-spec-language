@@ -204,7 +204,7 @@ fn record_work_checkpoint(phase: ExactWorkPhase, work: &WorkScope, completed: bo
 
 /// A reproduced path set's FR-286 spelling, written where the subject's system
 /// is at hand.
-pub type ProbabilityWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
+pub(super) type ProbabilityWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
 
 /// A reproduced path set with its spelling.
 pub(crate) type SpelledWitness = (
