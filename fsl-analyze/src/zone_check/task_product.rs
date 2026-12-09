@@ -154,18 +154,8 @@ pub fn check_task_product_with_cancel(
     }
     let configured_work = limits.max_work;
     let budget = Budget::from_settings(&limits, product.source().system().meter_limits(), cancel);
-    let (preferred_refutation, preferred_work) = if product.plan().has_fixed_work_demand()
-        && product
-            .plan()
-            .task_set
-            .tasks()
-            .iter()
-            .all(|task| task.jitter().is_zero())
-    {
-        canonical_refutation(product, configured_work.min(512), &budget, cancel)?
-    } else {
-        (None, 0)
-    };
+    let (preferred_refutation, preferred_work) =
+        preferred_refutation(product, configured_work, &budget, cancel)?;
     if let Some(refutation) = preferred_refutation {
         return Ok(TaskProductSearchOutcome::Refuted(refutation));
     }
@@ -478,6 +468,28 @@ fn cancelled(cancel: &Cancel) -> TaskProductSearchOutcome {
         frontier: Vec::new(),
         expanded: 0,
         transitions: 0,
+    }
+}
+
+/// The canonical refutation tried first when every task has a fixed work
+/// demand and no jitter; otherwise nothing is tried and no work is spent.
+fn preferred_refutation(
+    product: &TaskProductSystem<'_, '_>,
+    configured_work: u64,
+    budget: &Budget,
+    cancel: &Cancel,
+) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
+    if product.plan().has_fixed_work_demand()
+        && product
+            .plan()
+            .task_set
+            .tasks()
+            .iter()
+            .all(|task| task.jitter().is_zero())
+    {
+        canonical_refutation(product, configured_work.min(512), budget, cancel)
+    } else {
+        Ok((None, 0))
     }
 }
 
