@@ -1470,7 +1470,7 @@ fn work<'a>(
                     package
                         .graph()
                         .protocol_node_keys(&protocol.name())
-                        .and_then(|keys| keys.clause().as_ref())
+                        .and_then(|keys| keys.clause())
                         == Some(item.claim.node())
                 });
                 match protocol {
@@ -1804,7 +1804,7 @@ fn work<'a>(
                 package
                     .graph()
                     .protocol_node_keys(&protocol.name())
-                    .and_then(|keys| keys.clause().as_ref())
+                    .and_then(|keys| keys.clause())
                     == Some(item.claim.node())
             });
             match protocol {

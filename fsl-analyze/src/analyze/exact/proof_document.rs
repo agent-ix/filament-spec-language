@@ -652,7 +652,7 @@ fn document(
     );
     let mut values = Vec::new();
     let rows: Vec<&ExactProbabilityValue> = if chain && subject.event.is_some() {
-        values = violated_values(&subject.graph, certificate, claim_bound(claim)?, cx)?;
+        values = violated_values(&subject.graph, certificate, claim_bound(claim.claim())?, cx)?;
         Vec::new()
     } else {
         certificate
@@ -679,7 +679,7 @@ fn document(
 }
 
 pub(super) fn claim_bound(
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Result<&Bound, ProbabilityDocumentError> {
     match &claim.form() {
         ProbForm::Reach { bound, .. } => Ok(bound),

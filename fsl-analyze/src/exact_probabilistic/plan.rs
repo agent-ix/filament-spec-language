@@ -126,16 +126,26 @@ impl<'c> Plan<'c> {
             ProbForm::Probability {
                 event: Event::Compare { measure, bound },
                 ..
-            } => Self::of_measure(measure, threshold(bound), claim.facts().span())?,
+            } => Self::of_measure(
+                measure,
+                threshold(bound),
+                claim.facts().span(),
+                elapsed_span(claim),
+            )?,
             ProbForm::Quantile {
                 measure,
                 threshold: bound,
                 ..
-            } => Self::of_measure(measure, threshold(bound), claim.facts().span())?,
+            } => Self::of_measure(
+                measure,
+                threshold(bound),
+                claim.facts().span(),
+                elapsed_span(claim),
+            )?,
             ProbForm::MeanOfFraction { fraction, .. } => (
                 Self::Bounded(fsl_eval::probabilistic::MeasurePlan::Fraction {
                     window: fraction.window(),
-                    weight: reward_weight(fraction.weight().as_ref(), claim.facts().span())?,
+                    weight: reward_weight(fraction.weight(), claim.facts().span())?,
                 }),
                 vec![role(PredicateRole::Target, &fraction.predicate())],
             ),
@@ -167,6 +177,7 @@ impl<'c> Plan<'c> {
         measure: &'c BoundedMeasure,
         threshold: &Rational,
         span: Span,
+        elapsed: Span,
     ) -> Result<(Self, Reads<'c>), PlanFault> {
         let role =
             |role, predicate: &'c CheckedPredicate| (UndefinedRead::Predicate(role), predicate);
@@ -204,13 +215,13 @@ impl<'c> Plan<'c> {
                     role(PredicateRole::Until, until),
                 ],
             ),
-            BoundedMeasure::Elapsed { span, .. } => {
-                return Err(PlanFault::TimedFormShape { span: *span });
+            BoundedMeasure::Elapsed { .. } => {
+                return Err(PlanFault::TimedFormShape { span: elapsed });
             }
             BoundedMeasure::Fraction(fraction) => (
                 Self::Bounded(fsl_eval::probabilistic::MeasurePlan::Fraction {
                     window: fraction.window(),
-                    weight: reward_weight(fraction.weight().as_ref(), span)?,
+                    weight: reward_weight(fraction.weight(), span)?,
                 }),
                 vec![role(PredicateRole::Target, &fraction.predicate())],
             ),
@@ -364,4 +375,12 @@ pub(super) fn decided(
         }
     }
     Ok(FormulaState::Running(state))
+}
+
+/// The span of the claim's `elapsed` measure, or the claim's span.
+fn elapsed_span(claim: fsl_replay::ClaimRef<'_>) -> Span {
+    claim
+        .facts()
+        .elapsed_span(0)
+        .unwrap_or_else(|| claim.facts().span())
 }

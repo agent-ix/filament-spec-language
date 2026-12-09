@@ -43,7 +43,7 @@ pub(super) fn admit(
     };
     if claim.activation().is_each()
         || !matches!(claim.scheduler(), ProbScheduler::Every)
-        || fsl_semantics::check::claim_reads_clock(claim)
+        || fsl_semantics::check::claim_reads_clock(claim.claim())
         || fairness_records::admit_fair_profile(claim).is_err()
     {
         return Err(premise());

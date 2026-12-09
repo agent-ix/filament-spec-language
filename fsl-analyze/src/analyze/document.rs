@@ -2876,7 +2876,7 @@ fn resolve_one_at_occurrence(
         package
             .graph()
             .protocol_node_keys(&protocol.name())
-            .and_then(|keys| keys.clause().as_ref())
+            .and_then(|keys| keys.clause())
             == Some(claim.node())
     });
     let protocol_deadlock = protocol_claim
@@ -3046,7 +3046,7 @@ fn resolve_one_at_occurrence(
             package
                 .graph()
                 .protocol_node_keys(&protocol.name())
-                .and_then(|keys| keys.clause().as_ref())
+                .and_then(|keys| keys.clause())
                 == Some(claim.node())
         });
         match (owner, own_subject.protocol.as_ref()) {

@@ -253,7 +253,7 @@ fn materialize_inner(
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let timed = path.key.certificate_state.is_some();
-    let measured = fsl_semantics::check::claim_bounded_measure(claim) && !timed;
+    let measured = fsl_semantics::check::claim_bounded_measure(claim.claim()) && !timed;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let mut measure_meter = work.meter().with_cancel(cancel.clone());
     let mut measure_storage = 0;

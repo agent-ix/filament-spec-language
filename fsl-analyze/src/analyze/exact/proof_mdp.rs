@@ -76,7 +76,7 @@ pub(super) fn construct(
     let converted;
     let certificate = if found.event {
         converted = ExactProbabilityCertificate {
-            values: violated_values(&found.graph, certificate, claim_bound(claim)?, cx)?,
+            values: violated_values(&found.graph, certificate, claim_bound(claim.claim())?, cx)?,
         };
         &converted
     } else {

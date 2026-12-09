@@ -199,7 +199,7 @@ pub(crate) fn conditions(
     };
     let (form, takes_event_maximum) = claim_form(claim);
     let read_from = match claim.activation().is_each() {
-        false => match elapsed_from(claim) {
+        false => match elapsed_from(claim.claim()) {
             Some(from) if !holds_at_every_initial(system, timed, claim, from, cancel)? => {
                 ReadFrom::Later
             }
@@ -615,7 +615,9 @@ fn untimed_or_other(formula: &CheckedTemporalFormula) -> ClaimForm {
 }
 
 /// `A` of an elapsed measure, whose first position the measure starts at.
-fn elapsed_from(claim: fsl_replay::ClaimRef<'_>) -> Option<&CheckedPredicate> {
+fn elapsed_from(
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+) -> Option<&CheckedPredicate> {
     match &claim.form() {
         ProbForm::Quantile {
             measure: BoundedMeasure::Elapsed { from, .. },

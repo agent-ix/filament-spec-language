@@ -458,14 +458,14 @@ fn prepare(
     let Some(value_type) = claim.activation().value_type() else {
         return Err(Failure::Unavailable);
     };
-    let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
+    let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(Failure::Unavailable);
     };
     let identity = claim_subject::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
     let bindings = reset_long_run::bindings(system, claim)?;
     let instances = system
-        .claim_bindings(value_type.as_ref())
+        .claim_bindings(value_type)
         .map_err(ProductRefusal::NotSimulated)?
         .into_instances();
     candidate.reserve(

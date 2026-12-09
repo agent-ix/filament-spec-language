@@ -179,7 +179,7 @@ fn monitor_context(
         (None, None) => Vec::new(),
         (Some(over), Some(reference)) => {
             let parameter = over
-                .node()
+                .2
                 .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
             vec![ContextBinding::instance(
                 parameter.clone(),

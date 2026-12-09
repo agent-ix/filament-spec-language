@@ -2871,7 +2871,7 @@ fn run_timed_mean(
                 required: !holds,
                 tamper: tamper_chain,
             };
-            if fsl_semantics::check::claim_reads_clock(claim) {
+            if fsl_semantics::check::claim_reads_clock(claim.claim()) {
                 if let Some(report) =
                     mean_witness::refute(&product, &target, &refutation, tamper_witness)
                 {
@@ -3190,7 +3190,7 @@ fn run_accounted(
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
 fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
     let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
-    let parameters = on_each_instancing::claim_parameters(&system, request.claim);
+    let parameters = on_each_instancing::claim_parameters(&system, request.claim.claim());
     let failure = parameter_instances(&[&system], &parameters).err()?;
     Some(match instance_stop(failure) {
         InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
@@ -3555,7 +3555,7 @@ impl<'a> Shape<'a> {
     /// Read the claim's form into the route's flags, and refuse the forms
     /// this route does not serve.
     fn of(cx: &ProductCx<'a>) -> Step<Self> {
-        let claim = cx.claim;
+        let claim = cx.claim.claim();
         let limits = cx.limits;
         let meter = cx.meter;
         let (bound, event_formula) = match &claim.form() {
@@ -7122,7 +7122,7 @@ fn replay_produced_witness<
     } = request;
     let produced = produced.into();
     use crate::exact_probabilistic::ProductAction;
-    let measure = fsl_semantics::check::claim_bounded_measure(claim);
+    let measure = fsl_semantics::check::claim_bounded_measure(claim.claim());
     let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),

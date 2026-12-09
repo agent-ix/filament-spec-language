@@ -624,7 +624,7 @@ fn on_each_window_document(
             },
         ));
     }
-    let filament_exact::ValueType::Reference(object) = &**value_type else {
+    let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(WindowDocumentFailure::Document(
             fsl_replay::ProbabilityDocumentError::Unsupported,
         ));

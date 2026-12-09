@@ -31,7 +31,7 @@ pub(crate) enum OnEachInstances {
 /// S3 admits only object types in both places.
 pub(super) fn claim_parameters<'a, 'm>(
     system: &'a ModelSystem<'m>,
-    claim: fsl_replay::ClaimRef<'a>,
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Vec<ParameterRequest<'a, 'm>> {
     let over = claim
         .over()
@@ -65,7 +65,7 @@ pub(super) fn instancing(
     if !claim.activation().is_each() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    match parameter_instances(&[system], &claim_parameters(system, claim)) {
+    match parameter_instances(&[system], &claim_parameters(system, claim.claim())) {
         Ok(_) => Ok(OnEachInstances::Some),
         Err(NoClaimInstances::NoInitialState) => Ok(OnEachInstances::NoInitialState),
         Err(NoClaimInstances::NoInstance) => Ok(OnEachInstances::NoInstance),

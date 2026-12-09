@@ -893,7 +893,9 @@ impl WindowForm<'_> {
 #[implements("FR-875-AC-11")]
 #[implements("FR-204-AC-55", "FR-204-AC-56")]
 #[implements("FR-204-AC-59")]
-fn window_form<'c>(claim: fsl_replay::ClaimRef<'c>) -> Option<WindowForm<'c>> {
+fn window_form<'c>(
+    claim: &'c filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+) -> Option<WindowForm<'c>> {
     use filament_checked::model::probabilistic::Weighting;
     use filament_checked::model::probabilistic::ClaimActivation;
     let timed_profile =
@@ -1139,17 +1141,17 @@ fn window_form<'c>(claim: fsl_replay::ClaimRef<'c>) -> Option<WindowForm<'c>> {
 
 /// Whether `claim` is a time-window measure this route decides.
 pub(crate) fn is_window_claim(claim: fsl_replay::ClaimRef<'_>) -> bool {
-    window_form(claim).is_some_and(|form| !form.quantile)
+    window_form(claim.claim()).is_some_and(|form| !form.quantile)
 }
 
 /// Whether `claim` is a `mean of (fraction ...)` time-window measure.
 pub(crate) fn is_window_mean(claim: fsl_replay::ClaimRef<'_>) -> bool {
-    window_form(claim).is_some_and(|form| form.mean)
+    window_form(claim.claim()).is_some_and(|form| form.mean)
 }
 
 /// Whether `claim` is an activation-conditioned quantile over a timed window.
 pub(crate) fn is_window_quantile(claim: fsl_replay::ClaimRef<'_>) -> bool {
-    window_form(claim).is_some_and(|form| form.quantile)
+    window_form(claim.claim()).is_some_and(|form| form.quantile)
 }
 
 /// The FR-196 monitor control of a window state.
@@ -1338,6 +1340,8 @@ impl<'c> Form<'c> {
             claim: claim.facts().occurrence().cloned(),
             member: fsl_semantics::check::formula_member_path(claim.facts(), chain),
         };
+        let claim_ref = claim;
+        let claim = claim.claim();
         if let Some(window) = window_form(claim) {
             return Ok(Self::Window(Box::new(window)));
         }
@@ -1484,7 +1488,7 @@ impl<'c> Form<'c> {
             }),
             ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. } => {
                 let (plan, reads) = super::plan::Plan::of(
-                    claim,
+                    claim_ref,
                     1,
                     filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
                 )
@@ -5345,7 +5349,7 @@ impl<'c> Builder<'_, '_, 'c> {
             .system
             .state_predicates_bound_with_cancel(
                 state,
-                &[(&guard, over, vec![Value::Reference(instance.clone())])],
+                &[(guard, over, vec![Value::Reference(instance.clone())])],
                 self.cancel,
             )
             .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
