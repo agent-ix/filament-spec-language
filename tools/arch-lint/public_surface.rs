@@ -1,0 +1,1397 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Shrink-only inventory of public items without a caller in another crate.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use ix_trace_rs::implements;
+use quote::ToTokens;
+use syn::visit::Visit;
+use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
+
+const BASELINE: &str = include_str!("public-surface.baseline");
+const ORIGIN_FINGERPRINT: u64 = 0;
+const ACTIVE_FINGERPRINT: u64 = 0;
+
+/// Generated baseline contents and the fingerprints the caller must pin.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BaselineSnapshot {
+    /// The initial frozen inventory and its shrink-only active section.
+    pub contents: String,
+    /// Fingerprint of the immutable origin section.
+    pub origin_fingerprint: u64,
+    /// Fingerprint of the active section.
+    pub active_fingerprint: u64,
+}
+
+/// Check the FSL workspace against its checked-in public-surface baseline.
+#[implements("FR-060-AC-11")]
+pub fn check(workspace_root: &Path) -> Result<(String, bool), String> {
+    check_with_baseline(
+        workspace_root,
+        BASELINE,
+        ORIGIN_FINGERPRINT,
+        ACTIVE_FINGERPRINT,
+    )
+}
+
+/// Check a workspace using a caller-owned baseline and pinned fingerprints.
+///
+/// The function is independent of FSL's baseline so another repository can
+/// reuse the same scanner with its own inventory.
+#[implements("FR-060-AC-11")]
+pub fn check_with_baseline(
+    workspace_root: &Path,
+    baseline: &str,
+    origin_fingerprint: u64,
+    active_fingerprint: u64,
+) -> Result<(String, bool), String> {
+    let observed = unused_public_items(workspace_root)?;
+    let baseline = parse_baseline(baseline)?;
+    check_fingerprints(&baseline.text, origin_fingerprint, active_fingerprint)?;
+    let mut report = format!("public-surface: {} unused public items\n", observed.len());
+    let mut passed = true;
+    for key in baseline.active.difference(&baseline.origin) {
+        passed = false;
+        let _ = writeln!(
+            report,
+            "{key}: baseline entry is not in the frozen origin inventory"
+        );
+    }
+    for (key, reason) in &observed {
+        match baseline.active.get(key) {
+            Some(()) => {}
+            None if baseline.origin.contains(key) => {
+                passed = false;
+                let _ = writeln!(report, "{key}: restore its baseline row or add a caller");
+            }
+            None => {
+                passed = false;
+                let _ = writeln!(report, "{key}: new unused public item ({reason})");
+            }
+        }
+    }
+    for key in baseline.active.keys() {
+        if !observed.contains_key(key) {
+            passed = false;
+            let _ = writeln!(
+                report,
+                "{key}: remove its baseline row; it is no longer unused"
+            );
+        }
+    }
+    Ok((report, passed))
+}
+
+/// Create the initial baseline for the current unused public items.
+#[implements("FR-060-AC-11")]
+pub fn baseline_snapshot(workspace_root: &Path) -> Result<BaselineSnapshot, String> {
+    let observed = unused_public_items(workspace_root)?;
+    let mut contents = String::from(
+        "# Initial public items with no caller outside their crate.\n\
+         # format: section<TAB>package<TAB>kind<TAB>item-path\n",
+    );
+    for key in observed.keys() {
+        for section in ["origin", "baseline"] {
+            writeln!(contents, "{section}\t{key}")
+                .expect("writing baseline row into String is infallible");
+        }
+    }
+    let origin_fingerprint = fingerprint(&contents, "origin");
+    let active_fingerprint = fingerprint(&contents, "baseline");
+    writeln!(
+        contents,
+        "# origin fingerprint: 0x{:016x}\n# active fingerprint: 0x{:016x}",
+        origin_fingerprint, active_fingerprint
+    )
+    .expect("writing fingerprint comments into String is infallible");
+    Ok(BaselineSnapshot {
+        origin_fingerprint,
+        active_fingerprint,
+        contents,
+    })
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct ApiKey {
+    package: String,
+    kind: String,
+    path: String,
+}
+
+impl std::fmt::Display for ApiKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}\t{}\t{}", self.package, self.kind, self.path)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ApiItem {
+    key: ApiKey,
+    path: Vec<String>,
+    owner: Option<Vec<String>>,
+    test_support: bool,
+    alias_of: Option<ApiKey>,
+}
+
+#[derive(Clone, Debug)]
+struct Reexport {
+    package: String,
+    module: Vec<String>,
+    source: Vec<String>,
+    alias: Option<String>,
+    glob: bool,
+    test_support: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Package {
+    name: String,
+    root: PathBuf,
+    lib_root: Option<PathBuf>,
+    dependencies: BTreeMap<String, String>,
+    dev_dependencies: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Reference {
+    package: String,
+    path: Vec<String>,
+    glob: bool,
+}
+
+type Unused = BTreeMap<ApiKey, &'static str>;
+
+#[implements("FR-060-AC-11")]
+fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
+    let packages = packages(workspace_root)?;
+    let mut items = BTreeMap::<ApiKey, ApiItem>::new();
+    for package in &packages {
+        if let Some(root) = &package.lib_root {
+            collect_api_items(workspace_root, package, root, &mut items)?;
+        }
+    }
+
+    let mut production_uses = BTreeSet::new();
+    let mut test_uses = BTreeSet::new();
+    let type_keys: BTreeSet<ApiKey> = items
+        .values()
+        .filter(|item| matches!(item.key.kind.as_str(), "struct" | "enum" | "union" | "type"))
+        .map(|item| item.key.clone())
+        .collect();
+    let type_paths: BTreeSet<Reference> = items
+        .values()
+        .filter(|item| {
+            matches!(item.key.kind.as_str(), "struct" | "enum" | "union" | "type")
+                || item
+                    .alias_of
+                    .as_ref()
+                    .is_some_and(|target| type_keys.contains(target))
+        })
+        .map(|item| Reference {
+            package: item.key.package.clone(),
+            path: item.path.clone(),
+            glob: false,
+        })
+        .collect();
+    for consumer in &packages {
+        let mut aliases = consumer.dependencies.clone();
+        aliases.extend(consumer.dev_dependencies.clone());
+        for source in source_files(workspace_root, &consumer.root.join("src"), false)? {
+            let source_uses = file_uses(workspace_root, &source, &aliases, &type_paths)?;
+            for reference in source_uses
+                .into_iter()
+                .filter(|reference| reference.package != consumer.name)
+            {
+                mark_reference(&items, &reference, &mut production_uses);
+            }
+        }
+        for source in source_files(workspace_root, &consumer.root.join("tests"), true)? {
+            let source_uses = file_uses(workspace_root, &source, &aliases, &type_paths)?;
+            for reference in source_uses
+                .into_iter()
+                .filter(|reference| reference.package != consumer.name)
+            {
+                mark_reference(&items, &reference, &mut test_uses);
+            }
+        }
+    }
+
+    let mut unused = Unused::new();
+    for item in items.values() {
+        if production_uses.contains(&item.key) {
+            continue;
+        }
+        if item.test_support && test_uses.contains(&item.key) {
+            continue;
+        }
+        let reason = if test_uses.contains(&item.key) {
+            "used only by tests; gate it behind test-support"
+        } else {
+            "no reference from another crate"
+        };
+        unused.insert(item.key.clone(), reason);
+    }
+    let aliases: Vec<_> = items
+        .values()
+        .filter_map(|item| {
+            item.alias_of
+                .as_ref()
+                .map(|target| (item.key.clone(), target.clone()))
+        })
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (alias, target) in &aliases {
+            if production_uses.contains(alias) && production_uses.insert(target.clone()) {
+                changed = true;
+            }
+            if test_uses.contains(alias) && test_uses.insert(target.clone()) {
+                changed = true;
+            }
+        }
+    }
+    unused.retain(|key, _| {
+        !production_uses.contains(key)
+            && !(items.get(key).is_some_and(|item| item.test_support) && test_uses.contains(key))
+    });
+    Ok(unused)
+}
+
+fn packages(workspace_root: &Path) -> Result<Vec<Package>, String> {
+    let member_roots = crate::size_ratchet::workspace_members(workspace_root)?;
+    let root_manifest = read_manifest(&workspace_root.join("Cargo.toml"))?;
+    let workspace_dependencies = root_manifest
+        .get("workspace")
+        .and_then(|workspace| workspace.get("dependencies"))
+        .and_then(toml::Value::as_table);
+    let mut packages = Vec::new();
+    for root in member_roots {
+        let relative = root.strip_prefix(workspace_root).unwrap_or(&root);
+        if excluded_package_path(relative) {
+            continue;
+        }
+        let manifest_path = root.join("Cargo.toml");
+        let manifest = read_manifest(&manifest_path)?;
+        let Some(name) = manifest
+            .get("package")
+            .and_then(|package| package.get("name"))
+            .and_then(toml::Value::as_str)
+        else {
+            continue;
+        };
+        let lib = manifest.get("lib").and_then(toml::Value::as_table);
+        let lib_root = lib
+            .and_then(|lib| lib.get("path"))
+            .and_then(toml::Value::as_str)
+            .map(|path| root.join(path))
+            .unwrap_or_else(|| root.join("src/lib.rs"));
+        let has_lib = lib_root.is_file();
+        let mut package = Package {
+            name: name.to_owned(),
+            root,
+            lib_root: has_lib.then_some(lib_root),
+            dependencies: BTreeMap::new(),
+            dev_dependencies: BTreeMap::new(),
+        };
+        collect_dependencies(
+            &manifest,
+            workspace_dependencies,
+            &mut package.dependencies,
+            &mut package.dev_dependencies,
+        );
+        packages.push(package);
+    }
+    Ok(packages)
+}
+
+fn excluded_package_path(path: &Path) -> bool {
+    path.starts_with("tools") || path.starts_with("xtask") || path.starts_with("tests")
+}
+
+fn read_manifest(path: &Path) -> Result<toml::Value, String> {
+    let text =
+        fs::read_to_string(path).map_err(|error| format!("io: {error} ({})", path.display()))?;
+    text.parse::<toml::Value>()
+        .map_err(|error| format!("public-surface: cannot parse {}: {error}", path.display()))
+}
+
+fn collect_dependencies(
+    manifest: &toml::Value,
+    workspace_dependencies: Option<&toml::map::Map<String, toml::Value>>,
+    normal: &mut BTreeMap<String, String>,
+    dev: &mut BTreeMap<String, String>,
+) {
+    let Some(root) = manifest.as_table() else {
+        return;
+    };
+    for (section, destination) in [("dependencies", normal), ("dev-dependencies", dev)] {
+        if let Some(table) = root.get(section).and_then(toml::Value::as_table) {
+            collect_dependency_table(table, workspace_dependencies, destination);
+        }
+    }
+    if let Some(targets) = root.get("target").and_then(toml::Value::as_table) {
+        for target in targets.values().filter_map(toml::Value::as_table) {
+            if let Some(table) = target.get("dependencies").and_then(toml::Value::as_table) {
+                collect_dependency_table(table, workspace_dependencies, normal);
+            }
+            if let Some(table) = target
+                .get("dev-dependencies")
+                .and_then(toml::Value::as_table)
+            {
+                collect_dependency_table(table, workspace_dependencies, dev);
+            }
+        }
+    }
+}
+
+fn collect_dependency_table(
+    dependencies: &toml::map::Map<String, toml::Value>,
+    workspace_dependencies: Option<&toml::map::Map<String, toml::Value>>,
+    output: &mut BTreeMap<String, String>,
+) {
+    for (alias, specification) in dependencies {
+        let specification = if specification
+            .get("workspace")
+            .and_then(toml::Value::as_bool)
+            == Some(true)
+        {
+            workspace_dependencies
+                .and_then(|table| table.get(alias))
+                .unwrap_or(specification)
+        } else {
+            specification
+        };
+        let package_name = specification
+            .get("package")
+            .and_then(toml::Value::as_str)
+            .unwrap_or(alias);
+        output.insert(alias.replace('-', "_"), package_name.to_owned());
+    }
+}
+
+fn source_files(
+    workspace_root: &Path,
+    source_root: &Path,
+    include_tests: bool,
+) -> Result<Vec<PathBuf>, String> {
+    if !source_root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut files = match crate::workspace::shared_paths_under(source_root) {
+        Some(files) => files,
+        None => crate::walk::rs_files(source_root, |path, kind| match kind {
+            crate::walk::Kind::Dir => {
+                include_tests || path.file_name().is_none_or(|name| name != "tests")
+            }
+            crate::walk::Kind::File => crate::walk::is_rs(path),
+            crate::walk::Kind::Symlink => false,
+        })
+        .map_err(|error| format!("io: {} ({})", error.source, error.path.display()))?,
+    };
+    files.retain(|path| {
+        if !include_tests && path.components().any(|part| part.as_os_str() == "tests") {
+            return false;
+        }
+        if !include_tests && path.components().any(|part| part.as_os_str() == "bin") {
+            return false;
+        }
+        if !include_tests && path.file_name().is_some_and(|name| name == "main.rs") {
+            return false;
+        }
+        path.starts_with(source_root)
+    });
+    files.sort();
+    files.dedup();
+    if files.iter().any(|path| !path.starts_with(workspace_root)) {
+        return Err("public-surface: source path escaped workspace root".into());
+    }
+    Ok(files)
+}
+
+fn syntax_file(workspace_root: &Path, path: &Path) -> Result<syn::File, String> {
+    if let Some(parsed) = crate::workspace::shared_syntax_path(path) {
+        return parsed
+            .map(|parsed| (*parsed).clone())
+            .map_err(|error| error.to_string());
+    }
+    let source =
+        fs::read_to_string(path).map_err(|error| format!("io: {error} ({})", path.display()))?;
+    syn::parse_file(&source).map_err(|error| {
+        format!(
+            "public-surface: cannot parse {}: {error}",
+            path.strip_prefix(workspace_root).unwrap_or(path).display()
+        )
+    })
+}
+
+fn collect_api_items(
+    workspace_root: &Path,
+    package: &Package,
+    lib_root: &Path,
+    items: &mut BTreeMap<ApiKey, ApiItem>,
+) -> Result<(), String> {
+    let src_root = lib_root.parent().unwrap_or(&package.root);
+    let mut reexports = Vec::new();
+    let mut support_modules = Vec::new();
+    for path in source_files(workspace_root, src_root, false)? {
+        let syntax = syntax_file(workspace_root, &path)?;
+        let module_path = module_path(src_root, &path);
+        let mut collector = ExportCollector {
+            package: &package.name,
+            module_path,
+            test_support: false,
+            items,
+            reexports: &mut reexports,
+            support_modules: &mut support_modules,
+        };
+        collector.visit_file(&syntax);
+    }
+    resolve_reexports(package, reexports, items);
+    for item in items
+        .values_mut()
+        .filter(|item| item.key.package == package.name)
+    {
+        item.test_support |= support_modules
+            .iter()
+            .any(|module| item.path.starts_with(module));
+    }
+    Ok(())
+}
+
+fn module_path(source_root: &Path, path: &Path) -> Vec<String> {
+    let relative = path.strip_prefix(source_root).unwrap_or(path);
+    let mut segments: Vec<String> = relative
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+        .filter_map(|part| part.as_os_str().to_str().map(str::to_owned))
+        .collect();
+    let file_name = relative.file_name().and_then(std::ffi::OsStr::to_str);
+    if !matches!(file_name, Some("lib.rs" | "main.rs" | "mod.rs")) {
+        if let Some(stem) = relative.file_stem().and_then(std::ffi::OsStr::to_str) {
+            segments.push(stem.to_owned());
+        }
+    }
+    segments
+}
+
+fn resolve_reexports(
+    package: &Package,
+    reexports: Vec<Reexport>,
+    items: &mut BTreeMap<ApiKey, ApiItem>,
+) {
+    for reexport in reexports {
+        let target = normalize_use_path(&reexport.module, &reexport.source);
+        let candidates: Vec<ApiItem> = items
+            .values()
+            .filter(|item| {
+                item.key.package == package.name
+                    && item.key.kind != "reexport"
+                    && item.path.starts_with(&target)
+                    && (!reexport.glob || item.path.len() > target.len())
+                    && (reexport.glob || item.path.len() >= target.len())
+            })
+            .cloned()
+            .collect();
+        if !candidates.is_empty() {
+            for candidate in candidates {
+                let mut exported = reexport.module.clone();
+                if reexport.glob {
+                    exported.extend(candidate.path[target.len()..].iter().cloned());
+                } else {
+                    exported.push(
+                        reexport
+                            .alias
+                            .clone()
+                            .or_else(|| target.last().cloned())
+                            .unwrap_or_default(),
+                    );
+                    exported.extend(candidate.path[target.len()..].iter().cloned());
+                }
+                insert_reexport(items, &reexport, exported, Some(candidate.key));
+            }
+            continue;
+        }
+
+        let mut exported = reexport.module.clone();
+        if let Some(alias) = &reexport.alias {
+            exported.push(alias.clone());
+        } else if let Some(name) = target.last() {
+            exported.push(name.clone());
+        } else if reexport.glob {
+            exported.push("*".to_owned());
+        }
+        let alias_of = candidates.first().map(|candidate| candidate.key.clone());
+        insert_reexport(items, &reexport, exported, alias_of);
+    }
+}
+
+fn insert_reexport(
+    items: &mut BTreeMap<ApiKey, ApiItem>,
+    reexport: &Reexport,
+    path: Vec<String>,
+    alias_of: Option<ApiKey>,
+) {
+    let key = ApiKey {
+        package: reexport.package.clone(),
+        kind: "reexport".to_owned(),
+        path: path.join("::"),
+    };
+    items.entry(key.clone()).or_insert(ApiItem {
+        key,
+        path,
+        owner: None,
+        test_support: reexport.test_support,
+        alias_of,
+    });
+}
+
+fn normalize_use_path(module: &[String], source: &[String]) -> Vec<String> {
+    let mut path = Vec::new();
+    let mut rest = source;
+    match rest.first().map(String::as_str) {
+        Some("crate") => rest = &rest[1..],
+        Some("self") => {
+            path.extend(module.iter().cloned());
+            rest = &rest[1..];
+        }
+        Some("super") => {
+            path.extend(module.iter().cloned());
+            while rest.first().is_some_and(|part| part == "super") {
+                path.pop();
+                rest = &rest[1..];
+            }
+        }
+        _ => {}
+    }
+    path.extend(rest.iter().cloned());
+    path
+}
+
+struct ExportCollector<'a> {
+    package: &'a str,
+    module_path: Vec<String>,
+    test_support: bool,
+    items: &'a mut BTreeMap<ApiKey, ApiItem>,
+    reexports: &'a mut Vec<Reexport>,
+    support_modules: &'a mut Vec<Vec<String>>,
+}
+
+impl ExportCollector<'_> {
+    fn add(
+        &mut self,
+        path: Vec<String>,
+        kind: &str,
+        owner: Option<Vec<String>>,
+        test_support: bool,
+    ) {
+        let key = ApiKey {
+            package: self.package.to_owned(),
+            kind: kind.to_owned(),
+            path: path.join("::"),
+        };
+        self.items.entry(key.clone()).or_insert(ApiItem {
+            key,
+            path,
+            owner,
+            test_support,
+            alias_of: None,
+        });
+    }
+
+    fn item_path(&self, name: &str) -> Vec<String> {
+        let mut path = self.module_path.clone();
+        path.push(name.to_owned());
+        path
+    }
+
+    fn visit_module(&mut self, module: &ItemMod) {
+        if has_cfg_test(&module.attrs) {
+            return;
+        }
+        let module_path = self.item_path(&module.ident.to_string());
+        if has_test_support(&module.attrs) {
+            self.support_modules.push(module_path.clone());
+        }
+        if is_public(&module.vis) {
+            self.add(
+                module_path,
+                "module",
+                None,
+                self.test_support || has_test_support(&module.attrs),
+            );
+        }
+        let Some((_, items)) = &module.content else {
+            return;
+        };
+        let prior_support = self.test_support;
+        self.test_support |= has_test_support(&module.attrs);
+        self.module_path.push(module.ident.to_string());
+        for item in items {
+            self.visit_item(item);
+        }
+        self.module_path.pop();
+        self.test_support = prior_support;
+    }
+}
+
+impl<'ast> Visit<'ast> for ExportCollector<'_> {
+    fn visit_item(&mut self, item: &'ast Item) {
+        if item_attributes(item).is_some_and(has_cfg_test) {
+            return;
+        }
+        syn::visit::visit_item(self, item);
+    }
+
+    fn visit_item_mod(&mut self, item: &'ast ItemMod) {
+        self.visit_module(item);
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if is_public(&item.vis) {
+            self.add(
+                self.item_path(&item.sig.ident.to_string()),
+                "function",
+                None,
+                self.test_support || has_test_support(&item.attrs),
+            );
+        }
+        syn::visit::visit_item_fn(self, item);
+    }
+
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        if is_public(&item.vis) {
+            let type_path = self.item_path(&item.ident.to_string());
+            let support = self.test_support || has_test_support(&item.attrs);
+            self.add(type_path.clone(), "struct", None, support);
+            for (index, field) in item.fields.iter().enumerate() {
+                if is_public(&field.vis) && !has_cfg_test(&field.attrs) {
+                    let mut path = type_path.clone();
+                    let name = field
+                        .ident
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| index.to_string());
+                    path.push(name);
+                    self.add(
+                        path,
+                        "field",
+                        Some(type_path.clone()),
+                        support || has_test_support(&field.attrs),
+                    );
+                }
+            }
+        }
+        syn::visit::visit_item_struct(self, item);
+    }
+
+    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        if is_public(&item.vis) {
+            let type_path = self.item_path(&item.ident.to_string());
+            let support = self.test_support || has_test_support(&item.attrs);
+            self.add(type_path.clone(), "enum", None, support);
+            for variant in &item.variants {
+                let mut path = type_path.clone();
+                path.push(variant.ident.to_string());
+                self.add(path, "variant", Some(type_path.clone()), support);
+            }
+        }
+        syn::visit::visit_item_enum(self, item);
+    }
+
+    fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
+        if is_public(&item.vis) {
+            let type_path = self.item_path(&item.ident.to_string());
+            let support = self.test_support || has_test_support(&item.attrs);
+            self.add(type_path.clone(), "union", None, support);
+            for (index, field) in item.fields.named.iter().enumerate() {
+                if is_public(&field.vis) {
+                    let mut path = type_path.clone();
+                    path.push(
+                        field
+                            .ident
+                            .as_ref()
+                            .map(ToString::to_string)
+                            .unwrap_or_else(|| index.to_string()),
+                    );
+                    self.add(path, "field", Some(type_path.clone()), support);
+                }
+            }
+        }
+        syn::visit::visit_item_union(self, item);
+    }
+
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        if is_public(&item.vis) {
+            let trait_path = self.item_path(&item.ident.to_string());
+            let support = self.test_support || has_test_support(&item.attrs);
+            self.add(trait_path.clone(), "trait", None, support);
+            for member in &item.items {
+                let name = match member {
+                    syn::TraitItem::Fn(function) => Some(function.sig.ident.to_string()),
+                    syn::TraitItem::Const(constant) => Some(constant.ident.to_string()),
+                    syn::TraitItem::Type(associated) => Some(associated.ident.to_string()),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    let mut path = trait_path.clone();
+                    path.push(name);
+                    self.add(path, "trait-item", Some(trait_path.clone()), support);
+                }
+            }
+        }
+        syn::visit::visit_item_trait(self, item);
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if item.trait_.is_none() {
+            let owner = type_path(&item.self_ty).map(|mut path| {
+                let mut qualified = self.module_path.clone();
+                qualified.append(&mut path);
+                qualified
+            });
+            if let Some(owner) = owner {
+                for member in &item.items {
+                    if let syn::ImplItem::Fn(function) = member {
+                        if is_public(&function.vis) {
+                            let mut path = owner.clone();
+                            path.push(function.sig.ident.to_string());
+                            self.add(
+                                path,
+                                "method",
+                                Some(owner.clone()),
+                                self.test_support || has_test_support(&function.attrs),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        syn::visit::visit_item_impl(self, item);
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if is_public(&item.vis) {
+            let mut entries = Vec::new();
+            flatten_use(&item.tree, Vec::new(), &mut entries);
+            for (path, alias, glob) in entries {
+                self.reexports.push(Reexport {
+                    package: self.package.to_owned(),
+                    module: self.module_path.clone(),
+                    source: path,
+                    alias,
+                    glob,
+                    test_support: self.test_support || has_test_support(&item.attrs),
+                });
+            }
+        }
+        syn::visit::visit_item_use(self, item);
+    }
+
+    fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
+        if is_public(&item.vis) {
+            self.add(
+                self.item_path(&item.ident.to_string()),
+                "const",
+                None,
+                self.test_support || has_test_support(&item.attrs),
+            );
+        }
+        syn::visit::visit_item_const(self, item);
+    }
+
+    fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
+        if is_public(&item.vis) {
+            self.add(
+                self.item_path(&item.ident.to_string()),
+                "static",
+                None,
+                self.test_support || has_test_support(&item.attrs),
+            );
+        }
+        syn::visit::visit_item_static(self, item);
+    }
+
+    fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
+        if is_public(&item.vis) {
+            self.add(
+                self.item_path(&item.ident.to_string()),
+                "type",
+                None,
+                self.test_support || has_test_support(&item.attrs),
+            );
+        }
+        syn::visit::visit_item_type(self, item);
+    }
+
+    fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
+        if has_macro_export(&item.attrs) {
+            if let Some(name) = &item.ident {
+                self.add(vec![name.to_string()], "macro", None, self.test_support);
+            }
+        }
+        syn::visit::visit_item_macro(self, item);
+    }
+}
+
+fn item_attributes(item: &Item) -> Option<&[Attribute]> {
+    match item {
+        Item::Const(item) => Some(&item.attrs),
+        Item::Enum(item) => Some(&item.attrs),
+        Item::Fn(item) => Some(&item.attrs),
+        Item::Impl(item) => Some(&item.attrs),
+        Item::Macro(item) => Some(&item.attrs),
+        Item::Mod(item) => Some(&item.attrs),
+        Item::Static(item) => Some(&item.attrs),
+        Item::Struct(item) => Some(&item.attrs),
+        Item::Trait(item) => Some(&item.attrs),
+        Item::TraitAlias(item) => Some(&item.attrs),
+        Item::Type(item) => Some(&item.attrs),
+        Item::Union(item) => Some(&item.attrs),
+        Item::Use(item) => Some(&item.attrs),
+        _ => None,
+    }
+}
+
+fn is_public(visibility: &Visibility) -> bool {
+    matches!(visibility, Visibility::Public(_))
+}
+
+fn has_cfg_test(attributes: &[Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        let cfg = attribute.meta.to_token_stream().to_string();
+        attribute.path().is_ident("cfg") && cfg.contains("test") && !cfg.contains("test-support")
+    })
+}
+
+fn has_test_support(attributes: &[Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("cfg")
+            && attribute
+                .meta
+                .to_token_stream()
+                .to_string()
+                .contains("test-support")
+    })
+}
+
+fn has_macro_export(attributes: &[Attribute]) -> bool {
+    attributes
+        .iter()
+        .any(|attribute| attribute.path().is_ident("macro_export"))
+}
+
+fn flatten_use(
+    tree: &UseTree,
+    prefix: Vec<String>,
+    output: &mut Vec<(Vec<String>, Option<String>, bool)>,
+) {
+    match tree {
+        UseTree::Path(path) => {
+            let mut prefix = prefix;
+            prefix.push(path.ident.to_string());
+            flatten_use(&path.tree, prefix, output);
+        }
+        UseTree::Name(name) => {
+            let mut path = prefix;
+            if name.ident != "self" {
+                path.push(name.ident.to_string());
+            }
+            output.push((path, None, false));
+        }
+        UseTree::Rename(rename) => {
+            let mut path = prefix;
+            if rename.ident != "self" {
+                path.push(rename.ident.to_string());
+            }
+            output.push((path, Some(rename.rename.to_string()), false));
+        }
+        UseTree::Glob(_) => output.push((prefix, None, true)),
+        UseTree::Group(group) => {
+            for tree in &group.items {
+                flatten_use(tree, prefix.clone(), output);
+            }
+        }
+    }
+}
+
+fn type_path(ty: &syn::Type) -> Option<Vec<String>> {
+    let syn::Type::Path(path) = ty else {
+        return None;
+    };
+    Some(
+        path.path
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect(),
+    )
+}
+
+fn file_uses(
+    workspace_root: &Path,
+    path: &Path,
+    aliases: &BTreeMap<String, String>,
+    type_paths: &BTreeSet<Reference>,
+) -> Result<BTreeSet<Reference>, String> {
+    let syntax = syntax_file(workspace_root, path)?;
+    let mut imports = ImportCollector {
+        dependencies: aliases,
+        local_aliases: BTreeMap::new(),
+        references: BTreeSet::new(),
+    };
+    imports.visit_file(&syntax);
+    let mut visitor = UseVisitor {
+        dependencies: aliases,
+        local_aliases: &imports.local_aliases,
+        type_paths,
+        bindings: Vec::new(),
+        references: imports.references,
+    };
+    visitor.visit_file(&syntax);
+    Ok(visitor.references)
+}
+
+struct ImportCollector<'a> {
+    dependencies: &'a BTreeMap<String, String>,
+    local_aliases: BTreeMap<String, Reference>,
+    references: BTreeSet<Reference>,
+}
+
+impl ImportCollector<'_> {
+    fn record_use(&mut self, tree: &UseTree, prefix: Vec<String>) {
+        match tree {
+            UseTree::Path(path) => {
+                let mut prefix = prefix;
+                prefix.push(path.ident.to_string());
+                self.record_use(&path.tree, prefix);
+            }
+            UseTree::Name(name) => {
+                let mut path = prefix;
+                if name.ident != "self" {
+                    path.push(name.ident.to_string());
+                }
+                self.record_segments(path, None, false);
+            }
+            UseTree::Rename(rename) => {
+                let mut path = prefix;
+                if rename.ident != "self" {
+                    path.push(rename.ident.to_string());
+                }
+                self.record_segments(path, Some(rename.rename.to_string()), false);
+            }
+            UseTree::Glob(_) => self.record_segments(prefix, None, true),
+            UseTree::Group(group) => {
+                for tree in &group.items {
+                    self.record_use(tree, prefix.clone());
+                }
+            }
+        }
+    }
+
+    fn record_segments(&mut self, segments: Vec<String>, local_name: Option<String>, glob: bool) {
+        let Some(first) = segments.first() else {
+            return;
+        };
+        if let Some(package) = self.dependencies.get(first) {
+            let reference = Reference {
+                package: package.clone(),
+                path: segments[1..].to_vec(),
+                glob,
+            };
+            self.references.insert(reference.clone());
+            if !glob {
+                let name = local_name.or_else(|| segments.last().cloned());
+                if let Some(name) = name {
+                    self.local_aliases.insert(name, reference);
+                }
+            }
+        } else if let Some(prefix) = self.local_aliases.get(first).cloned() {
+            let mut reference = prefix;
+            reference.path.extend(segments[1..].iter().cloned());
+            reference.glob = glob;
+            self.references.insert(reference.clone());
+            if !glob {
+                let name = local_name.or_else(|| segments.last().cloned());
+                if let Some(name) = name {
+                    self.local_aliases.insert(name, reference);
+                }
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for ImportCollector<'_> {
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        self.record_use(&item.tree, Vec::new());
+        syn::visit::visit_item_use(self, item);
+    }
+}
+
+struct UseVisitor<'a> {
+    dependencies: &'a BTreeMap<String, String>,
+    local_aliases: &'a BTreeMap<String, Reference>,
+    type_paths: &'a BTreeSet<Reference>,
+    bindings: Vec<BTreeMap<String, Reference>>,
+    references: BTreeSet<Reference>,
+}
+
+impl UseVisitor<'_> {
+    fn resolve_path(&self, path: &syn::Path) -> Option<Reference> {
+        let segments: Vec<String> = path
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect();
+        let first = segments.first()?;
+        let mut reference = if let Some(reference) = self.local_aliases.get(first) {
+            reference.clone()
+        } else {
+            Reference {
+                package: self.dependencies.get(first)?.clone(),
+                path: Vec::new(),
+                glob: false,
+            }
+        };
+        let rest = if self.local_aliases.contains_key(first) {
+            &segments[1..]
+        } else {
+            &segments[1..]
+        };
+        reference.path.extend(rest.iter().cloned());
+        reference.glob = false;
+        Some(reference)
+    }
+
+    fn resolve_type(&self, ty: &syn::Type) -> Option<Reference> {
+        let syn::Type::Path(path) = ty else {
+            return None;
+        };
+        self.resolve_path(&path.path)
+    }
+
+    fn bind_pattern(&mut self, pattern: &syn::Pat, reference: Option<Reference>) {
+        let Some(reference) = reference else {
+            return;
+        };
+        let Some(name) = pattern_name(pattern) else {
+            return;
+        };
+        if let Some(scope) = self.bindings.last_mut() {
+            scope.insert(name, reference);
+        }
+    }
+
+    fn binding(&self, expression: &syn::Expr) -> Option<Reference> {
+        match expression {
+            syn::Expr::Path(path) if path.path.segments.len() == 1 => {
+                let name = path.path.segments.first()?.ident.to_string();
+                self.bindings
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(&name).cloned())
+            }
+            syn::Expr::Reference(reference) => self.binding(&reference.expr),
+            syn::Expr::Paren(paren) => self.binding(&paren.expr),
+            syn::Expr::Group(group) => self.binding(&group.expr),
+            syn::Expr::Call(call) => {
+                let syn::Expr::Path(path) = call.func.as_ref() else {
+                    return None;
+                };
+                let reference = self.resolve_path(&path.path)?;
+                let mut owner = reference;
+                owner.path.pop();
+                self.type_paths.contains(&owner).then_some(owner)
+            }
+            _ => None,
+        }
+    }
+
+    fn with_scope(&mut self) {
+        self.bindings.push(BTreeMap::new());
+    }
+
+    fn leave_scope(&mut self) {
+        self.bindings.pop();
+    }
+
+    fn add_member_reference(&mut self, base: &syn::Expr, member: &str) {
+        if let Some(mut owner) = self.binding(base) {
+            owner.path.push(member.to_owned());
+            self.references.insert(owner);
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for UseVisitor<'_> {
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        if let Some(reference) = self.resolve_path(path) {
+            self.references.insert(reference);
+        }
+        syn::visit::visit_path(self, path);
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        self.with_scope();
+        for input in &item.sig.inputs {
+            if let syn::FnArg::Typed(argument) = input {
+                self.bind_pattern(&argument.pat, self.resolve_type(&argument.ty));
+            }
+        }
+        syn::visit::visit_item_fn(self, item);
+        self.leave_scope();
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        self.with_scope();
+        for input in &item.sig.inputs {
+            if let syn::FnArg::Typed(argument) = input {
+                self.bind_pattern(&argument.pat, self.resolve_type(&argument.ty));
+            }
+        }
+        syn::visit::visit_impl_item_fn(self, item);
+        self.leave_scope();
+    }
+
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        self.with_scope();
+        syn::visit::visit_block(self, block);
+        self.leave_scope();
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        let reference = match &local.pat {
+            syn::Pat::Type(pattern) => self.resolve_type(&pattern.ty),
+            _ => None,
+        }
+        .or_else(|| {
+            local
+                .init
+                .as_ref()
+                .and_then(|init| self.binding(&init.expr))
+        });
+        self.bind_pattern(&local.pat, reference);
+        syn::visit::visit_local(self, local);
+    }
+
+    fn visit_expr_method_call(&mut self, method: &'ast syn::ExprMethodCall) {
+        self.add_member_reference(&method.receiver, &method.method.to_string());
+        syn::visit::visit_expr_method_call(self, method);
+    }
+
+    fn visit_expr_field(&mut self, field: &'ast syn::ExprField) {
+        if let syn::Member::Named(name) = &field.member {
+            self.add_member_reference(&field.base, &name.to_string());
+        }
+        syn::visit::visit_expr_field(self, field);
+    }
+}
+
+fn pattern_name(pattern: &syn::Pat) -> Option<String> {
+    match pattern {
+        syn::Pat::Ident(pattern) => Some(pattern.ident.to_string()),
+        syn::Pat::Type(pattern) => pattern_name(&pattern.pat),
+        syn::Pat::Reference(pattern) => pattern_name(&pattern.pat),
+        _ => None,
+    }
+}
+
+fn mark_reference(
+    items: &BTreeMap<ApiKey, ApiItem>,
+    reference: &Reference,
+    used: &mut BTreeSet<ApiKey>,
+) {
+    for item in items
+        .values()
+        .filter(|item| item.key.package == reference.package)
+    {
+        if reference.glob
+            && reference.path.len() <= item.path.len()
+            && item.path.starts_with(&reference.path)
+        {
+            used.insert(item.key.clone());
+            continue;
+        }
+        if item.path == reference.path {
+            used.insert(item.key.clone());
+        } else if item.key.kind == "module"
+            && item.path.len() < reference.path.len()
+            && reference.path.starts_with(&item.path)
+        {
+            used.insert(item.key.clone());
+        } else if item.owner.is_none()
+            && item.path.len() < reference.path.len()
+            && reference.path.starts_with(&item.path)
+            && matches!(
+                item.key.kind.as_str(),
+                "struct" | "enum" | "union" | "trait" | "type" | "module"
+            )
+        {
+            used.insert(item.key.clone());
+        }
+    }
+}
+
+struct Baseline {
+    text: String,
+    origin: BTreeSet<ApiKey>,
+    active: BTreeSet<ApiKey>,
+}
+
+fn parse_baseline(text: &str) -> Result<Baseline, String> {
+    let mut origin = BTreeSet::new();
+    let mut active = BTreeSet::new();
+    for (line_number, line) in text.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut columns = line.split('\t');
+        let section = columns.next().unwrap_or_default();
+        let package = columns.next().filter(|value| !value.is_empty());
+        let kind = columns.next().filter(|value| !value.is_empty());
+        let path = columns.next().filter(|value| !value.is_empty());
+        if columns.next().is_some() {
+            return Err(invalid_baseline(line_number + 1));
+        }
+        let (Some(package), Some(kind), Some(path)) = (package, kind, path) else {
+            return Err(invalid_baseline(line_number + 1));
+        };
+        let key = ApiKey {
+            package: package.to_owned(),
+            kind: kind.to_owned(),
+            path: path.to_owned(),
+        };
+        let rows = match section {
+            "origin" => &mut origin,
+            "baseline" => &mut active,
+            _ => return Err(invalid_baseline(line_number + 1)),
+        };
+        if !rows.insert(key.clone()) {
+            return Err(invalid_baseline(line_number + 1));
+        }
+    }
+    Ok(Baseline {
+        text: text.to_owned(),
+        origin,
+        active,
+    })
+}
+
+fn invalid_baseline(line: usize) -> String {
+    format!("public-surface: malformed or duplicate baseline row at line {line}")
+}
+
+fn check_fingerprints(text: &str, origin: u64, active: u64) -> Result<(), String> {
+    let actual_origin = fingerprint(text, "origin");
+    if actual_origin != origin {
+        return Err(format!("public-surface: origin inventory changed (expected {origin:016x}, found {actual_origin:016x})"));
+    }
+    let actual_active = fingerprint(text, "baseline");
+    if actual_active != active {
+        return Err(format!("public-surface: active baseline changed (expected {active:016x}, found {actual_active:016x})"));
+    }
+    Ok(())
+}
+
+fn fingerprint(text: &str, section: &str) -> u64 {
+    let prefix = format!("{section}\t");
+    text.lines()
+        .filter(|line| line.starts_with(&prefix))
+        .flat_map(|line| line.bytes().chain(std::iter::once(b'\n')))
+        .fold(0xcbf29ce484222325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_fingerprints, check_with_baseline, fingerprint, unused_public_items};
+    use ix_trace_rs::trace;
+    use std::fs;
+
+    fn fixture() -> tempfile::TempDir {
+        let root = tempfile::tempdir().expect("fixture root");
+        fs::write(
+            root.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"provider\", \"consumer\"]\nresolver = \"2\"\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.path().join("provider/src")).unwrap();
+        fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
+        fs::create_dir_all(root.path().join("consumer/src")).unwrap();
+        fs::create_dir_all(root.path().join("consumer/tests")).unwrap();
+        fs::write(root.path().join("consumer/Cargo.toml"), "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n[dev-dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n").unwrap();
+        fs::write(root.path().join("consumer/src/lib.rs"), "use provider::{PublicAlias, Service, Used, ViaGlob};\npub fn use_api(_: Used) { let service: Service = Service; service.called(); let alias: PublicAlias = PublicAlias; alias.works(); let _: ViaGlob = ViaGlob; }\n").unwrap();
+        fs::write(
+            root.path().join("consumer/tests/api.rs"),
+            "use provider::{SupportOnly, TestOnly};\nfn exercise(_: SupportOnly, _: TestOnly) {}\n",
+        )
+        .unwrap();
+        root
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn used_items_are_accepted_and_unused_or_test_only_items_are_rejected() {
+        let fixture = fixture();
+        let unused = unused_public_items(fixture.path()).expect("source scan");
+        let paths: Vec<_> = unused.keys().map(|key| key.path.as_str()).collect();
+        assert!(paths.contains(&"Unused"));
+        assert!(paths.contains(&"Service::dormant"));
+        assert!(paths.contains(&"TestOnly"));
+        assert!(!paths.contains(&"Used"));
+        assert!(!paths.contains(&"Service::called"));
+        assert!(!paths.contains(&"PublicAlias"));
+        assert!(!paths.contains(&"PublicAlias::works"));
+        assert!(!paths.contains(&"ViaGlob"));
+        assert!(!paths.contains(&"SupportOnly"));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn baseline_fingerprints_reject_added_rows() {
+        let baseline = "origin\tprovider\tstruct\tUnused\nbaseline\tprovider\tstruct\tUnused\n";
+        let origin = fingerprint(baseline, "origin");
+        let active = fingerprint(baseline, "baseline");
+        check_fingerprints(baseline, origin, active).expect("baseline accepted");
+        let changed = format!("{baseline}baseline\tprovider\tstruct\tNewItem\n");
+        assert!(check_fingerprints(&changed, origin, active).is_err());
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn baseline_entries_cannot_be_added_even_with_a_new_active_fingerprint() {
+        let fixture = fixture();
+        let original = "origin\tprovider\tstruct\tUnused\nbaseline\tprovider\tstruct\tUnused\n";
+        let changed = format!("{original}baseline\tprovider\tstruct\tNewItem\n");
+        let (report, passed) = check_with_baseline(
+            fixture.path(),
+            &changed,
+            fingerprint(original, "origin"),
+            fingerprint(&changed, "baseline"),
+        )
+        .expect("the workspace scan completes");
+        assert!(!passed);
+        assert!(report.contains("baseline entry is not in the frozen origin inventory"));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn a_new_unused_public_item_fails_with_an_empty_baseline() {
+        let fixture = fixture();
+        let (report, passed) = check_with_baseline(
+            fixture.path(),
+            "",
+            fingerprint("", "origin"),
+            fingerprint("", "baseline"),
+        )
+        .expect("the workspace scan completes");
+        assert!(!passed);
+        assert!(report.contains("provider\tstruct\tUnused: new unused public item"));
+    }
+}
