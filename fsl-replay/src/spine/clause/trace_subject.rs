@@ -1318,7 +1318,7 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
-        let Some((guard, slots)) = self.node.guard() else {
+        let Some((guard, slots)) = self.node.guard().map(|(body, slots)| (body.root(), slots)) else {
             return Ok(AtomReading::True);
         };
         if let Some(letter) = self.samples.letter(position.index()) {

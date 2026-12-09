@@ -210,7 +210,13 @@ impl<'a> ProductClosureRequest<'a> {
     #[implements("FR-1051-AC-4")]
     pub(crate) fn hyper_clause(
         &self,
-    ) -> Result<std::borrow::Cow<'a, CheckedHyperClause>, ProductClosureRefusal> {
+    ) -> Result<
+        (
+            std::borrow::Cow<'a, CheckedHyperClause>,
+            std::borrow::Cow<'a, fsl_semantics::source::HyperClauseFacts>,
+        ),
+        ProductClosureRefusal,
+    > {
         crate::model_check::hyper_replay::subject::hyper_clause(&self.subject)
             .map_err(|_| ProductClosureRefusal::Input("checked-hyper-clause"))
     }
@@ -220,7 +226,7 @@ impl<'a> ProductClosureRequest<'a> {
         &self,
         read: impl FnOnce(&HyperOriginals<'_, 'a>) -> Result<T, ProductClosureRefusal>,
     ) -> Result<T, ProductClosureRefusal> {
-        let clause = self.hyper_clause()?;
+        let (clause, facts) = self.hyper_clause()?;
         let subjects = self.model_subjects();
         let first = self
             .subject
@@ -229,7 +235,7 @@ impl<'a> ProductClosureRequest<'a> {
             .ok_or(ProductClosureRefusal::Input("hyper-subject"))?;
         read(&HyperOriginals {
             clause: &clause,
-            evaluator_clause: clause,
+            facts: &facts,
             evaluator: first.simulation().input.evaluator,
             subjects: &subjects,
             meter: self.meter,
@@ -278,7 +284,7 @@ pub fn check_model_relation_closure(
 
 struct HyperOriginals<'c, 'a> {
     clause: &'c CheckedHyperClause,
-    evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
+    facts: &'c fsl_semantics::source::HyperClauseFacts,
     evaluator: &'a dyn ModelEvaluator,
     subjects: &'c [ModelSubject<'a>],
     meter: ScalarLimits,
@@ -403,13 +409,13 @@ fn alias_systems<'a>(
     request: &HyperOriginals<'_, 'a>,
 ) -> Result<Vec<ModelSystem<'a>>, ProductClosureRefusal> {
     let clause = request.hyper_clause()?;
-    let evaluator_clause = &request.evaluator_clause;
+    let evaluator_clause = request.clause;
     request
         .subjects
         .iter()
-        .zip(clause.aliases())
+        .zip(clause.identity().aliases())
         .map(|(subject, alias)| {
-            let system = match clause.package_subject_models() {
+            let system = match request.facts.package_subject_models() {
                 Some(models) => ModelSystem::for_hyper_alias_with_package_models(
                     subject.simulation.clone(),
                     evaluator_clause,
@@ -518,14 +524,14 @@ fn complete_hyper_scope(
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
         let slot = clause
-            .aliases()
+            .identity().aliases()
             .iter()
             .position(|alias| alias.as_str() == parameter.alias())
             .ok_or(ProductClosureRefusal::Input("parameter-alias"))?;
         let system = systems
             .get(slot)
             .ok_or(ProductClosureRefusal::Input("parameter-subject"))?;
-        requests.push((parameter.name().as_str(), &parameter.object(), system));
+        requests.push((parameter.name(), parameter.object(), system));
     }
     let subjects: Vec<_> = systems.iter().collect();
     let tuples = instance_tuples(&subjects, &requests)
@@ -627,14 +633,14 @@ fn check(
             at: CertificateLocus::CertificateMember(super::CertificateMember::Components),
         }));
     }
-    if clause.form() != Some(&certificate.form) || request.subjects.len() != clause.aliases().len()
+    if clause.form() != Some(certificate.form) || request.subjects.len() != clause.identity().aliases().len()
     {
         return Err(ProductClosureRefusal::Input("clause-or-subjects"));
     }
     let systems = alias_systems(request)?;
     let slot = |alias: &str| {
         clause
-            .aliases()
+            .identity().aliases()
             .iter()
             .position(|known| known.as_str() == alias)
             .ok_or(ProductClosureRefusal::Input("model-alias"))
@@ -659,8 +665,8 @@ fn check(
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
         requests.push((
-            parameter.name().as_str(),
-            &parameter.object(),
+            parameter.name(),
+            parameter.object(),
             systems
                 .get(slot(parameter.alias())?)
                 .ok_or(ProductClosureRefusal::Input("parameter-alias"))?,
@@ -689,7 +695,7 @@ fn check(
             .ok_or(ProductClosureRefusal::Input("instance-key"))?;
         instance.push(found.clone());
     }
-    let evaluator_clause = &request.evaluator_clause;
+    let evaluator_clause = request.clause;
     let letters = CheckedHyperLetters::for_evaluator(
         request.evaluator,
         evaluator_clause,
@@ -716,7 +722,7 @@ fn check(
     let variables: Vec<&str> = clause
         .quantifiers()
         .iter()
-        .map(|q| q.variable().as_str())
+        .map(|q| q.variable())
         .collect();
     let mut product = Product::build(ProductBuild {
         clause,
@@ -1069,7 +1075,7 @@ fn product_stop(
                         .get(component)
                         .ok_or(ProductClosureRefusal::Recompute("halt-component"))?;
                     let slot = clause
-                        .aliases()
+                        .identity().aliases()
                         .iter()
                         .position(|alias| alias == quantifier.model_alias())
                         .ok_or(ProductClosureRefusal::Recompute("halt-alias"))?;
@@ -1295,7 +1301,7 @@ fn fairness_graph(
         let system = systems
             .get(component)
             .ok_or(ProductClosureRefusal::Input("component-system"))?;
-        for constraint in &quantifier.fairness() {
+        for constraint in quantifier.fairness() {
             let operation = constraint.operation();
             let text = system
                 .operation_text(operation.declaring_type(), operation.name())

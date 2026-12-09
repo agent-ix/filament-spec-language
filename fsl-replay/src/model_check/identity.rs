@@ -191,6 +191,11 @@ impl ClauseIdentity {
             .ok_or_else(|| ClauseRootRefusal::Undeclared {
                 name: clause.name().to_owned(),
             })?;
+        let facts = crate::source_facts::temporal_clause_facts(package.graph(), node).ok_or_else(|| {
+            ClauseRootRefusal::Undeclared {
+                name: clause.name().to_owned(),
+            }
+        })?;
         let triple = node_occurrence(node);
         // FR-1000's pending reference-literal node lowers to a typed literal
         // leaf which the current I2 expression vocabulary cannot admit yet.
@@ -201,7 +206,7 @@ impl ClauseIdentity {
             return Ok(Self {
                 occurrence: triple,
                 over: Some(node.over().clone()),
-                captures: node
+                captures: facts
                     .capture_parameters()
                     .iter()
                     .cloned()
@@ -215,7 +220,7 @@ impl ClauseIdentity {
                 return Ok(Self {
                     occurrence: triple,
                     over: identity.over().cloned(),
-                    captures: node
+                    captures: facts
                         .capture_parameters()
                         .iter()
                         .cloned()
@@ -648,7 +653,7 @@ fn temporal_clause_has_reference_literal(
     atom_has_literal
         || node
             .guard()
-            .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
+            .is_some_and(|(root, _)| node_has_reference_literal(graph, root.root()))
         || (0..clause.captures().len()).any(|index| {
             node.captures().get(index).map(|(body, slots)| (body.root(), *slots))
                 .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
@@ -659,12 +664,12 @@ fn hyper_clause_has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
     clause: &CheckedHyperClause,
 ) -> bool {
-    (0..clause.body().nodes().len()).any(|index| {
+    (0..clause.formula().nodes().len()).any(|index| {
         clause
-            .body()
+            .formula()
             .node_id(index)
             .and_then(|atom| clause.condition(atom))
-            .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
+            .is_some_and(|condition| node_has_reference_literal(graph, condition.body().root()))
     })
 }
 

@@ -153,7 +153,7 @@ fn settle_existential_from(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
-    let clause = original.hyper_clause()?;
+    let (clause, _facts) = original.hyper_clause()?;
     let request = ExistentialRequest {
         original,
         clause: &clause,
@@ -221,7 +221,7 @@ fn settle_existential_read(
         return Err(ProductClosureRefusal::Input("HP-5-subject").into());
     };
     let alias = clause
-        .aliases()
+        .identity().aliases()
         .first()
         .ok_or(ProductClosureRefusal::Input("HP-5-subject"))?;
     let system = ModelSystem::for_alias(subject.simulation.clone(), alias.as_str())
@@ -516,7 +516,7 @@ fn settle_closed(
         .iter()
         .zip(&over)
         .map(|(parameter, found)| ParameterBinding {
-            parameter: parameter.name().clone(),
+            parameter: parameter.name().to_owned(),
             instance: found.clone(),
         })
         .collect();

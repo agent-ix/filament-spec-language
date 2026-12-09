@@ -175,7 +175,7 @@ impl<'a> InvariantClause<'a> {
     pub fn of(clause: &'a CheckedStateClause) -> Self {
         Self {
             name: clause.name(),
-            node: clause.node(),
+            node: clause.identity(),
             claim: clause.claim(),
         }
     }
@@ -654,7 +654,7 @@ pub(crate) fn invariant_root(
         .iter()
         .find(|candidate| {
             candidate.is_invariant()
-                && candidate.node() == clause.node
+                && candidate.identity() == clause.node
                 && candidate.claim() == clause.claim
         })
         .map(|found| {

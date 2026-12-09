@@ -1113,10 +1113,13 @@ fn replay_observed_temporal(
         payload.kind,
         crate::model_check::counterexample::ObservedTemporalKind::Formula
     ) {
-        let checked_interval = clause
-            .operators()
-            .iter()
-            .find_map(|operator| operator.interval.as_ref());
+        let checked_interval = clause.formula().nodes().iter().find_map(|node| match node {
+            filament_checked::model::temporal::FormulaNode::Unary { interval, .. }
+            | filament_checked::model::temporal::FormulaNode::Binary { interval, .. } => {
+                interval.as_ref()
+            }
+            _ => None,
+        });
         let interval_matches = match (checked_interval, payload.interval) {
             (None, None) => true,
             (Some(CheckedInterval::Steps(interval)), Some(packet)) => *interval == packet,
@@ -1180,7 +1183,7 @@ fn replay_observed_temporal(
             &snapshots,
             document,
             caller.observation,
-            &clause_node.named_populations(),
+            &crate::source_facts::named_populations(clause_node),
         )
         .map_err(ReplayRefusal::Admission)?;
         environments.push(environment);

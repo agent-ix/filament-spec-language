@@ -155,7 +155,7 @@ impl HyperProductIdentity {
 }
 
 /// The form a clause has, as `hyper-form` names it.
-const fn form_name(form: Option<&HyperForm>) -> &'static str {
+const fn form_name(form: Option<HyperForm>) -> &'static str {
     match form {
         None => "a clause under a profile other than infinite-trace",
         Some(HyperForm::StepRelation) => "HP-1",
@@ -174,7 +174,7 @@ fn check_subjects(
     clause: &CheckedHyperClause,
     subjects: &[ModelSubject<'_>],
 ) -> Result<(), SmtEncodingRefusal> {
-    let aliases = clause.aliases();
+    let aliases = clause.identity().aliases();
     let binding = |alias: Option<&str>| Refusal::SubjectBinding {
         alias: alias.map(str::to_owned),
     };
@@ -223,7 +223,7 @@ fn check_instance(
     };
     for (index, parameter) in clause.parameters().iter().enumerate() {
         let slot = clause
-            .aliases()
+            .identity().aliases()
             .iter()
             .position(|alias| *alias == parameter.alias())
             .ok_or_else(|| SmtEncodingRefusal::fault("a parameter names an alias of the clause"))?;
@@ -238,7 +238,7 @@ fn check_instance(
         }
         let listed = match ModelSystem::new(subject.simulation.clone()) {
             Ok(system) => system
-                .hyper_bindable(&parameter.object())
+                .hyper_bindable(parameter.object())
                 .map_err(|_| binding(&parameter.name()))?
                 .into_iter()
                 .map(|instance| instance.key)

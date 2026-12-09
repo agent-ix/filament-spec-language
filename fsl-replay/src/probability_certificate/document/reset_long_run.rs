@@ -1526,7 +1526,7 @@ pub(super) fn source_clock_facts_with_budget(
             cx.work(1)?;
             if let Some(selection) = timed.model().clock_parameters().iter().find(|selection| {
                 selection.position() == *position
-                    && selection.operation().declaring() == owner
+                    && selection.operation().declaring() == &owner
                     && selection.operation().declaration().name() == name
             }) {
                 for clock in selection.range() {
@@ -2335,7 +2335,7 @@ pub(super) fn fairness_premises_hold(
     let Some(source) = input
         .time_sources
         .iter()
-        .find(|source| model.is_timed_by(source))
+        .find(|source| fsl_semantics::source::timed_by(model, source))
     else {
         return Ok(false);
     };
@@ -3191,7 +3191,7 @@ fn checked_subject(
     let source = input
         .time_sources
         .iter()
-        .find(|source| model.is_timed_by(source))
+        .find(|source| fsl_semantics::source::timed_by(model, source))
         .ok_or_else(general_route)?;
     if !matches!(
         source.source,

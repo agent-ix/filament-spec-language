@@ -1870,7 +1870,7 @@ impl RunBinding {
             | ClauseRunSelection::ClauseWithPath { selection, .. } => package
                 .graph()
                 .state_clause(&selection.name)
-                .map(|clause| OccurrenceKey::new(clause.node().clone(), clause.claim().clone())),
+                .map(|clause| OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())),
             ClauseRunSelection::Temporal { name, .. }
             | ClauseRunSelection::SampledTemporal { name, .. } => temporal_claim(package, name),
             ClauseRunSelection::Function { .. }
@@ -2081,7 +2081,7 @@ pub(crate) fn admit_clause_observations(
             declaration: operation.declaration().clone(),
         }),
         operations: graph.scope().operations().clone(),
-        named_populations: clause.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(clause),
     };
     admit_observations(
         graph.model_inputs(),
@@ -3716,7 +3716,7 @@ impl<'g> ConsequentNodes for SourceConsequentNodes<'g, '_> {
     type Node = filament_checked::CheckedNode<'g>;
 
     fn root(&self) -> Self::Node {
-        self.clause.body()
+        self.clause.body().root()
     }
 
     fn shape(&self, node: Self::Node) -> Option<ConsequentShape> {
@@ -4389,7 +4389,7 @@ fn evaluate_operation_contracts(
         .operation_clauses()
         .iter()
         .filter(|clause| {
-            clause.declaring() == &operation.declaring()
+            clause.declaring() == operation.declaring()
                 && clause.operation_name() == operation.declaration().name()
         })
         .collect();
@@ -4420,10 +4420,10 @@ fn evaluate_operation_contracts(
                     operation_name: clause.operation_name().to_owned(),
                     kind: clause.kind(),
                     position: clause.position(),
-                    artifact: clause.artifact().map(str::to_owned),
-                    span: clause.span(),
-                    origin: clause.origin().clone(),
-                    member: clause.member().clone(),
+                    artifact: graph.operation_clause_artifact(clause).map(str::to_owned),
+                    span: graph.operation_clause_span(clause),
+                    origin: fsl_semantics::source::operation_clause_origin(clause),
+                    member: fsl_semantics::source::operation_clause_member(clause),
                 },
             ));
         }
