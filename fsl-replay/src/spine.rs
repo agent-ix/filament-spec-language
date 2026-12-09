@@ -270,7 +270,7 @@ pub use clause::{
     run_value_invariants, sample_position, settle_correction, settle_run_correction,
     temporal_batch_exit_code, temporal_batch_outcome, write_ledger, AdmittedLate, AdmittedPosition,
     AdmittedValue, Advance, AuthenticatedTemporalSelection, AuthenticationFailure, ClauseArgument,
-    ClauseArgumentValue, ClauseDisposition, CarriedClauseLimits, ClauseMark, ClauseOpen, ClauseProgress,
+    ClauseArgumentValue, ClauseDisposition, ClauseMark, ClauseOpen, ClauseProgress,
     ClauseRefusal, ClauseRun, ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRefusal,
     ClauseRunReport, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, ClauseRunStage,
     ClauseRunUsage, ClauseState, ClauseTraceKind, ConsequentContext, ConsequentContextKind,

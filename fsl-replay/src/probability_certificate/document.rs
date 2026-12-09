@@ -55,6 +55,8 @@ mod fair_elapsed;
 mod fairness;
 pub(super) mod instances;
 #[cfg(feature = "test-support")]
+pub use fairness::BoundedFairProbabilityPhase;
+#[cfg(not(feature = "test-support"))]
 pub(crate) use fairness::BoundedFairProbabilityPhase;
 pub use fairness::Record as FairnessRecord;
 pub(in crate::probability_certificate) use instances::{
@@ -80,6 +82,8 @@ pub(super) use key::{same_model_state_key, same_product_key};
 mod mdp;
 mod scheduler_choice;
 #[cfg(feature = "test-support")]
+pub use mdp::CyclicMdpProbabilityPhase;
+#[cfg(not(feature = "test-support"))]
 pub(crate) use mdp::CyclicMdpProbabilityPhase;
 pub use mdp::{
     assemble_probability_proof_document, read_probability_proof_document,

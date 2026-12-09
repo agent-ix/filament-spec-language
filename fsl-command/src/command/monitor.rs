@@ -678,7 +678,10 @@ fn read_routed(
         return Err(invalid("items", "is a non-empty array of analysis items"));
     }
     let mut limits =
-        super::analyze::analyze_limits(&wire::AnalyzeLimits::default(), request.deadline_ms);
+        super::analyze::analyze_limits(
+            &wire::AnalyzeRequestLimitOverrides::default(),
+            request.deadline_ms,
+        );
     caller.apply_to_analyze(&mut limits);
     super::analyze::refuse_engine_conflict(Some(&items), &limits)?;
     super::analyze::validate_items(Some(&items))?;

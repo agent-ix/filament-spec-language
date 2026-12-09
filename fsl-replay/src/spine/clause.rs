@@ -48,7 +48,7 @@ mod trace_refusal;
 mod trace_subject;
 pub use clause_state::{
     assertion_json, assertion_of, incomplete_json, incomplete_of, pending_report, AdmittedPosition,
-    AdmittedValue, Advance, CarriedClauseLimits, ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal,
+    AdmittedValue, Advance, ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal,
     ClauseState, ClauseTraceKind, CLAUSE_STATE_FORMAT,
 };
 pub(crate) use correction::run_correction;

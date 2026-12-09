@@ -1052,7 +1052,7 @@ pub struct ProfileCatalogInput<'a> {
     /// Exact registered definitions.
     pub catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
     /// Resource limits applied to every selected profile closure.
-    pub limits: fsl_semantics::library::bundle::ResolvedPackageLimits,
+    pub limits: fsl_semantics::library::bundle::PackageLimits,
 }
 
 /// Type evidence retained by S3 for one source unit.

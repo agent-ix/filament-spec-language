@@ -3550,7 +3550,7 @@ fn read_provisioned_document_identity(
 /// The limits every item of the run shares: FR-620's `limits` over the
 /// unbounded defaults, and the run's deadline.
 pub(super) fn analyze_limits(
-    request: &wire::AnalyzeLimits,
+    request: &wire::AnalyzeRequestLimitOverrides,
     deadline_ms: Option<u64>,
 ) -> AnalyzeLimits {
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);

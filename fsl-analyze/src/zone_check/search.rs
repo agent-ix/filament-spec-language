@@ -973,7 +973,7 @@ pub fn check_timed_model<S: Clone>(
     );
     let mut spent = Spent::default();
     for plan in plans {
-        let (judged, window, live) = match judge_plan(&request, plan.instances, cancel) {
+        let (judged, window, live) = match judge_plan(&request, plan.instances, cancel, &budget) {
             Ok(judged) => judged,
             // A cancel that fires while the claim's automaton is translated stops
             // the run, as one that fires in the search does.
@@ -1232,6 +1232,7 @@ fn judge_plan<'r, S>(
     request: &ZoneCheckRequest<'r, '_, '_, S>,
     instances: Vec<ModelInstance>,
     cancel: &Cancel,
+    budget: &Budget,
 ) -> Result<(Judged<'r>, Option<WindowClaim>, Option<PositionAutomaton>), ZoneCheckRefusal> {
     let mut window = None;
     let mut live = None;

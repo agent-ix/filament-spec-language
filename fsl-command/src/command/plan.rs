@@ -224,7 +224,10 @@ pub(super) fn run_bytes(
             // (FSpec FR-824 "no member sets a step's limits"), so the limits are
             // the analyze route's own over its empty `limits` member.
             let analyze_limits = super::overrides::analyze_limits(
-                super::analyze::analyze_limits(&wire::AnalyzeLimits::default(), None),
+                super::analyze::analyze_limits(
+                    &wire::AnalyzeRequestLimitOverrides::default(),
+                    None,
+                ),
                 overrides,
             );
             if plan_request.universe_snapshot.is_some()
