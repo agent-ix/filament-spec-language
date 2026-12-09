@@ -14,9 +14,15 @@
 
 use crate::check::node_walk::NodeWalk;
 use crate::check::refusal::internal::semantic_stage;
+use crate::check::source_facts::ProbabilisticModelFacts;
 use crate::check::Edge;
+use filament_checked::construct;
 use filament_checked::model::operation::ClauseOperation;
-use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::{
+    CheckedDelay, CheckedProbabilisticModel, CheckedRandomParameter, CheckedReadReward,
+    CheckedReward, DelayDistribution, SupportValue,
+};
+use filament_checked::model::task::{ProbabilisticOperation, Workload};
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use std::collections::BTreeMap;
 
@@ -38,10 +44,9 @@ use super::super::check::{bind_parameters, Scope, Signatures, Typer};
 use super::super::facts::Definedness;
 use super::super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::super::temporal_clause::ModelTimeSource;
-use filament_checked::model::temporal::TimeSourceKind;
 use super::super::time_units::TimeUnits;
 use super::super::AdmittedModel;
-use super::claim::CheckedProbabilisticClaim;
+use super::claim::ClaimDraft;
 use super::{
     exact, refusal, DelayFault, ProbabilisticCause, ProbabilisticDeclaration, WeightOwner,
 };
@@ -49,174 +54,21 @@ use crate::family::CheckContext;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::operation::{OperationDeclaration, OperationLookup};
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
 
 mod package;
 pub use package::{
-    PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
-    PackageProbabilisticRefusal, PackageRandomParameter, PackageReward, PackageSupport,
-    PackageWeight, PackageWorkload,
+    package_probabilistic_model, PackageDelay, PackageDelayFamily, PackageLiteral,
+    PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter, PackageReward,
+    PackageSupport, PackageWeight, PackageWorkload,
 };
-
-/// An operation a random parameter, a reward or a workload weight names,
-/// resolved (FR-185).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProbabilisticOperation {
-    model: String,
-    key: DeclarationKey,
-    declaring: EffectiveId,
-    declaring_key: Option<DeclarationKey>,
-    name: String,
-}
-
-impl ProbabilisticOperation {
-    /// The declaration key of the object type that declares the operation:
-    /// the identity of its `model` node. `None` when the declaring type is
-    /// no object type of the operation's own model (nothing then names a
-    /// node for it): lowering roots nothing and emission refuses the
-    /// declaration with its locus.
-    pub fn declaring_key(&self) -> Option<&DeclarationKey> {
-        self.declaring_key.as_ref()
-    }
-
-    /// The `model` alias whose domain package declares the operation.
-    pub fn model(&self) -> &str {
-        &self.model
-    }
-
-    /// The operation's declaration key in its domain package: its identity.
-    pub fn key(&self) -> &DeclarationKey {
-        &self.key
-    }
-
-    /// The object type that declares the operation.
-    pub fn declaring(&self) -> EffectiveId {
-        self.declaring.clone()
-    }
-
-    /// The operation's name.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-}
-
-/// One value of a random parameter's distribution (FR-185 "Random
-/// parameters").
-#[derive(Clone, Debug, PartialEq)]
-pub struct SupportValue {
-    /// The value, of the parameter's type, compared by its canonical key.
-    pub value: CheckedLiteral,
-    /// Its declared weight, reduced, positive.
-    pub weight: Rational,
-    /// Its probability: the weight over the sum of the distribution's
-    /// weights, in lowest terms.
-    pub probability: Rational,
-}
-
-/// A checked random parameter: an operation parameter with its distribution
-/// (FR-185 "Outputs").
-#[derive(Clone, Debug, PartialEq)]
-pub struct RandomParameter {
-    /// The declaration's index among the unit's probabilistic
-    /// declarations: its source order.
-    declared: usize,
-    operation: ProbabilisticOperation,
-    parameter: String,
-    position: usize,
-    value_type: ValueType,
-    support: Vec<SupportValue>,
-}
-
-impl RandomParameter {
-    /// The location of the declaration, whose region is the declaration's
-    /// label span.
-    pub fn declaration_location(&self) -> Location {
-        site_location(self.declared, Site::Declaration)
-    }
-
-    /// The operation the parameter belongs to.
-    pub fn operation(&self) -> &ProbabilisticOperation {
-        &self.operation
-    }
-
-    /// The parameter's name.
-    pub fn parameter(&self) -> &str {
-        &self.parameter
-    }
-
-    /// The parameter's position among the operation's parameters.
-    pub fn position(&self) -> usize {
-        self.position
-    }
-
-    /// The parameter's declared type.
-    pub fn value_type(&self) -> &ValueType {
-        &self.value_type
-    }
-
-    /// The distribution, in declared order: the parameter's finite support.
-    pub fn support(&self) -> &[SupportValue] {
-        &self.support
-    }
-}
-
-/// A checked workload: one non-negative weight per operation of its model
-/// (FR-185 "Workloads").
-#[derive(Clone, Debug, PartialEq)]
-pub struct Workload {
-    /// The declaration's source order, as [`RandomParameter`]'s.
-    declared: usize,
-    name: String,
-    model: String,
-    /// The identity of the package the `model` alias is bound to in the
-    /// workload's own unit (FR-480 "Selections and imports").
-    package: String,
-    model_key: Option<DeclarationKey>,
-    weights: Vec<(ProbabilisticOperation, Rational)>,
-}
-
-impl Workload {
-    /// The identity of the domain package the workload's model is.
-    pub fn package(&self) -> &str {
-        &self.package
-    }
-
-    /// The location of the declaration, whose region is the declaration's
-    /// label span.
-    pub fn declaration_location(&self) -> Location {
-        site_location(self.declared, Site::Declaration)
-    }
-
-    /// The workload's declared name.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The `model` alias the workload is declared on.
-    pub fn model(&self) -> &str {
-        &self.model
-    }
-
-    /// The object type of the model whose supertype lineage declares every
-    /// operation the workload weights: the identity of the workload's
-    /// `model` node in a package. `None` when the model's operations share
-    /// no such type.
-    pub fn model_key(&self) -> Option<&DeclarationKey> {
-        self.model_key.as_ref()
-    }
-
-    /// Each operation of the model with its weight, reduced, in declared
-    /// order.
-    pub fn weights(&self) -> &[(ProbabilisticOperation, Rational)] {
-        &self.weights
-    }
-}
 
 /// A checked reward: a named integer or quantity expression over an
 /// operation's parameters (FR-185 "Rewards").
 #[derive(Debug)]
-pub struct Reward {
+pub(crate) struct RewardDraft {
     /// The declaration's source order, as [`RandomParameter`]'s.
     declared: usize,
     name: String,
@@ -244,21 +96,21 @@ pub struct Reward {
     function_mode: Option<filament_semantic_value::checking::CheckMode>,
 }
 
-impl Reward {
+impl RewardDraft {
     /// The location of the declaration, whose region is the declaration's
     /// label span.
-    pub fn declaration_location(&self) -> Location {
+    pub(crate) fn declaration_location(&self) -> Location {
         site_location(self.declared, Site::Declaration)
     }
 
     /// The source location of the reward expression.
-    pub fn evaluation_location(&self) -> Location {
+    pub(crate) fn evaluation_location(&self) -> Location {
         site_location(self.declared, Site::Reward)
     }
 
     /// The node of the clause function the expression lowers to (FSpec
     /// FR-640), once lowered.
-    pub fn function(&self) -> Option<&NodeKey> {
+    pub(crate) fn function(&self) -> Option<&NodeKey> {
         self.function.as_ref()
     }
 
@@ -266,18 +118,37 @@ impl Reward {
     /// identity, once lowered: it is the key of an already content-keyed
     /// node (or a literal's text), so its size does not depend on how deep
     /// the expression nests and no source position enters it.
-    pub fn expression_operand(&self) -> Option<&filament_exact::PathSegment> {
+    pub(crate) fn expression_operand(&self) -> Option<&filament_exact::PathSegment> {
         self.expression_operand.as_ref()
     }
 
     /// The node of the object type that declares the reward's operation,
     /// once lowered.
-    pub fn declaring_node(&self) -> Option<&NodeKey> {
+    pub(crate) fn declaring_node(&self) -> Option<&NodeKey> {
         self.declaring_node.as_ref()
     }
 
     /// Record the function node the expression lowered to and the operand
     /// that names its content.
+    /// The provider reward.
+    pub(crate) fn publish(self) -> CheckedReward {
+        let value_type = self.body.root().value_type().clone();
+        filament_checked::construct::checked_reward(
+            self.declared,
+            self.name,
+            self.operation,
+            self.parameters,
+            value_type,
+            self.body,
+            self.slots,
+            self.slot_names,
+            self.function,
+            self.expression_operand,
+            self.declaring_node,
+            self.function_mode,
+        )
+    }
+
     pub(crate) fn set_function(&mut self, lowered: Option<crate::check::lowering::LoweredReward>) {
         let (declaring, function, operand) = match lowered {
             Some(lowered) => (
@@ -296,184 +167,126 @@ impl Reward {
     }
 
     /// The name each evaluation slot was bound under.
-    pub fn slot_names(&self) -> &[String] {
+    pub(crate) fn slot_names(&self) -> &[String] {
         &self.slot_names
     }
 
     /// The reward's declared name.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
     /// The operation the reward is declared on.
-    pub fn operation(&self) -> &ProbabilisticOperation {
+    pub(crate) fn operation(&self) -> &ProbabilisticOperation {
         &self.operation
     }
 
     /// The reward's value type: an integer or a quantity type.
-    pub fn value_type(&self) -> &ValueType {
+    pub(crate) fn value_type(&self) -> &ValueType {
         self.body.root().value_type()
     }
 
     /// The operation's parameters, each with its type, in slot order: the
     /// expression reads parameter `i` at slot `i` and nothing else of the
     /// operation.
-    pub fn parameters(&self) -> &[(String, ValueType)] {
+    pub(crate) fn parameters(&self) -> &[(String, ValueType)] {
         &self.parameters
     }
 
     /// The checked expression.
-    pub fn expression(&self) -> CheckedNode<'_> {
+    pub(crate) fn expression(&self) -> CheckedNode<'_> {
         self.body.root()
     }
 
     /// Source-free checked body used by evaluator model projections.
-    pub fn evaluator_body(&self) -> &filament_checked::CheckedBody {
+    pub(crate) fn evaluator_body(&self) -> &filament_checked::CheckedBody {
         &self.body
     }
 
     /// The evaluation slot count.
-    pub fn slots(&self) -> usize {
+    pub(crate) fn slots(&self) -> usize {
         self.slots
     }
 }
 
-/// A reward read back from a package's `reward` node (FSpec FR-640): its
-/// identity, the operation's parameters and the nodes of its value type and
-/// clause function. A package spells the expression as the function's nodes,
-/// which evaluators read through the package's own projection, so the record
-/// holds no checked expression.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ReadReward {
-    /// The node's position among the model's declarations, as
-    /// [`RandomParameter`]'s source order.
-    pub declared: usize,
-    /// The reward's name.
-    pub name: String,
-    /// The operation the reward is declared on.
-    pub operation: ProbabilisticOperation,
-    /// The operation's parameters in declared order, each with its type.
-    pub parameters: Vec<(String, ValueType)>,
-    /// The integer or quantity type node of the reward.
-    pub value_type: NodeKey,
-    /// The clause function node of the reward's expression.
-    pub function: NodeKey,
-}
-
-/// A checked `delay` declaration: the distribution an operation's delay is
-/// drawn from (FR-253). An operation with no such record has a free delay
-/// (`None`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Delay {
-    /// The declaration's source order, as [`RandomParameter`]'s.
-    declared: usize,
-    operation: ProbabilisticOperation,
-    distribution: DelayDistribution,
-}
-
-impl Delay {
-    /// The location of the declaration, whose region is the declaration's
-    /// label span.
-    pub fn declaration_location(&self) -> Location {
-        site_location(self.declared, Site::Declaration)
-    }
-
-    /// The operation the delay is declared on.
-    pub fn operation(&self) -> &ProbabilisticOperation {
-        &self.operation
-    }
-
-    /// The distribution.
-    pub fn distribution(&self) -> &DelayDistribution {
-        &self.distribution
-    }
-}
-
 /// Every checked `random`, `reward` and `workload` declaration of a package,
-/// each in declaration order (FR-185 "Outputs").
+/// each in declaration order (FR-185 "Outputs"), as the checker builds them.
+/// [`Self::publish`] builds the provider's `CheckedProbabilisticModel`.
 #[derive(Debug, Default)]
-pub struct CheckedProbabilisticModel {
-    random_parameters: Vec<RandomParameter>,
-    pub(super) rewards: Vec<Reward>,
-    pub(super) read_rewards: Vec<ReadReward>,
+pub(crate) struct ProbabilisticModelDraft {
+    random_parameters: Vec<CheckedRandomParameter>,
+    pub(super) rewards: Vec<RewardDraft>,
+    pub(super) read_rewards: Vec<CheckedReadReward>,
     workloads: Vec<Workload>,
-    delays: Vec<Delay>,
-    pub(super) claims: Vec<CheckedProbabilisticClaim>,
+    delays: Vec<CheckedDelay>,
+    pub(super) claims: Vec<ClaimDraft>,
 }
 
-impl CheckedProbabilisticModel {
+impl ProbabilisticModelDraft {
     /// Every random parameter.
-    pub fn random_parameters(&self) -> &[RandomParameter] {
+    pub(crate) fn random_parameters(&self) -> &[CheckedRandomParameter] {
         &self.random_parameters
     }
 
     /// The random parameter `parameter` of the operation `operation`.
-    pub fn random_parameter(
+    pub(crate) fn random_parameter(
         &self,
         operation: &DeclarationKey,
         parameter: &str,
-    ) -> Option<&RandomParameter> {
-        self.random_parameters.iter().find(|random| {
-            random.operation.key == *operation && random.parameter.as_str() == parameter
-        })
+    ) -> Option<&CheckedRandomParameter> {
+        self.random_parameters
+            .iter()
+            .find(|random| random.operation().key() == operation && random.parameter() == parameter)
     }
 
     /// Every reward.
-    pub fn rewards(&self) -> &[Reward] {
+    pub(crate) fn rewards(&self) -> &[RewardDraft] {
         &self.rewards
     }
 
     /// Every checked delay distribution, in declaration order.
-    pub fn delays(&self) -> &[Delay] {
+    pub(crate) fn delays(&self) -> &[CheckedDelay] {
         &self.delays
     }
 
     /// The delay distribution of the operation `operation`: `None` for a free
     /// delay, an operation with no `delay` declaration (FR-253).
-    pub fn delay(&self, operation: &DeclarationKey) -> Option<&DelayDistribution> {
+    pub(crate) fn delay(&self, operation: &DeclarationKey) -> Option<&DelayDistribution> {
         self.delays
             .iter()
-            .find(|delay| delay.operation.key == *operation)
-            .map(|delay| &delay.distribution)
+            .find(|delay| delay.operation().key() == operation)
+            .map(CheckedDelay::distribution)
     }
 
     /// Every workload.
-    pub fn workloads(&self) -> &[Workload] {
+    pub(crate) fn workloads(&self) -> &[Workload] {
         &self.workloads
     }
 
     /// The workload declared `name`.
-    pub fn workload(&self, name: &str) -> Option<&Workload> {
+    pub(crate) fn workload(&self, name: &str) -> Option<&Workload> {
         self.workloads
             .iter()
-            .find(|workload| workload.name.as_str() == name)
+            .find(|workload| workload.name() == name)
     }
 
     /// Every checked claim.
-    pub fn claims(&self) -> &[CheckedProbabilisticClaim] {
+    pub(crate) fn claims(&self) -> &[ClaimDraft] {
         &self.claims
     }
 
-    /// Retain an admitted package eventuality in this model so every product
-    /// and independent certificate check reads the same owning claim slice.
-    #[implements("FR-940-AC-39")]
-    pub fn push_package_claim(&mut self, form: super::claim::PackageProbabilityClaimForm) {
-        self.claims
-            .push(CheckedProbabilisticClaim::of_package_claim(form));
-    }
-
     /// The checked claims, to assemble into a package (FR-498).
-    pub(crate) fn claims_mut(&mut self) -> &mut [CheckedProbabilisticClaim] {
+    pub(crate) fn claims_mut(&mut self) -> &mut [ClaimDraft] {
         &mut self.claims
     }
 
     /// The claim named `name`.
-    pub fn claim(&self, name: &str) -> Option<&CheckedProbabilisticClaim> {
+    pub(crate) fn claim(&self, name: &str) -> Option<&ClaimDraft> {
         self.claims.iter().find(|claim| claim.name == name)
     }
 
     /// Whether the package declares none of the four.
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.random_parameters.is_empty()
             && self.rewards.is_empty()
             && self.read_rewards.is_empty()
@@ -482,25 +295,58 @@ impl CheckedProbabilisticModel {
             && self.claims.is_empty()
     }
 
-    /// The mode the reward function `function` was checked under.
-    pub fn reward_function_check_mode(
-        &self,
-        function: &NodeKey,
-    ) -> Option<filament_semantic_value::checking::CheckMode> {
-        self.rewards
-            .iter()
-            .find(|reward| reward.function.as_ref() == Some(function))
-            .and_then(|reward| reward.function_mode)
-    }
-
     /// The rewards a package read rebuilt, in package order.
-    pub fn read_rewards(&self) -> &[ReadReward] {
+    pub(crate) fn read_rewards(&self) -> &[CheckedReadReward] {
         &self.read_rewards
     }
 
     /// Every reward, to record the node its function lowered to.
-    pub(crate) fn rewards_mut(&mut self) -> &mut [Reward] {
+    pub(crate) fn rewards_mut(&mut self) -> &mut [RewardDraft] {
         &mut self.rewards
+    }
+
+    /// The provider model and its facts. Every stage that builds the model
+    /// has run: the draft is consumed.
+    pub(crate) fn publish(self) -> (CheckedProbabilisticModel, ProbabilisticModelFacts) {
+        self.publish_with(Vec::new())
+    }
+
+    /// [`Self::publish`] with the already published claims of an admitted
+    /// package after the checker's own.
+    pub(crate) fn publish_with(
+        self,
+        admitted: Vec<(
+            filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+            crate::check::source_facts::ClaimFacts,
+        )>,
+    ) -> (CheckedProbabilisticModel, ProbabilisticModelFacts) {
+        let Self {
+            random_parameters,
+            rewards,
+            read_rewards,
+            workloads,
+            delays,
+            claims,
+        } = self;
+        let rewards = rewards.into_iter().map(RewardDraft::publish).collect();
+        let (claims, claim_facts): (Vec<_>, Vec<_>) = claims
+            .into_iter()
+            .map(ClaimDraft::publish)
+            .chain(admitted)
+            .unzip();
+        (
+            construct::checked_probabilistic_model(
+                random_parameters,
+                rewards,
+                read_rewards,
+                workloads,
+                delays,
+                claims,
+            ),
+            ProbabilisticModelFacts {
+                claims: claim_facts,
+            },
+        )
     }
 }
 
@@ -639,6 +485,16 @@ fn site_name(declaration: usize, site: Site) -> String {
         Site::Interval(node) => format!("probabilistic {declaration} interval {node}"),
         Site::Parameter => format!("probabilistic {declaration} parameter"),
     }
+}
+
+/// The location of the reward expression of the declaration at `declared`.
+pub(crate) fn evaluation_location(declared: usize) -> Location {
+    site_location(declared, Site::Reward)
+}
+
+/// The location of the declaration at `declared`.
+pub(crate) fn declaration_location(declared: usize) -> Location {
+    site_location(declared, Site::Declaration)
 }
 
 pub(super) fn site_location(declaration: usize, site: Site) -> Location {
@@ -921,13 +777,13 @@ impl<'a> ProbabilisticInput<'a> {
             .find_map(|candidate| candidate.operation_key(&resolved))
             .ok_or(Unresolved::Missing)?;
         Ok((
-            ProbabilisticOperation {
-                model: alias.clone(),
-                key: key.clone(),
-                declaring_key: declaring_key_of(objects, self.object_types, &declaring),
-                declaring,
-                name: declaration.name().to_owned(),
-            },
+            construct::probabilistic_operation(
+                alias.clone(),
+                key.clone(),
+                declaring.clone(),
+                declaring_key_of(objects, self.object_types, &declaring),
+                declaration.name().to_owned(),
+            ),
             declaration,
         ))
     }
@@ -1149,7 +1005,7 @@ pub(super) fn literal(node: CheckedNode<'_>) -> Option<CheckedLiteral> {
 /// A broken invariant of this check, never a refusal of the input.
 /// The checks of one pass, and what they recorded.
 pub(crate) struct Checked {
-    pub(crate) model: CheckedProbabilisticModel,
+    pub(crate) model: ProbabilisticModelDraft,
     pub(crate) formed_units: UnitTable,
     pub(crate) refusals: Vec<SemanticCheckRefusal>,
 }
@@ -1165,7 +1021,7 @@ pub(crate) fn check(
 ) -> Checked {
     let mut pass = Pass {
         input,
-        model: CheckedProbabilisticModel::default(),
+        model: ProbabilisticModelDraft::default(),
         distributions: Vec::new(),
         rewards: Vec::new(),
         workloads: Vec::new(),
@@ -1199,7 +1055,7 @@ pub(crate) fn check(
 
 pub(super) struct Pass<'i, 'a> {
     pub(super) input: &'i ProbabilisticInput<'a>,
-    pub(super) model: CheckedProbabilisticModel,
+    pub(super) model: ProbabilisticModelDraft,
     /// Each (operation, parameter) a `random` declaration resolved to, so a
     /// second is a duplicate, and a precondition read of it refuses,
     /// whether or not its distribution was admitted.
@@ -1254,7 +1110,7 @@ impl Pass<'_, '_> {
         if self
             .distributions
             .iter()
-            .any(|(earlier, name)| earlier.key == operation.key && name.as_str() == parameter)
+            .any(|(earlier, name)| earlier.key() == operation.key() && name.as_str() == parameter)
         {
             let (operation, parameter) = names();
             return self.refuse(ProbabilisticCause::DuplicateDistribution {
@@ -1326,14 +1182,17 @@ impl Pass<'_, '_> {
             return;
         }
         match self.probabilities(index, support) {
-            Ok(support) => self.model.random_parameters.push(RandomParameter {
-                declared: index,
-                operation,
-                parameter: parameter.to_owned(),
-                position,
-                value_type: value_type.clone(),
-                support,
-            }),
+            Ok(support) => self
+                .model
+                .random_parameters
+                .push(construct::checked_random_parameter(
+                    index,
+                    operation,
+                    parameter.to_owned(),
+                    position,
+                    value_type.clone(),
+                    support,
+                )),
             Err(refused) => self.refusals.push(refused),
         }
     }
@@ -1375,11 +1234,7 @@ impl Pass<'_, '_> {
                 let probability = weight.div(&total).ok_or_else(|| {
                     fault(location.clone(), "probabilistic-weight-sum-is-nonzero")
                 })?;
-                Ok(SupportValue {
-                    value,
-                    weight,
-                    probability,
-                })
+                Ok(construct::support_value(value, weight, probability))
             })
             .collect()
     }
@@ -1405,7 +1260,7 @@ impl Pass<'_, '_> {
                 }
             };
         let name = form.name.name.as_str();
-        let declared = (operation.key.clone(), name.to_owned());
+        let declared = (operation.key().clone(), name.to_owned());
         if self.rewards.contains(&declared) {
             self.refusals.extend(reads.into_iter().map(refusal));
             return self.refuse(ProbabilisticCause::DuplicateReward {
@@ -1444,7 +1299,7 @@ impl Pass<'_, '_> {
                         span: expression_span(&form.expression, form.span),
                     });
                 }
-                self.model.rewards.push(Reward {
+                self.model.rewards.push(RewardDraft {
                     declared: index,
                     name: name.to_owned(),
                     operation,
@@ -1503,7 +1358,7 @@ impl Pass<'_, '_> {
         let name = form.operation.name.as_str();
         let Some(source) = self
             .input
-            .time_source(&operation.model, &operation.key.package)
+            .time_source(&operation.model(), &operation.key().package)
             .filter(|source| matches!(source.source, TimeSourceKind::Dense))
         else {
             return self.refuse(ProbabilisticCause::DelayOnUntimedModel {
@@ -1518,18 +1373,18 @@ impl Pass<'_, '_> {
                 span,
             })
         };
-        if self.delays.contains(&operation.key) {
+        if self.delays.contains(&operation.key()) {
             return self
                 .refusals
                 .push(malformed(DelayFault::RepeatedDeclaration, form.span));
         }
-        self.delays.push(operation.key.clone());
+        self.delays.push(operation.key().clone());
         match self.distribution(index, form, source, &malformed) {
-            Ok(distribution) => self.model.delays.push(Delay {
-                declared: index,
-                operation,
-                distribution,
-            }),
+            Ok(distribution) => {
+                self.model
+                    .delays
+                    .push(construct::checked_delay(index, operation, distribution))
+            }
             Err(refused) => self.refusals.push(refused),
         }
     }
@@ -1667,7 +1522,7 @@ impl Pass<'_, '_> {
                 Ok((operation, _))
                     if weighable.as_ref().is_none_or(|weighable| {
                         weighable.iter().any(|(declaring, name, _)| {
-                            *declaring == operation.declaring && *name == operation.name.as_str()
+                            declaring == operation.declaring() && *name == operation.name()
                         })
                     }) =>
                 {
@@ -1688,7 +1543,7 @@ impl Pass<'_, '_> {
                     continue;
                 }
             };
-            if weighted.contains(&operation.key) {
+            if weighted.contains(&operation.key()) {
                 refusals.extend(weight.err());
                 refusals.push(refusal(ProbabilisticCause::DuplicateWeight {
                     workload: workload.to_owned(),
@@ -1697,7 +1552,7 @@ impl Pass<'_, '_> {
                 }));
                 continue;
             }
-            weighted.push(operation.key.clone());
+            weighted.push(operation.key().clone());
             match weight {
                 Ok(weight) => weights.push((operation, weight)),
                 Err(refused) => refusals.push(refused),
@@ -1711,7 +1566,7 @@ impl Pass<'_, '_> {
                 self.input
                     .operation(&written.operation, Some(model), self.input.seen_by(index))
                     .is_ok_and(|(operation, _)| {
-                        operation.declaring == declaring && operation.name.as_str() == name
+                        *operation.declaring() == declaring && operation.name() == name
                     })
             });
             if !covered {
@@ -1726,18 +1581,16 @@ impl Pass<'_, '_> {
             self.refusals.extend(refusals);
             return;
         }
-        self.model.workloads.push(Workload {
-            declared: index,
-            name: workload.to_owned(),
-            model: model.to_owned(),
-            package: self
-                .input
+        self.model.workloads.push(construct::workload(
+            index,
+            workload.to_owned(),
+            model.to_owned(),
+            self.input
                 .package_identity(model, self.input.seen_by(index)),
-            model_key: self
-                .input
+            self.input
                 .workload_model(model, only.as_ref(), self.input.seen_by(index)),
             weights,
-        });
+        ));
     }
 
     /// Every precondition read of a random parameter refuses at the read,
@@ -1745,8 +1598,8 @@ impl Pass<'_, '_> {
     fn preconditions(&mut self) {
         for read in self.input.preconditions {
             let random = self.distributions.iter().any(|(operation, parameter)| {
-                operation.declaring == read.declaring
-                    && operation.name.as_str() == read.operation.as_str()
+                *operation.declaring() == read.declaring
+                    && operation.name() == read.operation.as_str()
                     && parameter.as_str() == read.parameter.as_str()
             });
             if random {

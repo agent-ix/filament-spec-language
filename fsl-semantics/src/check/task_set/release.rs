@@ -14,9 +14,10 @@
 //! `StopwatchRequired`.
 
 use super::{TaskSetDeclaration, TaskSetsDraft};
-use filament_checked::construct;
-use crate::check::probabilistic::{ProbabilisticInput, ProbabilisticOperation, Unresolved};
+use crate::check::probabilistic::{ProbabilisticInput, Unresolved};
 use crate::check::refusal::TemporalCause;
+use filament_checked::construct;
+use filament_checked::model::task::ProbabilisticOperation;
 
 /// Check the unit's `release` declarations against its task sets and the
 /// operations `input` resolves, recording each valid one in `model`.
@@ -100,23 +101,10 @@ pub(in crate::check) fn check_releases(
             construct::checked_release(
                 form.task_set.name.clone(),
                 form.task.name.clone(),
-                provider_operation(&operation),
+                operation.clone(),
             ),
             form.span,
         ));
     }
     causes
-}
-
-/// The provider's record of an operation the probabilistic input resolved.
-pub(super) fn provider_operation(
-    operation: &ProbabilisticOperation,
-) -> filament_checked::model::task::ProbabilisticOperation {
-    construct::probabilistic_operation(
-        operation.model().to_owned(),
-        operation.key().clone(),
-        operation.declaring(),
-        operation.declaring_key().cloned(),
-        operation.name().to_owned(),
-    )
 }

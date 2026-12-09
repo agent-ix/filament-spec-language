@@ -6765,7 +6765,7 @@ pub(super) fn stage_assemble_graph(
         .into_iter()
         .map(protocol_clause::ProtocolDraft::publish)
         .unzip();
-    let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
+    let (probabilistic, probabilistic_facts) = probabilistic_model.publish();
     let assurance_profile_selected = self_profile_selections.iter().any(|profile| {
         profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
     });
@@ -6916,8 +6916,8 @@ pub(super) fn stage_assemble_graph(
         hybrid_models: checked_hybrid_models,
         hybrid_claims: checked_hybrid_claim_list,
         hybrid_claim_sites,
-        probabilistic: std::sync::Arc::new(probabilistic_model),
-        evaluator_probabilistic,
+        probabilistic: std::sync::Arc::new(probabilistic),
+        probabilistic_facts: std::sync::Arc::new(probabilistic_facts),
         task_sets: checked_task_sets,
         task_set_facts,
         operation_frames,

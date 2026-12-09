@@ -16,6 +16,7 @@
 
 mod hyper;
 mod plan;
+mod probabilistic;
 mod protocol;
 mod state_graph;
 mod task_set;
@@ -23,6 +24,10 @@ mod temporal;
 mod timed;
 pub use hyper::{HyperClauseFacts, MatchConjunctFacts, RelationFacts};
 pub use plan::PlanFacts;
+pub use probabilistic::{
+    claim_predicates, form_predicates, ClaimFacts, ClaimPredicateFacts, ClockPartFacts,
+    ProbabilisticModelFacts,
+};
 pub use protocol::ProtocolFacts;
 pub use state_graph::StateGraphClaimFacts;
 pub use task_set::TaskSetFacts;
