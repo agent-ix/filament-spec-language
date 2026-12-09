@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! `fsl-eval`'s integration tests of temporal and timed evaluation: monitors,
+//! automata, fairness, hyper properties, windows and the SMT queries.
+
+#[path = "../../../tests/support/published_fspec.rs"]
+pub(crate) mod published_fspec;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "this binary uses part of the shared support"
+)]
+pub(crate) mod support;
+
+#[path = "../support/model_simulation_fixtures.rs"]
+#[allow(dead_code, reason = "this binary uses part of the shared support")]
+mod model_simulation;
+
+mod aggregate_samples;
+mod automaton_bounded_each;
+mod automaton_kernels;
+mod automaton_key;
+mod automaton_key_bounded;
+mod checked_route_owner;
+mod checked_route_trigger;
+mod execution_coverage;
+mod fairness_kernels;
+mod finite_hyper;
+mod finite_window;
+mod hyper_tuple;
+mod mltl_differential;
+mod monitor_vs_infinite_trace;
+mod observation_owner;
+mod package_aggregate_route;
+mod property_automata;
+mod qualified_bounded_monitor;
+mod smt_query;
+mod stack_safe_automaton;
+mod stack_safe_fairness;
+mod stack_safe_smt;
+mod stack_safe_temporal;
+mod temporal_activation;
+mod temporal_aggregate_precedence;
+mod temporal_capture_activations;
+mod temporal_causes;
+mod temporal_evidence;
+mod temporal_identity;
+mod temporal_laws;
+mod temporal_relation;
+mod temporal_rulings;
+mod temporal_stream;
+mod temporal_trace;
+mod tick_monitor;
+mod timed_measures;
+mod timed_recorded_trace;
+mod timed_subject;
+mod timed_trace;
+mod window_aggregates;

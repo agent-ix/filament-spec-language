@@ -107,6 +107,14 @@ name = "it_borrowed_owner"
 path = "tests/it/borrowed_owner.rs"
 required-features = ["allocation-counter-tests", "test-support"]
 
+[[test]]
+name = "it_temporal"
+path = "tests/it/temporal.rs"
+
+[[test]]
+name = "it_model"
+path = "tests/it/model.rs"
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

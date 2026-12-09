@@ -15,6 +15,9 @@ use ix_trace_rs::implements;
 use crate::error::{Error, Result};
 
 mod driver;
+mod roots;
+
+use roots::{ANALYZE_IT_ROOTS, EVAL_IT_ROOTS, SEMANTICS_IT_ROOTS};
 
 const LARGE_EMIT_FILTER: &str =
     "emit::tests::protocol_locations::a_function_body_100000_deep_projects_on_a_small_stack";
@@ -23,23 +26,6 @@ const LARGE_FAMILIES_FILTER: &str =
 const EMIT_SKIP: [&str; 2] = [
     "100000",
     "every_nested_form_emits_in_the_stratified_grammar_at_2_and_1000_levels",
-];
-const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
-    ("it", "fsl-analyze/tests/it/main.rs"),
-    (
-        "it_monitor_protocol",
-        "fsl-analyze/tests/it/monitor_protocol.rs",
-    ),
-    ("it_probabilistic", "fsl-analyze/tests/it/probabilistic.rs"),
-    (
-        "it_model_check",
-        "fsl-analyze/tests/it/model_check_binary.rs",
-    ),
-    ("it_refinement", "fsl-analyze/tests/it/refinement.rs"),
-    (
-        "it_refinement_cx1",
-        "fsl-analyze/tests/it_refinement_cx1.rs",
-    ),
 ];
 const USAGE: &str = "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] [--affected [--requirement-tests | --add-requirement-tests]] [--run --jobs N --owner <owner> --ticket <ticket> --class <class>] <changed-path>...";
 const BUILD_INPUT_PATHS: &[&str] = &[
@@ -2296,20 +2282,17 @@ fn apply_it_filters(
 
 #[ix_trace_rs::string_edge]
 fn integration_roots(package: &str) -> Vec<(String, String)> {
-    if package == "fsl-analyze" {
-        return ANALYZE_IT_ROOTS
+    let roots = match package {
+        "fsl-analyze" => Some(ANALYZE_IT_ROOTS),
+        "fsl-eval" => Some(EVAL_IT_ROOTS),
+        "fsl-semantics" => Some(SEMANTICS_IT_ROOTS),
+        _ => None,
+    };
+    if let Some(roots) = roots {
+        return roots
             .iter()
             .map(|(target, path)| ((*target).to_owned(), (*path).to_owned()))
             .collect();
-    }
-    if package == "fsl-semantics" {
-        return vec![
-            ("it".to_owned(), "fsl-semantics/tests/it/main.rs".to_owned()),
-            (
-                "it_model_dispatch".to_owned(),
-                "fsl-semantics/tests/it/model_dispatch.rs".to_owned(),
-            ),
-        ];
     }
     if package == "fsl-bench" {
         return vec![(
@@ -4639,6 +4622,9 @@ mod tests {
     /// The binary holding the module or tests a live-workspace filter is named
     /// for.
     fn owning_target(package: &str, filter: &str) -> &'static str {
+        if (package, filter) == ("fsl-eval", "checked_route_owner") {
+            return "it_temporal";
+        }
         if package != "fsl-analyze" {
             return "it";
         }
@@ -5208,7 +5194,9 @@ mod tests {
         assert!(
             integration_runs(&recipe, "fsl-eval")
                 .iter()
-                .any(|(target, filter)| target == "it" && filter.contains("witnessed_environment")),
+                .any(|(target, filter)| {
+                    target == "it_protocol" && filter.contains("witnessed_environment")
+                }),
             "the fsl-eval binary that imports this helper must run: {}",
             displays(&recipe).join("\n")
         );
@@ -5242,9 +5230,12 @@ mod tests {
         // module, whose other tests use its items.
         let recipe = plan(workspace_root(), &["fsl-semantics/tests/support/tc1070.rs"]);
         let runs = integration_runs(&recipe, "fsl-eval");
-        assert!(runs.contains(&pair("it", "protocol_over")), "{runs:?}");
         assert!(
-            !runs.contains(&pair("it", "protocol_over::tc1070")),
+            runs.contains(&pair("it_protocol", "protocol_over")),
+            "{runs:?}"
+        );
+        assert!(
+            !runs.contains(&pair("it_protocol", "protocol_over::tc1070")),
             "{runs:?}"
         );
     }
@@ -6366,7 +6357,8 @@ mod tests {
 
         let package = plan(workspace_root(), &["fsl-package/src/probabilistic_read.rs"]);
         assert!(package.selectors.iter().any(|item| {
-            item.package == "fsl-eval" && item.target == TestTarget::Integration("it".to_owned())
+            item.package == "fsl-eval"
+                && item.target == TestTarget::Integration("it_temporal".to_owned())
         }));
         assert!(package.selectors.iter().any(|item| {
             item.package == "fsl-replay"
@@ -6581,7 +6573,7 @@ mod tests {
             .expect("source_objects selector");
         assert_eq!(
             source_objects.command(false).join(" "),
-            "test --locked -p fsl-semantics --features test-support --test it -- source_objects"
+            "test --locked -p fsl-semantics --features test-support --test it_model -- source_objects"
         );
 
         let manifest = plan(workspace_root(), &["Cargo.lock"]);
