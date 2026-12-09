@@ -85,6 +85,7 @@ use super::fair_summary::{
 };
 use super::fair_walk::{fairness_constraints, FairModel};
 use super::fingerprint::fingerprint;
+use super::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use super::initial::{admit_initial, Refused};
 use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use super::FingerprintOptions;
@@ -2310,17 +2311,7 @@ impl Run<'_, '_> {
                 ),
             };
             let (position, _) = self.judge(verdict, None, None, index)?;
-            let at = self.create(
-                key.clone(),
-                Node {
-                    state: state.clone(),
-                    position,
-                    depth: 0,
-                    parent: None,
-                    initial_index: index,
-                    edges: Vec::new(),
-                },
-            )?;
+            let at = self.create(key.clone(), state.clone(), position, 0, None, index)?;
             at_key.insert(key, at);
         }
         for key in keys {
@@ -2332,14 +2323,18 @@ impl Run<'_, '_> {
             };
             self.initial_positions.push(at);
         }
-        while let Some(at) = self
-            .queue
-            .pop_front()
-            .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?
-        {
+        drive_fifo(|| -> Result<bool, End> {
+            let Some(at) = self
+                .queue
+                .pop_front()
+                .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?
+            else {
+                return Ok(false);
+            };
             self.poll()?;
             self.expand(at)?;
-        }
+            Ok(true)
+        })?;
         Ok(())
     }
 
@@ -2617,14 +2612,11 @@ impl Run<'_, '_> {
             let (position, taken) = self.judge(verdict, Some(at), step.clone(), initial_index)?;
             let post = self.create(
                 key,
-                Node {
-                    state,
-                    position,
-                    depth: depth.saturating_add(1),
-                    parent: step.map(|step| (at, step)),
-                    initial_index,
-                    edges: Vec::new(),
-                },
+                state,
+                position,
+                depth.saturating_add(1),
+                step.map(|step| (at, step)),
+                initial_index,
             )?;
             listed.push(CertifiedEdge {
                 transition,
@@ -2753,18 +2745,26 @@ impl Run<'_, '_> {
 
     /// The index of the product state of `node`: the one with its key if it
     /// exists, else the new one.
-    #[implements("FR-101-AC-2", "FR-126-AC-33")]
+    #[implements("FR-101-AC-2", "FR-126-AC-26", "FR-126-AC-33")]
     #[implements("FR-621-AC-37")]
-    fn create(&mut self, key: Vec<u8>, node: Node) -> Result<usize, End> {
-        let history = Self::encoding(node.position.history.key(self.concrete))?;
+    fn create(
+        &mut self,
+        key: Vec<u8>,
+        state: ModelSimState,
+        position: RefinementPosition,
+        depth: usize,
+        parent: Option<(usize, ModelStep)>,
+        initial_index: usize,
+    ) -> Result<usize, End> {
+        let history = Self::encoding(position.history.key(self.concrete))?;
         let mut candidates = if let Some(protocol) = self.abstract_protocol {
-            let mut candidates = Vec::with_capacity(node.position.abstract_protocol_states.len());
-            for candidate in &node.position.abstract_protocol_states {
+            let mut candidates = Vec::with_capacity(position.abstract_protocol_states.len());
+            for candidate in &position.abstract_protocol_states {
                 candidates.push(Self::encoding(protocol.state_key(candidate))?.0);
             }
             candidates
         } else {
-            node.position
+            position
                 .abstract_states
                 .iter()
                 .map(|candidate| {
@@ -2797,19 +2797,38 @@ impl Run<'_, '_> {
         } else {
             encoded
         };
-        if let Some(existing) = self
-            .known
-            .get(&identity)
-            .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?
-        {
-            return Ok(existing);
-        }
-        if self.nodes.len() >= self.limits.limits.max_states {
-            return Err(Self::stopped(
-                ModelCheckLimit::MaxStates,
-                widen(self.limits.limits.max_states),
-            ));
-        }
+        let admission = admit_candidate(
+            &mut self.known,
+            &identity,
+            self.nodes.len(),
+            self.limits.limits.max_states,
+            false,
+            || Node {
+                state,
+                position,
+                depth,
+                parent,
+                initial_index,
+                edges: Vec::new(),
+            },
+        )
+        .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?;
+        let node = match admission {
+            CandidateAdmission::Existing(existing) => return Ok(existing),
+            CandidateAdmission::ExistingAndNew(_, _) => {
+                return Err(End::Fault(InternalFault::new(
+                    "refinement-check",
+                    "existing-product-is-not-retained-again",
+                )));
+            }
+            CandidateAdmission::OverLimit => {
+                return Err(Self::stopped(
+                    ModelCheckLimit::MaxStates,
+                    widen(self.limits.limits.max_states),
+                ));
+            }
+            CandidateAdmission::New(node) => node,
+        };
         let at = self.nodes.len();
         self.nodes.push(node);
         self.known
