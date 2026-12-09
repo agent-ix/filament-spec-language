@@ -34,7 +34,7 @@ pub struct AllowListEntry {
 impl AllowListEntry {
     /// Creates an entry, rejecting an empty or whitespace-only reason.
     #[implements("FR-064-AC-9")]
-    pub fn new(file: String, item: String, reason: String) -> Result<Self> {
+    pub(crate) fn new(file: String, item: String, reason: String) -> Result<Self> {
         if reason.trim().is_empty() {
             return Err(Error::RuleReasonEmpty { file, item });
         }
@@ -42,16 +42,12 @@ impl AllowListEntry {
     }
 
     /// Returns the source file path.
-    pub fn file(&self) -> &str {
+    pub(crate) fn file(&self) -> &str {
         &self.file
     }
     /// Returns the enclosing item's name.
-    pub fn item(&self) -> &str {
+    pub(crate) fn item(&self) -> &str {
         &self.item
-    }
-    /// Returns the non-empty reason.
-    pub fn reason(&self) -> &str {
-        &self.reason
     }
 }
 

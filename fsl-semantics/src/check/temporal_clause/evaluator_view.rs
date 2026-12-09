@@ -50,7 +50,9 @@ impl CheckedTemporalClause {
     /// Project evaluator-readable temporal data while keeping declaration
     /// spans, source parts, and aggregate condition maps on the FSL value.
     #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::temporal::CheckedTemporalClause {
+    pub fn evaluator_view(
+        &self,
+    ) -> filament_checked::model::temporal::CheckedTemporalClause {
         let activation = match self.activation {
             Activation::Origin => filament_checked::model::temporal::Activation::Origin,
             Activation::Each { guarded } => {

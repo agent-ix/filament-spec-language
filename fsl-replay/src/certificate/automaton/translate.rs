@@ -420,7 +420,11 @@ impl PropertyAutomaton {
     /// [`AutomatonError::UnknownState`] when `from` has not been reached;
     /// [`AutomatonError::StateLimit`] when numbering the state would exceed
     /// the limit.
-    pub(crate) fn exchange(&mut self, from: StateId, generator: usize) -> Result<StateId, AutomatonError> {
+    pub(crate) fn exchange(
+        &mut self,
+        from: StateId,
+        generator: usize,
+    ) -> Result<StateId, AutomatonError> {
         let config = self
             .reached
             .key(from)

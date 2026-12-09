@@ -26,7 +26,10 @@ use filament_semantic_value::fairness::{
 use ix_trace_rs::implements;
 
 type ClauseProtocolFairness = (
-    Vec<(fsl_semantics::check::CheckedProtocolFairness, fsl_foundation::Span)>,
+    Vec<(
+        fsl_semantics::check::CheckedProtocolFairness,
+        fsl_foundation::Span,
+    )>,
     Vec<fsl_semantics::check::PackageFairnessMember>,
 );
 

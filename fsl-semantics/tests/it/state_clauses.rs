@@ -102,7 +102,8 @@ fn assembly_refusals(document: &[u8], body: &str) -> Vec<AssemblyError> {
     admit_and_assemble_with_body(document, body)
         .expect_err("assembly refused")
         .into_errors()
-        .into_vec()
+        .into_iter()
+        .collect()
 }
 
 #[trace("FR-104-AC-7", "TC-902")]

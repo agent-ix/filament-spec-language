@@ -223,8 +223,8 @@ pub use checked_v2::{
     PackageTerminalDeclaration, ReadHybridClaim, ReadHybridModel, ReadTerminal,
     ReadTerminalDeclaration, ResolvedClockPathStep, SchedulabilityRoot, SourceMapDefect,
     SourceRead, SourceWitnessSupplier, StateGraphKind, StateGraphRoot, TerminalResolveRefusal,
-    TimedLiteralTypes, TimedModelError, TimedNodeMetadata, UnsupportedWire, V2ReadLimits,
-    V2ReadRefusal, WitnessSupplyFailure,
+    TimedLiteralTypes, TimedModelError, TimedNodeMetadata, UnsupportedWire, V2ReadLimits, V2ReadRefusal,
+    WitnessSupplyFailure,
 };
 #[cfg(feature = "std")]
 pub use checked_views::BareHyperTerm;
@@ -254,6 +254,7 @@ pub use evaluation_view::{
     TermHandle, ViewFailure,
 };
 pub use export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
+
 #[cfg(feature = "std")]
 pub use filament_contract_model::{
     CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeKind, CheckedTerm,
@@ -310,7 +311,7 @@ pub use filament_contract_model::{
 // `Cargo.toml`), so a dependent crate's own tests can reach it while it
 // compiles into no shipped build.
 #[cfg(all(feature = "std", feature = "test-support"))]
-pub use emit::{checked_node_id_of, NodeFault};
+pub use emit::checked_node_id_of;
 
 /// Test-only instrumentation for focused emitter regression tests.
 #[cfg(all(feature = "std", any(test, feature = "test-support")))]

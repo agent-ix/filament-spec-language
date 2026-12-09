@@ -1323,6 +1323,13 @@ impl<'a> ReplayJob<'a> {
             parse_counts: None,
         }
     }
+
+    /// Replay with the caller's cancellation handle.
+    #[must_use]
+    pub fn with_cancel(mut self, cancel: &'a Cancel) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
 }
 
 /// FR-098: decode and replay a typed request on the job's route. An observed

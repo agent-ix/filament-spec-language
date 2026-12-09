@@ -239,7 +239,10 @@ impl<A: SafetyAutomaton> Monitor<A> {
     /// # Errors
     ///
     /// A state lookup or resource limit failure from the real monitor.
-    pub(crate) fn false_extension_rejects(&mut self, from: StateId) -> Result<bool, AutomatonError> {
+    pub(crate) fn false_extension_rejects(
+        &mut self,
+        from: StateId,
+    ) -> Result<bool, AutomatonError> {
         if self.is_rejecting(from)? {
             return Ok(true);
         }
@@ -318,7 +321,11 @@ impl<A: SafetyAutomaton> Monitor<A> {
     /// [`AutomatonError::StateLimit`] when the reached state, or an automaton
     /// state the step reads, would exceed its limit.
     #[implements("FR-315-AC-5")]
-    pub(crate) fn step(&mut self, from: StateId, letter: Letter) -> Result<StateId, AutomatonError> {
+    pub(crate) fn step(
+        &mut self,
+        from: StateId,
+        letter: Letter,
+    ) -> Result<StateId, AutomatonError> {
         let members = self.members_of(from)?;
         let mut next = BTreeSet::new();
         for member in members {

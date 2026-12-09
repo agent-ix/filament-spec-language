@@ -313,8 +313,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                     return Err(NotSimulated::native_construction(*stop));
                 }
                 let state_findings = system.findings_at_stop(&current);
-                if let Ok(state_findings) =
-                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
                 {
                     findings.push(StateFindings {
                         state: current_key.clone(),

@@ -617,7 +617,7 @@ fn n10_unsorted_derivation_is_refused() {
     entry.preimage.derivation.swap(0, 1);
     let DerivationDefect { cause, .. } = entry
         .preimage
-        .validate_derivation()
+        .validate_derivation_detail()
         .expect_err("a moved fact breaks the ordinals");
     assert!(matches!(
         cause,
