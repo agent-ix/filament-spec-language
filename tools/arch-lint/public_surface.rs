@@ -61,19 +61,18 @@ pub fn check_with_baseline(
         );
     }
     for (key, reason) in &observed {
-        match baseline.active.get(key) {
-            Some(()) => {}
-            None if baseline.origin.contains(key) => {
-                passed = false;
-                let _ = writeln!(report, "{key}: restore its baseline row or add a caller");
-            }
-            None => {
-                passed = false;
-                let _ = writeln!(report, "{key}: new unused public item ({reason})");
-            }
+        if baseline.active.contains(key) {
+            continue;
+        }
+        if baseline.origin.contains(key) {
+            passed = false;
+            let _ = writeln!(report, "{key}: restore its baseline row or add a caller");
+        } else {
+            passed = false;
+            let _ = writeln!(report, "{key}: new unused public item ({reason})");
         }
     }
-    for key in baseline.active.keys() {
+    for key in &baseline.active {
         if !observed.contains_key(key) {
             passed = false;
             let _ = writeln!(
@@ -328,10 +327,11 @@ fn collect_dependencies(
     let Some(root) = manifest.as_table() else {
         return;
     };
-    for (section, destination) in [("dependencies", normal), ("dev-dependencies", dev)] {
-        if let Some(table) = root.get(section).and_then(toml::Value::as_table) {
-            collect_dependency_table(table, workspace_dependencies, destination);
-        }
+    if let Some(table) = root.get("dependencies").and_then(toml::Value::as_table) {
+        collect_dependency_table(table, workspace_dependencies, normal);
+    }
+    if let Some(table) = root.get("dev-dependencies").and_then(toml::Value::as_table) {
+        collect_dependency_table(table, workspace_dependencies, dev);
     }
     if let Some(targets) = root.get("target").and_then(toml::Value::as_table) {
         for target in targets.values().filter_map(toml::Value::as_table) {
