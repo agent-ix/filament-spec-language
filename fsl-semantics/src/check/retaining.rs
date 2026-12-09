@@ -2070,7 +2070,7 @@ pub(super) fn stage_refinements_and_protocols(
             }))),
         });
     }
-    let mut refinement_slots: Vec<Option<CheckedRefinement>> = std::iter::repeat_with(|| None)
+    let mut refinement_slots: Vec<Option<RefinementDraft>> = std::iter::repeat_with(|| None)
         .take(self_refinements.len())
         .collect();
     let mut protocol_refinements = Vec::new();
@@ -2696,7 +2696,7 @@ pub(super) fn stage_refinements_and_protocols(
     // now that every protocol clause of the unit is checked (FR-136
     // "Order of the checks"). A clause refused by its own checks
     // reported its refusals; the refinement that names it reports none
-    // for it and gives no `CheckedRefinement`.
+    // for it and gives no `RefinementDraft`.
     {
         let protocol_views: Vec<refinement::ProtocolView<'_>> = self_protocols
             .iter()
@@ -6761,11 +6761,15 @@ pub(super) fn stage_assemble_graph(
     let evaluator_scope = scope.evaluator_view();
     let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
     let (checked_task_sets, task_set_facts) = checked_task_sets.publish();
+    let (refinements, refinement_facts): (Vec<_>, Vec<_>) = refinements
+        .into_iter()
+        .map(refinement::RefinementDraft::publish)
+        .unzip();
     let (protocols, protocol_facts): (Vec<_>, Vec<_>) = checked_protocols
         .into_iter()
         .map(protocol_clause::ProtocolDraft::publish)
         .unzip();
-    let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
+    let (probabilistic, probabilistic_facts) = probabilistic_model.publish();
     let assurance_profile_selected = self_profile_selections.iter().any(|profile| {
         profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
     });
@@ -6850,6 +6854,7 @@ pub(super) fn stage_assemble_graph(
         source_parameter_nodes,
         clock_declaration_table: Default::default(),
         refinements: std::sync::Arc::new(refinements),
+        refinement_facts: std::sync::Arc::new(refinement_facts),
         abstractions: self_abstractions,
         guarantee_forms: self_guarantees,
         guarantees: Vec::new(),
@@ -6916,8 +6921,8 @@ pub(super) fn stage_assemble_graph(
         hybrid_models: checked_hybrid_models,
         hybrid_claims: checked_hybrid_claim_list,
         hybrid_claim_sites,
-        probabilistic: std::sync::Arc::new(probabilistic_model),
-        evaluator_probabilistic,
+        probabilistic: std::sync::Arc::new(probabilistic),
+        probabilistic_facts: std::sync::Arc::new(probabilistic_facts),
         task_sets: checked_task_sets,
         task_set_facts,
         operation_frames,

@@ -49,7 +49,7 @@ use crate::check::node_key::{
 };
 use crate::check::protocol_clause::ProtocolDraft;
 use crate::check::refinement::{
-    KeyedCatalogClass, KeyedClassCatalog, KeyedMemoryClass, MemoryStepKind, RefinementCatalogClass,
+    KeyedCatalogClass, KeyedClassCatalog, KeyedMemoryClass, RefinementCatalogClass,
     RefinementCatalogNode, RefinementClassCatalog,
 };
 use crate::check::refusal::{
@@ -64,6 +64,7 @@ use filament_checked::model::protocol::{
     CheckedLifetime, CheckedNodeBody, CheckedOrdering, CheckedProtocolBinderKey,
     CheckedProtocolExpressionBindings, CheckedScheduling, CheckedSlotBinder, CheckedTerminalMember,
 };
+use filament_checked::model::refinement::CheckedMemoryStepKind;
 use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
 
@@ -2436,9 +2437,11 @@ impl Lowering<'_> {
             // A memory class keys on its typed step kind (FR-375-AC-23,
             // #1718), matched exhaustively: `flush` is a `tso` class only.
             let memory = match (class.memory_step(), model) {
-                (Some(MemoryStepKind::Drain), model) => KeyedMemoryClass::Drain(model),
-                (Some(MemoryStepKind::Flush), MemoryModelName::Tso) => KeyedMemoryClass::Flush,
-                (Some(MemoryStepKind::Flush), MemoryModelName::Sc | MemoryModelName::Ra)
+                (Some(CheckedMemoryStepKind::Drain), model) => KeyedMemoryClass::Drain(model),
+                (Some(CheckedMemoryStepKind::Flush), MemoryModelName::Tso) => {
+                    KeyedMemoryClass::Flush
+                }
+                (Some(CheckedMemoryStepKind::Flush), MemoryModelName::Sc | MemoryModelName::Ra)
                 | (None, _) => {
                     return Err(catalog_fault(
                         location,

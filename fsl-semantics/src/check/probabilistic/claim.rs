@@ -13,7 +13,7 @@
 //! and a threshold in another unit of the reward's dimension converts exactly
 //! (FSpec FR-142).
 //!
-//! The result is a [`CheckedProbabilisticClaim`] with its normal form
+//! The result is a [`ClaimDraft`] with its normal form
 //! (ADR-024 PM-8, PF-10): the normal-form bytes of everything the claim
 //! asserts and nothing of how a run meets it, from which S4 and CG derive the
 //! ADR-013 O-09 obligation identity. It is not that identity. FR-125's model subject is
@@ -27,8 +27,8 @@
 //! sampling; unsupported time windows and activation forms remain refused.
 
 use crate::check::Edge;
-use filament_checked::model::probabilistic::Confidence;
 use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::probabilistic::{Bound, Confidence, ModelSubjectRef, ProbScheduler};
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
@@ -64,11 +64,9 @@ use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
 use super::super::observation::observations_of;
 use super::super::profile::CLAUSE_PROFILE_AUTHORITY;
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
-use filament_checked::model::state_graph::StatePredicate;
 use super::super::temporal_clause::{
     build_formula, checked_constraint, checked_operators, horizon, HorizonFault, IntervalReading,
 };
-use filament_checked::model::temporal::{CheckedFormula, FormulaNode};
 use super::super::timed_model::{claim_clock_parts, ClaimClockInput, ClaimPartDraft};
 use super::model::{literal, site_location, Pass, Site};
 use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchReason};
@@ -77,8 +75,10 @@ use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
 use filament_checked::model::capability::Capability;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::observation::Observation;
+use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::{CheckedFormula, FormulaNode};
 use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
 
@@ -88,92 +88,35 @@ const NO_SLOT: usize = usize::MAX;
 mod owned_operations;
 #[cfg(test)]
 mod package_formula_tests;
+mod publish;
+pub use publish::{package_claim, package_temporal_formula};
 
-/// The model a claim is over: the `model` alias it names, and the domain
-/// package the alias selects (FR-125). The subject is part of every claim's
-/// normal form.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ModelSubjectRef {
-    /// The `model` alias, as written.
-    pub alias: String,
-    /// The domain package the alias selects.
-    pub package: DomainPackageRef,
-}
-
-impl ModelSubjectRef {
-    /// Whether the operation of `model` with the declaration key `key` is an
-    /// operation of this subject's model: the subject's alias on the subject's
-    /// package. Two units may bind one
-    /// alias to two packages (FR-480 "Selections and imports"), so the alias
-    /// alone does not name the model.
-    #[implements("FR-480-AC-20")]
-    pub fn owns_operation(&self, model: &str, key: &DeclarationKey) -> bool {
-        self.owns(model, &key.package)
-    }
-
-    /// Whether `workload` is declared on this subject's model.
-    #[implements("FR-480-AC-20")]
-    pub fn owns_workload(&self, workload: &super::model::Workload) -> bool {
-        self.owns(workload.model(), workload.package())
-    }
-
-    /// Whether the model `alias` on the package `package` is this subject's
-    /// model, for a record that carries the two as its own parts.
-    #[implements("FR-480-AC-20")]
-    pub fn owns(&self, alias: &str, package: &str) -> bool {
-        alias == self.alias && package == self.package.identity
-    }
-}
-
-/// The scheduler a claim is stated under (ADR-024 PM-8).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProbScheduler {
-    /// `under W`: the workload, by its package-wide name. A workload has no
-    /// checked node to identify it by (FR-185 "Package emission"), so the
-    /// name stands for it.
-    Workload(String),
-    /// `under every scheduler`; the claim's fairness set is
-    /// [`CheckedProbabilisticClaim::fairness`].
-    Every,
-}
-
-/// A claim's checked scheduler, its fairness set and the declaring type of each
-/// fairness operation.
 type SchedulerCheck = (
     ProbScheduler,
     Vec<FairnessConstraint>,
     Vec<Option<DeclarationKey>>,
 );
 
-/// A probability or measure bound, `>= c` or `<= c`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Bound {
-    /// `>= c`.
-    AtLeast(Rational),
-    /// `<= c`.
-    AtMost(Rational),
+/// The bound `op value` of a claim (FR-186).
+fn bound_of(op: BoundOp, value: Rational) -> Bound {
+    match op {
+        BoundOp::AtLeast => Bound::AtLeast(value),
+        BoundOp::AtMost => Bound::AtMost(value),
+    }
 }
 
-impl Bound {
-    fn new(op: BoundOp, value: Rational) -> Self {
-        match op {
-            BoundOp::AtLeast => Self::AtLeast(value),
-            BoundOp::AtMost => Self::AtMost(value),
-        }
-    }
-
-    fn bytes(&self) -> Vec<u8> {
-        let (tag, value): (&[u8], _) = match self {
-            Self::AtLeast(value) => (b"at-least", value),
-            Self::AtMost(value) => (b"at-most", value),
-        };
-        node_bytes(tag, &[rational_bytes(value)])
-    }
+/// The normal-form bytes of `bound`.
+fn bound_bytes(bound: &Bound) -> Vec<u8> {
+    let (tag, value): (&[u8], _) = match bound {
+        Bound::AtLeast(value) => (b"at-least", value),
+        Bound::AtMost(value) => (b"at-most", value),
+    };
+    node_bytes(tag, &[rational_bytes(value)])
 }
 
 /// A Boolean state predicate of a claim, typed over the claim's `over`
 /// parameter as an invariant body is (FR-104).
-pub struct CheckedPredicate {
+pub(crate) struct PredicateDraft {
     body: PredicateBody,
     slots: usize,
     /// The name each evaluation slot was bound under.
@@ -184,7 +127,7 @@ pub struct CheckedPredicate {
     /// The convex parts of a predicate that reads a clock of the `over`
     /// object (FSpec FR-420 "Windows on an idle tail"), `None` for one that
     /// reads the discrete state only.
-    clock: Option<Vec<ClaimClockPart>>,
+    clock: Option<Vec<ClockPartDraft>>,
 }
 
 /// One convex part of a claim predicate that reads a clock (FR-230 "Clock
@@ -193,26 +136,32 @@ pub struct CheckedPredicate {
 /// constraints over the `over` object's clocks. The predicate holds at a
 /// timed state where some part's data holds and its constraints hold at the
 /// state's clocks.
-pub struct ClaimClockPart {
-    data: Option<Box<CheckedPredicate>>,
-    clocks: Vec<(filament_checked::model::timed::CheckedClockConstraint, crate::check::TimedSite)>,
+pub(crate) struct ClockPartDraft {
+    data: Option<Box<PredicateDraft>>,
+    clocks: Vec<(
+        filament_checked::model::timed::CheckedClockConstraint,
+        crate::check::TimedSite,
+    )>,
 }
 
-impl ClaimClockPart {
+impl ClockPartDraft {
     /// The part's data predicate; `None` when it reads no data.
-    pub fn data(&self) -> Option<&CheckedPredicate> {
+    pub(crate) fn data(&self) -> Option<&PredicateDraft> {
         self.data.as_deref()
     }
 
     /// The part's clock constraints, each over a clock of the `over` object.
-    pub fn clocks(
+    pub(crate) fn clocks(
         &self,
-    ) -> &[(filament_checked::model::timed::CheckedClockConstraint, crate::check::TimedSite)] {
+    ) -> &[(
+        filament_checked::model::timed::CheckedClockConstraint,
+        crate::check::TimedSite,
+    )] {
         &self.clocks
     }
 }
 
-impl Drop for CheckedPredicate {
+impl Drop for PredicateDraft {
     #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         // A clock part's data predicate is itself a predicate with clock
@@ -231,6 +180,10 @@ impl Drop for CheckedPredicate {
 #[derive(Debug)]
 enum PredicateBody {
     Source(CheckedBody),
+    /// An admitted package predicate: its owning claim and node. Built by
+    /// the lowering tests alone; a package claim is published as a provider
+    /// record without passing through the checker.
+    #[cfg_attr(not(test), allow(dead_code))]
     Package {
         claim: OccurrenceKey,
         node: NodeKey,
@@ -239,7 +192,7 @@ enum PredicateBody {
     Clocked,
 }
 
-impl CheckedPredicate {
+impl PredicateDraft {
     /// A predicate over the source-checked Boolean `body`, for tests of the
     /// lowering of a claim predicate: no claim checker is run, so it has no
     /// slot names and no normal form.
@@ -254,10 +207,10 @@ impl CheckedPredicate {
         }
     }
 
-    /// Retain an already typed package predicate and its owning claim.
-    /// No source body or source normal form is reconstructed.
-    #[implements("FR-940-AC-39", "FR-940-AC-58")]
-    pub fn of_package(claim: OccurrenceKey, node: NodeKey, slots: usize) -> Self {
+    /// A package predicate over the admitted `node` of the claim `claim`, for
+    /// tests of the lowering of a claim predicate.
+    #[cfg(test)]
+    pub(crate) fn of_package(claim: OccurrenceKey, node: NodeKey, slots: usize) -> Self {
         Self {
             body: PredicateBody::Package { claim, node },
             slots,
@@ -267,59 +220,78 @@ impl CheckedPredicate {
         }
     }
 
+    /// The clock-reading predicate whose convex parts are `parts`, each a
+    /// data predicate over the claim's `over` parameter (`None` for `true`)
+    /// and atomic clock constraints over the `over` object's clocks, for
+    /// tests of the lowering and of the debug output of a claim predicate.
+    #[cfg(test)]
+    pub(crate) fn clocked(
+        slots: usize,
+        parts: Vec<(
+            Option<PredicateDraft>,
+            Vec<filament_checked::model::timed::CheckedClockConstraint>,
+        )>,
+    ) -> Self {
+        Self {
+            body: PredicateBody::Clocked,
+            slots,
+            slot_names: Vec::new(),
+            normal_form: None,
+            clock: Some(
+                parts
+                    .into_iter()
+                    .map(|(data, clocks)| ClockPartDraft {
+                        data: data.map(Box::new),
+                        clocks: clocks
+                            .into_iter()
+                            .map(|constraint| {
+                                (
+                                    constraint,
+                                    crate::check::TimedSite::Source(Span { start: 0, end: 0 }),
+                                )
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
     /// The source-checked Boolean body, absent for an admitted package predicate.
-    pub fn body(&self) -> Option<CheckedNode<'_>> {
+    pub(crate) fn body(&self) -> Option<CheckedNode<'_>> {
         match &self.body {
             PredicateBody::Source(body) => Some(body.root()),
-            PredicateBody::Package { .. } => None,
-            PredicateBody::Clocked => None,
+            PredicateBody::Package { .. } | PredicateBody::Clocked => None,
         }
     }
 
     /// The admitted node of a package predicate, absent for a source body.
-    pub fn package_node(&self) -> Option<&NodeKey> {
+    pub(crate) fn package_node(&self) -> Option<&NodeKey> {
         match &self.body {
             PredicateBody::Package { node, .. } => Some(node),
-            PredicateBody::Source(_) => None,
-            PredicateBody::Clocked => None,
+            PredicateBody::Source(_) | PredicateBody::Clocked => None,
         }
     }
 
     /// The admitted occurrence that owns a package predicate.
-    pub fn package_claim(&self) -> Option<&OccurrenceKey> {
+    pub(crate) fn package_claim(&self) -> Option<&OccurrenceKey> {
         match &self.body {
             PredicateBody::Package { claim, .. } => Some(claim),
-            PredicateBody::Source(_) => None,
-            PredicateBody::Clocked => None,
-        }
-    }
-
-    /// Source-free checked body used by evaluator claim projections.
-    pub fn evaluator_body(&self) -> Option<&filament_checked::CheckedBody> {
-        match &self.body {
-            PredicateBody::Source(body) => Some(body),
-            PredicateBody::Package { .. } => None,
-            PredicateBody::Clocked => None,
+            PredicateBody::Source(_) | PredicateBody::Clocked => None,
         }
     }
 
     /// The evaluation slot count: the `over` parameter's slot and every
     /// local the predicate binds.
-    pub fn slots(&self) -> usize {
+    pub(crate) fn slots(&self) -> usize {
         self.slots
     }
 
     /// The convex parts of a predicate that reads a clock; `None` for one
     /// that reads the discrete state only, and for a predicate admitted from
     /// a package, which no route evaluates from its clock parts.
-    pub fn clock_parts(&self) -> Option<&[ClaimClockPart]> {
+    pub(crate) fn clock_parts(&self) -> Option<&[ClockPartDraft]> {
         self.clock.as_deref()
-    }
-
-    /// Whether the predicate reads a clock, so that it is read at a timed
-    /// state's clocks and never at its discrete state alone.
-    pub fn reads_clock(&self) -> bool {
-        self.clock.is_some()
     }
 
     /// The name each evaluation slot was bound under.
@@ -338,105 +310,8 @@ impl CheckedPredicate {
 /// "Windows on an idle tail"): copies of checked claims, and clock-reading
 /// predicates built from checked data predicates and FR-230 clock
 /// constraints. No production route builds one this way.
-#[cfg(any(test, feature = "test-support"))]
-impl CheckedPredicate {
-    /// A copy of a source-checked predicate; `None` for a package or a
-    /// clock-reading one.
-    pub fn copied(&self) -> Option<Self> {
-        let PredicateBody::Source(body) = &self.body else {
-            return None;
-        };
-        Some(Self {
-            body: PredicateBody::Source(body.clone()),
-            slots: self.slots,
-            slot_names: self.slot_names.clone(),
-            normal_form: self.normal_form.clone(),
-            clock: None,
-        })
-    }
 
-    /// The clock-reading predicate whose convex parts are `parts`, each a
-    /// data predicate over the claim's `over` parameter (`None` for `true`)
-    /// and atomic clock constraints over the `over` object's clocks.
-    pub fn clocked(
-        slots: usize,
-        parts: Vec<(
-            Option<CheckedPredicate>,
-            Vec<filament_checked::model::timed::CheckedClockConstraint>,
-        )>,
-    ) -> Self {
-        Self {
-            body: PredicateBody::Clocked,
-            slots,
-            slot_names: Vec::new(),
-            normal_form: None,
-            clock: Some(
-                parts
-                    .into_iter()
-                    .map(|(data, clocks)| ClaimClockPart {
-                        data: data.map(Box::new),
-                        clocks: clocks
-                            .into_iter()
-                            .map(|constraint| (constraint, crate::check::TimedSite::Source(Span { start: 0, end: 0 })))
-                            .collect(),
-                    })
-                    .collect(),
-            ),
-        }
-    }
-}
-
-#[cfg(feature = "test-support")]
-impl CheckedTemporalFormula {
-    /// The formula with the `holds` atom at each arena index of `conditions`
-    /// read by that predicate, every other atom by its own.
-    pub fn with_conditions(&self, mut conditions: BTreeMap<usize, CheckedPredicate>) -> Self {
-        let conditions = self
-            .conditions
-            .iter()
-            .filter_map(|(node, own)| {
-                Some((*node, conditions.remove(node).or_else(|| own.copied())?))
-            })
-            .collect();
-        Self {
-            formula: self.formula.clone(),
-            conditions,
-            normal_form: self.normal_form.clone(),
-        }
-    }
-}
-
-#[cfg(feature = "test-support")]
-impl CheckedProbabilisticClaim {
-    /// The `on origin` claim with `form` in place of its own; `None` for an
-    /// `on each` claim.
-    pub fn with_form(&self, form: ProbForm) -> Option<Self> {
-        let ClaimActivation::Origin = self.activation else {
-            return None;
-        };
-        Some(Self {
-            name: self.name.clone(),
-            span: self.span,
-            subject: self.subject.clone(),
-            profile: self.profile.clone(),
-            scheduler: self.scheduler.clone(),
-            fairness: self.fairness.clone(),
-            fairness_declaring: self.fairness_declaring.clone(),
-            activation: ClaimActivation::Origin,
-            form,
-            confidence: self.confidence.clone(),
-            over: self.over.clone(),
-            normal_form: self.normal_form.clone(),
-            declared: self.declared,
-            content: self.content.clone(),
-            occurrence: self.occurrence.clone(),
-            time_unit: self.time_unit.clone(),
-            statement: self.statement.clone(),
-        })
-    }
-}
-
-impl StatePredicate for CheckedPredicate {
+impl StatePredicate for PredicateDraft {
     fn body(&self) -> Option<CheckedNode<'_>> {
         Self::body(self)
     }
@@ -457,79 +332,32 @@ impl StatePredicate for CheckedPredicate {
 /// A claim's temporal event: a bounded formula and the predicate of each of
 /// its `holds` atoms.
 #[derive(Debug)]
-pub struct CheckedTemporalFormula {
+pub(crate) struct TemporalFormulaDraft {
     formula: CheckedFormula,
-    conditions: BTreeMap<usize, CheckedPredicate>,
+    conditions: BTreeMap<usize, PredicateDraft>,
     normal_form: Option<Vec<u8>>,
 }
 
-impl CheckedTemporalFormula {
-    /// Rebuild the shared formula arena with its package-owned predicates.
-    /// The complete atom map belongs to `claim`; no source body is retained.
-    /// Returns the formula and its checked step horizon.
-    ///
-    /// # Errors
-    ///
-    /// The package arena/horizon refusal, or `Shape` for a missing, extra,
-    /// source-backed or foreign-claim predicate.
-    #[implements("FR-940-AC-39", "FR-940-AC-58")]
-    pub fn of_package_form(
-        claim: &OccurrenceKey,
-        nodes: &[super::super::temporal_clause::PackageFormulaNode],
-        conditions: BTreeMap<usize, CheckedPredicate>,
-    ) -> Result<(Self, u64), super::super::temporal_clause::PackageClauseRefusal> {
-        use super::super::temporal_clause::{package_horizon, PackageClauseRefusal};
-        let (formula, _) = super::super::temporal_clause::package::package_formula(nodes)?;
-        let atoms = formula
-            .nodes()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, node)| matches!(node, FormulaNode::Holds { .. }).then_some(index))
-            .collect::<Vec<_>>();
-        if atoms.len() != conditions.len()
-            || atoms.iter().any(|index| {
-                conditions
-                    .get(index)
-                    .is_none_or(|predicate| predicate.package_claim() != Some(claim))
-            })
-        {
-            return Err(PackageClauseRefusal::Shape);
-        }
-        let horizon = package_horizon(formula.nodes())?;
-        Ok((
-            Self {
-                formula,
-                conditions,
-                normal_form: None,
-            },
-            horizon,
-        ))
-    }
-
+impl TemporalFormulaDraft {
     /// The checked formula.
-    pub fn formula(&self) -> &CheckedFormula {
+    pub(crate) fn formula(&self) -> &CheckedFormula {
         &self.formula
     }
 
-    /// The predicate of the `holds` atom at arena index `node`.
-    pub fn condition(&self, node: usize) -> Option<&CheckedPredicate> {
-        self.conditions.get(&node)
-    }
-
     /// Every `holds` condition by its formula node's arena index.
-    pub(crate) fn conditions(&self) -> &BTreeMap<usize, CheckedPredicate> {
+    pub(crate) fn conditions(&self) -> &BTreeMap<usize, PredicateDraft> {
         &self.conditions
     }
 }
 
 /// A claim's event (ADR-024 PF-1 to PF-4).
 #[derive(Debug)]
-pub enum Event {
+pub(crate) enum EventDraft {
     /// A formula under a bounded profile with only interval operators, and
     /// its horizon (ADR-014 TR-4).
     Formula {
         /// The formula.
-        formula: CheckedTemporalFormula,
+        formula: TemporalFormulaDraft,
         /// The greatest sum of interval upper bounds along a path.
         horizon: u64,
         /// Time horizon in the timed model's declared unit; `None` for a
@@ -539,7 +367,7 @@ pub enum Event {
     /// `M <= c` or `M >= c`.
     Compare {
         /// The measure.
-        measure: BoundedMeasure,
+        measure: MeasureDraft,
         /// The comparison, `c` in the measure's own unit.
         bound: Bound,
     },
@@ -548,9 +376,9 @@ pub enum Event {
 /// A fraction of the first `window` positions satisfying a predicate
 /// (ADR-024 PF-5).
 #[derive(Debug)]
-pub struct FractionMeasure {
+pub(crate) struct FractionDraft {
     /// The predicate.
-    pub predicate: CheckedPredicate,
+    pub predicate: PredicateDraft,
     /// The window's upper end: the fraction is over `[0, window]`.
     pub window: u64,
     /// Time upper bound for a timed subject's quantity-valued window.
@@ -584,15 +412,15 @@ pub fn weighting_reward_name(weighting: &Weighting) -> Option<&str> {
 
 /// A bounded measure (ADR-024 PF-3, PF-4).
 #[derive(Debug)]
-pub enum BoundedMeasure {
+pub(crate) enum MeasureDraft {
     /// `accumulate R from holds(A) until holds(B) within h`.
     Accumulate {
         /// The reward.
         reward: Identifier,
         /// `A`.
-        from: Box<CheckedPredicate>,
+        from: Box<PredicateDraft>,
         /// `B`.
-        until: Box<CheckedPredicate>,
+        until: Box<PredicateDraft>,
         /// `h`.
         within: u64,
         /// Time upper bound for a timed subject's quantity-valued horizon.
@@ -601,9 +429,9 @@ pub enum BoundedMeasure {
     /// `steps from holds(A) until holds(B) within h`.
     Steps {
         /// `A`.
-        from: Box<CheckedPredicate>,
+        from: Box<PredicateDraft>,
         /// `B`.
-        until: Box<CheckedPredicate>,
+        until: Box<PredicateDraft>,
         /// `h`.
         within: u64,
         /// Time upper bound for a timed subject's quantity-valued horizon.
@@ -614,45 +442,45 @@ pub enum BoundedMeasure {
         /// The source span of the measure.
         span: Span,
         /// `A`.
-        from: Box<CheckedPredicate>,
+        from: Box<PredicateDraft>,
         /// `B`.
-        until: Box<CheckedPredicate>,
+        until: Box<PredicateDraft>,
         /// `h`, in the subject's declared time unit.
         within: Rational,
     },
     /// `fraction holds(P) over [0, h]`.
-    Fraction(FractionMeasure),
+    Fraction(FractionDraft),
 }
 
 /// What an unbounded reachability claim asks of its state predicates
 /// (ADR-028 XF-4): each is a state predicate over the `over` parameter, with
 /// no temporal operator inside.
 #[derive(Debug)]
-pub enum ReachTarget {
+pub(crate) enum ReachDraft {
     /// `eventually holds(P)`.
-    Eventually(CheckedPredicate),
+    Eventually(PredicateDraft),
     /// `holds(A) until holds(B)`.
-    Until(CheckedPredicate, CheckedPredicate),
+    Until(PredicateDraft, PredicateDraft),
     /// `always holds(P)`.
-    Always(CheckedPredicate),
+    Always(PredicateDraft),
 }
 
 /// A claim's form (ADR-024 PF-2 to PF-6, ADR-028 XF-4, XF-5).
 #[derive(Debug)]
-pub enum ProbForm {
+pub(crate) enum ProbFormDraft {
     /// `probability op θ [event]`.
     Probability {
         /// The probability bound `θ`.
         bound: Bound,
         /// The event.
-        event: Event,
+        event: EventDraft,
     },
     /// `quantile q of (measure) op c`.
     Quantile {
         /// The level `q`.
         q: Rational,
         /// The measure: an `accumulate` or a `steps`.
-        measure: BoundedMeasure,
+        measure: MeasureDraft,
         /// The threshold `c`, in the reward's own unit for an `accumulate`.
         threshold: Bound,
     },
@@ -661,14 +489,14 @@ pub enum ProbForm {
         /// The bound `θ`.
         bound: Bound,
         /// The fraction.
-        fraction: FractionMeasure,
+        fraction: FractionDraft,
     },
     /// `long_run_fraction holds(P) [weighted by R or delay] op θ`.
     LongRunFraction {
         /// The bound `θ`.
         bound: Bound,
         /// `P`.
-        predicate: CheckedPredicate,
+        predicate: PredicateDraft,
         /// The reward or elapsed time positions are weighted by, when written.
         weight: Option<Weighting>,
     },
@@ -678,7 +506,7 @@ pub enum ProbForm {
         /// The probability bound `θ`.
         bound: Bound,
         /// The reachability target.
-        target: ReachTarget,
+        target: ReachDraft,
     },
     /// `expected accumulate R until holds(B) op c`, which only exact
     /// evidence decides.
@@ -688,14 +516,14 @@ pub enum ProbForm {
         /// The reward `R`.
         reward: Identifier,
         /// `B`.
-        until: CheckedPredicate,
+        until: PredicateDraft,
     },
     /// `expected elapsed until holds(B) op c`, on a timed subject.
     MeanTime {
         /// The bound in the model's declared time unit.
         bound: Bound,
         /// The target predicate.
-        until: CheckedPredicate,
+        until: PredicateDraft,
     },
 }
 
@@ -738,7 +566,7 @@ impl ClaimNormalForm {
 
 /// A `probabilistic` claim, checked (FR-186 "Outputs").
 #[derive(Debug)]
-pub struct CheckedProbabilisticClaim {
+pub(crate) struct ClaimDraft {
     /// The claim's name.
     pub name: String,
     /// The span of the whole claim.
@@ -757,9 +585,9 @@ pub struct CheckedProbabilisticClaim {
     /// none (FSpec FR-640 "Probabilistic claim node").
     pub(crate) fairness_declaring: Vec<Option<DeclarationKey>>,
     /// The activation, including the trigger binder and its checked guard.
-    pub activation: ClaimActivation,
+    pub activation: ActivationDraft,
     /// The form.
-    pub form: ProbForm,
+    pub form: ProbFormDraft,
     /// The confidence parameters, when the claim states them.
     pub confidence: Option<Confidence>,
     /// The `over` binding, when the claim states one.
@@ -767,7 +595,7 @@ pub struct CheckedProbabilisticClaim {
     /// The source claim's normal form. An admitted package claim retains its
     /// structural occurrence instead of fabricating source-only content.
     pub normal_form: Option<ClaimNormalForm>,
-    /// The declaration's source order, as [`Reward`](super::Reward)'s.
+    /// The declaration's source order, as [`RewardDraft`](super::RewardDraft)'s.
     pub(super) declared: usize,
     /// The claim's written content, which ranks claims sharing its name
     /// (FR-498).
@@ -785,7 +613,7 @@ pub struct CheckedProbabilisticClaim {
 
 /// How a probabilistic claim is instantiated (FR-186).
 #[derive(Debug)]
-pub enum ClaimActivation {
+pub(crate) enum ActivationDraft {
     /// `on origin`: one claim instance at the first position.
     Origin,
     /// `on each`: one instance for every value of the admitted population.
@@ -803,18 +631,7 @@ pub enum ClaimActivation {
         guard_slot_names: Vec<String>,
         /// The guard's stable normal-form encoding.
         guard_normal_form: Option<Vec<u8>>,
-        /// The admitted package guard node, when the claim was read from a
-        /// checked package: its source body is then absent.
-        package_guard: Option<Box<PackageGuard>>,
     },
-}
-
-/// An `on each` guard read from an admitted package: the owning claim and
-/// the predicate node, evaluated by its package projection.
-#[derive(Debug)]
-pub struct PackageGuard {
-    claim: OccurrenceKey,
-    node: NodeKey,
 }
 
 /// The admitted `on each` activation of a package claim.
@@ -828,70 +645,6 @@ pub struct PackageEachActivation {
     pub trigger: NodeKey,
     /// The guard predicate node and its evaluation slots, when written.
     pub guard: Option<(NodeKey, usize)>,
-}
-
-impl ClaimActivation {
-    /// The object type whose population supplies the instances of an
-    /// `on each` activation, absent for `on origin`.
-    pub fn instance_type(&self) -> Option<&ValueType> {
-        match self {
-            Self::Origin => None,
-            Self::Each { value_type, .. } => Some(value_type),
-        }
-    }
-
-    /// The checked `when` guard of an `on each` activation as a state
-    /// predicate, absent for `on origin` and for an unguarded `on each`.
-    pub fn guard(&self) -> Option<ActivationGuard<'_>> {
-        match self {
-            Self::Each {
-                guard: Some(body),
-                guard_slots,
-                ..
-            } => Some(ActivationGuard {
-                body: Some(body),
-                package: None,
-                slots: *guard_slots,
-            }),
-            Self::Each {
-                package_guard: Some(package),
-                guard_slots,
-                ..
-            } => Some(ActivationGuard {
-                body: None,
-                package: Some(package),
-                slots: *guard_slots,
-            }),
-            Self::Origin | Self::Each { .. } => None,
-        }
-    }
-}
-
-/// An `on each` activation guard read as a state predicate: its slots are
-/// the claim's `over` parameter, when it has one, and the activation binder.
-#[derive(Clone, Copy, Debug)]
-pub struct ActivationGuard<'a> {
-    body: Option<&'a CheckedBody>,
-    package: Option<&'a PackageGuard>,
-    slots: usize,
-}
-
-impl StatePredicate for ActivationGuard<'_> {
-    fn body(&self) -> Option<CheckedNode<'_>> {
-        self.body.map(CheckedBody::root)
-    }
-
-    fn package_claim(&self) -> Option<&OccurrenceKey> {
-        self.package.map(|package| &package.claim)
-    }
-
-    fn package_predicate_node(&self) -> Option<&NodeKey> {
-        self.package.map(|package| &package.node)
-    }
-
-    fn slots(&self) -> usize {
-        self.slots
-    }
 }
 
 /// The admitted facts of an origin-activated exact package claim. Its
@@ -932,19 +685,21 @@ pub struct PackageProbabilityClaimForm {
 }
 
 /// One package claim body, retaining package predicate identities until the
-/// checked claim is built. New arms follow the same `ProbForm` consumed by
+/// checked claim is built. New arms follow the same `ProbFormDraft` consumed by
 /// both package and source analysis.
 #[derive(Debug)]
 pub enum PackageProbabilityClaimBody {
     /// An admitted exact form whose predicates already name package nodes.
     Projected {
         /// The existing shared claim data, without a reconstructed source body.
-        form: Box<ProbForm>,
+        form: Box<filament_checked::model::probabilistic::ProbForm>,
+        /// The span of each `elapsed` measure of `form`, in written order.
+        elapsed_spans: Vec<Span>,
     },
     /// A bounded step formula whose atoms evaluate from admitted package nodes.
     Formula {
         /// The shared checked formula and its package predicate handles.
-        formula: CheckedTemporalFormula,
+        formula: filament_checked::model::probabilistic::CheckedTemporalFormula,
         /// The independently read closed-interval horizon.
         horizon: u64,
         /// The exact probability comparison.
@@ -989,12 +744,11 @@ pub enum PackageProbabilityClaimBody {
     },
 }
 
-impl CheckedProbabilisticClaim {
-    /// Read an admitted exact claim without constructing a source body or
-    /// checked graph. The caller supplies facts from the strict package
-    /// reader and retains this claim in its owning probabilistic model.
-    #[implements("FR-940-AC-39", "FR-940-AC-58", "FR-531-AC-80")]
-    pub fn of_package_claim(form: PackageProbabilityClaimForm) -> Self {
+impl ClaimDraft {
+    /// A claim over admitted package nodes, for tests of the lowering of a
+    /// claim: only the node-based forms of the package body are built.
+    #[cfg(test)]
+    pub(crate) fn of_package_claim(form: PackageProbabilityClaimForm) -> Self {
         let PackageProbabilityClaimForm {
             occurrence,
             name,
@@ -1008,61 +762,32 @@ impl CheckedProbabilisticClaim {
             over,
             over_node,
             time_unit,
-            activation: package_activation,
+            activation: _,
             confidence,
             form,
         } = form;
-        let package_predicate =
-            |node, slots| CheckedPredicate::of_package(occurrence.clone(), node, slots);
         let form = match form {
-            PackageProbabilityClaimBody::Projected { form } => *form,
-            PackageProbabilityClaimBody::Formula {
-                formula,
-                horizon,
+            PackageProbabilityClaimBody::MeanTime {
+                until,
+                slots,
                 bound,
-            } => ProbForm::Probability {
+            } => ProbFormDraft::MeanTime {
                 bound,
-                event: Event::Formula {
-                    formula,
-                    horizon,
-                    timed_horizon: None,
-                },
+                until: PredicateDraft::of_package(occurrence.clone(), until, slots),
             },
             PackageProbabilityClaimBody::Eventually {
                 predicate,
                 slots,
                 bound,
-            } => ProbForm::Reach {
+            } => ProbFormDraft::Reach {
                 bound,
-                target: ReachTarget::Eventually(package_predicate(predicate, slots)),
+                target: ReachDraft::Eventually(PredicateDraft::of_package(
+                    occurrence.clone(),
+                    predicate,
+                    slots,
+                )),
             },
-            PackageProbabilityClaimBody::MeanTime {
-                until,
-                slots,
-                bound,
-            } => ProbForm::MeanTime {
-                bound,
-                until: package_predicate(until, slots),
-            },
-            PackageProbabilityClaimBody::ElapsedQuantile {
-                q,
-                from,
-                from_slots,
-                until,
-                until_slots,
-                span,
-                within,
-                threshold,
-            } => ProbForm::Quantile {
-                q,
-                measure: BoundedMeasure::Elapsed {
-                    span,
-                    from: Box::new(package_predicate(from, from_slots)),
-                    until: Box::new(package_predicate(until, until_slots)),
-                    within,
-                },
-                threshold: *threshold,
-            },
+            other => panic!("a node-based package body: {other:?}"),
         };
         Self {
             name,
@@ -1072,23 +797,7 @@ impl CheckedProbabilisticClaim {
             scheduler,
             fairness,
             fairness_declaring,
-            activation: match package_activation {
-                None => ClaimActivation::Origin,
-                Some(each) => ClaimActivation::Each {
-                    binder: each.binder,
-                    value_type: Box::new(each.value_type),
-                    guard: None,
-                    guard_slots: each.guard.as_ref().map_or(0, |(_, slots)| *slots),
-                    guard_slot_names: Vec::new(),
-                    guard_normal_form: None,
-                    package_guard: each.guard.map(|(node, _)| {
-                        Box::new(PackageGuard {
-                            claim: occurrence.clone(),
-                            node,
-                        })
-                    }),
-                },
-            },
+            activation: ActivationDraft::Origin,
             form,
             confidence,
             over: over.map(|(name, object)| OverBinding {
@@ -1104,76 +813,9 @@ impl CheckedProbabilisticClaim {
             statement: None,
         }
     }
-
-    /// Whether the claim consumes the shared bounded measure/fraction control.
-    pub fn bounded_measure(&self) -> bool {
-        matches!(
-            &self.form,
-            ProbForm::Quantile { .. }
-                | ProbForm::MeanOfFraction { .. }
-                | ProbForm::Probability {
-                    event: Event::Compare { .. },
-                    ..
-                }
-        )
-    }
-
-    /// The claim's producer-owned checked-package identity: the `claim`
-    /// occurrence `[node, "claim", ordinal]` of its
-    /// `claim`/`probabilistic_claim` node, whose `node` is the declaration's
-    /// structural `NodeRef` (FR-498). `None` for a claim checked outside an
-    /// assembled package, whose causes keep their span locus.
-    pub fn occurrence(&self) -> Option<&OccurrenceKey> {
-        self.occurrence.as_ref()
-    }
-
-    /// Whether only exact evidence decides the claim (ADR-028 XF-7): an
-    /// unbounded reachability or expected-reward form, a claim `under every
-    /// scheduler`, or a claim that states no confidence parameters
-    /// (ADR-024 PF-10). Statistical evidence for such a claim is refused at
-    /// negotiation.
-    pub fn exact_only(&self) -> bool {
-        self.exact_only_form()
-            || self.scheduler == ProbScheduler::Every
-            || self.confidence.is_none()
-    }
-
-    /// The claim's requirement record content (FR-195 "Requirement
-    /// record"): `probabilistic-satisfaction` over an unbounded extent whose
-    /// one domain names the claim's node, as FR-165 names a state-graph
-    /// claim's, with the evidence kind S3 records: `exact` when
-    /// [`Self::exact_only`], `statistical` otherwise. The evidence kind
-    /// enters neither the normal form nor the obligation identity.
-    pub fn requirements(&self, claim: NodeKey) -> Requirements {
-        let domains = BTreeMap::from([(
-            DomainKey::Node {
-                node: claim,
-                path: Vec::new(),
-            },
-            DomainKind::InfiniteTrace,
-        )]);
-        let evidence = if self.exact_only() {
-            ClaimEvidence::Exact
-        } else {
-            ClaimEvidence::Statistical
-        };
-        Requirements::new(
-            Capability::ProbabilisticSatisfaction,
-            ClaimExtent::from_domains(domains),
-        )
-        .with_evidence(evidence)
-    }
-
-    /// What the claim states in its `form`, `over`, `activation` and
-    /// `confidence` bindings, once lowered.
-    #[must_use]
-    pub fn statement(&self) -> Option<&super::node_key::Statement> {
-        self.statement.as_ref()
-    }
-
     /// The location of the whole claim declaration: its `claim`
     /// occurrence's site.
-    pub fn declaration_location(&self) -> Location {
+    pub(crate) fn declaration_location(&self) -> Location {
         site_location(self.declared, Site::Declaration)
     }
 
@@ -1190,59 +832,6 @@ impl CheckedProbabilisticClaim {
     /// The written interval of the operator at arena `node`.
     pub(crate) fn interval_location(&self, node: usize) -> Location {
         site_location(self.declared, Site::Interval(node))
-    }
-
-    /// Every state predicate of the claim's form, in no order.
-    fn predicates(&self) -> Vec<&CheckedPredicate> {
-        match &self.form {
-            ProbForm::Probability {
-                event: Event::Formula { formula, .. },
-                ..
-            } => formula.conditions.values().collect(),
-            ProbForm::Probability {
-                event: Event::Compare { measure: m, .. },
-                ..
-            }
-            | ProbForm::Quantile { measure: m, .. } => measure_predicates(m),
-            ProbForm::MeanOfFraction { fraction, .. } => vec![&fraction.predicate],
-            ProbForm::LongRunFraction { predicate, .. } => vec![predicate],
-            ProbForm::Reach { target, .. } => match target {
-                ReachTarget::Eventually(predicate) | ReachTarget::Always(predicate) => {
-                    vec![predicate]
-                }
-                ReachTarget::Until(left, right) => vec![left, right],
-            },
-            ProbForm::ExpectedReward { until, .. } | ProbForm::MeanTime { until, .. } => {
-                vec![until]
-            }
-        }
-    }
-
-    /// Whether a state predicate of the claim reads a clock (FSpec FR-420
-    /// "Windows on an idle tail"), which only the sampled route reads.
-    pub fn reads_clock(&self) -> bool {
-        self.predicates()
-            .into_iter()
-            .any(CheckedPredicate::reads_clock)
-    }
-
-    /// Whether the claim's form is one only exact evidence decides: an
-    /// unbounded reachability or expected-reward form.
-    pub fn exact_only_form(&self) -> bool {
-        matches!(
-            self.form,
-            ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. } | ProbForm::MeanTime { .. }
-        )
-    }
-}
-
-/// The state predicates of a bounded measure.
-fn measure_predicates(measure: &BoundedMeasure) -> Vec<&CheckedPredicate> {
-    match measure {
-        BoundedMeasure::Accumulate { from, until, .. }
-        | BoundedMeasure::Steps { from, until, .. }
-        | BoundedMeasure::Elapsed { from, until, .. } => vec![&**from, &**until],
-        BoundedMeasure::Fraction(fraction) => vec![&fraction.predicate],
     }
 }
 
@@ -1365,7 +954,7 @@ struct ClaimCx<'c> {
     form: &'c ProbabilisticForm,
     subject: &'c ModelSubjectRef,
     over: Option<&'c OverBinding>,
-    activation: Option<&'c ClaimActivation>,
+    activation: Option<&'c ActivationDraft>,
     expressions: Vec<&'c ExpressionForm>,
     exact_values: Vec<&'c ExactValueForm>,
 }
@@ -1409,7 +998,7 @@ fn predicate_binders(claim: &ClaimCx<'_>) -> Vec<(String, ValueType)> {
         .map(|over| (over.name.clone(), over.value_type.clone()))
         .into_iter()
         .collect();
-    if let Some(ClaimActivation::Each {
+    if let Some(ActivationDraft::Each {
         binder, value_type, ..
     }) = claim.activation
     {
@@ -1559,7 +1148,7 @@ impl Pass<'_, '_> {
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
         refusals: &mut Vec<SemanticCheckRefusal>,
-    ) -> Option<CheckedProbabilisticClaim> {
+    ) -> Option<ClaimDraft> {
         let subject = keep(refusals, self.subject(form));
         let profile = keep(refusals, self.profile(form));
         let subject = subject?;
@@ -1620,7 +1209,7 @@ impl Pass<'_, '_> {
             .time_source(&subject.alias, &subject.package.identity)
             .and_then(|source| self.input.time_units.target(&source.unit).ok().flatten())
             .map(|target| target.unit());
-        Some(CheckedProbabilisticClaim {
+        Some(ClaimDraft {
             name: form.name.name.clone(),
             span: form.span,
             subject,
@@ -1773,9 +1362,9 @@ impl Pass<'_, '_> {
         form: &ActivationForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<ClaimActivation, SemanticCheckRefusal> {
+    ) -> Result<ActivationDraft, SemanticCheckRefusal> {
         let ActivationForm::Each { parameter, when } = form else {
-            return Ok(ClaimActivation::Origin);
+            return Ok(ActivationDraft::Origin);
         };
         let value_type = super::super::type_form::resolve_form(
             &self.input.scope.for_declaration(claim.claim()),
@@ -1810,14 +1399,13 @@ impl Pass<'_, '_> {
             }));
         }
         let Some(guard) = when else {
-            return Ok(ClaimActivation::Each {
+            return Ok(ActivationDraft::Each {
                 binder: parameter.name.name.clone(),
                 value_type: Box::new(value_type),
                 guard: None,
                 guard_slots: 0,
                 guard_slot_names: Vec::new(),
                 guard_normal_form: None,
-                package_guard: None,
             });
         };
         let location = claim.location(guard)?;
@@ -1863,7 +1451,7 @@ impl Pass<'_, '_> {
         )
         .with_observations(&observations)
         .check(body.root())?;
-        Ok(ClaimActivation::Each {
+        Ok(ActivationDraft::Each {
             binder: parameter.name.name.clone(),
             value_type: Box::new(value_type),
             guard_normal_form: Some(encode_predicate(
@@ -1873,7 +1461,6 @@ impl Pass<'_, '_> {
             guard: Some(Box::new(body)),
             guard_slots: slots,
             guard_slot_names,
-            package_guard: None,
         })
     }
 
@@ -1984,7 +1571,7 @@ impl Pass<'_, '_> {
                             let constraint = checked_constraint(
                                 written,
                                 FairnessOperation::new(
-                                    operation.declaring(),
+                                    operation.declaring().clone(),
                                     operation.name().to_owned(),
                                 ),
                             );
@@ -2083,26 +1670,26 @@ impl Pass<'_, '_> {
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
         refusals: &mut Vec<SemanticCheckRefusal>,
-    ) -> Option<ProbForm> {
+    ) -> Option<ProbFormDraft> {
         match &claim.form.body {
             ProbabilisticBody::Probability {
                 op,
                 threshold,
                 event,
             } => {
-                let bound = keep(refusals, self.exact(claim, threshold))
-                    .map(|bound| Bound::new(*op, bound));
+                let bound =
+                    keep(refusals, self.exact(claim, threshold)).map(|bound| bound_of(*op, bound));
                 if let (EventForm::Temporal(formula), true) = (event, is_infinite(profile)) {
                     if let Some(shape) = reach_shape(formula) {
                         let target = self.reach(claim, formula, shape, cx, nodes, refusals);
-                        return Some(ProbForm::Reach {
+                        return Some(ProbFormDraft::Reach {
                             bound: bound?,
                             target: target?,
                         });
                     }
                 }
                 let event = self.event(claim, profile, event, cx, nodes, refusals);
-                Some(ProbForm::Probability {
+                Some(ProbFormDraft::Probability {
                     bound: bound?,
                     event: event?,
                 })
@@ -2120,8 +1707,8 @@ impl Pass<'_, '_> {
                     refusals,
                     self.threshold(claim, threshold, measured, cx, nodes),
                 )
-                .map(|value| Bound::new(*op, value));
-                Some(ProbForm::Quantile {
+                .map(|value| bound_of(*op, value));
+                Some(ProbFormDraft::Quantile {
                     q: q?,
                     measure,
                     threshold: threshold?,
@@ -2132,10 +1719,10 @@ impl Pass<'_, '_> {
                 op,
                 threshold,
             } => {
-                let bound = keep(refusals, self.exact(claim, threshold))
-                    .map(|bound| Bound::new(*op, bound));
+                let bound =
+                    keep(refusals, self.exact(claim, threshold)).map(|bound| bound_of(*op, bound));
                 let fraction = keep(refusals, self.fraction(claim, fraction, cx, nodes));
-                Some(ProbForm::MeanOfFraction {
+                Some(ProbFormDraft::MeanOfFraction {
                     bound: bound?,
                     fraction: fraction?,
                 })
@@ -2146,11 +1733,11 @@ impl Pass<'_, '_> {
                 op,
                 threshold,
             } => {
-                let bound = keep(refusals, self.exact(claim, threshold))
-                    .map(|bound| Bound::new(*op, bound));
+                let bound =
+                    keep(refusals, self.exact(claim, threshold)).map(|bound| bound_of(*op, bound));
                 let predicate = keep(refusals, self.predicate(claim, predicate, cx, nodes));
                 let weight = keep(refusals, self.weight(claim, weighting.as_ref()));
-                Some(ProbForm::LongRunFraction {
+                Some(ProbFormDraft::LongRunFraction {
                     bound: bound?,
                     predicate: predicate?,
                     weight: weight?,
@@ -2193,8 +1780,8 @@ impl Pass<'_, '_> {
                         refusals,
                         self.threshold(claim, threshold, Measured::Elapsed(unit), cx, nodes),
                     )
-                    .map(|value| Bound::new(*op, value));
-                    Some(ProbForm::MeanTime {
+                    .map(|value| bound_of(*op, value));
+                    Some(ProbFormDraft::MeanTime {
                         bound: bound?,
                         until: until?,
                     })
@@ -2207,8 +1794,8 @@ impl Pass<'_, '_> {
                         refusals,
                         self.threshold(claim, threshold, Measured::Expectation(value), cx, nodes),
                     )
-                    .map(|value| Bound::new(*op, value));
-                    Some(ProbForm::ExpectedReward {
+                    .map(|value| bound_of(*op, value));
+                    Some(ProbFormDraft::ExpectedReward {
                         bound: bound?,
                         reward,
                         until: until?,
@@ -2231,7 +1818,7 @@ impl Pass<'_, '_> {
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
         refusals: &mut Vec<SemanticCheckRefusal>,
-    ) -> Option<ReachTarget> {
+    ) -> Option<ReachDraft> {
         let mut predicates = Vec::with_capacity(shape.operands.len());
         for operand in shape.operands {
             match formula.node(*operand) {
@@ -2263,10 +1850,10 @@ impl Pass<'_, '_> {
         }
         let mut predicates = predicates.into_iter();
         match (shape.kind, predicates.next()?, predicates.next()) {
-            (ReachKind::Eventually, Some(target), None) => Some(ReachTarget::Eventually(target)),
-            (ReachKind::Always, Some(target), None) => Some(ReachTarget::Always(target)),
+            (ReachKind::Eventually, Some(target), None) => Some(ReachDraft::Eventually(target)),
+            (ReachKind::Always, Some(target), None) => Some(ReachDraft::Always(target)),
             (ReachKind::Until, Some(left), Some(Some(right))) => {
-                Some(ReachTarget::Until(left, right))
+                Some(ReachDraft::Until(left, right))
             }
             _ => None,
         }
@@ -2281,7 +1868,7 @@ impl Pass<'_, '_> {
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
         refusals: &mut Vec<SemanticCheckRefusal>,
-    ) -> Option<Event> {
+    ) -> Option<EventDraft> {
         match event {
             EventForm::Temporal(formula) => {
                 // A claim whose profile was refused is refused for that alone.
@@ -2330,7 +1917,7 @@ impl Pass<'_, '_> {
                     nodes,
                     refusals,
                 )?;
-                Some(Event::Formula {
+                Some(EventDraft::Formula {
                     formula,
                     horizon,
                     timed_horizon,
@@ -2347,9 +1934,9 @@ impl Pass<'_, '_> {
                     refusals,
                     self.threshold(claim, threshold, measured, cx, nodes),
                 )?;
-                Some(Event::Compare {
+                Some(EventDraft::Compare {
                     measure,
-                    bound: Bound::new(*op, value),
+                    bound: bound_of(*op, value),
                 })
             }
         }
@@ -2368,7 +1955,7 @@ impl Pass<'_, '_> {
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
         refusals: &mut Vec<SemanticCheckRefusal>,
-    ) -> Option<(CheckedTemporalFormula, u64, Option<Rational>)> {
+    ) -> Option<(TemporalFormulaDraft, u64, Option<Rational>)> {
         let mut causes: Vec<TemporalCause> = Vec::new();
         if timed_reader.is_some() {
             for (_, node) in formula.iter() {
@@ -2564,7 +2151,7 @@ impl Pass<'_, '_> {
             None
         };
         Some((
-            CheckedTemporalFormula {
+            TemporalFormulaDraft {
                 formula: checked,
                 conditions,
                 normal_form: Some(encode_event(formula, claim.binder())),
@@ -2611,7 +2198,7 @@ impl Pass<'_, '_> {
         measure: &MeasureForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<(BoundedMeasure, Measured), SemanticCheckRefusal> {
+    ) -> Result<(MeasureDraft, Measured), SemanticCheckRefusal> {
         match measure {
             MeasureForm::Accumulate {
                 reward,
@@ -2621,7 +2208,7 @@ impl Pass<'_, '_> {
                 let (name, value) = self.reward_named(claim, &reward.name, reward.span)?;
                 let (from, until, within, timed_within) = self.window(claim, window, cx, nodes)?;
                 Ok((
-                    BoundedMeasure::Accumulate {
+                    MeasureDraft::Accumulate {
                         reward: name,
                         from: Box::new(from),
                         until: Box::new(until),
@@ -2634,7 +2221,7 @@ impl Pass<'_, '_> {
             MeasureForm::Steps { window, span: _ } => {
                 let (from, until, within, timed_within) = self.window(claim, window, cx, nodes)?;
                 Ok((
-                    BoundedMeasure::Steps {
+                    MeasureDraft::Steps {
                         from: Box::new(from),
                         until: Box::new(until),
                         within,
@@ -2693,7 +2280,7 @@ impl Pass<'_, '_> {
                 let from = self.predicate(claim, &window.from, cx, nodes)?;
                 let until = self.predicate(claim, &window.until, cx, nodes)?;
                 Ok((
-                    BoundedMeasure::Elapsed {
+                    MeasureDraft::Elapsed {
                         span: *span,
                         from: Box::new(from),
                         until: Box::new(until),
@@ -2703,7 +2290,7 @@ impl Pass<'_, '_> {
                 ))
             }
             MeasureForm::Fraction(fraction) => Ok((
-                BoundedMeasure::Fraction(self.fraction(claim, fraction, cx, nodes)?),
+                MeasureDraft::Fraction(self.fraction(claim, fraction, cx, nodes)?),
                 Measured::Fraction,
             )),
         }
@@ -2716,8 +2303,7 @@ impl Pass<'_, '_> {
         window: &MeasureWindowForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<(CheckedPredicate, CheckedPredicate, u64, Option<Rational>), SemanticCheckRefusal>
-    {
+    ) -> Result<(PredicateDraft, PredicateDraft, u64, Option<Rational>), SemanticCheckRefusal> {
         let from = self.predicate(claim, &window.from, cx, nodes);
         let until = self.predicate(claim, &window.until, cx, nodes);
         let within = self.steps(claim, &window.within);
@@ -2732,12 +2318,12 @@ impl Pass<'_, '_> {
         fraction: &FractionForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<FractionMeasure, SemanticCheckRefusal> {
+    ) -> Result<FractionDraft, SemanticCheckRefusal> {
         let predicate = self.predicate(claim, &fraction.predicate, cx, nodes);
         let window = self.steps(claim, &fraction.horizon);
         let weight = self.weight(claim, fraction.weighting.as_ref());
         let (window, timed_window) = window?;
-        Ok(FractionMeasure {
+        Ok(FractionDraft {
             predicate: predicate?,
             window,
             timed_window,
@@ -2889,7 +2475,7 @@ impl Pass<'_, '_> {
         expression: &ExpressionForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<CheckedPredicate, SemanticCheckRefusal> {
+    ) -> Result<PredicateDraft, SemanticCheckRefusal> {
         let location = claim.location(expression)?;
         let bound = predicate_binders(claim);
         if let Some(parts) = self.clock_parts(claim, expression, cx)? {
@@ -2905,7 +2491,7 @@ impl Pass<'_, '_> {
                         nodes,
                     )?)),
                 };
-                checked.push(ClaimClockPart {
+                checked.push(ClockPartDraft {
                     data,
                     clocks: part
                         .clocks
@@ -2914,7 +2500,7 @@ impl Pass<'_, '_> {
                         .collect(),
                 });
             }
-            return Ok(CheckedPredicate {
+            return Ok(PredicateDraft {
                 body: PredicateBody::Clocked,
                 slots: bound.len(),
                 slot_names: bound.into_iter().map(|(name, _)| name).collect(),
@@ -2978,7 +2564,7 @@ impl Pass<'_, '_> {
         location: Location,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<CheckedPredicate, SemanticCheckRefusal> {
+    ) -> Result<PredicateDraft, SemanticCheckRefusal> {
         let bound = predicate_binders(claim);
         let input = self.input;
         let named = NamedScope::of(
@@ -3023,7 +2609,7 @@ impl Pass<'_, '_> {
         )
         .with_observations(&observations)
         .check(body.root())?;
-        Ok(CheckedPredicate {
+        Ok(PredicateDraft {
             body: PredicateBody::Source(body),
             slots,
             slot_names,
@@ -3217,8 +2803,8 @@ impl Pass<'_, '_> {
         claim: &ClaimCx<'_>,
         profile: &DefinitionRef,
         scheduler: &ProbScheduler,
-        (fairness, activation): (&[FairnessConstraint], &ClaimActivation),
-        form: &ProbForm,
+        (fairness, activation): (&[FairnessConstraint], &ActivationDraft),
+        form: &ProbFormDraft,
         confidence: Option<&Confidence>,
     ) -> Result<ClaimNormalForm, SemanticCheckRefusal> {
         let subject = &claim.subject.package;
@@ -3247,8 +2833,8 @@ impl Pass<'_, '_> {
             Some(over) => node_bytes(b"over", &[self.type_bytes(&over.value_type)?]),
         };
         let activation = match activation {
-            ClaimActivation::Origin => node_bytes(b"origin", &[]),
-            ClaimActivation::Each {
+            ActivationDraft::Origin => node_bytes(b"origin", &[]),
+            ActivationDraft::Each {
                 value_type,
                 guard_normal_form,
                 ..
@@ -3299,7 +2885,7 @@ impl Pass<'_, '_> {
             .workload(name)
             .ok_or_else(|| broken("claim-workload-is-recorded"))?;
         let mut weights: Vec<Vec<u8>> = workload
-            .weights()
+            .operations()
             .iter()
             .map(|(operation, weight)| {
                 node_bytes(
@@ -3404,7 +2990,7 @@ impl Pass<'_, '_> {
     fn fraction_bytes(
         &self,
         subject: &ModelSubjectRef,
-        fraction: &FractionMeasure,
+        fraction: &FractionDraft,
     ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         let window = fraction.timed_window.as_ref().map_or_else(
             || node_bytes(b"steps", &[fraction.window.to_be_bytes().to_vec()]),
@@ -3423,10 +3009,10 @@ impl Pass<'_, '_> {
     fn measure_bytes(
         &self,
         subject: &ModelSubjectRef,
-        measure: &BoundedMeasure,
+        measure: &MeasureDraft,
     ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         Ok(match measure {
-            BoundedMeasure::Accumulate {
+            MeasureDraft::Accumulate {
                 reward,
                 from,
                 until,
@@ -3444,7 +3030,7 @@ impl Pass<'_, '_> {
                     ),
                 ],
             ),
-            BoundedMeasure::Steps {
+            MeasureDraft::Steps {
                 from,
                 until,
                 within,
@@ -3460,7 +3046,7 @@ impl Pass<'_, '_> {
                     ),
                 ],
             ),
-            BoundedMeasure::Elapsed {
+            MeasureDraft::Elapsed {
                 from,
                 until,
                 within,
@@ -3473,7 +3059,7 @@ impl Pass<'_, '_> {
                     rational_bytes(within),
                 ],
             ),
-            BoundedMeasure::Fraction(fraction) => self.fraction_bytes(subject, fraction)?,
+            MeasureDraft::Fraction(fraction) => self.fraction_bytes(subject, fraction)?,
         })
     }
 
@@ -3481,12 +3067,12 @@ impl Pass<'_, '_> {
     fn form_bytes(
         &self,
         subject: &ModelSubjectRef,
-        form: &ProbForm,
+        form: &ProbFormDraft,
     ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         Ok(match form {
-            ProbForm::Probability { bound, event } => {
+            ProbFormDraft::Probability { bound, event } => {
                 let event = match event {
-                    Event::Formula {
+                    EventDraft::Formula {
                         formula, horizon, ..
                     } => node_bytes(
                         b"formula",
@@ -3497,14 +3083,14 @@ impl Pass<'_, '_> {
                             horizon.to_be_bytes().to_vec(),
                         ],
                     ),
-                    Event::Compare { measure, bound } => node_bytes(
+                    EventDraft::Compare { measure, bound } => node_bytes(
                         b"compare",
-                        &[self.measure_bytes(subject, measure)?, bound.bytes()],
+                        &[self.measure_bytes(subject, measure)?, bound_bytes(&bound)],
                     ),
                 };
-                node_bytes(b"probability", &[bound.bytes(), event])
+                node_bytes(b"probability", &[bound_bytes(&bound), event])
             }
-            ProbForm::Quantile {
+            ProbFormDraft::Quantile {
                 q,
                 measure,
                 threshold,
@@ -3513,55 +3099,56 @@ impl Pass<'_, '_> {
                 &[
                     rational_bytes(q),
                     self.measure_bytes(subject, measure)?,
-                    threshold.bytes(),
+                    bound_bytes(&threshold),
                 ],
             ),
-            ProbForm::MeanOfFraction { bound, fraction } => node_bytes(
+            ProbFormDraft::MeanOfFraction { bound, fraction } => node_bytes(
                 b"mean-of-fraction",
-                &[bound.bytes(), self.fraction_bytes(subject, fraction)?],
+                &[bound_bytes(&bound), self.fraction_bytes(subject, fraction)?],
             ),
-            ProbForm::LongRunFraction {
+            ProbFormDraft::LongRunFraction {
                 bound,
                 predicate,
                 weight,
             } => node_bytes(
                 b"long-run-fraction",
                 &[
-                    bound.bytes(),
+                    bound_bytes(&bound),
                     predicate.normal_form_bytes()?,
                     self.weight_bytes(subject, weight.as_ref()),
                 ],
             ),
-            ProbForm::Reach { bound, target } => {
+            ProbFormDraft::Reach { bound, target } => {
                 let target = match target {
-                    ReachTarget::Eventually(target) => {
+                    ReachDraft::Eventually(target) => {
                         node_bytes(b"eventually", &[target.normal_form_bytes()?])
                     }
-                    ReachTarget::Until(left, right) => node_bytes(
+                    ReachDraft::Until(left, right) => node_bytes(
                         b"until",
                         &[left.normal_form_bytes()?, right.normal_form_bytes()?],
                     ),
-                    ReachTarget::Always(target) => {
+                    ReachDraft::Always(target) => {
                         node_bytes(b"always", &[target.normal_form_bytes()?])
                     }
                 };
-                node_bytes(b"reach", &[bound.bytes(), target])
+                node_bytes(b"reach", &[bound_bytes(&bound), target])
             }
-            ProbForm::ExpectedReward {
+            ProbFormDraft::ExpectedReward {
                 bound,
                 reward,
                 until,
             } => node_bytes(
                 b"expected-reward",
                 &[
-                    bound.bytes(),
+                    bound_bytes(&bound),
                     self.reward_bytes(subject, reward),
                     until.normal_form_bytes()?,
                 ],
             ),
-            ProbForm::MeanTime { bound, until } => {
-                node_bytes(b"mean-time", &[bound.bytes(), until.normal_form_bytes()?])
-            }
+            ProbFormDraft::MeanTime { bound, until } => node_bytes(
+                b"mean-time",
+                &[bound_bytes(&bound), until.normal_form_bytes()?],
+            ),
         })
     }
 }
@@ -3795,90 +3382,20 @@ pub struct ClaimMemberPath {
     pub formulas: Vec<NodeKey>,
 }
 
-impl CheckedProbabilisticClaim {
-    /// The member path of a timed form this claim's exact product does not
-    /// admit, other than an event formula: `[form]`, or the `measure` the form
-    /// holds (`[form, measure]`, `[form, event, measure]`). `None` for a claim
-    /// with no identity.
-    #[must_use]
-    pub fn timed_form_member_path(&self) -> Option<ClaimMemberPath> {
-        self.occurrence.as_ref()?;
-        let body = match &self.form {
-            ProbForm::Probability {
-                event: Event::Compare { .. },
-                ..
-            } => vec!["form", "event", "measure"],
-            ProbForm::Probability {
-                event: Event::Formula { .. },
-                ..
-            } => vec!["form", "event", "formula"],
-            ProbForm::Quantile { .. } | ProbForm::MeanOfFraction { .. } => {
-                vec!["form", "measure"]
-            }
-            ProbForm::LongRunFraction { .. }
-            | ProbForm::Reach { .. }
-            | ProbForm::ExpectedReward { .. }
-            | ProbForm::MeanTime { .. } => vec!["form"],
-        };
-        Some(ClaimMemberPath {
-            body,
-            formulas: Vec::new(),
-        })
-    }
-
-    /// The member path of the event formula node reached from the root by
-    /// `chain`, the `FormulaNodeId` indices outermost first (the root's own
-    /// index first). `None` for a claim with no identity, no lowered formula
-    /// or an index the formula does not hold.
-    #[must_use]
-    pub fn formula_member_path(&self, chain: &[usize]) -> Option<ClaimMemberPath> {
-        self.occurrence.as_ref()?;
-        let super::node_key::Statement::Aggregate(members) = self.statement.as_ref()? else {
-            return None;
-        };
-        let member = |members: &'_ [(&'static str, super::node_key::Statement)], name: &str| {
-            members
-                .iter()
-                .find(|(held, _)| *held == name)
-                .map(|(_, v)| v.clone())
-        };
-        let form = member(members, "form")?;
-        let super::node_key::Statement::Aggregate(form) = &form else {
-            return None;
-        };
-        let event = member(form, "event")?;
-        let super::node_key::Statement::Aggregate(event) = &event else {
-            return None;
-        };
-        let formula = member(event, "formula")?;
-        let super::node_key::Statement::Formula { nodes, .. } = &formula else {
-            return None;
-        };
-        let formulas = chain
-            .iter()
-            .map(|index| nodes.get(*index).cloned())
-            .collect::<Option<Vec<_>>>()?;
-        Some(ClaimMemberPath {
-            body: vec!["form", "event", "formula"],
-            formulas,
-        })
-    }
-}
-
 #[cfg(test)]
 mod stack_safe_tests {
     use ix_trace_rs::trace;
 
-    use super::{CheckedPredicate, ClaimClockPart, PredicateBody};
+    use super::{ClockPartDraft, PredicateBody, PredicateDraft};
     use crate::small_stack::on_small_stack;
 
-    fn predicate(data: Option<CheckedPredicate>) -> CheckedPredicate {
-        CheckedPredicate {
+    fn predicate(data: Option<PredicateDraft>) -> PredicateDraft {
+        PredicateDraft {
             body: PredicateBody::Clocked,
             slots: 0,
             slot_names: Vec::new(),
             normal_form: None,
-            clock: Some(vec![ClaimClockPart {
+            clock: Some(vec![ClockPartDraft {
                 data: data.map(Box::new),
                 clocks: Vec::new(),
             }]),
@@ -3886,7 +3403,7 @@ mod stack_safe_tests {
     }
 
     /// FR-356-AC-8: a predicate whose clock parts nest 1,000,000 predicates
-    /// deep drops on a 512 KiB stack. `ClaimClockPart` has no drop of its
+    /// deep drops on a 512 KiB stack. `ClockPartDraft` has no drop of its
     /// own: its data is a predicate, which does.
     #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
     #[test]

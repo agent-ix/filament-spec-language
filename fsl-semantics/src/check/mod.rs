@@ -200,7 +200,8 @@ pub(crate) mod step_read;
 pub mod test_support {
     use filament_exact::{Integer, Meter, Value};
 
-    use super::{FslCheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
+    use super::{FslCheckedGraph, RewardEvaluationFailure, RewardEvaluator};
+    use filament_checked::model::probabilistic::CheckedReward;
 
     /// Test-only signature index used by downstream family contract tests.
     #[derive(Default)]
@@ -296,7 +297,7 @@ pub mod test_support {
         fn evaluate(
             &self,
             _graph: &FslCheckedGraph,
-            _reward: &Reward,
+            _reward: &CheckedReward,
             _arguments: Vec<Value>,
             _meter: &mut Meter,
         ) -> Result<Value, RewardEvaluationFailure> {
@@ -330,20 +331,23 @@ mod time_units;
 pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
-    admit_confidence, weighting_reward, weighting_reward_name, ActivationGuard, Bound,
-    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedProbabilisticModel,
-    CheckedTemporalFormula, ClaimActivation, ClaimClockPart, ClaimMemberPath, ClaimNormalForm,
-    ClaimReadFault, ClaimReads, ConfidenceFault, Delay, DelayFault, Event, FairnessRead,
-    FractionMeasure, ModelSubjectRef, OverBinding, PackageEachActivation, PackageGuard,
-    PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite, ProbForm,
-    ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
-    ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
-    Statement, SupportValue, TimeTypeMismatchReason, WeightOwner, Workload,
+    admit_confidence, claim_application_location, claim_bounded_measure,
+    claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
+    claim_over_location, claim_reads_clock, formula_member_path, package_claim,
+    package_probabilistic_model, package_temporal_formula, probabilistic_claim_requirements,
+    reward_node_key, timed_form_member_path, weighting_reward, weighting_reward_name,
+    ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, ConfidenceFault, DelayFault,
+    FairnessRead, OverBinding, PackageDelay, PackageDelayFamily, PackageEachActivation,
+    PackageLiteral, PackageProbabilistic, PackageProbabilisticRefusal, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm, PackageRandomParameter, PackageReward, PackageSupport,
+    PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration,
+    ProbabilisticFeature, QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason,
+    WeightOwner,
 };
-pub use probabilistic::{
-    PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
-    PackageProbabilisticRefusal, PackageRandomParameter, PackageReward, PackageSupport,
-    PackageWeight, PackageWorkload, ReadReward,
+pub(crate) use probabilistic::{
+    ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
+    PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft,
+    TemporalFormulaDraft,
 };
 pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
@@ -355,15 +359,16 @@ pub mod stratum;
 mod termination;
 pub mod wire_id;
 pub use refinement::{
-    observation, AbstractSide, AbstractStepClass, AbstractStepKind, ChannelStepKind,
-    CheckedRefinement, CheckedRow, FieldRow, HistoryRow, HistoryUpdate, KeyedCatalogClass,
-    KeyedClassCatalog, KeyedMemoryClass, LabelStep, ListDefect, ListDefectKind, MemoryStepKind,
-    ObjectRow, PopulationRow, PopulationUse, PopulationValue, ProtocolStepKind,
+    observation, AbstractSide, AbstractStepClass, AbstractStepKind, KeyedCatalogClass,
+    KeyedClassCatalog, KeyedMemoryClass, LabelStep, ListDefect, ListDefectKind,
     RefinementCatalogClass, RefinementCatalogNode, RefinementCause, RefinementClassCatalog,
     RefinementDeclaration, RefinementFairness, RefinementFairnessOrigin, RefinementRefusal,
     RefinementStepSource, RefinementSupport, RefinementThreadTarget, RefinementV2Emission,
-    RefinementV2EncodingError, RoleStepKind, RowClass, RowObservation, StepClass, StepLabel,
-    StepRow, StepTarget, UnsupportedFeature,
+    RefinementV2EncodingError, RowClass, RowObservation, StepLabel, UnsupportedFeature,
+};
+pub(crate) use refinement::{
+    FieldRowDraft, HistoryRowDraft, HistoryUpdateDraft, ObjectRowDraft, RefinementDraft, RowDraft,
+    StepRowDraft, StepTargetDraft, UseDraft,
 };
 pub use terminal::{
     terminal_predicate_site, TerminalClauseDeclaration, TerminalClauseKind, TerminalKeys,
@@ -1290,7 +1295,10 @@ pub struct FslCheckedGraph {
         BTreeMap<(filament_exact::NodeKey, String, String), filament_exact::NodeKey>,
     clock_declaration_table: crate::model::clock_reference::normalization::ClockDeclarationTable,
     /// FR-135 to FR-137: every checked refinement, in declaration order.
-    refinements: std::sync::Arc<Vec<CheckedRefinement>>,
+    refinements: std::sync::Arc<Vec<filament_checked::model::refinement::CheckedRefinement>>,
+    /// The FSL-only facts of each checked refinement, index-aligned with
+    /// `refinements`.
+    refinement_facts: std::sync::Arc<Vec<source_facts::RefinementFacts>>,
     /// FR-304: the unit's `abstraction` declarations, in declaration order,
     /// checked into [`Self::abstraction`].
     abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
@@ -1388,10 +1396,10 @@ pub struct FslCheckedGraph {
     /// each checked hybrid claim, in declaration order.
     hybrid_claim_sites: Vec<ClauseSite>,
     /// FR-185: every checked random parameter, reward and workload.
-    probabilistic: std::sync::Arc<CheckedProbabilisticModel>,
-    /// FR-400: source-free probabilistic evaluator records. Source records
-    /// above remain on the graph for claim regions and reward locations.
-    evaluator_probabilistic: filament_checked::model::probabilistic::CheckedProbabilisticModel,
+    probabilistic:
+        std::sync::Arc<filament_checked::model::probabilistic::CheckedProbabilisticModel>,
+    /// The FSL-only facts of the probabilistic claims, by claim index.
+    probabilistic_facts: std::sync::Arc<source_facts::ProbabilisticModelFacts>,
     /// FSL FR-246: every checked task set and the claims over them.
     task_sets: filament_checked::model::task::CheckedTaskSets,
     /// The declaration spans of the task-set records, by position.
@@ -1529,6 +1537,7 @@ impl DebugWith for FslCheckedGraph {
             source_parameter_nodes,
             clock_declaration_table,
             refinements,
+            refinement_facts: _,
             abstractions,
             model_names,
             abstraction,
@@ -1567,7 +1576,7 @@ impl DebugWith for FslCheckedGraph {
             hybrid_claims,
             hybrid_claim_sites,
             probabilistic,
-            evaluator_probabilistic: _,
+            probabilistic_facts: _,
             task_sets,
             task_set_facts: _,
             operation_frames,
@@ -1725,10 +1734,6 @@ impl DebugWith for FslCheckedGraph {
             .field("hybrid_claims", &hybrid_claims)
             .field("hybrid_claim_sites", &hybrid_claim_sites)
             .field("probabilistic", &probabilistic)
-            .field(
-                "evaluator_probabilistic",
-                &"<source-free evaluator projection>",
-            )
             .field("task_sets", &With(task_sets, table))
             .field("operation_frames", &Seq(operation_frames, table))
             .field("model_objects", &model_objects)
@@ -4304,16 +4309,16 @@ impl FslCheckedGraph {
 
     /// FR-185: the package's checked random parameters, rewards and
     /// workloads.
-    pub fn probabilistic_model(&self) -> &CheckedProbabilisticModel {
+    pub fn probabilistic_model(
+        &self,
+    ) -> &filament_checked::model::probabilistic::CheckedProbabilisticModel {
         &self.probabilistic
     }
 
-    /// The source-free probabilistic model projections consumed by evaluator
-    /// paths.
-    pub fn evaluator_probabilistic_model(
-        &self,
-    ) -> &filament_checked::model::probabilistic::CheckedProbabilisticModel {
-        &self.evaluator_probabilistic
+    /// FR-186: the FSL-only facts of the probabilistic claims, by the claim's
+    /// index in [`Self::probabilistic_model`].
+    pub fn probabilistic_facts(&self) -> &source_facts::ProbabilisticModelFacts {
+        &self.probabilistic_facts
     }
 
     /// FSL FR-246: the package's checked task sets and the schedulability
@@ -4466,8 +4471,14 @@ impl FslCheckedGraph {
     }
 
     /// FR-135 to FR-137: every checked refinement, in declaration order.
-    pub fn refinements(&self) -> &[CheckedRefinement] {
+    pub fn refinements(&self) -> &[filament_checked::model::refinement::CheckedRefinement] {
         &self.refinements
+    }
+
+    /// FR-135 to FR-137: the FSL-only facts of each checked refinement,
+    /// index-aligned with [`Self::refinements`].
+    pub fn refinement_facts(&self) -> &[source_facts::RefinementFacts] {
+        &self.refinement_facts
     }
 
     /// FR-113: every checked protocol declaration, in declaration order.

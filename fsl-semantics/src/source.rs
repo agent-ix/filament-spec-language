@@ -10,16 +10,20 @@ pub use crate::check::node_walk::{dispatch_callees, NodeWalk};
 pub use crate::check::operation_text;
 pub use crate::check::source_facts::SourceFactsCell;
 pub use crate::check::source_facts::{
-    guard_constraints, invariant_bounds, part_constraints, ClockFieldFacts, GuardFacts,
-    HyperClauseFacts, InvariantFacts, MatchConjunctFacts, PartFacts, PlanFacts, PredicateFacts,
-    ProtocolFacts, RelationFacts, ResetFacts, ResetsFacts, SelectionFacts, StateGraphClaimFacts,
-    TaskSetFacts, TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
+    admit_universes, admitted_population_type, claim_predicates, form_predicates,
+    guard_constraints, invariant_bounds, is_step_for_step, part_constraints, refinement_rows,
+    ClaimFacts, ClaimPredicateFacts, ClockFieldFacts, ClockPartFacts, GuardFacts, HyperClauseFacts,
+    InvariantFacts, MatchConjunctFacts, PartFacts, PlanFacts, PredicateFacts,
+    ProbabilisticModelFacts, ProtocolFacts, RefinementFacts, RelationFacts, ResetFacts,
+    ResetsFacts, RowFacts, SelectionFacts, StateGraphClaimFacts, StepFacts, TaskSetFacts,
+    TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
 };
 pub use crate::check::state_clause_named_reads;
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
 pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;
 pub use crate::check::AbstractionKey;
+pub use crate::check::NodeTag;
 pub use crate::check::{
     argument_read_type, has_existential_match, has_universal_match, hyper_universals,
     package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart,
@@ -44,13 +48,10 @@ pub use crate::check::{
     schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work, timed_by,
 };
 pub use crate::check::{
-    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound,
-    CheckedProbabilisticModel, CheckedRefinement, CheckedRow, ClauseStepReads, EnumBinding,
-    ExpressionRecord, ModelTimeSource, Operator, PackageStateGraphForm, PredicateRole, ProbForm,
-    ReachTarget, ReadReward, RefinementV2EncodingError, Reward, Scope, StepClass, StepRow,
-    StepTarget, TerminalKeys, TimeUnitCause, VariantTypeDeclaration,
+    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, ClauseStepReads, EnumBinding,
+    ExpressionRecord, ModelTimeSource, Operator, PackageStateGraphForm, PredicateRole,
+    RefinementV2EncodingError, Scope, TerminalKeys, TimeUnitCause, VariantTypeDeclaration,
 };
-pub use crate::check::{CheckedPredicate, ModelSubjectRef, NodeTag};
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
 use filament_checked::CheckedNode;
 pub use filament_semantic_value::protocol::ProtocolNodeKind;
