@@ -4345,15 +4345,14 @@ impl OutcomeItem {
         Self::terminal_item_with_basis(record, BasisPreparation::Legacy)
     }
 
-    #[implements("FSpec-FR-331-AC-87")]
-    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    fn terminal_item_with_basis(
+    /// The cause member of a terminal item, built outside the caller's frame.
+    #[inline(never)]
+    fn terminal_cause(
         record: &TerminalRecord,
-        mut preparation: BasisPreparation,
-    ) -> Self {
-        let value = record.value();
-        let result = ItemLabel::of(value);
-        let cause = match value {
+        value: &TerminalValue,
+        preparation: &mut BasisPreparation,
+    ) -> Option<ItemCause> {
+        match value {
             TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
             TerminalValue::Proved {
                 basis: ProofBasis::Checks { success_checks: 0 },
@@ -4362,7 +4361,7 @@ impl OutcomeItem {
             | TerminalValue::Inconclusive(_)
             | TerminalValue::ProofView(_) => value
                 .inconclusive_cause()
-                .map(|cause| ItemCause::inconclusive_with_basis(&cause, &mut preparation)),
+                .map(|cause| ItemCause::inconclusive_with_basis(&cause, preparation)),
             TerminalValue::Proved { .. } | TerminalValue::Tested | TerminalValue::Refuted => None,
             TerminalValue::Unsupported(UnavailabilityCause::Disposition) => None,
             TerminalValue::Declined { cause, code } => Some(ItemCause {
@@ -4569,7 +4568,18 @@ impl OutcomeItem {
                 ..ItemCause::kind("spill-storage-failed")
             }),
             TerminalValue::Measured(verdict) => measured(verdict).1,
-        };
+        }
+    }
+
+    #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
+    fn terminal_item_with_basis(
+        record: &TerminalRecord,
+        mut preparation: BasisPreparation,
+    ) -> Self {
+        let value = record.value();
+        let result = ItemLabel::of(value);
+        let cause = Self::terminal_cause(record, value, &mut preparation);
         let (basis, certification) = match value.proof_view() {
             Some((basis, certification)) => {
                 if result == ItemLabel::Proved {
