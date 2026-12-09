@@ -838,6 +838,7 @@ fn dependency_edge_limits_admit_exactly_and_refuse_one_below() {
         dependency_edges: PackageLimits::default().dependency_edges + 1,
         artifact_bytes: PackageLimits::default().artifact_bytes + 1,
         single_artifact_bytes: PackageLimits::default().single_artifact_bytes + 1,
+        ..PackageLimits::default()
     };
     assert_eq!(
         link_roots(&definitions, 9, raised).unwrap().limits(),
