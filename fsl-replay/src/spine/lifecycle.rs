@@ -1227,8 +1227,8 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
             })
         })
         .collect();
-    for protocol in graph.protocols() {
-        if let Some(keys) = graph.protocol_node_keys(&protocol.name()) {
+    for (protocol, facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+        if let Some(keys) = graph.protocol_node_keys(protocol.name()) {
             for control in protocol.controls().controls().iter().filter(|control| {
                 control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
             }) {
@@ -1269,7 +1269,10 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
                 });
             }
         }
-        for requirement in protocol.requirements() {
+        for (index, requirement) in protocol.requirements().iter().enumerate() {
+            let Some(span) = facts.requirement_span(index) else {
+                continue;
+            };
             let Some(temporal) = graph.temporal_clauses().get(requirement.temporal()) else {
                 continue;
             };
@@ -1287,7 +1290,7 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
                     filament_checked::model::capability::Capability::TemporalSatisfaction,
                 )
                 .to_owned(),
-                span: requirement.span,
+                span,
             });
         }
     }
@@ -1343,8 +1346,8 @@ fn protocol_check_sites(
                                     == capability_wire(filament_checked::model::capability::Capability::GlobalConformance)
                         })?;
                         Some(ProtocolCheckSite {
-                            protocol: protocol.name().clone(),
-                            clause: control.name().clone(),
+                            protocol: protocol.name().to_owned(),
+                            clause: control.name().to_owned(),
                             region: obligation.span,
                         })
                     })

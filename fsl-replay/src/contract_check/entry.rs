@@ -152,8 +152,9 @@ fn with_target<R>(
                         })
                     })
                     .collect();
+                let refinement = crate::refinement::SourceRefinement::new(refinement, refinement_facts);
                 let simulation = Simulation {
-                    refinement,
+                    refinement: &refinement,
                     world: package,
                     operations,
                     initial: &request.abstract_initial,

@@ -295,13 +295,13 @@ fn preimages(
                 .populations()
                 .iter()
                 .find(|row| *row.abstract_population() == object.population)
-                .map(|row| &row.concrete_population())
+                .map(|row| row.concrete_population())
                 .ok_or_else(|| fault("every abstract population has a population row"))?;
             concrete
                 .objects
                 .iter()
                 .position(|candidate| {
-                    candidate.population == **population && candidate.key == object.key
+                    candidate.population == *population && candidate.key == object.key
                 })
                 .ok_or_else(|| fault("every abstract object is the image of a concrete object"))
         })

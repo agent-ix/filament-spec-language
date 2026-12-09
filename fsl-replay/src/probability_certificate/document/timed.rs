@@ -7093,10 +7093,10 @@ fn workload_weight(
         .and_then(|package| package.graph().probabilistic_model().workload(name))
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     let weight = workload
-        .weights()
+        .operations()
         .iter()
         .find(|(weighted, _)| {
-            system.operation_text(weighted.declaring(), weighted.name()) == Some(operation)
+            system.operation_text(weighted.declaring().clone(), weighted.name()) == Some(operation)
         })
         .map(|(_, weight)| weight.clone())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
@@ -7257,7 +7257,7 @@ fn admit_workload(
         .and_then(|package| package.graph().probabilistic_model().workload(name))
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     for action in actions {
-        let weighted = workload.weights().iter().any(|(weighted, weight)| {
+        let weighted = workload.operations().iter().any(|(weighted, weight)| {
             !weight.is_zero()
                 && system.operation_text(weighted.declaring().clone(), weighted.name())
                     == Some(action.identity.operation.as_str())

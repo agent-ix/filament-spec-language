@@ -566,7 +566,7 @@ fn route_scheduler(
 ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
     let adversarial = match route {
         ProtocolRoute::Source(protocol) => {
-            protocol.slots().scheduling == CheckedScheduling::Adversarial
+            protocol.scheduling() == CheckedScheduling::Adversarial
         }
         ProtocolRoute::Package { view, .. } => {
             view.protocol.scheduling() == Some(Scheduling::Adversarial)
@@ -583,20 +583,20 @@ fn route_scheduler(
                 if control.step() != ControlStep::Parallel {
                     continue;
                 }
-                let parallel = control.path.join("/");
+                let parallel = control.path().join("/");
                 for child in control
-                    .children
+                    .children()
                     .iter()
                     .filter_map(|node| tree.control(*node))
                 {
                     if child.step() == ControlStep::Branch {
-                        members.push(scheduler(branch_target(&parallel, &child.name)));
+                        members.push(scheduler(branch_target(&parallel, child.name())));
                     }
                 }
             }
             for compensation in protocol.obligations().compensations() {
                 members.push(scheduler(ProtocolTarget::CompensationTemplate {
-                    template: format!("{}::{}", protocol.name(), compensation.name),
+                    template: format!("{}::{}", protocol.name(), compensation.name()),
                 }));
             }
         }
@@ -646,12 +646,12 @@ fn route_branches(
                 if control.step() != ControlStep::Parallel {
                     continue;
                 }
-                let Some(model) = governing.get(&control.node) else {
+                let Some(model) = governing.get(&control.node()) else {
                     continue;
                 };
-                let parallel = control.path.join("/");
+                let parallel = control.path().join("/");
                 for child in control
-                    .children
+                    .children()
                     .iter()
                     .filter_map(|node| tree.control(*node))
                 {
@@ -659,7 +659,7 @@ fn route_branches(
                         branches.push(MemoryBranch {
                             model: *model,
                             parallel: parallel.clone(),
-                            branch: child.name.clone(),
+                            branch: child.name().to_owned(),
                         });
                     }
                 }

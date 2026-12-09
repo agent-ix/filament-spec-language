@@ -3295,7 +3295,7 @@ fn resolve_item<'p, T: SubjectTransition>(
                 package
                     .graph()
                     .protocol_node_keys(name)
-                    .and_then(|keys| keys.clause().clone())
+                    .and_then(|keys| keys.clause().cloned())
                     .into_iter()
                     .collect::<Vec<_>>(),
                 "declaration",
@@ -3338,7 +3338,7 @@ fn resolve_item<'p, T: SubjectTransition>(
         let Some(clause_node) = package
             .graph()
             .protocol_node_keys(name)
-            .and_then(|keys| keys.clause().clone())
+            .and_then(|keys| keys.clause().cloned())
         else {
             return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
                 clause_node: item_node.clone(),

@@ -165,10 +165,10 @@ pub trait FieldMapping: sealed::Sealed {
 
 impl FieldMapping for CheckedFieldRow {
     fn field(&self) -> &DeclarationKey {
-        &self.field()
+        self.field()
     }
     fn expression(&self) -> &dyn MappingExpression {
-        &self.expression()
+        self.expression()
     }
 }
 
