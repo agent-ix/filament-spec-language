@@ -50,7 +50,7 @@ mod inventory;
 mod selection;
 mod tree;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -811,12 +811,14 @@ fn read_evidence(compiled: &EmittedCheckedV2) -> Result<CheckedPackageEvidence, 
 fn acquire_evidence(
     compiled: &EmittedCheckedV2,
 ) -> Result<(CheckedPackageEvidence, BTreeMap<String, DependencyArtifact>), Error> {
-    let documents = fsl_model_intake::package_input(compiled.models.iter().map(Vec::as_slice))
-        .map_err(|refused| Error::Unnameable {
-            what: format!("domain package documents: {refused:?}"),
-        })?;
+    let (documents, original_bytes) = fsl_model_intake::package_input_with_original_bytes(
+        compiled.models.iter().map(Vec::as_slice),
+    )
+    .map_err(|refused| Error::Unnameable {
+        what: format!("domain package documents: {refused:?}"),
+    })?;
     let mut evidence = compiled.emitted.evidence().clone();
-    supply_documents(&mut evidence, &documents, &compiled.models, "the unit")?;
+    supply_documents(&mut evidence, &documents, &original_bytes, "the unit")?;
     let root = compiled.checked.package();
     let mut artifacts: BTreeMap<String, DependencyArtifact> = BTreeMap::new();
     // The root's closure, each library as the root linked it.
@@ -869,36 +871,16 @@ fn insert_direct_dependencies(
 fn supply_documents(
     evidence: &mut CheckedPackageEvidence,
     documents: &fsl_semantics::model::intake::ModelPackageInput,
-    input_bytes: &[Vec<u8>],
+    original_bytes: &BTreeMap<String, Vec<u8>>,
     owner: &str,
 ) -> Result<(), Error> {
-    let mut supplied = BTreeSet::new();
-    for bytes in input_bytes {
-        let identity = serde_json::from_slice::<serde_json::Value>(bytes)
-            .ok()
-            .and_then(|document| {
-                document
-                    .pointer("/package/identity")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
-            });
-        let Some(identity) = identity.filter(|identity| documents.get(identity).is_some()) else {
-            continue;
-        };
-        evidence
-            .insert_domain_package_document(identity.as_str(), bytes.clone())
-            .map_err(|conflict| Error::Dependency {
-                identity: owner.to_owned(),
-                detail: format!("{conflict:?}"),
-            })?;
-        supplied.insert(identity);
-    }
     for (identity, document) in documents {
-        if supplied.contains(identity) {
-            continue;
-        }
+        let bytes = original_bytes
+            .get(identity)
+            .cloned()
+            .unwrap_or_else(|| document.to_json_bytes());
         evidence
-            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
+            .insert_domain_package_document(identity.as_str(), bytes)
             .map_err(|conflict| Error::Dependency {
                 identity: owner.to_owned(),
                 detail: format!("{conflict:?}"),
