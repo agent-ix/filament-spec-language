@@ -667,12 +667,11 @@ pub(crate) fn explore<S: TransitionSystem>(
         }
         // Recorded only once every successor is queued: a state a limit put
         // back in the frontier is unexpanded and has no entry.
-        if !state_findings.is_empty() {
+        if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings) {
             findings.push(StateFindings {
                 state: key,
                 depth,
-                findings: fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
-                    .expect("state findings are guarded by a non-empty check"),
+                findings: state_findings,
             });
         }
     };

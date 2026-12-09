@@ -314,7 +314,7 @@ pub fn resolve_integer_division(
 pub fn resolve_profiles(
     profiles: &[AuthoredProfileSelection],
     extension_of: &dyn Fn(&str) -> Option<DefinitionRef>,
-) -> Result<Vec<DefinitionRef>, Vec<ProfileRefusal>> {
+) -> Result<Vec<DefinitionRef>, fsl_foundation::NonEmptyVec<ProfileRefusal>> {
     let root = DefinitionRole::Root.reference();
     let mut extensions: Vec<DefinitionRef> = Vec::new();
     let refusals: Vec<ProfileRefusal> = profiles
@@ -358,10 +358,9 @@ pub fn resolve_profiles(
             })
         })
         .collect();
-    if refusals.is_empty() {
-        Ok(extensions)
-    } else {
-        Err(refusals)
+    match fsl_foundation::NonEmptyVec::try_from_vec(refusals) {
+        Ok(refusals) => Err(refusals),
+        Err(_) => Ok(extensions),
     }
 }
 

@@ -307,12 +307,13 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                     return Err(NotSimulated::native_construction(*stop));
                 }
                 let state_findings = system.findings_at_stop(&current);
-                if !state_findings.is_empty() {
+                if let Ok(state_findings) =
+                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                {
                     findings.push(StateFindings {
                         state: current_key.clone(),
                         depth: steps.len(),
-                        findings: fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
-                            .expect("state findings are guarded by a non-empty check"),
+                        findings: state_findings,
                     });
                 }
                 let observation = SampleObservation {
@@ -388,12 +389,11 @@ fn push_findings<F>(
 ) where
     F: Clone,
 {
-    if !state_findings.is_empty() {
+    if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings.to_vec()) {
         output.push(StateFindings {
             state: key.clone(),
             depth,
-            findings: fsl_foundation::NonEmptyVec::try_from_vec(state_findings.to_vec())
-                .expect("state findings are guarded by a non-empty check"),
+            findings: state_findings,
         });
     }
 }
