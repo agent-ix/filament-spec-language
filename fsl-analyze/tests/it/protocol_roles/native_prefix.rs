@@ -1711,7 +1711,7 @@ fn native_prefix_supplied_value_bridge_keeps_original_work_storage_and_cancel() 
 }
 
 #[test]
-#[trace("FR-895-AC-57", "FR-895-AC-58")]
+#[trace("FR-286-AC-26", "FR-286-AC-32", "FR-895-AC-57", "FR-895-AC-58")]
 fn native_prefix_recording_number_hints_keep_canonical_causes_and_original_controls() {
     let text = br#"{"rows":[{"value":9007199254740993},{"value":1.50}]}"#;
     let original: Json = serde_json::from_slice(text).unwrap();
@@ -1769,7 +1769,17 @@ fn native_prefix_recording_number_hints_keep_canonical_causes_and_original_contr
             filament_canonical::ReadError::Limit(_)
         ))
     ));
-    let changed = br#"{"rows":[{"value":9007199254740993},{"value":1.5}]}"#;
+    // The canonical spelling of the same value returns the original token.
+    let canonical = br#"{"rows":[{"value":9007199254740993},{"value":1.5}]}"#;
+    let restored = fsl_replay::materialize_recording_read_json(
+        &allowance, &cancel, canonical, 8_000_000, &original, locus,
+    )
+    .expect("a canonical spelling of the original number is accepted");
+    assert_eq!(
+        restored["rows"][1]["value"].as_number().unwrap().as_str(),
+        "1.50"
+    );
+    let changed = br#"{"rows":[{"value":9007199254740993},{"value":1.25}]}"#;
     assert!(
         matches!(fsl_replay::materialize_recording_read_json(&allowance,&cancel,changed,8_000_000,&original,locus),Err(NativeProtocolPrefixRefusal::NumberHintMismatch { pointer }) if pointer == "/rows/1/value")
     );

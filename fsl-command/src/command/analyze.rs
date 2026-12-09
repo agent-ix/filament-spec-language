@@ -578,20 +578,6 @@ fn run_package_with<R>(
         invocation,
         source_observation,
     } = *members;
-    if items
-        .as_deref()
-        .is_some_and(selects_protocol_function_target)
-        && (invocation.is_none() || source_observation.is_none())
-    {
-        return Err(invalid(
-            if invocation.is_none() {
-                "invocation"
-            } else {
-                "source_observation"
-            },
-            "a selected protocol function-target replay requires caller-selected invocation and source observation identities",
-        ));
-    }
     check_memory_using(&memory, |protocol, entries| {
         use fsl_package::AnalysisView;
         package
@@ -2709,25 +2695,6 @@ fn with_settled_items<'u, R>(
     visit: impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R,
 ) -> Result<R> {
     let started = std::time::Instant::now();
-    // A protocol-derived item kind is a function-target replay. Refuse the
-    // missing caller-selected identities before either package or source
-    // settlement can execute the selected protocol.
-    let selects_protocol_function_target = routed
-        .items
-        .as_deref()
-        .is_some_and(selects_protocol_function_target);
-    if selects_protocol_function_target
-        && (routed.invocation.is_none() || routed.source_observation.is_none())
-    {
-        return Err(invalid(
-            if routed.invocation.is_none() {
-                "invocation"
-            } else {
-                "source_observation"
-            },
-            "a selected protocol function-target replay requires caller-selected invocation and source observation identities",
-        ));
-    }
     let mut visit = Some(visit);
     if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
         if selects_only_admitted_families(
@@ -3273,28 +3240,6 @@ fn engine_conflict((position, setting): (usize, fsl_foundation::Setting)) -> Run
             setting.name()
         ),
     )
-}
-
-/// Whether the caller selected an item kind that emits a protocol function-target replay.
-#[implements("FR-620-AC-22")]
-fn selects_protocol_function_target(items: &[ItemSelection]) -> bool {
-    items.iter().any(|item| {
-        matches!(
-            item.kind.as_deref(),
-            Some("temporal-satisfaction" | "global-conformance")
-        ) && item.temporal.as_ref().is_some_and(|temporal| {
-            matches!(
-                temporal.item_kind,
-                Some(
-                    fsl_analyze::analyze::document::ItemKindSelection::DeadlockFreedom
-                        | fsl_analyze::analyze::document::ItemKindSelection::TimeLockFreedom
-                        | fsl_analyze::analyze::document::ItemKindSelection::RaceFreedom
-                        | fsl_analyze::analyze::document::ItemKindSelection::LoopInvariant
-                        | fsl_analyze::analyze::document::ItemKindSelection::LoopTermination
-                )
-            )
-        })
-    })
 }
 
 /// FR-620's item checks that need no compiled program: `recording` and

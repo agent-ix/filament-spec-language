@@ -80,7 +80,13 @@ fn conformance(name: &str, unit: &str, members: Value, documents: &[(&str, Value
                     crate::recording_fixture::workflow_instance(),
                     &[],
                 )
-                .unwrap_or_else(|| {
+                .unwrap_or_else(|none| {
+                    // Only a recording the model cannot cover is assessed raw, and
+                    // it is declined `incomplete-input` with its rows kept.
+                    assert!(
+                        matches!(none, crate::recording_fixture::NoPrefix::Exhausted { .. }),
+                        "{name}: no covering native prefix: {none:?}"
+                    );
                     crate::recording_fixture::complete_origin_document(
                         document.clone(),
                         crate::recording_fixture::workflow_instance(),
@@ -282,9 +288,10 @@ fn global_conformance_classifies_empty_over_as_no_instance() {
 }
 
 /// QSL-2209 AC-2; FR-896-AC-3, FR-991-AC-4: over a recording, a send on
-/// `Tell` where the protocol enables none refutes conformance with an
-/// `unexpected` enabledness violation; without a `ProtocolSubject`, the item
-/// publishes no replay claim for the supplied bytes.
+/// `Tell` where the protocol enables none gives an `unexpected` enabledness
+/// violation; no native prefix covers that send (FR-895 Covering prefix), so
+/// the item is declined `incomplete-input` with the row kept, and it publishes
+/// no replay claim for the supplied bytes.
 #[trace(
     "TC-2532",
     "TC-2803",
@@ -294,7 +301,7 @@ fn global_conformance_classifies_empty_over_as_no_instance() {
 )]
 #[test]
 #[ignore = "QSL-4360: rebuild out-of-protocol recording fixture with qualified native lifecycle"]
-fn an_out_of_protocol_send_refutes_conformance() {
+fn an_out_of_protocol_send_declines_conformance() {
     let mut recording = order_recording(json!({"state": "closed", "premises": order_premises()}));
     recording["observations"]
         .as_array_mut()
@@ -313,7 +320,7 @@ fn an_out_of_protocol_send_refutes_conformance() {
         recording_member(),
         &[("recording.json", recording)],
     );
-    assert_eq!(label(&item), "refuted", "{item}");
+    assert_eq!(label(&item), "declined", "{item}");
     assert!(
         obligations(&item).iter().any(|entry| {
             entry["obligation"]["kind"] == "enabledness"

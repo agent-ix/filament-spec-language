@@ -29,6 +29,7 @@ use filament_semantic_value::catalog::CatalogCoded;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 mod recording;
+mod recording_header;
 mod schema;
 mod unspelled;
 pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
@@ -36,6 +37,7 @@ pub use recording::{
     read_recording_result_entry, ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome,
     RecordingResultCause,
 };
+use recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue};
 use schema::outcome_schema;
 pub use unspelled::UnspelledMember;
 mod counterexample;
@@ -566,58 +568,6 @@ enum ItemDiagnosticDetail {
     Recording(RecordingHeaderDetail),
     #[serde(serialize_with = "shared_recording_detail")]
     Shared(RecordingDiagnostic),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct RecordingHeaderDetail {
-    values: [RecordingHeaderValue; 22],
-    used: u32,
-}
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct RecordingHeaderValue {
-    text: String,
-    scalar: RecordingHeaderScalar,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RecordingHeaderScalar {
-    Text,
-    Unsigned(u128),
-    Signed(i128),
-    Bool(bool),
-    Null,
-    Static(&'static str),
-}
-impl Serialize for RecordingHeaderScalar {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Unsigned(value) => serializer.serialize_u128(*value),
-            Self::Signed(value) => serializer.serialize_i128(*value),
-            Self::Bool(value) => serializer.serialize_bool(*value),
-            Self::Null => serializer.serialize_none(),
-            Self::Static(value) => serializer.serialize_str(value),
-            Self::Text => Err(serde::ser::Error::custom(
-                "recording text uses its funded buffer",
-            )),
-        }
-    }
-}
-impl Serialize for RecordingHeaderDetail {
-    #[implements("FR-621-AC-42")]
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        let mut map = serializer.serialize_map(Some(self.used.count_ones() as usize))?;
-        for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
-            if self.used & (1 << at) == 0 {
-                continue;
-            }
-            let value = &self.values[at];
-            match value.scalar {
-                RecordingHeaderScalar::Text => map.serialize_entry(field, &value.text)?,
-                _ => map.serialize_entry(field, &value.scalar)?,
-            }
-        }
-        map.end()
-    }
 }
 
 impl ItemDiagnostic {
@@ -2825,13 +2775,17 @@ impl RecordingFailureStorage {
             ))
         })?;
         for &index in indices {
-            let mut detail = RecordingHeaderDetail {
-                values: std::array::from_fn(|_| RecordingHeaderValue {
-                    text: String::new(),
-                    scalar: RecordingHeaderScalar::Text,
-                }),
-                used: 0,
-            };
+            let fields = RecordingHeaderStorage::FIELDS.len();
+            let header_bytes = fields * std::mem::size_of::<RecordingHeaderValue>();
+            charge(NativeJoinChargeKind::Storage, header_bytes as u128, locus)?;
+            let mut values = Vec::new();
+            values.try_reserve_exact(fields).map_err(|_| {
+                Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                        requested: header_bytes,
+                    },
+                ))
+            })?;
             for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
                 let capacity =
                     if matches!(*field, "pointer" | "locus" | "detail" | "member" | "path") {
@@ -2852,8 +2806,10 @@ impl RecordingFailureStorage {
                         },
                     ))
                 })?;
-                detail.values[at].text = text;
+                let scalar = RecordingHeaderScalar::Text;
+                values.push(RecordingHeaderValue { text, scalar });
             }
+            let detail = RecordingHeaderDetail { values, used: 0 };
             let code_capacity = Code::all()
                 .iter()
                 .map(|code| code.as_str().len())
@@ -4389,15 +4345,14 @@ impl OutcomeItem {
         Self::terminal_item_with_basis(record, BasisPreparation::Legacy)
     }
 
-    #[implements("FSpec-FR-331-AC-87")]
-    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    fn terminal_item_with_basis(
+    /// The cause member of a terminal item, built outside the caller's frame.
+    #[inline(never)]
+    fn terminal_cause(
         record: &TerminalRecord,
-        mut preparation: BasisPreparation,
-    ) -> Self {
-        let value = record.value();
-        let result = ItemLabel::of(value);
-        let cause = match value {
+        value: &TerminalValue,
+        preparation: &mut BasisPreparation,
+    ) -> Option<ItemCause> {
+        match value {
             TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
             TerminalValue::Proved {
                 basis: ProofBasis::Checks { success_checks: 0 },
@@ -4406,7 +4361,7 @@ impl OutcomeItem {
             | TerminalValue::Inconclusive(_)
             | TerminalValue::ProofView(_) => value
                 .inconclusive_cause()
-                .map(|cause| ItemCause::inconclusive_with_basis(&cause, &mut preparation)),
+                .map(|cause| ItemCause::inconclusive_with_basis(&cause, preparation)),
             TerminalValue::Proved { .. } | TerminalValue::Tested | TerminalValue::Refuted => None,
             TerminalValue::Unsupported(UnavailabilityCause::Disposition) => None,
             TerminalValue::Declined { cause, code } => Some(ItemCause {
@@ -4613,7 +4568,18 @@ impl OutcomeItem {
                 ..ItemCause::kind("spill-storage-failed")
             }),
             TerminalValue::Measured(verdict) => measured(verdict).1,
-        };
+        }
+    }
+
+    #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
+    fn terminal_item_with_basis(
+        record: &TerminalRecord,
+        mut preparation: BasisPreparation,
+    ) -> Self {
+        let value = record.value();
+        let result = ItemLabel::of(value);
+        let cause = Self::terminal_cause(record, value, &mut preparation);
         let (basis, certification) = match value.proof_view() {
             Some((basis, certification)) => {
                 if result == ItemLabel::Proved {

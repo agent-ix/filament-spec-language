@@ -684,16 +684,12 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
             ),
         )
         .with_zone_certificate(certificate);
-        let mut wire = crate::model_settle_support::request(
+        let mut wire = crate::model_settle_support::model_graph_request(
             &world.package,
-            &[],
             &world.documents.document,
             world.documents.snapshots.iter(),
             &world.extra.unit,
         );
-        wire.replay_target = fsl_replay::RequestTargetWire::default();
-        wire.invocation = None;
-        wire.source_invocation = None;
         wire.obligation_identity = obligation;
         wire.backend = "en-1".to_owned();
         wire.accounting_limits = request.meter;
@@ -2012,16 +2008,12 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
                 },
             ),
         );
-        let mut wire = crate::model_settle_support::request(
+        let mut wire = crate::model_settle_support::model_graph_request(
             &world.package,
-            &[],
             &world.documents.document,
             world.documents.snapshots.iter(),
             &world.extra.unit,
         );
-        wire.invocation = None;
-        wire.source_invocation = None;
-        wire.replay_target = fsl_replay::RequestTargetWire::default();
         wire.obligation_identity = obligation;
         wire.backend = "en-1".to_owned();
         wire.accounting_limits = request.meter;
