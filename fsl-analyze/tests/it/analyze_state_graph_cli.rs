@@ -38,7 +38,25 @@ fn a_possible_claim_proves_with_a_replayed_witness_path_and_refutes() {
     assert_eq!(proved["record"]["certification"], "certified");
     assert_eq!(proved["record"]["evidence"]["arm"], "witness");
     assert_eq!(steps(&proved["record"]["evidence"]["paths"][0]["path"]), 3);
-    assert_eq!(proved["accounting"]["method"], "exploration");
+    assert_eq!(
+        proved["accounting"],
+        json!({
+            "limits": {
+                "max_automaton_states": 1_048_576,
+                "max_candidates": 1_000_000,
+                "max_states": 10_000_000,
+                "max_transitions": 100_000_000,
+                "max_walk_steps": 4096,
+                "retained_bytes": 4_294_967_296_u64,
+            },
+            "method": "exploration",
+            "request_index": 0,
+            "seed": "0",
+            "settled_by": "result",
+            "tool": {"name": "fsl-analyze", "version": "0.2.4"},
+            "witness_samples": 64,
+        })
+    );
     let refuted = run.item(1);
     assert_eq!(label(&refuted), "refuted");
     assert_eq!(refuted["counterexample"]["arm"], "trap");

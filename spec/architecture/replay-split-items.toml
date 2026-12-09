@@ -504,6 +504,18 @@ held_by = ["#4555", "#5054"]
 note = "engine -> settle"
 
 [[item]]
+item = "outcome::engine::ValueOutcome"
+class = "move-down"
+held_by = ["QSL-4411 third PR"]
+note = "temporary engine -> settle outcome edge; QSL-4411 third PR makes the outcome frame generic over engine payloads so the frame can move to base"
+
+[[item]]
+item = "outcome::engine::ContractOutcome"
+class = "move-down"
+held_by = ["QSL-4411 third PR"]
+note = "temporary engine -> settle outcome edge; QSL-4411 third PR makes the outcome frame generic over engine payloads so the frame can move to base"
+
+[[item]]
 item = "outcome::accounting::AccountingError"
 class = "move-down"
 held_by = ["#4555"]

@@ -14,7 +14,7 @@ use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 
 const BASELINE: &str = include_str!("public-surface.baseline");
 const ORIGIN_FINGERPRINT: u64 = 0x086f2a655d39ebaa;
-const ACTIVE_FINGERPRINT: u64 = 0xf679121b30686d90;
+const ACTIVE_FINGERPRINT: u64 = 0x516f2fbc9492729f;
 
 /// Generated baseline contents and the fingerprints the caller must pin.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -720,7 +720,7 @@ impl ExportCollector<'_> {
             return;
         }
         let module_path = self.item_path(&module.ident.to_string());
-        if self.test_support || has_test_support(&module.attrs) {
+        if has_test_support(&module.attrs) {
             self.support_modules.push(module_path.clone());
         }
         if is_public(&module.vis) {
@@ -971,7 +971,6 @@ fn set_public_visibility(item: &mut Item) {
     match item {
         Item::Enum(item) => item.vis = public,
         Item::Fn(item) => item.vis = public,
-        Item::Mod(item) => item.vis = public,
         Item::Struct(item) => item.vis = public,
         Item::Trait(item) => item.vis = public,
         _ => {}
@@ -1738,19 +1737,14 @@ mod tests {
         fs::create_dir_all(root.path().join("provider/src")).unwrap();
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
         fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
-        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\ntest_support_public!(pub(crate), mod module_only { pub struct NestedOnly; });\ntest_support_public!(pub(crate), mod external_only;);\n").unwrap();
-        fs::write(
-            root.path().join("provider/src/external_only.rs"),
-            "pub struct NestedExternalOnly;\n",
-        )
-        .unwrap();
+        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\n").unwrap();
         fs::create_dir_all(root.path().join("consumer/src")).unwrap();
         fs::create_dir_all(root.path().join("consumer/tests")).unwrap();
         fs::write(root.path().join("consumer/Cargo.toml"), "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n[dev-dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n").unwrap();
         fs::write(root.path().join("consumer/src/lib.rs"), "use provider::{Metrics, PublicAlias, Service, Used, ViaGlob};\npub struct Local;\nimpl provider::Hooks for Local { fn called(&self) {} }\npub struct Wrapped { metrics: Metrics }\npub fn use_api(_: Used) { let service: Service = Service; service.called(); let alias: PublicAlias = PublicAlias; alias.works(); let _: ViaGlob = ViaGlob; let wrapped = Wrapped { metrics: Metrics { used: 1, dormant: 0, value: 0 } }; assert_eq!(wrapped.metrics.used, 1); let decoy = LocalDecoy { value: 2 }; assert_eq!(decoy.value, 2); }\npub struct LocalDecoy { value: usize }\npub fn use_hook(hook: &dyn provider::Hooks) { hook.called(); }\n").unwrap();
         fs::write(
             root.path().join("consumer/tests/api.rs"),
-            "use provider::{MacroUsed, SupportOnly, TestOnly};\nuse provider::external_only::NestedExternalOnly;\nfn exercise(_: MacroUsed, _: SupportOnly, _: TestOnly, _: NestedExternalOnly) {}\n",
+            "use provider::{MacroUsed, SupportOnly, TestOnly};\nfn exercise(_: MacroUsed, _: SupportOnly, _: TestOnly) {}\n",
         )
         .unwrap();
         root
@@ -1780,8 +1774,6 @@ mod tests {
         assert!(!paths.contains(&"ViaGlob"));
         assert!(!paths.contains(&"SupportOnly"));
         assert!(!paths.contains(&"MacroUsed"));
-        assert!(!paths.contains(&"module_only"));
-        assert!(!paths.contains(&"module_only::NestedOnly"));
     }
 
     #[trace("FR-060-AC-11")]

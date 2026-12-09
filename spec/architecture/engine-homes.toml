@@ -10,6 +10,7 @@ surface = "spec/architecture/analyze-root-surface.txt"
 [settlement_vocabulary]
 items = ["TerminalValue", "ResultLabel", "SettlementBasis", "Certification"]
 settling_items = [
+    "TerminalValue", "ResultLabel", "SettlementBasis", "Certification",
     "settle_product_refusal", "settle_exact_prob_build_issue",
     "settle_zone_check", "settle_timed_refinement",
     "settle_contract_outcome", "settle_contract_unsupported",

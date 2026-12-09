@@ -1462,19 +1462,23 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
         }
     }
     if let Some(rule) = &policy.settlement_vocabulary {
-        let settling_items: BTreeSet<&str> =
-            rule.settling_items.iter().map(String::as_str).collect();
+        let settlement_items: BTreeSet<&str> = rule
+            .items
+            .iter()
+            .chain(&rule.settling_items)
+            .map(String::as_str)
+            .collect();
         for crate_name in &rule.forbidden_crates {
             let found = counts.settlement_lines.get(crate_name);
             if let Some(found) = found.filter(|found| {
                 found
                     .iter()
-                    .any(|(_, _, item)| settling_items.contains(item.as_str()))
+                    .any(|(_, _, item)| settlement_items.contains(item.as_str()))
             }) {
                 passed = false;
                 let forbidden = found
                     .iter()
-                    .filter(|(_, _, item)| settling_items.contains(item.as_str()))
+                    .filter(|(_, _, item)| settlement_items.contains(item.as_str()))
                     .collect::<Vec<_>>();
                 report.push_str(&format!(
                     "  FAIL settlement vocabulary: {crate_name} names {} forbidden item(s)\n",
@@ -1681,20 +1685,25 @@ paths = ["top"]
     fn settlement_vocabulary_blocks_engine_names_and_ratchets_adapter_names() {
         let dir = fixture(&[(
             "high.rs",
-            "use crate::low::Item;\npub use crate::low::settle_zone_check;\nuse crate::low::settle_zone_check as settle_alias;\nstruct Item;\nfn decide(value: Item) -> Item { value }\nfn settle_zone_check() {}\nimpl Item { fn settle_zone_check(&self) {} }\nfn settle_user() { settle_zone_check(); }\nfn alias_user() { settle_alias(); }\nfn method_user(value: Item) { value.settle_zone_check(); }\n",
+            "use crate::low::Item;\nuse crate::low::{TerminalValue, ResultLabel, SettlementBasis, Certification};\npub use crate::low::settle_zone_check;\nuse crate::low::settle_zone_check as settle_alias;\nstruct Item;\nfn decide(value: Item) -> Item { value }\nfn settle_zone_check() {}\nimpl Item { fn settle_zone_check(&self) {} }\nfn settle_user() { settle_zone_check(); }\nfn alias_user() { settle_alias(); }\nfn method_user(value: Item) { value.settle_zone_check(); }\nfn forbidden_types(_: TerminalValue, _: ResultLabel, _: SettlementBasis, _: Certification) {}\nfn forbidden_method(value: Item) { value.Certification(); }\n",
         )]);
         let mut policy = fs::read_to_string(dir.path().join(DATA)).unwrap();
         policy.push_str(
-            "\n[settlement_vocabulary]\nitems = [\"Item\"]\nsettling_items = [\"settle_zone_check\"]\nforbidden_crates = [\"high\"]\nratchet_crate = \"low\"\nratchet_item = \"Item\"\nmax_lines = 0\n",
+            "\n[settlement_vocabulary]\nitems = [\"Item\", \"TerminalValue\", \"ResultLabel\", \"SettlementBasis\", \"Certification\"]\nsettling_items = [\"settle_zone_check\", \"TerminalValue\", \"ResultLabel\", \"SettlementBasis\", \"Certification\"]\nforbidden_crates = [\"high\"]\nratchet_crate = \"low\"\nratchet_item = \"Item\"\nmax_lines = 0\n",
         );
         write(dir.path(), DATA, &policy);
         let (report, passed) = run(dir.path(), false).unwrap();
         assert!(
             !passed
                 && report.contains("FAIL settlement vocabulary: high names")
-                && report.contains("high.rs:2 settle_zone_check")
                 && report.contains("high.rs:3 settle_zone_check")
-                && report.contains("high.rs:10 settle_zone_check"),
+                && report.contains("high.rs:4 settle_zone_check")
+                && report.contains("high.rs:11 settle_zone_check")
+                && report.contains("high.rs:2 TerminalValue")
+                && report.contains("high.rs:2 ResultLabel")
+                && report.contains("high.rs:2 SettlementBasis")
+                && report.contains("high.rs:2 Certification")
+                && report.contains("high.rs:13 Certification"),
             "{report}"
         );
 
