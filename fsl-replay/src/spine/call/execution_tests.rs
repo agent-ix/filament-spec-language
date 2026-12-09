@@ -325,7 +325,7 @@ impl PreparedEntries for StubPrepared<'_> {
 
     fn evaluate_expression(
         &self,
-        expression: &fsl_semantics::check::CheckedExpression,
+        expression: &filament_checked::model::expression::CheckedExpression,
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,

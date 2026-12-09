@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
+use filament_checked::model::state_graph::StateGraphForm;
 use filament_exact::{NodeKey, ObjectReference, ScalarLimits};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::simulation::SampleProvenance;
@@ -21,7 +22,6 @@ use fsl_foundation::ReductionKind;
 use fsl_package::ObligationIdentity;
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::check::PredicateRole;
-use fsl_semantics::check::StateGraphForm;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::certificate::state_graph::StateGraphCertificate;

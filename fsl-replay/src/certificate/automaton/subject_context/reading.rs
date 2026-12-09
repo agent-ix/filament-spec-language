@@ -145,7 +145,7 @@ fn node_has_reference_literal(
 
 fn has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> bool {
     let clause = node.clause();
     let formula = clause.formula();

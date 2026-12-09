@@ -24,7 +24,7 @@ pub(super) fn derive(
     if !graph.pending_nodes.is_empty() || graph.roots.is_empty() {
         return Err(unavailable());
     }
-    if timed.source().source != fsl_semantics::check::TimeSourceKind::Dense
+    if timed.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
         || timed.tick_period().is_some()
     {
         return Ok(BTreeSet::new());

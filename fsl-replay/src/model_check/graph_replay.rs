@@ -5,6 +5,8 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::state_graph::CheckedStatePredicate;
+use filament_checked::model::state_graph::StateGraphForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::Category;
@@ -16,10 +18,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
-use fsl_semantics::check::{
-    CheckedHyperClause, CheckedStateGraphClaim, CheckedStatePredicate, PredicateRole,
-    StateGraphForm,
-};
+use fsl_semantics::check::{CheckedHyperClause, CheckedStateGraphClaim, PredicateRole};
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::zone_certificate::{

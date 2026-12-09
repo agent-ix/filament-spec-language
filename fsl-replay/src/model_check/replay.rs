@@ -2876,7 +2876,7 @@ struct ProtocolReplay<'r> {
     payload: &'r TemporalCounterexample<ProtocolTransition>,
     /// What the checker rebuilds the fairness set from: its own subject.
     inputs: FairnessInputs,
-    clause: Option<&'r fsl_semantics::check::CheckedTemporalClause>,
+    clause: Option<&'r filament_checked::model::temporal::CheckedTemporalClause>,
     claim: &'r OccurrenceKey,
     meter: ScalarLimits,
 }
@@ -3207,7 +3207,7 @@ fn names_task_product_item(package: &CheckedPackage, occurrence: &OccurrenceKey)
     task_sets.claims().iter().any(|claim| {
         matches!(
             claim.claim,
-            fsl_semantics::check::ScheduleClaim::Schedulable(_)
+            filament_checked::model::task::ScheduleClaim::Schedulable(_)
         ) && claim.occurrence().as_ref() == Some(occurrence)
             && task_sets.task_set_of(claim).is_some_and(|set| {
                 task_sets
@@ -3276,9 +3276,9 @@ fn resolve_item<'p, T: SubjectTransition>(
     package: &'p CheckedPackage,
     anchors: DerivedAnchors<'_>,
     check_fairness: impl FnOnce(
-        &fsl_semantics::check::CheckedTemporalClause,
+        &filament_checked::model::temporal::CheckedTemporalClause,
     ) -> Result<(), ReplayRefusal>,
-) -> Result<Option<&'p fsl_semantics::check::CheckedTemporalClause>, ReplayRefusal> {
+) -> Result<Option<&'p filament_checked::model::temporal::CheckedTemporalClause>, ReplayRefusal> {
     let (for_deadlock, for_race) = derived_items(payload);
     let for_lock = matches!(payload.kind, CounterexampleKind::TimeLock);
     if for_deadlock || for_race || for_lock {
@@ -3442,7 +3442,7 @@ fn derived_items<T: SubjectTransition>(payload: &TemporalCounterexample<T>) -> (
 fn resolve_invariant<'p, P: FamilyPayload>(
     envelope: &WitnessEnvelope<P>,
     package: &'p CheckedPackage,
-) -> Result<Option<&'p fsl_semantics::check::CheckedStateClause>, ReplayRefusal> {
+) -> Result<Option<&'p filament_checked::model::state_clause::CheckedStateClause>, ReplayRefusal> {
     let Some(clause) = package
         .graph()
         .state_clauses()
@@ -3602,7 +3602,7 @@ struct FormulaReplay<'a> {
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn own_clause_letters<'s, 'p>(
     system: &'s ModelSystem<'p>,
-    clause: &'s fsl_semantics::check::CheckedTemporalClause,
+    clause: &'s filament_checked::model::temporal::CheckedTemporalClause,
     claim: &'s OccurrenceKey,
 ) -> Result<ClauseLetters<'s, 'p>, ReplayRefusal> {
     let letters = match system.source_package() {

@@ -1153,19 +1153,16 @@ pub(super) fn source_clock_constants_with_budget<'m>(
                 .iter()
                 .map(|reset| (reset.clock(), reset.value())),
         );
-        cx.reserve(
-            resets
-                .writes()
-                .len()
-                .saturating_mul(std::mem::size_of::<&fsl_semantics::source::Written>()),
-        )?;
+        cx.reserve(resets.writes().len().saturating_mul(std::mem::size_of::<
+            &filament_checked::model::timed::CheckedClockWritten,
+        >()))?;
         writes.extend(resets.writes().iter().map(|write| write.written()));
     }
     // Independently read all static provenance, including unreachable and
     // currently absent fresh slots. Do not use a selected runtime expansion.
     let mut next_write = 0;
     while let Some(written) = writes.get(next_write).copied() {
-        use fsl_semantics::source::Written;
+        use filament_checked::model::timed::CheckedClockWritten;
         cx.work(1)?;
         next_write += 1;
         match written {
@@ -1460,7 +1457,8 @@ pub(super) fn source_constraints_with_budget<'m>(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
-) -> Result<Vec<&'m fsl_semantics::check::ClockConstraint>, ProbabilityDocumentError> {
+) -> Result<Vec<&'m filament_checked::model::timed::CheckedClockConstraint>, ProbabilityDocumentError>
+{
     let mut cx = ScaleAdmission {
         limits,
         cancel,
@@ -1489,7 +1487,7 @@ pub(super) fn source_clock_facts_with_budget(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    compared: &[&fsl_semantics::check::ClockConstraint],
+    compared: &[&filament_checked::model::timed::CheckedClockConstraint],
     cx: &mut ScaleAdmission<'_>,
 ) -> Result<SourceClockFacts, ProbabilityDocumentError> {
     let count = timed.model().clocks().len();
@@ -1876,7 +1874,10 @@ fn source_graph(
             // required general route until those bindings are proved.
             if timed.model().clocks().iter().any(|clock| {
                 clock.presence_bit()
-                    || !matches!(clock.path(), [fsl_semantics::source::PlaceStep::Field(_)])
+                    || !matches!(
+                        clock.path(),
+                        [filament_checked::model::timed::ClockPlaceStep::Field(_)]
+                    )
             }) {
                 return Err(general_route());
             }
@@ -2338,7 +2339,10 @@ pub(super) fn fairness_premises_hold(
     else {
         return Ok(false);
     };
-    if !matches!(source.source, fsl_semantics::check::TimeSourceKind::Dense) {
+    if !matches!(
+        source.source,
+        filament_checked::model::temporal::TimeSourceKind::Dense
+    ) {
         return Ok(false);
     }
     let outside = |error: ProbabilityDocumentError| match error {
@@ -3189,7 +3193,10 @@ fn checked_subject(
         .iter()
         .find(|source| model.is_timed_by(source))
         .ok_or_else(general_route)?;
-    if !matches!(source.source, fsl_semantics::check::TimeSourceKind::Dense) {
+    if !matches!(
+        source.source,
+        filament_checked::model::temporal::TimeSourceKind::Dense
+    ) {
         return Err(general_route());
     }
     let scale = source_scale(model, cx)?;

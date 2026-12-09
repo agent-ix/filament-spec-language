@@ -5,14 +5,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use filament_checked::node::NodeId;
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, Visit,
 };
+use filament_checked::CheckedNode;
 use filament_exact::IeeeWidth;
 use filament_exact::{CollectionKind, Integer, NodeKey, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
-use filament_checked::CheckedNode;
-use filament_checked::node::NodeId;
 
 /// A checked-expression shape the printer refuses as malformed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

@@ -4,6 +4,7 @@
 use crate::model_check::hyper_replay::matcher::{has_existential_match, has_universal_match};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::hyper::CopyGroup;
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -18,7 +19,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{CheckedHyperLetters, ModelEvaluator, ModelSystem};
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, SymmetryGroup, TransitionSystem};
 use fsl_foundation::budget::OutputAdmissionFailure;
-use fsl_semantics::check::{CheckedHyperClause, CopyGroup};
+use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 mod relation;

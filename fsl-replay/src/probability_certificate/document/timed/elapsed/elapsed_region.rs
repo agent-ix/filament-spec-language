@@ -118,7 +118,7 @@ pub(in super::super) fn eligible(
         )
         && claim.fairness.is_empty()
         && !timed.carries_clocks()
-        && timed.source().source == fsl_semantics::check::TimeSourceKind::Dense
+        && timed.source().source == filament_checked::model::temporal::TimeSourceKind::Dense
         && matches!(
             super::super::admission::delays_of(system, claim),
             Ok(fsl_eval::simulation::model::DelayClass::Free

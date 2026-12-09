@@ -9,6 +9,7 @@
 //! subexpression, evaluated.
 
 use filament_checked::node::NodeKind;
+use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::NodeKey;
 use filament_exact::Origin as BodyKey;
@@ -17,7 +18,6 @@ use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::evaluate_closed_with_frame;
-use filament_checked::CheckedNode;
 
 use super::operator_parity::ScalarIdentityMismatch;
 use super::refusal::fault;

@@ -26,8 +26,8 @@ fn unbounded_eventually_predicate(
     formula: &fsl_semantics::check::CheckedTemporalFormula,
 ) -> Option<&fsl_semantics::check::CheckedPredicate> {
     let f = formula.formula();
-    let Some(fsl_semantics::check::FormulaNode::Unary {
-        operator: fsl_semantics::check::UnaryTemporal::Eventually,
+    let Some(filament_checked::model::temporal::FormulaNode::Unary {
+        operator: filament_checked::model::temporal::UnaryTemporal::Eventually,
         interval: None,
         operand,
     }) = f.nodes().get(f.root().index())
@@ -36,7 +36,7 @@ fn unbounded_eventually_predicate(
     };
     matches!(
         f.nodes().get(operand.index()),
-        Some(fsl_semantics::check::FormulaNode::Holds { .. })
+        Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
     )
     .then(|| formula.condition(operand.index()))
     .flatten()

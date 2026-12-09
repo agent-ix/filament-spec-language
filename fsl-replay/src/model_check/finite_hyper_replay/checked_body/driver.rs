@@ -10,6 +10,7 @@ use super::ordering::{Application, Position};
 use super::stop::{fault, Halt};
 use super::{collections, frames::Frame, ordering, scalar::Scalar, union, values::Values};
 use filament_checked::node::{Connective, NodeKind, Visit};
+use filament_checked::CheckedNode;
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult, LiveContext};
 use filament_exact::Undefined;
 use filament_exact::{
@@ -26,7 +27,6 @@ use filament_semantic_value::stop::{outcome_into_stop, Stop};
 use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Sequence, Shape, Spec};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use filament_checked::CheckedNode;
 use fsl_semantics::{CheckedExpression, CheckedGraph};
 use std::mem;
 
@@ -96,7 +96,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     pub(super) fn function(
         graph: &'a CheckedGraph,
-        function: fsl_semantics::check::FunctionState<'a>,
+        function: filament_checked::model::function::FunctionState<'a>,
         arguments: Vec<Value>,
         objects: &'a ObjectEnvironment,
         meter: &'run mut filament_exact::Meter,

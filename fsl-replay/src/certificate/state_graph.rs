@@ -44,12 +44,13 @@
 use ix_trace_rs::implements;
 use std::collections::VecDeque;
 
+use filament_checked::model::state_graph::StateGraphForm;
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances, PredicateReading, TerminalClass,
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, StateKeySet, TransitionSystem};
-use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole, StateGraphForm};
+use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole};
 
 use crate::certificate::check::{
     admit, expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,

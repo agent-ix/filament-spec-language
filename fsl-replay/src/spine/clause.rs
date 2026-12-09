@@ -15,13 +15,13 @@ use filament_checked::node::{CheckedLiteral, Connective, NodeKind};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::{Cancel, Identifier, Meter, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::Source;
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::CheckedStateClause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_frame_invocation, admit_observations, population_universe_for,
@@ -565,7 +565,7 @@ pub struct OperationContractViolation {
 #[derive(Debug)]
 pub struct TemporalValuation {
     /// The checked clause.
-    pub clause: fsl_semantics::check::CheckedTemporalClause,
+    pub clause: filament_checked::model::temporal::CheckedTemporalClause,
     /// Actual producer keys of the formula's `holds` nodes, retained from
     /// lowering so source and package atom numbering agree under sharing.
     pub atom_identities:
@@ -605,7 +605,7 @@ impl TemporalValuation {
     /// valuation. The formula arena's node order is the source/package
     /// formula order, so the resulting keys are stable across both routes.
     pub(crate) fn from_node(
-        node: &fsl_semantics::check::TemporalClauseNode,
+        node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
         graph: &CheckedGraph,
         positions: Option<crate::spine_eval_api::SpineEvalObservedValuation>,
         behaviours: Option<crate::BehaviourValuations>,
@@ -619,7 +619,7 @@ impl TemporalValuation {
             };
             if !matches!(
                 clause.formula().nodes().get(index),
-                Some(fsl_semantics::check::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
             ) {
                 continue;
             }
@@ -4232,7 +4232,7 @@ pub(crate) fn resolve_frame<'g>(
     operation: &OperationName,
 ) -> Option<(
     filament_exact::EffectiveId,
-    &'g fsl_semantics::check::CheckedOperationFrame,
+    &'g filament_checked::model::operation::CheckedOperationFrame,
 )> {
     let selection =
         graph.resolve_operation(&operation.model, &operation.object, &operation.operation)?;
@@ -4246,7 +4246,7 @@ pub(crate) fn resolve_frame<'g>(
 pub(crate) fn check_frame<'a>(
     run: &'a CompiledRun<'_>,
     context: filament_exact::EffectiveId,
-    operation_frame: &fsl_semantics::check::CheckedOperationFrame,
+    operation_frame: &filament_checked::model::operation::CheckedOperationFrame,
     invocation: &DocumentRef,
 ) -> FrameCheck<'a> {
     use filament_eval::CallFailure;
@@ -4379,7 +4379,7 @@ pub(crate) fn check_frame<'a>(
 /// then each kept ensures clause for this operation in list order.
 fn evaluate_operation_contracts(
     run: &CompiledRun<'_>,
-    operation_frame: &fsl_semantics::check::CheckedOperationFrame,
+    operation_frame: &filament_checked::model::operation::CheckedOperationFrame,
     admitted: &AdmittedInvocation<'_>,
     meter: &mut Meter,
 ) -> Option<ClauseDisposition> {

@@ -9,13 +9,12 @@ use fsl_semantics::check::Bound;
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::state_graph::StatePredicate;
 use filament_exact::ObjectReference;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_semantics::check::{
-    CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget, StatePredicate,
-};
+use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
 use serde_json::{json, Value};
 
 use fsl_package::ObligationIdentity;

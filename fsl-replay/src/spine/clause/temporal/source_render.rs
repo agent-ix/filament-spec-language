@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-283: caller text at an original checked atom's exact source span.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Source, Span};
-use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use ix_trace_rs::implements;
 
 use super::RunRefusal;
@@ -16,7 +17,7 @@ use crate::spine::call::temporal_run as fault;
 pub(super) fn atom_name(
     package: &fsl_package::CheckedPackage,
     sources: &[Source],
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     atom: FormulaNodeId,
 ) -> Result<super::RenderedClauseAtom, Box<RunRefusal>> {
     if !matches!(

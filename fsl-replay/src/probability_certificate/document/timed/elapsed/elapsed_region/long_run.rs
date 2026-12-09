@@ -1922,7 +1922,7 @@ fn enumerate_stages(
     }
     if timed_system.is_free_delay()
         || timed_system.tick_period().is_some()
-        || timed_system.source().source != fsl_semantics::check::TimeSourceKind::Dense
+        || timed_system.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
     {
         return Err(unavailable());
     }

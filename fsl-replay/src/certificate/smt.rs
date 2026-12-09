@@ -33,6 +33,7 @@ mod independent_query;
 use independent_query::{encode_refinement_query, encode_smt_query};
 
 use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
@@ -41,7 +42,6 @@ use fsl_eval::smt::{
     RefinementCertificateRequest, RefinementQueryKind, SmtEncodingRefusal, SmtItem, SmtQueryKind,
 };
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::CheckedTemporalClause;
 use ix_trace_rs::implements;
 
 use super::alethe::{read_proof, read_query, Proof, ProofOutcome, Query, Reading};

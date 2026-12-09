@@ -144,11 +144,12 @@ impl Context<'_, '_, '_> {
         let timed = self.timed;
         for (_, field) in timed.model().clock_fields() {
             self.work(field.path().len().saturating_add(1))?;
-            if field
-                .path()
-                .iter()
-                .any(|part| matches!(part, fsl_semantics::source::PlaceStep::Slot(_)))
-            {
+            if field.path().iter().any(|part| {
+                matches!(
+                    part,
+                    filament_checked::model::timed::ClockPlaceStep::Slot(_)
+                )
+            }) {
                 return Err(Error::Unsupported);
             }
         }
@@ -672,7 +673,7 @@ pub(super) fn memberships(
             || timed.carries_clocks()
             || timed.is_free_delay()
             || timed.tick_period().is_some()
-            || timed.source().source != fsl_semantics::check::TimeSourceKind::Dense
+            || timed.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
             || !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
             || super::super::super::admission::delays_of(timed.system(), claim)?
                 != fsl_eval::simulation::model::DelayClass::Free

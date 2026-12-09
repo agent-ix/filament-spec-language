@@ -4,6 +4,7 @@
 use super::algebra::{FormulaShape, Polarity};
 use filament_canonical::{Limits, Node, NodeRef};
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -11,7 +12,6 @@ pub(super) use fsl_eval::automaton::{
     AutomatonStateKey, ContextActivation, ContextBinding, ContextRoot, KeyRefusal, NotTranslated,
     StateContext, SubjectKind, TranslationRefusal, AUTOMATON_STATE_KEY_V1,
 };
-use fsl_semantics::source::TemporalClauseNode;
 use ix_trace_rs::implements;
 use serde_json::Value as Enc;
 
@@ -55,7 +55,7 @@ pub(crate) fn clause(
 
 #[implements("FR-338-AC-4", "FR-338-AC-5")]
 pub(crate) fn clause_from_source(
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     occurrence: OccurrenceKey,
     binding: Vec<ContextBinding>,
 ) -> StateContext {
