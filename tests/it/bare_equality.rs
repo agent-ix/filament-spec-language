@@ -5,12 +5,10 @@
 //! resolution of span-named slots over the package alone.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::NodeKey;
 use fsl_command::checked_handoff::{evidence, write, CheckedHandoffRequest, Corpus};
-use fsl_command::emit_checked_v2::Request;
 use fsl_package::{
     BarePackage, BareSelectionFailure, BareSupply, EqualityFileRefusal, EqualityWitnessRefusal,
     ProtocolSlotDescriptor, ReadEqualityRows, ReadIdentityRows,
@@ -18,51 +16,11 @@ use fsl_package::{
 use ix_trace_rs::trace;
 use serde_json::Value;
 
-use super::checked_handoff::{admitted, request, tree};
+use super::checked_handoff::{admitted, request};
 
-#[path = "../../fsl-semantics/tests/support/tc1070.rs"]
-pub(super) mod tc1070;
-
-/// The request that compiles TC-1070's source `source` (fixtures E and L).
-fn fixture_request(directory: &Path, source: &str) -> CheckedHandoffRequest {
-    let unit = directory.join("unit.native");
-    let model = directory.join("model.json");
-    std::fs::write(&unit, source).expect("source");
-    std::fs::write(
-        &model,
-        serde_json::to_vec(&tc1070::document()).expect("model"),
-    )
-    .expect("model");
-    CheckedHandoffRequest {
-        emit: Request {
-            source: unit,
-            package_name: "acceptance".into(),
-            models: vec![model],
-            libraries: Vec::new(),
-            execution_points: None,
-            temporal_selections: Vec::new(),
-            out: None,
-        },
-        corpus: Corpus::None,
-        native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
-    }
-}
-
-/// The handoff directory of `source`: its request, files and admitted package.
-pub(super) fn handoff(
-    source: &str,
-) -> (
-    tempfile::TempDir,
-    CheckedHandoffRequest,
-    BTreeMap<String, Vec<u8>>,
-) {
-    let holder = tempfile::tempdir().expect("directory");
-    let request = fixture_request(holder.path(), source);
-    let out = holder.path().join("handoff");
-    write(&request, &out).expect("the handoff is written");
-    let files = tree(&out);
-    (holder, request, files)
-}
+#[path = "../support/bare_equality_helpers.rs"]
+mod helpers;
+pub(super) use helpers::{fixture_request, handoff, tc1070, tree};
 
 fn read(request: &CheckedHandoffRequest, bytes: &[u8]) -> Box<CheckedPackageV2> {
     admitted(bytes, &evidence(request).expect("evidence"))

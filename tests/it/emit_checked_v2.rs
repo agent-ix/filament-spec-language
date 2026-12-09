@@ -15,8 +15,6 @@ use filament_contract_model::{
     CheckedPackageV2ReadResult, CheckedSemanticNodeV2, CheckedTerm,
 };
 use fsl_command::emit_checked_v2::{emit, run, Error, Request};
-use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::DependencyInput;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -50,54 +48,14 @@ fn spine_model_source(directory: &Path) -> PathBuf {
     path
 }
 
-/// IR's strict read of `bytes`, supplied `documents` as domain evidence.
-pub(crate) fn read_back(bytes: &[u8], documents: &[&[u8]]) -> CheckedPackageV2 {
-    let wire: Value = serde_json::from_slice(bytes).expect("the output is JSON");
-    assert_eq!(wire["contract_version"], "filament.checked-package/v2");
-    let mut evidence = CheckedPackageEvidence::new();
-    for feature in wire["lock"]["required_features"].as_array().unwrap() {
-        evidence.support_feature(feature.as_str().unwrap());
-    }
-    for (identity, document) in fsl_model_intake::package_input(documents.iter().copied())
-        .unwrap()
-        .iter()
-    {
-        evidence
-            .insert_domain_package_document(
-                identity.as_str(),
-                document.to_json_bytes().into_boxed_slice(),
-            )
-            .expect("a fresh evidence key");
-    }
-    match CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence) {
-        CheckedPackageV2ReadResult::Admitted(package) => *package,
-        other => panic!("strict IR admission failed: {other:?}"),
-    }
-}
-
 /// The package name the oracle derives from the source label.
 fn producer_name(path: &Path) -> String {
     format!("source:{}", path.display())
 }
 
-/// The producer's own bytes for `source` over `documents`, by the spine's
-/// four operations rather than by the runnable output.
-///
-/// The bytes carry the source's labels and display path, so the oracle is
-/// given the labels the runnable output derives from `path`.
-pub(crate) fn producer_bytes(path: &Path, source: &str, documents: &[&[u8]]) -> Vec<u8> {
-    crate::support::front_end::emitted(
-        SourceIdentity::new("local", format!("source:{}", path.display())),
-        &path.display().to_string(),
-        source.as_bytes(),
-        &fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
-        &DependencyInput::default(),
-    )
-    .expect("the producer emits")
-    .package()
-    .bytes()
-    .to_vec()
-}
+#[path = "../support/emit_checked_v2_helpers.rs"]
+mod helpers;
+pub(crate) use helpers::{producer_bytes, read_back};
 
 /// The checked-package v2 bytes of the spine fixtures, from the runnable
 /// output, are the producer's bytes and read back admitted; `--out` writes the

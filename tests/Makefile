@@ -5,4 +5,4 @@ include ../Makefile
 
 .PHONY: protocol-source-routes
 protocol-source-routes:
-	cd "$(WORKSPACE_ROOT)" && cargo test --locked -p filament-spec-language --test it --features checked-handoff protocol_source_routes:: -- --test-threads=2
+	cd "$(WORKSPACE_ROOT)" && cargo test --locked -p filament-spec-language --test it_handoff --features checked-handoff protocol_source_routes:: -- --test-threads=2

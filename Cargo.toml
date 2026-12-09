@@ -190,6 +190,18 @@ test = false
 name = "it"
 path = "tests/it/main.rs"
 
+# QSL-4402: the root tests are three binaries, each under 60,000 lines.
+[[test]]
+name = "it_request"
+path = "tests/it/request_binary.rs"
+
+# Only the checked-handoff writer's acceptance modules; `--all-features` and
+# `--features checked-handoff` build it.
+[[test]]
+name = "it_handoff"
+path = "tests/it/handoff_binary.rs"
+required-features = ["checked-handoff"]
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

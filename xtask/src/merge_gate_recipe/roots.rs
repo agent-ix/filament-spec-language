@@ -27,7 +27,10 @@ pub(super) const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
         "fsl-analyze/tests/it/monitor_protocol.rs",
     ),
     ("it_probabilistic", "fsl-analyze/tests/it/probabilistic.rs"),
-    ("it_statistical", "fsl-analyze/tests/it/statistical_binary.rs"),
+    (
+        "it_statistical",
+        "fsl-analyze/tests/it/statistical_binary.rs",
+    ),
     ("it_hyper", "fsl-analyze/tests/it/hyper_binary.rs"),
     (
         "it_model_check",
@@ -45,4 +48,14 @@ pub(super) const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
         "it_refinement_cx1",
         "fsl-analyze/tests/it_refinement_cx1.rs",
     ),
+];
+pub(super) const ROOT_IT_ROOTS: &[(&str, &str)] = &[
+    ("it", "tests/it/main.rs"),
+    ("it_request", "tests/it/request_binary.rs"),
+    ("it_handoff", "tests/it/handoff_binary.rs"),
+];
+pub(super) const COMMAND_IT_ROOTS: &[(&str, &str)] = &[
+    ("it", "fsl-command/tests/it/main.rs"),
+    ("it_run", "fsl-command/tests/it/run_binary.rs"),
+    ("it_export", "fsl-command/tests/it/export_binary.rs"),
 ];

@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 mod driver;
 mod roots;
 
-use roots::{ANALYZE_IT_ROOTS, EVAL_IT_ROOTS, SEMANTICS_IT_ROOTS};
+use roots::{ANALYZE_IT_ROOTS, COMMAND_IT_ROOTS, EVAL_IT_ROOTS, ROOT_IT_ROOTS, SEMANTICS_IT_ROOTS};
 
 const LARGE_EMIT_FILTER: &str =
     "emit::tests::protocol_locations::a_function_body_100000_deep_projects_on_a_small_stack";
@@ -2286,6 +2286,8 @@ fn integration_roots(package: &str) -> Vec<(String, String)> {
         "fsl-analyze" => Some(ANALYZE_IT_ROOTS),
         "fsl-eval" => Some(EVAL_IT_ROOTS),
         "fsl-semantics" => Some(SEMANTICS_IT_ROOTS),
+        "fsl-command" => Some(COMMAND_IT_ROOTS),
+        "filament-spec-language" => Some(ROOT_IT_ROOTS),
         _ => None,
     };
     if let Some(roots) = roots {
@@ -5561,7 +5563,11 @@ mod tests {
             ),
             (
                 "fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json",
-                vec![module("fsl-analyze", "it_package", "package_recommendation_bridge")],
+                vec![module(
+                    "fsl-analyze",
+                    "it_package",
+                    "package_recommendation_bridge",
+                )],
             ),
             (
                 "tools/fsl-probability-check/tests/fixtures/link.native",
