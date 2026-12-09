@@ -284,7 +284,7 @@ pub(super) struct Replicated<'a> {
 }
 
 /// `activation on each (x: T) when {g}` (ADR-027 AE-1, ST-13).
-pub(super) struct Activation<'a> {
+pub(super) struct ProtocolActivation<'a> {
     /// The trigger record's type.
     pub(super) record_type: ValueType,
     /// The authored guard; `None` when no guard was written.
@@ -400,7 +400,7 @@ pub(super) struct Program<'a> {
     /// event, `attempt`, `send` or `receive` node it owns.
     pub(super) acting: BTreeMap<ProtocolNodeId, usize>,
     /// The activation of an `activation on each` clause.
-    pub(super) activation: Option<Activation<'a>>,
+    pub(super) activation: Option<ProtocolActivation<'a>>,
     /// The binder slot of the activation binder.
     pub(super) activation_slot: Option<usize>,
     /// Whether anything reads the activation binder after the instance
@@ -941,7 +941,7 @@ impl<'a> Program<'a> {
             CheckedActivation::Origin => None,
             CheckedActivation::OnEach {
                 record_type, guard, ..
-            } => Some(Activation {
+            } => Some(ProtocolActivation {
                 record_type: (**record_type).clone(),
                 guard: guard.as_ref().map(ActivationGuard::Source),
             }),
@@ -1563,7 +1563,7 @@ impl<'a> Program<'a> {
             binder_types.push(activation.value_type.clone());
             slot
         });
-        let activation = package.activation.as_ref().map(|activation| Activation {
+        let activation = package.activation.as_ref().map(|activation| ProtocolActivation {
             record_type: activation.value_type.clone(),
             guard: activation.guard.clone().map(ActivationGuard::Package),
         });

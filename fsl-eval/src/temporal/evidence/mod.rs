@@ -34,7 +34,7 @@ pub use filament_exact::{LimitKind, Meter, ScalarLimits, Undefined};
 
 pub use super::facts::{ClauseFacts, ClauseFormula};
 pub use activation::{
-    activate, Activation, ActivationDisposition, ActivationFault, ActivationInput, ActivationStop,
+    activate, ActivationResult, ActivationDisposition, ActivationFault, ActivationInput, ActivationStop,
     ClauseShape, Completeness, Contradiction, ExecutionDisposition, FaultKind, FaultSubject,
     Instance, InstanceState, SurplusCapture, UnknownKind,
 };

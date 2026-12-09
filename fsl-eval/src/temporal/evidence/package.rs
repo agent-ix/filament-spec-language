@@ -943,8 +943,10 @@ mod tests {
     /// aggregate node, so `same_formula` never takes it for a `holds` atom.
     #[test]
     fn an_aggregate_node_has_a_package_operation() {
-        // 4c: source formula nodes are the provider's unit variants and carry
-        // no span, so the source-span assertions have no remaining object.
+        // The provider's `Aggregate` and `Holds` are unit variants; their
+        // source spans are read from `TemporalClauseFacts`, asserted in
+        // `an_aggregate_and_a_holds_atom_read_their_source_spans_from_the_clause_facts`
+        // (tests/it/package_aggregate_route.rs).
         assert_eq!(
             operation_of(&FormulaNode::Aggregate),
             Some(("filament.op.temporal.aggregate", None))
