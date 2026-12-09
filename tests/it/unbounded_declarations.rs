@@ -16,7 +16,7 @@ use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{Code, RequestIndex, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_route::request::{items_from_requirements, ExtentClassification, RequestWriter};
-use fsl_route::routing::{route, Disposition};
+use fsl_route::routing::{route, RouteDisposition};
 use fsl_route::{CandidateOutcome, Registry};
 use fsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, Capability, PackageDeclarations, TypeFormFault,
@@ -393,7 +393,7 @@ fn a_claim_over_an_unbounded_set_has_no_candidate_with_an_empty_registry() {
     };
     assert!(candidates.is_empty());
     assert_eq!(candidates.kind(), Capability::ValueValidity);
-    assert_eq!(route(&[Disposition::Unsupported]), vec![None]);
+    assert_eq!(route(&[RouteDisposition::Unsupported]), vec![None]);
 }
 
 /// FR-335-AC-2: with only a bounded-mode backend the item is written with a
@@ -418,7 +418,7 @@ fn a_bounded_only_backend_leaves_the_unbounded_item_requiring_a_bound() {
         panic!("a computed candidate set");
     };
     assert_eq!(candidates.candidates(), std::slice::from_ref(&kani));
-    assert_eq!(route(&[Disposition::RequiresBound]), vec![None]);
+    assert_eq!(route(&[RouteDisposition::RequiresBound]), vec![None]);
 }
 
 /// FR-335-AC-3: a bounded request is a new item with its own index,
@@ -489,9 +489,9 @@ fn a_bounded_request_is_its_own_item_distinct_per_bound() {
     assert_ne!(identity(unbounded), identity(nine));
     assert_ne!(identity(eight.index()), identity(nine));
     let dispositions = [
-        Disposition::RequiresBound,
-        Disposition::Supported(kani.clone()),
-        Disposition::Supported(kani.clone()),
+        RouteDisposition::RequiresBound,
+        RouteDisposition::Supported(kani.clone()),
+        RouteDisposition::Supported(kani.clone()),
     ];
     let targets = route(&dispositions);
     assert_eq!(targets[unbounded.get()], None);
@@ -541,7 +541,7 @@ fn a_quantity_root_leaves_no_finite_bound_available() {
             finite_bound_available: false
         }
     );
-    assert_eq!(route(&[Disposition::Unsupported]), vec![None]);
+    assert_eq!(route(&[RouteDisposition::Unsupported]), vec![None]);
 }
 
 /// FR-334 AC4: every collection and population vector is compiled and emitted
@@ -658,5 +658,5 @@ fn a_quantifier_claim_over_an_unbounded_set_is_a_negotiated_item() {
     };
     assert!(candidates.is_empty());
     assert_eq!(candidates.kind(), Capability::ValueValidity);
-    assert_eq!(route(&[Disposition::Unsupported]), vec![None]);
+    assert_eq!(route(&[RouteDisposition::Unsupported]), vec![None]);
 }

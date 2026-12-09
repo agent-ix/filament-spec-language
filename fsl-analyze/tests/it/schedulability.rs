@@ -12,7 +12,7 @@ use fsl_replay::{
     ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome, Code, Criticality,
     DisagreementCause, Identifier, InconclusiveCause, JobIterates, MissEvidence, ProofBasis,
     QualifiedName, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task, TaskFixpoint, TaskSet,
-    TaskSetRefusal, TerminalValue, TimeMember, Verdict, Wcet,
+    TaskSetRefusal, TerminalValue, TimeMember, Wcet,
 };
 use fsl_replay::{IncompleteCause, ModelCheckLimit};
 use ix_trace_rs::trace;

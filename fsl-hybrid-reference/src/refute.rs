@@ -6,7 +6,6 @@
 //! leaves a mode at the least rational instant a guard holds, applies the
 //! reset exactly and continues in the target mode.
 
-use ix_trace_rs::implements;
 use filament_exact::{Integer, Rational};
 use fsl_replay::{
     check_hybrid_certificate, exact_replay, read_hybrid_certificate, ExactCheck, ExactInterval,
@@ -16,11 +15,12 @@ use fsl_replay::{
     SolverResult, TraceBefore, TraceJump, TraceState,
 };
 use fsl_semantics::check::ModeIndex;
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use crate::arith::{bounded, box_round, corner, grid_count, grid_point, mid, midpoint};
 use crate::solver::{half, Cap, Halt, Pipe, Run, Start};
-use crate::wire::{self, Step};
+use crate::wire::{self, HybridReferenceWireStep};
 
 const WORK_UNITS: u64 = 1 << 60;
 
@@ -527,7 +527,7 @@ impl Run<'_, '_> {
         let mut current = mode;
         let mut bx = point_box(point);
         let mut now = zero();
-        let mut dwells: Vec<Vec<Step>> = vec![Vec::new()];
+        let mut dwells: Vec<Vec<HybridReferenceWireStep>> = vec![Vec::new()];
         let mut jumps: Vec<TraceJump> = Vec::new();
         while now <= ctx.horizon {
             let mut chosen: Option<(Rational, HybridBox, bool)> = None;
@@ -546,7 +546,7 @@ impl Run<'_, '_> {
             };
             let next_time = now.add(&h);
             if let Some(open) = dwells.last_mut() {
-                open.push(Step {
+                open.push(HybridReferenceWireStep {
                     mode: current,
                     time: (now.clone(), next_time.clone()),
                     bx: bx.clone(),
@@ -598,7 +598,7 @@ impl Run<'_, '_> {
                     let after = box_round(&after, bits);
                     let target = self.reader.target(current, t);
                     if let Some(open) = dwells.last_mut() {
-                        open.push(Step {
+                        open.push(HybridReferenceWireStep {
                             mode: current,
                             time: (next_time.clone(), next_time.clone()),
                             bx: advanced.clone(),

@@ -3,25 +3,25 @@
 //! complete-V1 unit in process through [`crate::emit_checked_v2`], reads the
 //! emitted package back through Contract IR's reader, and writes a new
 //! directory holding the package, the exact input bytes, the selection
-//! sidecar ([`Selection`]) and, on request, the adverse mutation corpus.
+//! sidecar ([`CheckedHandoffSelection`]) and, on request, the adverse mutation corpus.
 //!
 //! The sidecar is derived from the in-process checked unit and the request,
 //! never from the emitted bytes; the one join to the emitted bytes is the wire
-//! id of each node the checked unit names. [`Selection::check`] compares an
+//! id of each node the checked unit names. [`CheckedHandoffSelection::check`] compares an
 //! admitted package with it through the borrowed
 //! [`filament_contract_model::CheckedPackageV2`] surface, so a consumer parses
 //! and compares with no copy of the format. The corpus edits package bytes
 //! only to mutate them; every verdict on a package comes from
-//! `read_checked_package` and [`Selection::check`].
+//! `read_checked_package` and [`CheckedHandoffSelection::check`].
 
 //! # A downstream consumer
 //!
 //! The default `fsl-command` build exposes [`write()`] and
-//! [`Selection::check`] at this public surface:
+//! [`CheckedHandoffSelection::check`] at this public surface:
 //!
 //! ```no_run
 //! use fsl_command::checked_handoff::{
-//!     write, CheckedHandoffRequest, Corpus, Selection,
+//!     write, CheckedHandoffRequest, Corpus, CheckedHandoffSelection,
 //! };
 //! use fsl_command::emit_checked_v2::Request;
 //! use fsl_package::NativeJoinLimits;
@@ -34,7 +34,7 @@
 //!     };
 //!     write(&request, directory).expect("the handoff is written");
 //!     let sidecar = std::fs::read(directory.join("selection.json")).unwrap();
-//!     let _selection = Selection::read(&sidecar).expect("a sidecar");
+//!     let _selection = CheckedHandoffSelection::read(&sidecar).expect("a sidecar");
 //! }
 //! # fn main() {}
 //! ```
@@ -60,11 +60,11 @@ use filament_contract_model::{
 };
 use ix_trace_rs::implements;
 
-use crate::emit_checked_v2::{self, Compiled};
+use crate::emit_checked_v2::{self, EmittedCheckedV2};
 
 pub use corpus::{Expected, ReaderRefusal, Stage};
 pub use inventory::{Inventory, InventoryReadError, InventoryRow, InventorySource};
-pub use selection::{Selection, SelectionAxis, SelectionReadError, SelectionRefusal};
+pub use selection::{CheckedHandoffSelection, SelectionAxis, SelectionReadError, SelectionRefusal};
 
 /// The format of `selection.json`.
 pub const SELECTION_FORMAT: &str =
@@ -308,7 +308,7 @@ impl Error {
 
 /// The stages a package passes through, and the disk it is written to. The
 /// production implementation, [`RealEnvironment`], calls Contract IR's reader and
-/// [`Selection::check`] and writes real files; a test replaces one of them to
+/// [`CheckedHandoffSelection::check`] and writes real files; a test replaces one of them to
 /// inject a refusal or a failure.
 pub trait Environment {
     /// Read `bytes` as a checked package.
@@ -322,7 +322,7 @@ pub trait Environment {
     /// Compare an admitted package with the sidecar.
     fn check(
         &self,
-        selection: &Selection,
+        selection: &CheckedHandoffSelection,
         package: &CheckedPackageV2,
     ) -> Result<(), SelectionRefusal>;
 
@@ -347,7 +347,7 @@ impl Environment for RealEnvironment {
 
     fn check(
         &self,
-        selection: &Selection,
+        selection: &CheckedHandoffSelection,
         package: &CheckedPackageV2,
     ) -> Result<(), SelectionRefusal> {
         selection.check(package)
@@ -393,7 +393,7 @@ pub fn write_with(
 pub(crate) fn write_compiled_from_command(
     request: &CheckedHandoffRequest,
     directory: &Path,
-    compiled: Compiled,
+    compiled: EmittedCheckedV2,
     expected_package: &[u8],
     source_file: &str,
 ) -> Result<(), Error> {
@@ -421,13 +421,14 @@ fn write_compiled(
     request: &CheckedHandoffRequest,
     directory: &Path,
     environment: &dyn Environment,
-    compiled: Compiled,
+    compiled: EmittedCheckedV2,
     command_source_file: Option<&str>,
 ) -> Result<(), Error> {
     let bytes = compiled.emitted.package().bytes().to_vec();
     let (evidence, dependencies) = acquire_evidence(&compiled)?;
     let package = admit(environment.read(&bytes, READ_LIMITS, &evidence))?;
-    let selection = Selection::derive(&compiled, &request.emit, &bytes, command_source_file)?;
+    let selection =
+        CheckedHandoffSelection::derive(&compiled, &request.emit, &bytes, command_source_file)?;
     environment
         .check(&selection, &package)
         .map_err(|refusal| Error::ReadBackDiffers {
@@ -528,7 +529,7 @@ pub(super) fn admit(read: CheckedPackageDispatchResult) -> Result<Box<CheckedPac
 /// recompiled bytes equal the file.
 #[derive(Debug)]
 pub struct CompiledHandoff {
-    compiled: Compiled,
+    compiled: EmittedCheckedV2,
     admitted: Box<CheckedPackageV2>,
     sources: fsl_analyze::analyze::SourceProvision,
 }
@@ -581,7 +582,8 @@ impl CompiledHandoff {
 pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
     let parser = fsl_cst::ParserContext::new();
     let package_ceiling = usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX);
-    let selection = Selection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
+    let selection =
+        CheckedHandoffSelection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
     let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
@@ -639,7 +641,8 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
         source,
     })?;
     let package_ceiling = usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX);
-    let selection = Selection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
+    let selection =
+        CheckedHandoffSelection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
     let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
@@ -687,7 +690,7 @@ fn read_catalog_bound(
 
 /// `inventory.json` (FR-517 "The inventory file"): `fsl_inventory` over the
 /// in-process unit, joined to the wire node ids of the emitted `bytes`.
-fn inventory_file(compiled: &Compiled, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+fn inventory_file(compiled: &EmittedCheckedV2, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     let outcome = compiled
         .inventory
         .as_ref()
@@ -701,7 +704,7 @@ fn inventory_file(compiled: &Compiled, bytes: &[u8]) -> Result<Vec<u8>, Error> {
 /// rows of the in-process unit that join the admitted `package`, in the order
 /// the emitter holds them.
 fn identity_file(
-    compiled: &Compiled,
+    compiled: &EmittedCheckedV2,
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package::NativeJoinLimits,
@@ -741,7 +744,7 @@ fn emission_identity_file(
 /// witness rows of the in-process unit, written empty when the unit holds no
 /// equality application, in the order the emitter holds them.
 fn equality_file(
-    compiled: &Compiled,
+    compiled: &EmittedCheckedV2,
     _request: &CheckedHandoffRequest,
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
@@ -770,7 +773,7 @@ fn emission_equality_file(
 /// The exact input bytes under `sources/` and `models/`.
 fn insert_inputs(
     files: &mut tree::Files,
-    compiled: &Compiled,
+    compiled: &EmittedCheckedV2,
     command_source_file: Option<&str>,
 ) -> Result<(), Error> {
     let unit_file = command_source_file.map_or_else(
@@ -800,13 +803,13 @@ pub fn evidence(request: &CheckedHandoffRequest) -> Result<CheckedPackageEvidenc
 
 /// The compiler's evidence, the domain package documents the writer holds,
 /// and the admitted package of every library the unit imports.
-fn read_evidence(compiled: &Compiled) -> Result<CheckedPackageEvidence, Error> {
+fn read_evidence(compiled: &EmittedCheckedV2) -> Result<CheckedPackageEvidence, Error> {
     acquire_evidence(compiled).map(|(evidence, _)| evidence)
 }
 
 #[implements("FR-640-AC-17")]
 fn acquire_evidence(
-    compiled: &Compiled,
+    compiled: &EmittedCheckedV2,
 ) -> Result<(CheckedPackageEvidence, BTreeMap<String, DependencyArtifact>), Error> {
     let documents = fsl_model_intake::package_input(compiled.models.iter().map(Vec::as_slice))
         .map_err(|refused| Error::Unnameable {

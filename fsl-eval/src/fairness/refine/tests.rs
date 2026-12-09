@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 
-use super::{analyze, Analysis, Filter, Outcome, Step};
+use super::{analyze, Analysis, FairnessRefinementStep, Filter, Outcome};
 use crate::fairness::constraint::{Constraint, Obligation, Strength};
 use crate::fairness::error::FairnessError;
 use crate::fairness::graph::{EdgeLabel, Graph, GraphView, Identity, Vertex};
@@ -359,7 +359,7 @@ fn the_filter_loop_matches_the_recursive_filter() {
         cancelled += usize::from(expected == Err(FairnessError::Cancelled));
         if let Ok(list) = &expected {
             refined += Analysis::steps(list)
-                .filter(|step| matches!(step, Step::Enter(analysis) if !analysis.refinement().is_empty()))
+                .filter(|step| matches!(step, FairnessRefinementStep::Enter(analysis) if !analysis.refinement().is_empty()))
                 .count();
         }
     }
@@ -497,7 +497,7 @@ fn a_deep_witness_tree_is_walked_cloned_compared_and_printed_on_a_small_stack() 
     on_small_stack(|| {
         let tree = chain(DEPTH);
         let entered = Analysis::steps(std::slice::from_ref(&tree))
-            .filter(|step| matches!(step, Step::Enter(_)))
+            .filter(|step| matches!(step, FairnessRefinementStep::Enter(_)))
             .count();
         assert_eq!(entered, DEPTH + 1);
         let fair = tree.first_fair().expect("the innermost analysis is fair");

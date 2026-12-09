@@ -2094,7 +2094,7 @@ fn profile_of(record: &fsl_analyze::analyze::AnalyzeRecord) -> Option<String> {
 fn unsupported(record: &fsl_analyze::analyze::AnalyzeRecord) -> bool {
     matches!(
         &record.settlement,
-        fsl_analyze::analyze::Settlement::Disposed(disposed)
+        fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed)
             if disposed.kind == fsl_analyze::analyze::DispositionKind::Unsupported
     )
 }

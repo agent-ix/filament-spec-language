@@ -207,8 +207,6 @@ pub enum PendingFamily {
     /// name it does not carry ([`fsl_package::AnalysisView::unnamed_claims`]):
     /// the name may be that claim's, so it is not settled `unknown-claim`.
     UnnamedClaim,
-    /// A composition request whose runtime route is not yet available.
-    Composition,
     /// Owning composition execution requires the missing native before-work
     /// permission hook in the type-environment builder.
     CompositionOwningWorkPermission,
@@ -243,7 +241,6 @@ impl PendingFamily {
             Self::ValueShape => "value-validity-shape",
             Self::OperationContractRequirementRecord => "operation-contract-requirement-record",
             Self::UnnamedClaim => "unnamed-claim",
-            Self::Composition => "composition",
             Self::CompositionOwningWorkPermission => "composition-owning-work-permission",
             Self::ClauseFact(fact) => fact,
             Self::ModelForm(_) => "model-form",
@@ -1337,7 +1334,7 @@ fn with_package_settlement<R>(
                     })
             };
             let admitted = negotiated.iter().any(provider_decides).then(|| {
-                std::sync::Arc::new(crate::provider::AdmittedPackage {
+                std::sync::Arc::new(crate::provider::AdmittedProviderPackage {
                     name: input.package().package().name().to_owned(),
                     bytes: package_bytes.to_vec(),
                     dependencies: supply
@@ -4432,7 +4429,7 @@ struct WorkInputs<'w, 'a> {
     engines: &'w Engines,
     /// The admitted bytes a provider's request carries, held when a provider
     /// decides an item.
-    admitted: Option<std::sync::Arc<crate::provider::AdmittedPackage>>,
+    admitted: Option<std::sync::Arc<crate::provider::AdmittedProviderPackage>>,
     input: &'a PackageModelInput<'a>,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
@@ -4674,9 +4671,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     protocol,
                     protocol_key,
                 }),
-            )
-                if item.kind == Capability::TemporalSatisfaction =>
-            {
+            ) if item.kind == Capability::TemporalSatisfaction => {
                 super::super::clause_item::package_protocol_freedom_item(
                     self.input,
                     self.package_bytes,
@@ -4886,7 +4881,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             Some(ItemForm::FiniteHyper(_) | ItemForm::Hybrid(_) | ItemForm::Composition(_))
             | None => None,
         };
-        if let (Some(expected), fsl_route::routing::Disposition::Supported(candidate)) =
+        if let (Some(expected), fsl_route::routing::RouteDisposition::Supported(candidate)) =
             (expected, &negotiated.disposition)
         {
             if candidate.id().as_str() != expected {

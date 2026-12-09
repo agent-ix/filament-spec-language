@@ -1657,7 +1657,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
         &fsl_replay::ModelTraceSubject {
             timed: Some(fsl_replay::TimedReplay {
                 model: "M".to_owned(),
-                exploration: fsl_eval::simulation::Limits::default(),
+                exploration: fsl_eval::simulation::ExplorationLimits::default(),
                 max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
                 digital: false,
             }),
@@ -1742,7 +1742,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
         let subject = fsl_replay::ModelTraceSubject {
             timed: timed.then(|| fsl_replay::TimedReplay {
                 model: "M".to_owned(),
-                exploration: fsl_eval::simulation::Limits::default(),
+                exploration: fsl_eval::simulation::ExplorationLimits::default(),
                 max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
                 digital: false,
             }),

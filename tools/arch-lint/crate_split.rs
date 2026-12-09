@@ -52,7 +52,7 @@ struct Policy {
     items: Option<String>,
     #[serde(default)]
     settlement_vocabulary: Option<SettlementVocabulary>,
-    ratchet: Ratchet,
+    ratchet: Option<Ratchet>,
     crates: Vec<PlannedCrate>,
 }
 
@@ -907,6 +907,24 @@ impl VocabularyReferences<'_> {
     }
 }
 
+/// Direction counts for a plan, without applying that plan's own ratchet.
+#[implements("FR-059-AC-20")]
+pub(crate) struct DirectionCounts {
+    pub(crate) upward: usize,
+    pub(crate) sideways: usize,
+}
+
+/// Count module-direction edges using a plan's ownership map and current source.
+#[implements("FR-059-AC-20")]
+pub(crate) fn direction_counts(root: &Path, plan_path: &Path) -> Result<DirectionCounts> {
+    let policy = load_policy(root, plan_path)?;
+    let counts = analyse(root, &policy)?;
+    Ok(DirectionCounts {
+        upward: counts.upward.len(),
+        sideways: counts.sideways.len(),
+    })
+}
+
 #[implements("FR-059-AC-19")]
 fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
     let map = Map::new(policy);
@@ -1358,20 +1376,17 @@ fn item_report(
 #[implements("FR-059-AC-19")]
 pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<(String, bool)> {
     let plan_name = plan_path.display().to_string();
-    let plan_path = if plan_path.is_absolute() {
-        plan_path.to_path_buf()
-    } else {
-        root.join(plan_path)
-    };
     if print_surface {
-        let data = fs::read_to_string(&plan_path).map_err(|error| Error::io(&plan_path, error))?;
-        let policy: Policy = toml::from_str(&data)
-            .map_err(|error| Error::new(Code::LayeringPolicy, format!("{plan_name}: {error}")))?;
+        let policy = load_policy(root, plan_path)?;
         return Ok((surface(root, Path::new(&policy.source))?.join("\n"), true));
     }
-    let data = fs::read_to_string(&plan_path).map_err(|error| Error::io(&plan_path, error))?;
-    let policy: Policy = toml::from_str(&data)
-        .map_err(|error| Error::new(Code::LayeringPolicy, format!("{plan_name}: {error}")))?;
+    let policy = load_policy(root, plan_path)?;
+    let ratchet = policy.ratchet.as_ref().ok_or_else(|| {
+        Error::new(
+            Code::LayeringPolicy,
+            format!("{plan_name}: missing [ratchet] section"),
+        )
+    })?;
     let counts = analyse(root, &policy)?;
 
     let mut report = String::new();
@@ -1390,13 +1405,9 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
     ));
     let mut passed = true;
     for (label, found, limit) in [
-        ("upward", counts.upward.len(), policy.ratchet.upward),
-        ("sideways", counts.sideways.len(), policy.ratchet.sideways),
-        (
-            "cycle modules",
-            counts.scc_modules,
-            policy.ratchet.scc_modules,
-        ),
+        ("upward", counts.upward.len(), ratchet.upward),
+        ("sideways", counts.sideways.len(), ratchet.sideways),
+        ("cycle modules", counts.scc_modules, ratchet.scc_modules),
     ] {
         if found > limit {
             passed = false;
@@ -1458,7 +1469,7 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
         report.push_str(&item_report(
             &counts.items,
             &table,
-            &policy.ratchet,
+            ratchet,
             items_path,
             &plan_name,
             &mut passed,
@@ -1500,6 +1511,21 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
         }
     }
     Ok((report, passed))
+}
+
+fn load_policy(root: &Path, plan_path: &Path) -> Result<Policy> {
+    let path = if plan_path.is_absolute() {
+        plan_path.to_path_buf()
+    } else {
+        root.join(plan_path)
+    };
+    let data = fs::read_to_string(&path).map_err(|error| Error::io(&path, error))?;
+    toml::from_str(&data).map_err(|error| {
+        Error::new(
+            Code::LayeringPolicy,
+            format!("{}: {error}", plan_path.display()),
+        )
+    })
 }
 
 #[cfg(test)]

@@ -10,7 +10,8 @@ use filament_exact::{
     PathSegment, TextPayload, TextProfile, TextType, UniverseId, Value,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     self, CheckedUnit, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,

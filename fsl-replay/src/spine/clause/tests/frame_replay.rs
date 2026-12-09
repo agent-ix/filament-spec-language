@@ -12,8 +12,8 @@ use crate::spine::OperationName;
 use crate::{
     ClaimedChange, DisagreementCause, FamilyPayload, FrameCounterexample, FrameIdentityMismatch,
     FrameOperation, FrameReplayResult, ProfileSelection, ReplayRefusal, ReplayRequestRefusal,
-    ReplayRequestWire, ReplayResult, ReplaySource, ReplayTarget, StateEnvironment, Verdict,
-    Witness, WitnessEnvelope, WitnessPacket, WitnessSettlement,
+    ReplayRequestWire, ReplayResult, ReplayResultVerdict, ReplaySource, ReplayTarget,
+    StateEnvironment, Witness, WitnessEnvelope, WitnessPacket, WitnessSettlement,
 };
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
@@ -303,7 +303,7 @@ pub(super) fn request_from_package(
     documents: &[(DocumentRef, Vec<u8>)],
     target: ReplayTarget,
 ) -> ReplayRequestWire {
-    let function_target = target.member() == crate::TargetMember::Function;
+    let function_target = target.member() == Ok(crate::TargetMember::Function);
     let byte_provision = vec![(
         AUTHORITY.to_owned(),
         IDENTITY.to_owned(),
@@ -611,8 +611,8 @@ fn a_frame_respecting_invocation_is_inconclusive_by_verdicts() {
     assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Success),
         }),
         &mut comparison_owner
     ));
@@ -668,8 +668,8 @@ fn a_disagreeing_declared_delta_is_inconclusive_with_no_value() {
     assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::NoValue {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Refusal),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Refusal),
         }),
         &mut comparison_owner
     ));
@@ -1101,7 +1101,7 @@ fn a_frame_replay_refuses_other_targets_before_the_recompile() {
                 },
             );
             if replace_node {
-                let mut packet = case.envelope.to_packet();
+                let mut packet = case.envelope.to_packet().expect("external target packet");
                 packet.clause_node = Some(
                     filament_exact::NodeKey::new(
                         "fixture",
@@ -1134,7 +1134,7 @@ fn a_frame_replay_refuses_other_targets_before_the_recompile() {
                     assert_eq!(**target, request_target);
                     assert_eq!(*entry, crate::ReplayEntry::ReplayFrame);
                     assert_eq!(*member, crate::TargetMember::FrameOperation);
-                    assert_eq!(target.member().pointer(), "/replay/function");
+                    assert_eq!(target.member().unwrap().pointer(), "/replay/function");
                     assert_eq!(refusal.cause(), Some("unknown-member"));
                 }
                 (

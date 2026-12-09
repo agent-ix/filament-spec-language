@@ -30,7 +30,8 @@ use crate::bounds::ReplayLimits;
 use crate::identity::DefinitionSourceRef;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{
-    EvaluatedValue, InputArmResult, ReplayResult, Verdict, WitnessArmResult, WitnessCheck,
+    EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict, WitnessArmResult,
+    WitnessCheck,
 };
 use crate::spine::{
     check_frame, CallOutcome, CallValue, ClauseDisposition, CompiledRun, FrameCheck, OperationName,
@@ -371,14 +372,14 @@ pub fn replay_frame(
             "an-evaluated-frame-check-read-three-documents",
         ))
     })?;
-    let proved = Verdict::from_category(Category::Violation);
+    let proved = ReplayResultVerdict::from_category(Category::Violation);
     let charges = charges(report.usage.evaluation_consumed.iter().copied());
     // The frame check reports no evaluation location, so the result cites
     // no region; its identities are the payload's and the documents'.
     let result = match envelope.source() {
         EnvelopeSource::Witness(_) => ReplayResult::Witness(WitnessArmResult::settle(
             proved,
-            Verdict::from_category(replayed),
+            ReplayResultVerdict::from_category(replayed),
             replayed,
             value,
             // ADR-031 SW-7: a function call's or a frame check's result
@@ -389,7 +390,7 @@ pub fn replay_frame(
         )),
         EnvelopeSource::Input(_) => ReplayResult::Input(InputArmResult::settle(
             proved,
-            Verdict::from_category(replayed),
+            ReplayResultVerdict::from_category(replayed),
             replayed,
             value,
             WitnessCheck::Agrees(None),

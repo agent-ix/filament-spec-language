@@ -242,7 +242,7 @@ fn the_newly_compiled_forms_are_explored() {
     let reachable = system
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
-            fsl_eval::simulation::Limits::default().max_states,
+            fsl_eval::simulation::ExplorationLimits::default().max_states,
         )
         .expect("finite repeat exploration completes");
     let paths = terminal_event_paths(&reachable);
@@ -363,7 +363,7 @@ fn a_replicated_role_object_is_the_over_binding() {
     let reachable = system
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
-            fsl_eval::simulation::Limits::default().max_states,
+            fsl_eval::simulation::ExplorationLimits::default().max_states,
         )
         .expect("finite exploration completes");
     let admitted = EffectiveId::new(

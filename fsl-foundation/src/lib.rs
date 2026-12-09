@@ -33,9 +33,11 @@ pub mod json_number;
 pub mod native_allocation;
 pub mod node_identity;
 pub mod node_wire;
+pub mod qualified_name;
 pub mod reduction;
 pub mod request_index;
 pub mod runtime_subject;
+pub mod runtime_value_path;
 pub mod scalar_wire;
 pub mod selection;
 pub mod semantic_incomplete;
@@ -49,11 +51,11 @@ pub mod source_map;
 pub mod tally;
 pub mod walk;
 pub mod wire_format;
-pub mod runtime_value_path;
 pub mod witness;
 
 pub use backend::{BackendId, EmptyBackendIdentity};
 pub use diagnostic::{Code, Diagnostic, Phase, SyntaxLimit};
+pub use qualified_name::{InvalidQualifiedName, QualifiedName};
 /// FR-286: catalog pairs produced by this crate's typed diagnostic causes.
 pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[
     diagnostic::CatalogCode::new("invalid_model_transition", "noncanonical-text"),
@@ -88,10 +90,10 @@ pub use source::{
 
 /// Shared structural identity spellings.
 pub mod identity_text;
-/// Shared typed value codec and declaration context.
-pub mod value_wire;
 /// Shared runtime-value path wire shape.
 pub mod runtime_value_path_wire;
+/// Shared typed value codec and declaration context.
+pub mod value_wire;
 
 /// Shared semantic expression location wire shape.
 pub mod expression_location_wire;

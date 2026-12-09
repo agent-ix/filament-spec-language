@@ -40,7 +40,7 @@ fn compile(model: &str) -> Result<ModelPackageInput, Vec<fsl_forms::cst::Complet
         fsl_foundation::SourceIdentity::new("test", "inheritance-model"),
         "model.fsl",
         model.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source metadata admitted");
     let compiled = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())?;
@@ -55,7 +55,7 @@ fn compile_refusals(model: &str) -> Vec<(&'static str, String)> {
         fsl_foundation::SourceIdentity::new("test", "inheritance-model"),
         "model.fsl",
         model.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source metadata admitted");
     let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
@@ -496,7 +496,7 @@ fn an_object_extending_another_meaning_refuses_at_its_declaration() {
             fsl_foundation::SourceIdentity::new("test", "inheritance-model"),
             "model.fsl",
             source.as_bytes(),
-            fsl_forms::cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .expect("source metadata admitted");
         let diagnostics =
@@ -720,7 +720,7 @@ fn non_object_disallowed_members_preserve_the_exact_parser_diagnostic() {
             fsl_foundation::SourceIdentity::new("test", "inheritance-model"),
             "model.fsl",
             source.as_bytes(),
-            fsl_forms::cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .expect("source metadata admits");
         assert!(!parsed.is_admissible());

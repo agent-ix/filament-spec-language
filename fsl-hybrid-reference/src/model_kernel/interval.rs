@@ -4,10 +4,10 @@
 //! These operations inspect the native interval's stored endpoints. They do
 //! not evaluate a checked expression or introduce an accounting boundary.
 
-use ix_trace_rs::implements;
 use filament_exact::{Integer, Rational, ValueType};
 use fsl_replay::{HybridInterval, HybridTri};
 use fsl_semantics::check::{ArithmeticOp, CompareOp, LogicOp};
+use ix_trace_rs::implements;
 
 /// A native point interval.
 pub(super) fn point(value: Rational) -> HybridInterval {

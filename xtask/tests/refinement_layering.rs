@@ -14,7 +14,7 @@ use std::process::{Command, Output};
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
 use fsl_replay::spine::RefinementClass;
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
 use fsl_semantics::check::{Capability, CheckedStateClause};
 use fsl_semantics::value::{HeaderLayer, WitnessKind, WitnessRequest};
@@ -310,7 +310,7 @@ fn assert_ac10_behavior(corpus: &Path) {
         let mut negotiate =
             |request: WitnessRequest, candidate: &Candidate, _: &CheckedStateClause| {
                 requests.push((request.kind, candidate.id().as_str().to_owned()));
-                Disposition::Supported(candidate.clone())
+                RouteDisposition::Supported(candidate.clone())
             };
         mark_streams("negotiated", || {
             compare(corpus, compile_unit, &registry, Some(&mut negotiate))
@@ -488,7 +488,7 @@ fn the_generated_corpus_compares_every_edge() {
 fn a_seeded_regression_on_each_edge_fails_naming_its_case() {
     let corpus = real_corpus();
     let mut supporting_all = |_: WitnessRequest, candidate: &Candidate, _: &CheckedStateClause| {
-        Disposition::Supported(candidate.clone())
+        RouteDisposition::Supported(candidate.clone())
     };
     let wrapper = |input: &UnitInput| {
         let name = unit_name(input);
@@ -548,7 +548,7 @@ fn a_seeded_regression_on_each_edge_fails_naming_its_case() {
 fn a_parent_admitting_its_distinguishing_unit_is_a_regression_naming_the_edge() {
     let corpus = real_corpus();
     let mut supporting_all = |_: WitnessRequest, candidate: &Candidate, _: &CheckedStateClause| {
-        Disposition::Supported(candidate.clone())
+        RouteDisposition::Supported(candidate.clone())
     };
     let wrapper = |input: &UnitInput| {
         if unit_name(input) == "e1-distinguishing/parent" {
@@ -590,9 +590,9 @@ fn negotiated_witnesses_settle_per_candidate() {
             |request: WitnessRequest, candidate: &Candidate, _: &CheckedStateClause| {
                 requests.push((request.kind, candidate.id().as_str().to_owned()));
                 if supporting.contains(&candidate.id().as_str()) {
-                    Disposition::Supported(candidate.clone())
+                    RouteDisposition::Supported(candidate.clone())
                 } else {
-                    Disposition::Unsupported
+                    RouteDisposition::Unsupported
                 }
             };
         let report = compare(

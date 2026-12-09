@@ -3,7 +3,7 @@
 //! a deadline proof and a time-window measure proof.
 
 use super::*;
-use fsl_certificate_mutation::{check_document, Fixture, Verdict};
+use fsl_certificate_mutation::{check_document, Fixture, MutationCheckVerdict};
 
 const WINDOW: &str = "probability >= 0.5 [steps from holds(not m.delivered) until \
      holds(m.delivered) within 4 ms <= 2]";
@@ -45,9 +45,9 @@ fn rejects_each_single_mutation(name: &str, form: &str) {
                 .expect("certificate encoding")
                 .into();
             if run(&offered).0 == 0 {
-                Verdict::Accepted
+                MutationCheckVerdict::Accepted
             } else {
-                Verdict::Rejected
+                MutationCheckVerdict::Rejected
             }
         },
     )

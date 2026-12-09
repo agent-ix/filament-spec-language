@@ -12,7 +12,7 @@ pub const MAX_FILE_LINES: usize = 3_000;
 /// origin inventory makes adding a new allowance fail even when a source file
 /// and the mutable baseline are changed together.
 pub(crate) const ORIGIN_FINGERPRINT: u64 = 0x6ced3f5883c7eb38;
-pub(crate) const ACTIVE_FINGERPRINT: u64 = 0xcf05096517355999;
+pub(crate) const ACTIVE_FINGERPRINT: u64 = 0x53f3d32e85843f66;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Kind {
@@ -221,7 +221,7 @@ fn invalid_row(line: usize) -> String {
 }
 
 /// Stable FNV-1a fingerprint over one row section, including line endings.
-fn fingerprint(text: &str, section: &str) -> u64 {
+pub(crate) fn fingerprint(text: &str, section: &str) -> u64 {
     let mut hash = 0xcbf29ce484222325_u64;
     let prefix = format!("{section}\t");
     for line in text.lines().filter(|line| line.starts_with(&prefix)) {

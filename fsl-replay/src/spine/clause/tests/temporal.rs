@@ -1464,7 +1464,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     let crate::ReplaySource::ObservedTemporal(envelope) = &wrong_source.source else {
         unreachable!("the helper constructs an observed temporal source");
     };
-    let mut packet = envelope.to_packet();
+    let mut packet = envelope.to_packet().expect("external target encodes");
     packet.source = Some(crate::EnvelopeSource::Input(Vec::new()));
     let envelope = crate::WitnessEnvelope::<crate::ObservedTemporalCounterexample>::reconstruct(
         packet,
@@ -1777,7 +1777,7 @@ fn rewrite_observed_packet(
     let crate::ReplaySource::ObservedTemporal(envelope) = &wire.source else {
         unreachable!("the helper constructs an observed source");
     };
-    let mut packet = envelope.to_packet();
+    let mut packet = envelope.to_packet().expect("external target encodes");
     rewrite(&mut packet);
     let envelope = crate::WitnessEnvelope::<crate::ObservedTemporalCounterexample>::reconstruct(
         packet,

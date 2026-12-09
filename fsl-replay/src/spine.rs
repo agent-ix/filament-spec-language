@@ -492,6 +492,9 @@ pub enum CompileRefusal {
     /// E4: the v2 emitter wrote no bytes.
     #[error("{0}")]
     Emit(EmitRefusal, Option<SourceRegion>),
+    /// A canonical declaration identity could not be encoded.
+    #[error("canonical declaration identity encoding failed: {0}")]
+    CanonicalIdentity(filament_canonical::Error),
     /// A stage limit the front end reached (FR-277): the limit kind, the
     /// configured value, the counter reached and the setting that raises it
     /// (FR-255), rendered as FR-255 Behavior 3 states.
@@ -739,6 +742,7 @@ impl CompileRefusal {
             Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Link(refusal) => refusal.code(),
             Self::Emit(refusal, _) => refusal.code(),
+            Self::CanonicalIdentity(_) => Code::RuntimeInvariant,
             Self::Limit(_) => Code::StageLimitExceeded,
             // An emission path IR's pinned v2 vocabulary does not hold yet.
             Self::Omitted(_) => Code::UnsupportedProjection,
@@ -774,6 +778,7 @@ impl CompileRefusal {
             Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Link(refusal) => refusal.cause(),
             Self::Emit(refusal, _) => refusal.cause(),
+            Self::CanonicalIdentity(_) => Some("canonical-identity-encoding-failed"),
             Self::Limit(limit) => Some(limit.kind().catalog_cause()),
             Self::Intake { refusal, .. } => refusal.cause.cause(),
             Self::Forms { .. }
@@ -884,6 +889,7 @@ impl CompileRefusal {
             }
             Self::Check { .. } => SpineStage::Check,
             Self::Link(_) | Self::Emit(..) | Self::Omitted(_) => SpineStage::Emit,
+            Self::CanonicalIdentity(_) => SpineStage::Check,
             Self::Limit(limit) => match limit.setting() {
                 // Formatting, rendering, generation and backend prepare are never compile stages.
                 Setting::FormatOutputBytes
@@ -1058,6 +1064,7 @@ impl CompileRefusal {
             Self::Check { refusals } => refusals.first_region(),
             Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Emit(_, region) => region.as_ref(),
+            Self::CanonicalIdentity(_) => None,
             Self::Limit(limit) => match limit.locus() {
                 Some(Locus::Region(region)) => Some(region),
                 Some(_) | None => None,

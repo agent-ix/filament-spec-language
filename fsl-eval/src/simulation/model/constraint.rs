@@ -8,7 +8,7 @@
 //! through FR-107 in ascending reference-key order under a fresh meter, as
 //! an invariant is (FR-120 "Invariants").
 
-use super::contracts::{invariant_observations, verdict, Verdict};
+use super::contracts::{invariant_observations, verdict, ClauseEvaluationVerdict};
 use super::walk::{exhausted, stop, walk_of};
 use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
@@ -86,9 +86,9 @@ impl ModelSystem<'_> {
                 evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
             ) {
-                Verdict::True => {}
-                Verdict::False => boundary = true,
-                Verdict::Undecided(outcome) => {
+                ClauseEvaluationVerdict::True => {}
+                ClauseEvaluationVerdict::False => boundary = true,
+                ClauseEvaluationVerdict::Undecided(outcome) => {
                     if let Some(stop) = outcome.allocation_stop() {
                         return Err(stop);
                     }

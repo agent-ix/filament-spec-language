@@ -117,7 +117,7 @@ fn package() -> CheckedPackage {
 )]
 #[test]
 fn selected_model_enum_values_match_source_and_bare_evaluation() {
-    use fsl_eval::value::QualifiedName;
+    use fsl_foundation::QualifiedName;
     use fsl_package::{BarePackage, BareSupply, ReadIdentityRows};
     use fsl_semantics::library::LibraryName;
     let document = fixture::with_types(vec![fixture::variant_type(
@@ -903,7 +903,7 @@ fn payload_union_document() -> serde_json::Value {
 #[trace("FR-531-AC-8", "FR-360-AC-8")]
 #[test]
 fn selected_model_union_values_match_source_and_bare_evaluation() {
-    use fsl_eval::value::QualifiedName;
+    use fsl_foundation::QualifiedName;
     use fsl_package::{BarePackage, BareSupply, ReadIdentityRows};
     use fsl_semantics::library::LibraryName;
     let document = payload_union_document();

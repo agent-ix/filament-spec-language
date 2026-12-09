@@ -655,11 +655,11 @@ fn function_projection(
 ) -> Result<fsl_package::ReaderProtocolProjection, CallFailure> {
     let name = function
         .as_unqualified()
-        .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()))?;
+        .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
     package
         .project_function(name)
         .map_err(|failure| function_refusal(package, failure))?
-        .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()).into())
+        .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()).into())
 }
 
 fn function_refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
@@ -1888,7 +1888,7 @@ fn state_clause(
 ) -> Result<fsl_package::BareStateClause, CallFailure> {
     let declared = name
         .as_unqualified()
-        .ok_or_else(|| InputRefusal::UnknownClause(name.to_string()))?;
+        .ok_or_else(|| InputRefusal::UnknownClause(name.render_double_colon()))?;
     package
         .project_state_clause(&observations.clause, declared)
         .map_err(|failure| match failure {

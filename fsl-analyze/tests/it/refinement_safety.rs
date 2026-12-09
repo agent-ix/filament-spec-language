@@ -6,7 +6,7 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, MappingRowRef, MappingSite, ModelCheckLimit,
     ModelCheckLimits, ObjectKey, ReachedLimit, RefinementFailure, RefinementOutcome, SafetyOutcome,
@@ -172,9 +172,9 @@ fn a_wrong_initial_state_and_a_changing_stutter_are_refuted() {
 fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
     let world = World::new(&cas_refines_counter());
     let few = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 5,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
         ..ModelCheckLimits::default()
     };

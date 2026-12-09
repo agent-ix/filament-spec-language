@@ -1933,10 +1933,7 @@ fn rows_of_using<P: RowConstruction>(
 /// shared native reference represented once even when several populations
 /// list that object.
 #[implements("FR-120-AC-2")]
-pub fn rows_of(
-    system: &ModelSystem<'_>,
-    state: &ModelState,
-) -> Result<Vec<Row>, ExpansionStop> {
+pub fn rows_of(system: &ModelSystem<'_>, state: &ModelState) -> Result<Vec<Row>, ExpansionStop> {
     rows_of_using(
         system,
         state,

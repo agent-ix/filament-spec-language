@@ -22,10 +22,11 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_eval::value::{CheckedPackageEvaluation, PackageClosure, QualifiedName};
+use fsl_eval::value::{CheckedPackageEvaluation, PackageClosure};
 use fsl_forms::{
     DeclarationSpans, DeclaredClauseKind, Expression, ExpressionSpans, FunctionDeclaration,
 };
+use fsl_foundation::QualifiedName;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_package::{CheckedPackage, Import};
 use fsl_semantics::check::{CheckedExpression, PackageDeclarations};

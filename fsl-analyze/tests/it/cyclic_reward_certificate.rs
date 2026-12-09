@@ -278,11 +278,11 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
     ));
     let relevant_system = ModelSystem::new(relevant.subject().simulation).unwrap();
     let admitted = admit_expected_reward_subject(
-            &relevant_system,
-            relevant.claim("Cost"),
-            limits(),
-            &Cancel::new()
-        );
+        &relevant_system,
+        relevant.claim("Cost"),
+        limits(),
+        &Cancel::new(),
+    );
     let expected = rejection.map(|_| ());
     match (admitted, expected) {
         (

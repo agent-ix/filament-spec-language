@@ -992,7 +992,7 @@ fn original_document() -> (Value, Value, Value) {
 #[trace("TC-145", "FR-056-AC-1", "FR-056-AC-5")]
 #[test]
 fn admitted_declarations_retain_their_original_meaning_and_member_origins() {
-    use fsl_semantics::model::admitted::AdmittedPackage;
+    use fsl_semantics::model::admitted::AdmittedModelPackage;
     let package_identity = "test/origins";
     let (document, source_origin, relationship_origin) = original_document();
     let bytes = serde_json::to_vec(&document).unwrap();
@@ -1005,7 +1005,7 @@ fn admitted_declarations_retain_their_original_meaning_and_member_origins() {
     )
     .expect("a complete valid source document reads");
     let package =
-        AdmittedPackage::admit(package, &mut default_meter()).expect("all declarations admit");
+        AdmittedModelPackage::admit(package, &mut default_meter()).expect("all declarations admit");
     assert_eq!(package.len(), 5);
     let declaration = package.declaration("A").unwrap();
     let original = declaration

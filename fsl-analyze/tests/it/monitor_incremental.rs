@@ -1353,7 +1353,7 @@ fn a_closed_trace_clause_settles_on_b_s_and_records_its_deciding_reading() {
                 assert!(report.ledger.is_none(), "no ledger on a Finite trace");
                 assert_eq!(
                     status.settlement(),
-                    Some(&fsl_analyze::monitor::Settlement {
+                    Some(&fsl_analyze::monitor::MonitorSettlement {
                         step: 3,
                         trigger: fsl_analyze::monitor::SettleTrigger::Decided,
                         reading: Some(fsl_analyze::monitor::DecidingReading {
@@ -1381,7 +1381,7 @@ fn a_closed_trace_clause_settles_on_b_s_and_records_its_deciding_reading() {
     let outcome = session.finish(&cancel).expect("ends");
     assert_eq!(
         outcome.settlements,
-        vec![fsl_analyze::monitor::Settlement {
+        vec![fsl_analyze::monitor::MonitorSettlement {
             step: 2,
             trigger: fsl_analyze::monitor::SettleTrigger::Finish,
             reading: None,
@@ -1657,7 +1657,7 @@ fn recent_reports_incomplete_at_the_retained_positions_limit() {
     assert_eq!(category(&step, 0), Category::Incomplete);
     assert_eq!(
         step.statuses[0].1.settlement(),
-        Some(&fsl_analyze::monitor::Settlement {
+        Some(&fsl_analyze::monitor::MonitorSettlement {
             step: 3,
             trigger: fsl_analyze::monitor::SettleTrigger::Limit,
             reading: None,

@@ -16,7 +16,7 @@ use fsl_analyze::analyze::{
     SubjectBinding, TemporalItem,
 };
 use fsl_analyze::provider;
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
@@ -25,7 +25,7 @@ use fsl_replay::{
     DeclineCode, IncompleteCause, ModelCheckLimit, ProofRefusalCause, TerminalRecord,
     TerminalValue, UnavailabilityCause,
 };
-use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
+use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -71,7 +71,7 @@ fn work(world: &World, backend: &str, run: ClauseLimits) -> NegotiatedItem {
                 ..TemporalItem::default()
             })),
         },
-        disposition: Disposition::Supported(candidate),
+        disposition: RouteDisposition::Supported(candidate),
         diagnostic: None,
     }
 }
@@ -169,9 +169,9 @@ fn analyze_routes_an_authored_clause_to_en1_and_settles_refuted_with_replay() {
 fn analyze_settles_an_authored_clause_under_one_state_incomplete() {
     let world = world(model_world::counter());
     let run = ClauseLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 1,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
         ..ClauseLimits::default()
     };

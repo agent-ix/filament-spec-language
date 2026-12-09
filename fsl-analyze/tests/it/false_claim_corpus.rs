@@ -628,7 +628,13 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
         .expect("the declared analysis output allowance admits this request")
     }
     .remove(0);
-    assert!(matches!((record.terminal().expect("the route settles").value()).native_value(), TerminalValue::Refuted), "the hand value 1/2 is below the claimed lower bound 3/4");
+    assert!(
+        matches!(
+            (record.terminal().expect("the route settles").value()).native_value(),
+            TerminalValue::Refuted
+        ),
+        "the hand value 1/2 is below the claimed lower bound 3/4"
+    );
 
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,

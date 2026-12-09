@@ -33,7 +33,7 @@
 //! follows any of them. A move on which `μ_U` is refused or incomplete is no
 //! successor: it is recorded as [`HyperFinding::MatchRefused`].
 //!
-//! The expansion records why it stops in [`Halt`], as the other products do.
+//! The expansion records why it stops in [`HyperProductHalt`], as the other products do.
 
 use std::cell::{Ref, RefCell};
 use std::collections::BTreeSet;
@@ -47,7 +47,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use crate::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
 use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::product::{
-    ComponentStep, Halt, HyperFinding, HyperKey, HyperState, HyperTransition, Property,
+    ComponentStep, HyperFinding, HyperKey, HyperProductHalt, HyperState, HyperTransition, Property,
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
 use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
@@ -168,9 +168,10 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
             .iter()
             .enumerate()
             .map(|(component, system)| {
-                system
-                    .try_initial()
-                    .map_err(|stop| self.joint.record(Halt::Expansion { component, stop }))
+                system.try_initial().map_err(|stop| {
+                    self.joint
+                        .record(HyperProductHalt::Expansion { component, stop })
+                })
             })
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
@@ -186,7 +187,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
     }
 
     /// Why the exploration stopped, once; `None` when it did not stop here.
-    pub fn take_halt(&self) -> Option<Halt> {
+    pub fn take_halt(&self) -> Option<HyperProductHalt> {
         self.joint.take_halt()
     }
 
@@ -237,10 +238,10 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
 
     fn stop(&self, error: AutomatonError) -> ExpansionStop {
         self.joint.record(match error {
-            AutomatonError::StateLimit { limit } => Halt::Automaton(limit),
-            AutomatonError::Cancelled(cause) => Halt::Cancelled(cause),
-            AutomatonError::Work { limit_kind, .. } => Halt::Meter(limit_kind),
-            _ => Halt::Fault(InternalFault::new(
+            AutomatonError::StateLimit { limit } => HyperProductHalt::Automaton(limit),
+            AutomatonError::Cancelled(cause) => HyperProductHalt::Cancelled(cause),
+            AutomatonError::Work { limit_kind, .. } => HyperProductHalt::Meter(limit_kind),
+            _ => HyperProductHalt::Fault(InternalFault::new(
                 "projected-product",
                 "a-reached-monitor-state-steps",
             )),
@@ -263,7 +264,7 @@ impl TransitionSystem for ProjectedProduct<'_, '_> {
     fn key(&self, state: &HyperState) -> HyperKey {
         let key = HyperKey::of(&self.joint.systems, state, None);
         if let Some(error) = key.automaton_error() {
-            self.joint.record(Halt::AutomatonKey(error));
+            self.joint.record(HyperProductHalt::AutomatonKey(error));
         }
         key
     }
@@ -283,10 +284,12 @@ impl TransitionSystem for ProjectedProduct<'_, '_> {
             }
             Property::After(at) => *at,
             Property::Dead | Property::Witnesses(_) => {
-                return Err(self.joint.record(Halt::Fault(InternalFault::new(
-                    "projected-product",
-                    "a-projected-state-has-a-monitor-state",
-                ))))
+                return Err(self
+                    .joint
+                    .record(HyperProductHalt::Fault(InternalFault::new(
+                        "projected-product",
+                        "a-projected-state-has-a-monitor-state",
+                    ))))
             }
         };
         let mut findings = Vec::new();

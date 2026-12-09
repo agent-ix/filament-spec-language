@@ -26,12 +26,13 @@ use std::num::NonZeroU64;
 
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::budget::BudgetStop;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::value_check::{
-    integers, ClaimForm, ParameterDomain, ReproducedViolation, Selection, Stop, ValueTarget,
-    Verdict,
+    integers, ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckSelection,
+    ValueCheckVerdict, ValueTarget,
 };
 use fsl_replay::{
     Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, Value, ValueCheckUnsupported,
@@ -82,7 +83,7 @@ pub(crate) enum Step {
     /// A scalar-operation occurrence was not reached in this assignment.
     NotReached,
     /// The evaluation was stopped.
-    Stop(Stop),
+    Stop(BudgetStop),
     /// A called function body is outside the checked package closure.
     CallNotEvaluable,
     /// The remaining item case budget could not admit another function body.
@@ -95,16 +96,16 @@ pub(crate) enum Step {
 }
 
 /// The step a verdict is. A refused evaluation is never a held goal.
-pub(crate) fn judge(verdict: Verdict) -> Step {
+pub(crate) fn judge(verdict: ValueCheckVerdict) -> Step {
     match verdict {
-        Verdict::Holds => Step::Continue,
-        Verdict::NotDecisive => Step::NotReached,
-        Verdict::Violated(violation) => Step::Violated(violation),
-        Verdict::Stopped(stop) => Step::Stop(stop),
-        Verdict::CallNotEvaluable => Step::CallNotEvaluable,
-        Verdict::CaseLimit => Step::CaseLimit,
-        Verdict::Refused => Step::Refuse,
-        Verdict::Unlocated => Step::Unlocated,
+        ValueCheckVerdict::Holds => Step::Continue,
+        ValueCheckVerdict::NotDecisive => Step::NotReached,
+        ValueCheckVerdict::Violated(violation) => Step::Violated(violation),
+        ValueCheckVerdict::Stopped(stop) => Step::Stop(stop),
+        ValueCheckVerdict::CallNotEvaluable => Step::CallNotEvaluable,
+        ValueCheckVerdict::CaseLimit => Step::CaseLimit,
+        ValueCheckVerdict::Refused => Step::Refuse,
+        ValueCheckVerdict::Unlocated => Step::Unlocated,
     }
 }
 
@@ -465,7 +466,7 @@ pub fn value_item<'a>(
     index: RequestIndex,
     package: &CheckedPackage,
     claim: &OccurrenceKey,
-    selection: Result<ValueRequest<'a>, Selection>,
+    selection: Result<ValueRequest<'a>, ValueCheckSelection>,
 ) -> AnalyzeItem<'a> {
     value_item_in(
         index,
@@ -482,7 +483,7 @@ pub fn value_item<'a>(
 pub(crate) fn value_item_in<'a>(
     index: RequestIndex,
     family: Option<fsl_semantics::check::DeclarationFamily>,
-    selection: Result<ValueRequest<'a>, Selection>,
+    selection: Result<ValueRequest<'a>, ValueCheckSelection>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_engine(
         index,
@@ -493,9 +494,11 @@ pub(crate) fn value_item_in<'a>(
         move |cancel, engine| {
             let request = match selection {
                 Ok(request) => request,
-                Err(Selection::NoForm) => return EngineReport::Refused(invalid_input()),
-                Err(Selection::MissingNode) => return EngineReport::Refused(incomplete_input()),
-                Err(Selection::Fault(fault)) => {
+                Err(ValueCheckSelection::NoForm) => return EngineReport::Refused(invalid_input()),
+                Err(ValueCheckSelection::MissingNode) => {
+                    return EngineReport::Refused(incomplete_input())
+                }
+                Err(ValueCheckSelection::Fault(fault)) => {
                     return EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
                 }
             };
@@ -553,19 +556,25 @@ mod tests {
     /// stop is never a pass, and a violation keeps the violation it found.
     #[test]
     fn a_verdict_is_judged_without_turning_a_refusal_or_a_stop_into_a_pass() {
-        assert_eq!(judge(Verdict::Holds), Step::Continue);
-        assert_eq!(judge(Verdict::NotDecisive), Step::NotReached);
-        assert_eq!(judge(Verdict::Refused), Step::Refuse);
-        assert_eq!(judge(Verdict::CallNotEvaluable), Step::CallNotEvaluable);
-        assert_eq!(judge(Verdict::CaseLimit), Step::CaseLimit);
-        assert_eq!(judge(Verdict::Unlocated), Step::Unlocated);
+        assert_eq!(judge(ValueCheckVerdict::Holds), Step::Continue);
+        assert_eq!(judge(ValueCheckVerdict::NotDecisive), Step::NotReached);
+        assert_eq!(judge(ValueCheckVerdict::Refused), Step::Refuse);
+        assert_eq!(
+            judge(ValueCheckVerdict::CallNotEvaluable),
+            Step::CallNotEvaluable
+        );
+        assert_eq!(judge(ValueCheckVerdict::CaseLimit), Step::CaseLimit);
+        assert_eq!(judge(ValueCheckVerdict::Unlocated), Step::Unlocated);
         let violation = Violation { undefined: None };
         assert_eq!(
-            judge(Verdict::Violated(violation.clone())),
+            judge(ValueCheckVerdict::Violated(violation.clone())),
             Step::Violated(violation)
         );
-        let stop = Stop::Cancelled(CancelCause::Deadline);
-        assert_eq!(judge(Verdict::Stopped(stop.clone())), Step::Stop(stop));
+        let stop = BudgetStop::Cancelled(CancelCause::Deadline);
+        assert_eq!(
+            judge(ValueCheckVerdict::Stopped(stop.clone())),
+            Step::Stop(stop)
+        );
     }
 
     /// A replay that does not reproduce is `replay-parity`, with no

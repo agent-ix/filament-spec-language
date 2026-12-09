@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, PathSegment, ScalarLimits};
+use filament_semantic_value::catalog::Category;
 use fsl_cst::Limits as SourceLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
@@ -13,10 +14,9 @@ use fsl_replay::spine::{self, ParseRequest};
 use fsl_replay::{
     call_site, replay_state_clause, DependencyEntryWire, DependencyInput, DisagreementCause,
     EnvelopeSource, QualifiedName, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult,
-    ReplaySource, ReplayTargetMembers, RequestTargetWire, StateClauseCounterexample,
-    StateEnvironment, SuppliedLibrary, Verdict, WitnessEnvelope, WitnessPacket,
+    ReplayResultVerdict, ReplaySource, ReplayTargetMembers, RequestTargetWire,
+    StateClauseCounterexample, StateEnvironment, SuppliedLibrary, WitnessEnvelope, WitnessPacket,
 };
-use filament_semantic_value::catalog::Category;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
@@ -684,8 +684,8 @@ fn replay_accepts_canonical_and_reversed_dependency_unit_sources() {
         assert!(matches!(
             disagreement,
             Some(DisagreementCause::Verdicts { proved, replayed })
-                if *proved == Verdict::from_category(Category::Violation)
-                    && *replayed == Verdict::from_category(Category::Success)
+                if *proved == ReplayResultVerdict::from_category(Category::Violation)
+                    && *replayed == ReplayResultVerdict::from_category(Category::Success)
         ));
     };
     expected_disagreement(result.disagreement());
@@ -770,8 +770,8 @@ fn replay_accepts_canonical_and_reversed_unit_sources() {
         assert!(matches!(
             disagreement,
             Some(DisagreementCause::Verdicts { proved, replayed })
-                if *proved == Verdict::from_category(Category::Violation)
-                    && *replayed == Verdict::from_category(Category::Success)
+                if *proved == ReplayResultVerdict::from_category(Category::Violation)
+                    && *replayed == ReplayResultVerdict::from_category(Category::Success)
         ));
     };
     expected_disagreement(canonical_input.disagreement());

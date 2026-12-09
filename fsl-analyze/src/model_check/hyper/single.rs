@@ -900,7 +900,7 @@ impl<'a> Run<'_, 'a, '_> {
 
     /// The end a product's recorded halt settles.
     fn halt_end(&self, product: &HyperProduct<'_, '_>) -> Result<RunEnd, ModelCheckRefusal> {
-        use fsl_eval::hyper::Halt as ProductHalt;
+        use fsl_eval::hyper::HyperProductHalt as ProductHalt;
         let halt = product
             .take_halt()
             .ok_or_else(|| fault("a-stopped-expansion-recorded-its-halt"))?;

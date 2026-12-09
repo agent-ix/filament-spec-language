@@ -23,7 +23,7 @@ use filament_exact::{Meter, ObjectReference, Value};
 use fsl_package::CheckedPackage;
 use ix_trace_rs::implements;
 
-use super::contracts::{verdict, Verdict};
+use super::contracts::{verdict, ClauseEvaluationVerdict};
 use super::letters::{LettersRefusal, Observed};
 use super::reference_bindings::{ReferenceBindings, ReferenceLiteralKey};
 use super::walk::{rows_of, stop};
@@ -356,9 +356,9 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
                 _ => crate::model_subject::atom_stop("hyper-letters", "the-evaluation-is-admitted"),
             })?;
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
-            Verdict::True => Ok(AtomReading::True),
-            Verdict::False => Ok(AtomReading::False),
-            Verdict::Undecided(outcome) => {
+            ClauseEvaluationVerdict::True => Ok(AtomReading::True),
+            ClauseEvaluationVerdict::False => Ok(AtomReading::False),
+            ClauseEvaluationVerdict::Undecided(outcome) => {
                 if let Some(cause) = outcome.undefined_cause() {
                     Ok(AtomReading::Undefined(cause))
                 } else if let ClauseOutcome::Incomplete(incomplete) = outcome {

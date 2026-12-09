@@ -30,18 +30,15 @@ fn inputs<'a>() -> (TempDir, QualifyInputs<'a>) {
         .join("proposals/conformance-corpus-v1/fixtures");
     qualification_corpus::retain_formatter_case(&fixtures);
 
-    let inputs = QualifyInputs {
-        fspec: fspec.path().to_path_buf(),
-        operands: vec!["--corpus".into(), fixtures.into_os_string()],
-        #[cfg(feature = "test-support")]
-        matrix: None,
-        #[cfg(feature = "test-support")]
-        parity: None,
-        #[cfg(feature = "test-support")]
-        parity_count: Some(FEW_UNITS),
-        #[cfg(not(feature = "test-support"))]
-        _marker: std::marker::PhantomData,
-    };
+    #[cfg_attr(not(feature = "test-support"), allow(unused_mut))]
+    let mut inputs = QualifyInputs::new(
+        fspec.path().to_path_buf(),
+        vec!["--corpus".into(), fixtures.into_os_string()],
+    );
+    #[cfg(feature = "test-support")]
+    {
+        inputs.parity_count = Some(FEW_UNITS);
+    }
     (fspec, inputs)
 }
 
@@ -154,7 +151,7 @@ impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
 
     fn call(
         &self,
-        entry: &fsl_eval::value::QualifiedName,
+        entry: &fsl_foundation::QualifiedName,
         arguments: &[filament_exact::Value],
         environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
         limits: &fsl_eval::execution::CallLimits,
@@ -186,7 +183,7 @@ impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
 
     fn evaluate(
         &self,
-        clause: &fsl_eval::value::QualifiedName,
+        clause: &fsl_foundation::QualifiedName,
         input: &fsl_semantics::model::observation::AdmittedObservations,
         meter: &mut filament_exact::Meter,
         cancel: &filament_exact::Cancel,
@@ -783,12 +780,10 @@ fn every_staging_row_names_its_owner_and_deletion_condition() {
     }
 }
 
-/// The default run, with no substitution: the linked JIT backend is compared
-/// with the interpreter. Over the passing fixture corpus with every matrix case
-/// passing, the report names the three parts as passed,
-/// `complete-v1: qualified`, exit 0. Carries no AC tag: FR-567-AC-1 is stated
-/// over a delegating test backend.
-#[trace("TC-1396")]
+/// The no-backend half of FR-567-AC-4: this harness supplies no native backend,
+/// so parity reports `no-backend`, which is accepted. The corpus and lifecycle
+/// matrix pass, the run is `complete-v1: qualified`, and its exit code is 0.
+#[trace("TC-1396", "FR-567-AC-4")]
 #[test]
 fn a_passing_run_names_the_three_parts_and_qualifies() {
     #[allow(unused_mut)]
@@ -805,7 +800,7 @@ fn a_passing_run_names_the_three_parts_and_qualifies() {
     assert_eq!(report["qualification"], "complete-v1");
     assert_eq!(part(&report, "corpus")["result"], "passed");
     assert_eq!(part(&report, "lifecycle-matrix")["result"], "passed");
-    assert_eq!(part(&report, "parity")["result"], "passed");
+    assert_eq!(part(&report, "parity")["result"], "no-backend");
 }
 
 /// FR-567-AC-5's source-tree half (so this test carries no AC tag): the
@@ -818,7 +813,7 @@ fn the_report_names_the_root_package_version() {
     let (_fspec, inputs) = inputs();
     let outcome = qualify::run(&inputs).expect("the gate runs");
     let version = report(&outcome)["fsl_version"].clone();
-    assert_eq!(version, filament_spec_language::VERSION);
+    assert_eq!(version, fsl_qualification::VERSION);
     assert_ne!(
         version,
         env!("CARGO_PKG_VERSION"),
@@ -828,10 +823,7 @@ fn the_report_names_the_root_package_version() {
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml"))
             .expect("the root manifest");
     assert!(
-        manifest.contains(&format!(
-            "version = \"{}\"",
-            filament_spec_language::VERSION
-        )),
+        manifest.contains(&format!("version = \"{}\"", fsl_qualification::VERSION)),
         "the root manifest declares the reported version"
     );
 }

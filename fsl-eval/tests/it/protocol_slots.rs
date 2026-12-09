@@ -11,11 +11,11 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::value::{
     AdmittedEvaluationViewEvaluation, CheckedPackageEvaluation, ProtocolReferenceOccurrence,
-    ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, QualifiedName,
-    SuppliedValue,
+    ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue,
 };
 use fsl_foundation::diagnostic::{Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     checked_dispatch_operation, DispatchRoot, DispatchTable, NodeTag, OperationClauses,

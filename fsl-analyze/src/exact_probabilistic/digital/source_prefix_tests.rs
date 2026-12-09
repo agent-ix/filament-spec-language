@@ -70,19 +70,13 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes() {
                     value: 17,
                 })),
             ) => {}
-            (
-                1,
-                Halt::Refusal(ProductRefusal::PredicateRefused(outcome)),
-            ) => {
+            (1, Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
                 let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
                     panic!("the integer-bit limit outcome is retained")
                 };
                 assert_eq!(error.limit_kind, LimitKind::IntegerBits)
             }
-            (
-                2,
-                Halt::Refusal(ProductRefusal::PredicateRefused(outcome)),
-            ) => {
+            (2, Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
                 let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
                     panic!("the work limit outcome is retained")
                 };
@@ -282,11 +276,9 @@ fn source_capacity_growth_uses_original_prefix_before_changing_the_buffer() {
                     value: 17,
                 })),
             ) => (),
-            (
-                1,
-                Halt::Refusal(ProductRefusal::PredicateRefused(outcome)),
-            ) => {
-                let fsl_eval::simulation::model::ClauseOutcome::Incomplete(record) = *outcome else {
+            (1, Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
+                let fsl_eval::simulation::model::ClauseOutcome::Incomplete(record) = *outcome
+                else {
                     panic!("the original work limit outcome is retained")
                 };
                 assert_eq!(record.limit_kind, LimitKind::WorkUnits)

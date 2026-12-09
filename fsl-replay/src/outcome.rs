@@ -8817,8 +8817,8 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
-    use crate::identity::QualifiedName;
     use crate::SpillStorageFailure;
+    use fsl_foundation::QualifiedName;
 
     /// FR-621-AC-38: an item that names a dependency package resolves its
     /// accounting references in that dependency's graph, not the request's own.
@@ -9621,7 +9621,9 @@ mod tests {
         assert_eq!(read.into_key(), key);
     }
     use crate::proof_result::{IncompleteCause, ProofRefusalCause, UnavailabilityCause};
-    use crate::result::{DisagreementCause, EvaluatedValue, InputArmResult, Verdict, WitnessCheck};
+    use crate::result::{
+        DisagreementCause, EvaluatedValue, InputArmResult, ReplayResultVerdict, WitnessCheck,
+    };
     use crate::spine::{
         check, default_accounting, package, parse, run, select, Call, CallLocus, DependencyInput,
         PackageLimits, ParseRequest, SpineLimits,
@@ -11398,8 +11400,8 @@ mod tests {
     #[trace("TC-522", "FR-127-AC-10", "FR-072-AC-2")]
     #[test]
     fn replay_verdict_disagreement_writes_exact_replay_parity() {
-        let proved = Verdict::from_category(Category::Violation);
-        let replayed = Verdict::from_category(Category::Success);
+        let proved = ReplayResultVerdict::from_category(Category::Violation);
+        let replayed = ReplayResultVerdict::from_category(Category::Success);
         let replay = crate::WitnessArmResult::settle(
             proved,
             replayed,
@@ -11445,8 +11447,8 @@ mod tests {
     #[test]
     fn terminal_causes_use_their_own_spellings() {
         let parity = DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Success),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Success),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
         };
         let cases = [
             (
@@ -12122,7 +12124,7 @@ mod tests {
             result_units: 10,
             projection_bytes: 1024,
         };
-        let success = Verdict::from_category(Category::Success);
+        let success = ReplayResultVerdict::from_category(Category::Success);
         let arm = InputArmResult::settle(
             success,
             success,
@@ -12725,26 +12727,7 @@ mod tests {
         );
     }
 
-    /// FR-286-AC-40: only the `missing_import`/`missing-selection` pair carries
-    /// a `selection`; any other diagnostic is left as built.
-    #[trace("TC-3203", "FR-286-AC-40")]
-    #[test]
-    fn a_selection_is_written_only_on_the_missing_selection_pair() {
-        for (cause, code) in [
-            (Some("invalid-value"), "missing_import"),
-            (None, "missing_import"),
-            (Some("missing-selection"), "ill_typed"),
-        ] {
-            let built = OutcomeDiagnostic::new(cause, code, None, "m");
-            let marked = built
-                .clone()
-                .with_selection(Some(hint::MissingSelection::Model));
-            assert_eq!(marked, built, "{code}/{cause:?}");
-            assert_eq!(marked.selection, None);
-        }
-        let pair = OutcomeDiagnostic::new(Some("missing-selection"), "missing_import", None, "m");
-        assert_eq!(pair.clone().with_selection(None), pair);
-    }
+    include!("outcome_selection_pair_test.rs");
 }
 
 /// FR-286's physical native allocation payload, using the original expression

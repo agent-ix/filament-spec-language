@@ -20,7 +20,7 @@ use fsl_analyze::model_check::{
 };
 use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, StepMatch};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{
     BoundCovers, Code, HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome,
@@ -766,7 +766,7 @@ fn the_first_refuted_instance_ends_the_search_whatever_its_depth() {
     assert_eq!(states, 174);
     let world = both((1, 1), (1, 0), &["k1", "k2"]);
     let budget = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 174,
             max_transitions: usize::MAX,
         },

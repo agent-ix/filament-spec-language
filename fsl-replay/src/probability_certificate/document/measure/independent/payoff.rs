@@ -2,13 +2,13 @@
 //! Checker terminal valuation, including strict lower quantiles.
 
 use super::{arithmetic, completed, control, tick, zero};
-use ix_trace_rs::implements;
 use filament_exact::{
     Integer, Meter, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
 };
 use fsl_eval::probabilistic::{
     Accumulator, Amount, MeasureComparison, MeasureError, MeasurePayoff, MonitorState,
 };
+use ix_trace_rs::implements;
 
 #[implements("FR-1043-AC-1", "FR-1043-AC-3", "FR-1043-AC-5")]
 pub(in crate::probability_certificate) fn terminal(

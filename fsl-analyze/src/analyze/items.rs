@@ -1387,12 +1387,12 @@ fn derived_limit(limits: &DerivedLimits, limit: DerivedLimit, default: u64) -> u
 
 /// EN-1's explored-graph limits under a derived item's caller settings:
 /// `max_states` and `max_transitions`, each over EN-1's default when unset.
-fn derived_graph_limits(limits: &DerivedLimits) -> fsl_eval::simulation::Limits {
+fn derived_graph_limits(limits: &DerivedLimits) -> fsl_eval::simulation::ExplorationLimits {
     let defaults = ModelCheckLimits::default().limits;
     let widen = |value: usize| u64::try_from(value).unwrap_or(u64::MAX);
     let narrow = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
     let limit = |limit, default| narrow(derived_limit(limits, limit, widen(default)));
-    fsl_eval::simulation::Limits {
+    fsl_eval::simulation::ExplorationLimits {
         max_states: limit(DerivedLimit::MaxStates, defaults.max_states),
         max_transitions: limit(DerivedLimit::MaxTransitions, defaults.max_transitions),
     }
@@ -2185,7 +2185,6 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         // clause over an `ra` `parallel`.
         ModelCheckRefusal::ProtocolRefinement
         | ModelCheckRefusal::FormNotDecided { form: Some(_) }
-        | ModelCheckRefusal::WeakLiveness
         | ModelCheckRefusal::ProtocolAbstractSide
         | ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
             form: Some(fsl_semantics::check::HyperForm::Other { .. }),
@@ -2588,6 +2587,7 @@ mod tests {
             | Refusal::DeclinedWithAdmissionDiagnostic(_, _, code, _, _)
             | Refusal::DeclinedWithOutcomeDiagnostic(_, _, code, _)
             | Refusal::Unsupported(code)
+            | Refusal::InvalidRequest(code)
             | Refusal::UnsupportedWithDetail(code, _)
             | Refusal::FailedWithDetail(code, _)
             | Refusal::Failed(code) => Some(code.to_string()),
@@ -2820,7 +2820,6 @@ mod tests {
         // The forms the spec defines and EN-1 does not build stay unbuilt.
         for unbuilt in [
             ModelCheckRefusal::ProtocolRefinement,
-            ModelCheckRefusal::WeakLiveness,
             ModelCheckRefusal::ProtocolAbstractSide,
             ModelCheckRefusal::FormNotDecided {
                 form: Some(filament_semantic_value::fairness::PropertyForm::Liveness),

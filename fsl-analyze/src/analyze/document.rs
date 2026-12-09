@@ -30,7 +30,7 @@ use fsl_replay::{
     TerminalRecord, TerminalValue,
 };
 use fsl_route::request::{ExtentClassification, ItemKind};
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
@@ -40,8 +40,8 @@ use serde_json::{json, Map, Value};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
-    AnalyzeLimits, ClaimItem, Diagnostic, Engines, ItemForm, ItemOptions, NegotiatedItem, Payload,
-    SourceProvision, SubjectBinding, TemporalItem,
+    AnalyzeLimits, ClaimItem, DispositionDiagnostic, Engines, ItemForm, ItemOptions,
+    NegotiatedItem, Payload, SourceProvision, SubjectBinding, TemporalItem,
 };
 pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 use fsl_eval::simulation::model::PopulationUniverse;
@@ -1863,7 +1863,7 @@ pub trait Negotiate {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (Disposition, Option<Diagnostic>);
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>);
 }
 
 fn unknown_claim(index: RequestIndex, name: &str) -> ResolvedItem {
@@ -1930,7 +1930,7 @@ fn inapplicable_kind(
     kind: Capability,
     family: Option<fsl_semantics::check::DeclarationFamily>,
 ) -> ResolvedItem {
-    let diagnostic = Diagnostic {
+    let diagnostic = DispositionDiagnostic {
         code: CatalogCode::new("invalid_capability", "inapplicable-kind"),
         payload: Payload::Inapplicable {
             request_index: index,
@@ -4761,7 +4761,9 @@ impl ClaimItem {
                         std::iter::empty(),
                         finite_bound_available,
                         |node| {
-                            serde_json::to_value(fsl_foundation::node_wire::NodeId(node.clone()))
+                            serde_json::to_value(fsl_foundation::node_wire::WireNodeId(
+                                node.clone(),
+                            ))
                         },
                     )?
                 }
@@ -4779,9 +4781,7 @@ impl ClaimItem {
                 .map(|candidate| candidate.id().as_str())
                 .collect::<Vec<_>>()}),
         );
-        if let Some(backend) = &self.backend {
-            item.insert("backend".to_owned(), json!(backend.as_str()));
-        }
+        self.insert_backend_wire(&mut item);
         if let Some(trace) = &self.options.trace {
             item.insert(
                 "trace".to_owned(),
@@ -5039,6 +5039,19 @@ impl ClaimItem {
             item.insert("probabilistic".to_owned(), Value::Object(member));
         }
         Ok(Value::Object(item))
+    }
+
+    #[implements(
+        "FR-621-AC-39",
+        "FSpec-FR-520-AC-22",
+        "FSpec-FR-520-AC-23",
+        "FR-896-AC-12",
+        "FSpec-FR-351-AC-8"
+    )]
+    fn insert_backend_wire(&self, item: &mut Map<String, Value>) {
+        if let Some(backend) = &self.backend {
+            item.insert("backend".to_owned(), json!(backend.as_str()));
+        }
     }
 }
 
@@ -6499,7 +6512,7 @@ fn native_requirement_extent(
         ClaimExtent::Unbounded(domains) => crate::provider::unbounded_extent_wire(
             domains.iter(),
             domains.all_boundable(),
-            |node| serde_json::to_value(fsl_foundation::node_wire::NodeId(node.clone())),
+            |node| serde_json::to_value(fsl_foundation::node_wire::WireNodeId(node.clone())),
         ),
     }
 }
@@ -6668,7 +6681,10 @@ fn negotiate_items(
         let inapplicable = family.is_none_or(|family| !item.kind.applies_to_declaration(family));
         if unrouted
             && !inapplicable
-            && !matches!(disposition, fsl_route::routing::Disposition::InvalidRequest)
+            && !matches!(
+                disposition,
+                fsl_route::routing::RouteDisposition::InvalidRequest
+            )
         {
             let mut detail = Map::new();
             detail.insert("kind".to_owned(), json!(item.kind.to_wire()));
@@ -8101,88 +8117,7 @@ pub fn test_support_prove_item(
     fsl_foundation::canonical_json::encode(&document).map_err(|_| AnalyzeDocumentError::Fault)
 }
 
-#[cfg(test)]
-mod unlisted_rejection_route_tests {
-    use super::*;
-    use fsl_replay::{CertificateLocus, CertificateRule, InconclusiveCause, QueryPart};
-    use ix_trace_rs::trace;
-
-    fn run_with_rejection(
-        operation: fsl_replay::Operation,
-        rule: CertificateRule,
-        at: CertificateLocus,
-    ) -> Result<SettledRun, AnalyzeDocumentError> {
-        let limits = AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
-            },
-        );
-        let record = TerminalRecord::inconclusive(
-            RequestIndex::new(0),
-            fsl_foundation::BackendId::new("backend"),
-            InconclusiveCause::CertificateRejected {
-                rule,
-                at: fsl_replay::SharedCertificateLocus::try_new(at, &mut output_admission)
-                    .expect("the declared run owner admits the authored locus"),
-            },
-        );
-        write_run(
-            SettledParts {
-                output_admission,
-                recording_settlements: Vec::new(),
-                shared_recording_outputs: BTreeMap::new(),
-                records: vec![record],
-                diagnostic_items: Vec::new(),
-                counterexamples: Vec::new(),
-                details: Vec::new(),
-                diagnostics: Vec::new(),
-                item_diagnostics: BTreeMap::new(),
-                protocol_conformance: BTreeMap::new(),
-                graphs: super::super::DocumentGraphs::default(),
-            },
-            BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &[],
-            &Engines::default(),
-            operation,
-            &limits,
-            None,
-            None,
-        )
-    }
-
-    /// FR-338-AC-13: the analyze and prove FR-621 route must fault before it
-    /// exposes an unlisted rejection's record, inconclusive exit code, or
-    /// incomplete aggregate. A listed neighbor remains an ordinary
-    /// inconclusive item, with matching record, exit code and aggregate.
-    #[trace("TC-1197", "FR-338-AC-13")]
-    #[test]
-    fn analyze_and_prove_fault_instead_of_publishing_unlisted_rejection() {
-        let query_base = || CertificateLocus::Query {
-            part: QueryPart::Base,
-        };
-        for operation in [fsl_replay::Operation::Analyze, fsl_replay::Operation::Prove] {
-            let fault = run_with_rejection(operation, CertificateRule::BadState, query_base());
-            assert!(
-                matches!(fault, Err(AnalyzeDocumentError::Fault)),
-                "{operation:?} must propagate the internal fault before producing an FR-621 record, exit code or aggregate"
-            );
-
-            let listed =
-                run_with_rejection(operation, CertificateRule::NotRefutation, query_base())
-                    .expect("the listed neighbor remains a result");
-            assert_eq!(listed.category, Category::Inconclusive);
-            assert_eq!(listed.exit_code, Category::Inconclusive.exit_code());
-            assert_eq!(listed.document["category"], "inconclusive");
-            assert_eq!(listed.items[0]["record"]["result"], "inconclusive");
-            assert_eq!(listed.document["aggregate"]["status"], "incomplete");
-        }
-    }
-}
+include!("document_unlisted_rejection_tests.rs");
 
 #[cfg(test)]
 mod graph_failure_tests {

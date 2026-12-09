@@ -29,6 +29,7 @@ mod build;
 mod class_rows;
 pub(crate) use class_rows::target as race_class_target;
 mod digital;
+pub(crate) mod digital_grid;
 
 /// Derive the timed context and scaled horizon for a finite timed measure.
 pub(crate) fn timed_measure_objective(
@@ -52,6 +53,7 @@ mod route;
 mod rows;
 #[cfg(test)]
 mod settle;
+pub(crate) mod store;
 mod tail;
 mod unbounded;
 mod window;

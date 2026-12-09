@@ -321,7 +321,7 @@ impl CallIncomplete {
 
     /// The setting that raises this bound at every entry point (FR-255
     /// Behavior 9): the exhausted counter's.
-    pub fn setting(&self) -> fsl_foundation::AccountingSetting {
+    pub fn setting(&self) -> Option<fsl_foundation::AccountingSetting> {
         crate::limits::AccountingLimits::setting_of(self.record.limit_kind)
     }
 
@@ -2102,7 +2102,7 @@ fn admit_call_snapshot(
 
 /// The selected function: its S6a name and declared parameters.
 pub(crate) struct Selected<'a> {
-    pub(crate) name: fsl_eval::value::QualifiedName,
+    pub(crate) name: fsl_foundation::QualifiedName,
     pub(crate) parameters: &'a [(String, ValueType)],
 }
 
@@ -2137,7 +2137,7 @@ pub(crate) fn select<'a>(
             function: function.to_owned(),
         }));
     }
-    let name = fsl_eval::value::QualifiedName::unqualified(first).map_err(|_| missing())?;
+    let name = fsl_foundation::QualifiedName::unqualified(first).map_err(|_| missing())?;
     Ok(Selected {
         name,
         parameters: callable.parameters,

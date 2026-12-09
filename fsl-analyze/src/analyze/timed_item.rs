@@ -185,7 +185,7 @@ fn run(
         max_candidates: form.max_candidates,
         timed: Some(TimedReplay {
             model: model.to_owned(),
-            exploration: fsl_eval::simulation::Limits::default(),
+            exploration: fsl_eval::simulation::ExplorationLimits::default(),
             max_clocks,
             digital: false,
         }),
@@ -458,7 +458,7 @@ pub(super) fn zone_derived_item<'a>(
                     max_candidates: form.max_candidates,
                     timed: Some(TimedReplay {
                         model: model.clone(),
-                        exploration: fsl_eval::simulation::Limits::default(),
+                        exploration: fsl_eval::simulation::ExplorationLimits::default(),
                         max_clocks,
                         digital: false,
                     }),

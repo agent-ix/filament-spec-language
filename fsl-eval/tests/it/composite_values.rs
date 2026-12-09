@@ -35,7 +35,7 @@ use filament_semantic_value::enumeration::EnumMemberIndex;
 use filament_semantic_value::object_closure::{
     ObjectClosure, ObjectClosureCause, ObjectClosureRefusal,
 };
-use fsl_eval::value::QualifiedName;
+use fsl_foundation::QualifiedName;
 use fsl_semantics::library::{resolve_libraries, ImportDeclaration, LibraryName, LibraryPackage};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;

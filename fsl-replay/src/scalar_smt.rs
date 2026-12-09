@@ -71,7 +71,7 @@ impl ScalarSmtQuery {
     pub fn is_for_target(&self, target: &ValueTarget<'_>) -> bool {
         Arc::ptr_eq(&self.target_binding, &target.scalar_smt_identity())
             && self.claim == *target.claim()
-            && self.function == target.function_name().to_string()
+            && self.function == target.function_name().render_dotted()
             && self.parameters.as_ref()
                 == target
                     .parameters()
@@ -415,7 +415,7 @@ pub fn encode_scalar_smt_query(
         .map(|parameter| parameter.node())
         .collect();
     Ok(ScalarSmtQuery {
-        function: target.function_name().to_string(),
+        function: target.function_name().render_dotted(),
         bytes,
         claim: target.claim().clone(),
         parameters: parameter_nodes,
@@ -684,7 +684,7 @@ fn unsupported(
     target: &ValueTarget<'_>,
     node: usize,
 ) -> ScalarSmtEncodingRefusal {
-    let clause = target.function_name().to_string();
+    let clause = target.function_name().render_dotted();
     ScalarSmtEncodingRefusal::Unsupported(
         Refusal::OutOfFragment {
             form,

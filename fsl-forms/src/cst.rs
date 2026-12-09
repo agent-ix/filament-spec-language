@@ -166,32 +166,6 @@ impl fmt::Display for CompleteDiagnostic {
     }
 }
 
-/// The layer-1 limits used for model-unit parsing.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Limits {
-    inner: fsl_cst::Limits,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        let inner = fsl_cst::Limits::default();
-        Self { inner }
-    }
-}
-
-impl Limits {
-    /// Maximum source size accepted by the parser.
-    pub const fn source_bytes(self) -> usize {
-        self.inner.source_bytes
-    }
-
-    /// These limits with a different source-byte bound.
-    pub fn with_source_bytes(mut self, source_bytes: usize) -> Self {
-        self.inner = self.inner.with_source_bytes(source_bytes);
-        self
-    }
-}
-
 /// An admitted or recovering source parse, without exposing its CST type.
 #[derive(Clone, Debug)]
 pub struct FormsSource(fsl_cst::ParsedSource);
@@ -288,7 +262,7 @@ impl ParserContext {
         identity: SourceIdentity,
         path: impl Into<String>,
         bytes: &[u8],
-        limits: Limits,
+        limits: fsl_cst::Limits,
     ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
         parse(&self.0, identity, path, bytes, limits)
     }
@@ -298,7 +272,7 @@ impl ParserContext {
     pub fn parse_source(
         &self,
         source: Source,
-        limits: Limits,
+        limits: fsl_cst::Limits,
     ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
         parse_source(&self.0, source, limits)
     }
@@ -317,9 +291,9 @@ pub fn parse(
     identity: SourceIdentity,
     path: impl Into<String>,
     bytes: &[u8],
-    limits: Limits,
+    limits: fsl_cst::Limits,
 ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
-    fsl_cst::parse(context, identity, path, bytes, limits.inner)
+    fsl_cst::parse(context, identity, path, bytes, limits)
         .map(FormsSource)
         .map_err(|diagnostic| Box::new(CompleteDiagnostic::from_layer_one(*diagnostic)))
 }
@@ -329,9 +303,9 @@ pub fn parse(
 pub fn parse_source(
     context: &fsl_cst::ParserContext,
     source: Source,
-    limits: Limits,
+    limits: fsl_cst::Limits,
 ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
-    fsl_cst::parse_source(context, source, limits.inner)
+    fsl_cst::parse_source(context, source, limits)
         .map(FormsSource)
         .map_err(|diagnostic| Box::new(CompleteDiagnostic::from_layer_one(*diagnostic)))
 }

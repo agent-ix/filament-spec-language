@@ -302,7 +302,7 @@ mod tests {
 
     use super::super::clone_protocol_subject;
     use super::*;
-    use crate::counter::CounterStarts;
+    use crate::counter::CounterStarts as _;
 
     /// FR-896-AC-13: a stopped expansion is the search's error with its
     /// cause; a holding check is refused with it, and a check that already
