@@ -158,9 +158,9 @@ fn a_plan_goal_reads_the_typed_plan_value() {
         .expect("a plan synthesis carries its plan value");
     assert_eq!(
         plan.shape()
-            .operations
+            .operations()
             .iter()
-            .map(|operation| operation.name.as_str())
+            .map(|operation| operation.name())
             .collect::<Vec<_>>(),
         ["pay"]
     );
@@ -174,11 +174,14 @@ fn a_deterministic_plan_declares_only_its_four_record_fields() {
     let checked =
         check("Int[0, 3]", "", "Reach.length >= 1").expect("the deterministic plan goal checks");
     let plan = checked.plan().expect("a checked plan value");
-    assert!(plan.shape().probability.is_none());
-    let CompositeShape::Record(fields) = plan
+    let facts = checked
+        .plan_facts()
+        .expect("a checked plan carries its facts");
+    assert!(facts.probability().is_none());
+    let CompositeShape::Record(fields) = facts
         .scope()
         .types()
-        .composite(plan.shape().plan.clone())
+        .composite(plan.shape().plan().clone())
         .expect("the generated plan declaration")
         .shape()
     else {
@@ -254,7 +257,7 @@ fn finite_arguments_preserve_types_and_refuse_unbounded_signatures() {
         assert_eq!(fields[0].0, "amount");
         match parameter {
             "Order" => assert!(
-                matches!(&fields[0].1, ValueType::Reference(target) if target == &plan.shape().grammar)
+                matches!(&fields[0].1, ValueType::Reference(target) if target == plan.shape().grammar())
             ),
             _ => assert!(
                 matches!(&fields[0].1, ValueType::Enum(shape) if shape.variants().count() == 2)
@@ -378,19 +381,26 @@ fn mixed_operation_receivers_use_a_sealed_typed_union() {
     .expect("the receiver and optional ordinal are source-readable");
     let plan = checked.plan().unwrap();
     let shape = plan.shape();
+    let facts = checked
+        .plan_facts()
+        .expect("a checked plan carries its facts");
     assert_eq!(
         shape
-            .operations
+            .operations()
             .iter()
-            .map(|operation| operation.name.as_str())
+            .map(|operation| operation.name())
             .collect::<Vec<_>>(),
         ["pay", "idle"],
         "native invocation order remains declaration order"
     );
-    assert!(!shape.operation_enum.declaration.declaration().is_ordered());
+    assert!(!facts
+        .operation_enum()
+        .declaration
+        .declaration()
+        .is_ordered());
     assert_eq!(
-        shape
-            .operation_enum
+        facts
+            .operation_enum()
             .members
             .iter()
             .map(|member| member.case())
@@ -399,10 +409,9 @@ fn mixed_operation_receivers_use_a_sealed_typed_union() {
         "unordered nominal cases use FR141 canonical order"
     );
     let handle = shape
-        .receiver_union
-        .as_ref()
+        .receiver_union()
         .expect("distinct receiver types use a union");
-    let CompositeShape::Union(members) = plan
+    let CompositeShape::Union(members) = facts
         .scope()
         .types()
         .composite(handle.clone())
@@ -412,7 +421,7 @@ fn mixed_operation_receivers_use_a_sealed_typed_union() {
         panic!("receiver union");
     };
     assert_eq!(members.len(), 2);
-    for (member, (expected_type, expected_case)) in members.iter().zip(&shape.receiver_cases) {
+    for (member, (expected_type, expected_case)) in members.iter().zip(shape.receiver_cases()) {
         assert_eq!(member.identifier(), expected_case.as_str());
         assert_eq!(
             member.positions(),
@@ -431,10 +440,10 @@ fn mixed_operation_receivers_use_a_sealed_typed_union() {
         members[0].member().unwrap().declaration(),
         members[1].member().unwrap().declaration()
     );
-    let CompositeShape::Record(fields) = plan
+    let CompositeShape::Record(fields) = facts
         .scope()
         .types()
-        .composite(shape.step.clone())
+        .composite(shape.step().clone())
         .unwrap()
         .shape()
     else {

@@ -8,12 +8,12 @@
 
 #![forbid(unsafe_code)]
 
+use filament_checked::model::probabilistic::{CheckedReward, ProbScheduler};
 use filament_checked::node::NodeKind;
 use filament_exact::{Meter, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::diagnostic::Code;
-use filament_checked::model::probabilistic::{CheckedReward, ProbScheduler};
 use fsl_semantics::check::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;

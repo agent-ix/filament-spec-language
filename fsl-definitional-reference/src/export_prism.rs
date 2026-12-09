@@ -7,13 +7,12 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
 use std::fmt::Write as _;
 
+use filament_checked::model::probabilistic::{
+    Bound, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler, ReachTarget,
+};
 use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::bound::TemporalUpper;
-use filament_checked::model::probabilistic::{
-    Bound, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm,
-    ProbScheduler, ReachTarget,
-};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -56,7 +55,7 @@ fn quantity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<(Quantity<'_>, &Bound, &CheckedPredicate), ReferenceRefusal> {
     const WINDOW: &str = "window other than eventually[0, h] holds(P)";
-    match claim.form() {
+    match &claim.form() {
         ProbForm::Probability { bound, event } => {
             let Event::Formula {
                 formula, horizon, ..
@@ -151,7 +150,7 @@ pub fn export_prism(
     if !claim.fairness().is_empty() {
         return Err(refuse("fairness set"));
     }
-    if !claim.activation().is_each() {
+    if claim.activation().is_each() {
         return Err(refuse("on each activation"));
     }
     let (quantity, bound, target) = quantity(claim)?;
@@ -164,7 +163,7 @@ pub fn export_prism(
         objects,
         operations,
         initial,
-        claim.scheduler(),
+        &claim.scheduler(),
         reward,
     )?;
     let states = explored.states();
@@ -177,7 +176,13 @@ pub fn export_prism(
         .ok_or_else(|| refuse("claim predicate without a source body"))?;
     let mut labelled = Vec::new();
     for (index, state) in states.iter().enumerate() {
-        if evaluate_boolean(graph, body, std::slice::from_ref(instance), state, state)? {
+        if evaluate_boolean(
+            graph,
+            body.root(),
+            std::slice::from_ref(instance),
+            state,
+            state,
+        )? {
             labelled.push(format!("s={index}"));
         }
     }

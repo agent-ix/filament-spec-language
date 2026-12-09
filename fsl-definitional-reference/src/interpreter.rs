@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1051's checked-expression interpreter for finite untimed state clauses.
 
-use filament_checked::model::probabilistic::CheckedRandomParameter;
 use filament_checked::model::timed::CheckedTimedModel;
 use std::collections::BTreeMap;
 
@@ -59,7 +58,7 @@ pub fn measure_mass_at_most(
 /// random-parameter support, binding each support value into `parameter_slot`.
 pub fn checked_support_probability(
     graph: &CheckedGraph,
-    random: &CheckedRandomParameter,
+    random: &filament_checked::model::probabilistic::CheckedRandomParameter,
     parameter_slot: usize,
     locals: &[Value],
     pre_state: &ReferenceFiniteState,
@@ -74,7 +73,7 @@ pub fn checked_support_probability(
         let mut bound = locals.to_vec();
         bound[parameter_slot] = support.value().0.clone();
         if evaluate_boolean(graph, predicate, &bound, pre_state, current_state)? {
-            probability = probability.add(support.probability());
+            probability = probability.add(&support.probability());
         }
     }
     Ok(probability)
@@ -84,7 +83,7 @@ pub fn checked_support_probability(
 /// random-parameter support.
 pub fn checked_support_expected_reward(
     graph: &CheckedGraph,
-    random: &CheckedRandomParameter,
+    random: &filament_checked::model::probabilistic::CheckedRandomParameter,
     parameter_slot: usize,
     locals: &[Value],
     pre_state: &ReferenceFiniteState,
@@ -177,7 +176,8 @@ pub fn checked_random_operation_mdp(
             for (target_index, target) in states.iter().enumerate() {
                 let mut accepted = true;
                 for clause in &postconditions {
-                    accepted &= evaluate_boolean(graph, clause.body().root(), &bound, source, target)?;
+                    accepted &=
+                        evaluate_boolean(graph, clause.body().root(), &bound, source, target)?;
                 }
                 accepted &=
                     operation_frame_allows_transition(graph, operation, &bound, source, target)?;
@@ -196,7 +196,7 @@ pub fn checked_random_operation_mdp(
             let mass = distribution
                 .entry(destination)
                 .or_insert_with(|| Rational::from_integer(filament_exact::Integer::zero()));
-            *mass = mass.add(support.probability());
+            *mass = mass.add(&support.probability());
         }
         if distribution.is_empty() {
             return Err(unsupported("random operation disabled at a finite state"));
@@ -272,7 +272,8 @@ impl ReferenceTransitionGraph {
                 } else {
                     let mut accepted = true;
                     for clause in &postconditions {
-                        accepted &= evaluate_boolean(graph, clause.body().root(), locals, source, target)?;
+                        accepted &=
+                            evaluate_boolean(graph, clause.body().root(), locals, source, target)?;
                     }
                     accepted
                 };

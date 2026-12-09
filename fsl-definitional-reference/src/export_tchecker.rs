@@ -6,7 +6,6 @@
 //! the system cannot state with the model's meaning is refused by name.
 
 use filament_checked::model::state_clause::CheckedStateClause;
-use filament_checked::model::timed::CheckedTimedPredicate;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::CheckedStatePredicateView;
 use filament_checked::model::state_graph::StateGraphFormView;
@@ -15,6 +14,7 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::model::timed::CheckedClockConstraint;
 use filament_checked::model::timed::CheckedTimedModel;
+use filament_checked::model::timed::CheckedTimedPredicate;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -257,7 +257,13 @@ fn is_target(
                 .conditions()
                 .get(&operand.index())
                 .ok_or_else(|| refuse(SHAPE))?;
-            Ok(!evaluate_boolean(graph, condition.root(), locals, state, state)?)
+            Ok(!evaluate_boolean(
+                graph,
+                condition.root(),
+                locals,
+                state,
+                state,
+            )?)
         }
     }
 }
@@ -357,7 +363,8 @@ pub fn export_tchecker(
             for (target, after) in valuations.iter().enumerate() {
                 let mut accepted = operation.written || after.same_valuation(source);
                 for clause in &operation.postconditions {
-                    accepted &= evaluate_boolean(graph, clause.body().root(), locals, source, after)?;
+                    accepted &=
+                        evaluate_boolean(graph, clause.body().root(), locals, source, after)?;
                 }
                 accepted = accepted
                     && operation_frame_allows_transition(

@@ -6,11 +6,10 @@
 use filament_checked::model::state_clause::CheckedStateClause;
 use std::collections::BTreeMap;
 
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::node::NodeKind;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::temporal::StateClauseKind;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::task::ProbabilisticOperation;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -120,7 +119,7 @@ fn identity<'graph>(
             for support in parameter.support() {
                 let mut drawn: Vec<Value> = drawn.clone();
                 drawn.push(support.value().0.clone());
-                longer.push((drawn, probability.mul(support.probability())));
+                longer.push((drawn, probability.mul(&support.probability())));
             }
         }
         if longer.len() > MAX_DRAWS {
@@ -194,7 +193,8 @@ impl Identity<'_> {
             for (target, after) in valuations.iter().enumerate() {
                 let mut accepted = !self.postconditions.is_empty() || after.same_valuation(source);
                 for clause in &self.postconditions {
-                    accepted &= evaluate_boolean(graph, clause.body().root(), &locals, source, after)?;
+                    accepted &=
+                        evaluate_boolean(graph, clause.body().root(), &locals, source, after)?;
                 }
                 accepted = accepted
                     && operation_frame_allows_transition(graph, self.name, &locals, source, after)?;
@@ -336,7 +336,10 @@ impl ReferenceWeightedModel {
 /// uniformly when none has a positive weight; then each enabled identity of
 /// the chosen operation uniformly.
 fn under_workload(
-    weights: &[(ProbabilisticOperation, Rational)],
+    weights: &[(
+        filament_checked::model::task::ProbabilisticOperation,
+        Rational,
+    )],
     identities: &[Identity<'_>],
     steps: &[Step],
 ) -> Result<ReferenceAction, ReferenceRefusal> {

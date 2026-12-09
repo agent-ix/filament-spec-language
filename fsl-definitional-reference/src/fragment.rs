@@ -4,27 +4,25 @@
 //! Every construct is refused unless a rule here admits it, so a construct
 //! the language gains later is refused until the reference defines it.
 
-use filament_checked::model::terminal::TerminalDeclaration;
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::{BoundedMeasure, Event, ProbForm, ReachTarget};
 use filament_checked::model::state_graph::CheckedStatePredicateView;
 use filament_checked::model::state_graph::StateGraphFormView;
+use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedFormula;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
+use filament_checked::model::terminal::TerminalDeclaration;
 use filament_checked::model::timed::CheckedTimedModel;
-use filament_checked::model::probabilistic::DelayDistribution;
-use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::node::{Arithmetic, Connective, NodeKind};
+use filament_checked::CheckedNode;
 use filament_contract_model::CheckedFrameModification;
 use filament_exact::{Presence, Value};
 use filament_semantic_value::temporal::StateClauseKind;
-use filament_checked::model::probabilistic::{
-    BoundedMeasure, CheckedPredicate, Event, ProbForm, ReachTarget,
-};
 use fsl_semantics::check::HybridTerm;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
-use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -289,16 +287,16 @@ fn probabilistic(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
     }
     for claim in model.claims() {
         if matches!(claim.form(), ProbForm::Quantile { .. }) {
-            validate_quantile_scheduler(&scheduler_quantifier(claim.scheduler()))?;
+            validate_quantile_scheduler(&scheduler_quantifier(&claim.scheduler()))?;
         }
         if !claim.fairness().is_empty() {
             return Err(refuse("fairness constraint on a probabilistic claim"));
         }
-        if !claim.activation().is_each() {
+        if claim.activation().is_each() {
             return Err(refuse("on-each activation"));
         }
         let mut predicates = Vec::new();
-        match claim.form() {
+        match &claim.form() {
             ProbForm::Probability { event, .. } => match event {
                 Event::Formula {
                     formula: checked, ..
@@ -311,7 +309,7 @@ fn probabilistic(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
                 Event::Compare { measure, .. } => measured(measure, &mut predicates),
             },
             ProbForm::Quantile { measure, .. } => measured(measure, &mut predicates),
-            ProbForm::MeanOfFraction { fraction, .. } => predicates.push(fraction.predicate()),
+            ProbForm::MeanOfFraction { fraction, .. } => predicates.push(&fraction.predicate()),
             ProbForm::LongRunFraction { predicate, .. } => predicates.push(predicate),
             ProbForm::Reach { target, .. } => match target {
                 ReachTarget::Eventually(one) | ReachTarget::Always(one) => predicates.push(one),
@@ -326,7 +324,7 @@ fn probabilistic(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
                 .body()
                 .map(|body| body.root())
                 .ok_or_else(|| refuse("claim predicate without a source body"))?;
-            expression(body, Position::Combination)?;
+            expression(body.root(), Position::Combination)?;
         }
     }
     Ok(())
@@ -334,7 +332,7 @@ fn probabilistic(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
 
 fn measured<'a>(
     measure: &'a BoundedMeasure,
-    predicates: &mut Vec<&'a CheckedPredicate>,
+    predicates: &mut Vec<&'a filament_checked::model::probabilistic::CheckedPredicate>,
 ) {
     match measure {
         BoundedMeasure::Accumulate { from, until, .. }
@@ -342,7 +340,7 @@ fn measured<'a>(
         | BoundedMeasure::Elapsed { from, until, .. } => {
             predicates.extend([from.as_ref(), until.as_ref()]);
         }
-        BoundedMeasure::Fraction(fraction) => predicates.push(fraction.predicate()),
+        BoundedMeasure::Fraction(fraction) => predicates.push(&fraction.predicate()),
     }
 }
 
