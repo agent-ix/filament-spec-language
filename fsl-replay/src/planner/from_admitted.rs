@@ -19,9 +19,7 @@ use fsl_package::{
 use fsl_semantics::check::wire_id::{
     StructuralKeyMaterializationError, StructuralKeys, WireIdError,
 };
-use fsl_semantics::check::{
-    CompositionGraphRefusal, CompositionRule, PackageClauseForm, PackagePropertyRefusal,
-};
+use fsl_semantics::check::{CompositionGraphRefusal, CompositionRule, PackageClauseForm, PackagePropertyRefusal};
 use ix_trace_rs::implements;
 
 use super::composition_graph::{composition_cycle_rows, CompositionCycleRefusal, CompositionEdge};

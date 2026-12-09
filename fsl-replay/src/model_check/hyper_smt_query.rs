@@ -14,7 +14,7 @@ use fsl_eval::smt::{
     encode_hyper_script, HyperScriptRequest, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
     SmtQueryKind,
 };
-use fsl_semantics::check::CheckedHyperClause;
+use filament_checked::model::hyper::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use crate::model_check::subject_identity::SubjectIdentity;
@@ -116,7 +116,7 @@ impl HyperProductIdentity {
         let no_identity = || Refusal::ProductIdentity {
             clause: clause.name().to_owned(),
         };
-        let occurrence = clause.assembled_occurrence().ok_or_else(no_identity)?;
+        let occurrence = clause.occurrence().ok_or_else(no_identity)?;
         let subjects = request
             .subjects
             .iter()
@@ -126,7 +126,7 @@ impl HyperProductIdentity {
             .graph()
             .hyper_clauses()
             .iter()
-            .any(|declared| declared.assembled_occurrence() == Some(occurrence))
+            .any(|declared| declared.occurrence() == Some(occurrence))
         {
             return Err(no_identity().into());
         }
@@ -225,21 +225,21 @@ fn check_instance(
         let slot = clause
             .aliases()
             .iter()
-            .position(|alias| *alias == parameter.alias)
+            .position(|alias| *alias == parameter.alias())
             .ok_or_else(|| SmtEncodingRefusal::fault("a parameter names an alias of the clause"))?;
         let Some(subject) = subjects.get(slot) else {
-            return Err(binding(&parameter.name).into());
+            return Err(binding(&parameter.name()).into());
         };
         let Some((name, key)) = instance.get(index) else {
-            return Err(binding(&parameter.name).into());
+            return Err(binding(&parameter.name()).into());
         };
-        if *name != parameter.name {
-            return Err(binding(&parameter.name).into());
+        if *name != parameter.name() {
+            return Err(binding(&parameter.name()).into());
         }
         let listed = match ModelSystem::new(subject.simulation.clone()) {
             Ok(system) => system
-                .hyper_bindable(&parameter.object)
-                .map_err(|_| binding(&parameter.name))?
+                .hyper_bindable(&parameter.object())
+                .map_err(|_| binding(&parameter.name()))?
                 .into_iter()
                 .map(|instance| instance.key)
                 .collect::<BTreeSet<_>>(),
@@ -251,7 +251,7 @@ fn check_instance(
                 .collect(),
         };
         if !listed.contains(key) {
-            return Err(binding(&parameter.name).into());
+            return Err(binding(&parameter.name()).into());
         }
     }
     if instance.len() > clause.parameters().len() {

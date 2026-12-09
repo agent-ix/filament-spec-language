@@ -6,9 +6,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Integer, Rational};
-use fsl_semantics::check::{
-    CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridActivation, HybridClock, HybridHorizon,
-};
+use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridActivation, HybridClock, HybridHorizon};
 use ix_trace_rs::implements;
 
 use super::super::expand::Exp;

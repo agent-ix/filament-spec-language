@@ -861,14 +861,14 @@ fn refuse_unscoped_reads(item: &ModelCheckItem<'_>, bounds: Bounds) -> Result<()
     if let Some(index) = letters.captured_reads().into_iter().find(|index| {
         clause
             .captures()
-            .nth(*index)
+            .get(*index)
             .is_none_or(|(_, ty)| !captures::keyable(ty))
             || clause.property_form()
                 == Some(filament_semantic_value::fairness::PropertyForm::Liveness)
     }) {
         let capture = clause
             .captures()
-            .nth(index)
+            .get(index)
             .map(|(name, _)| name.to_owned())
             .ok_or_else(|| fault("a-read-capture-is-declared"))?;
         return Err(ClosureRefusal::CaptureRead {

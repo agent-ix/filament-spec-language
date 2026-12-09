@@ -2854,7 +2854,7 @@ fn run_temporal_meter(
         };
         let binding = LedgerBinding {
             package: package_identity.identity.clone(),
-            clause: node.identity(),
+            clause: node.identity().clone(),
             occurrence: node.claim().ordinal(),
             clock: clause.clock().to_owned(),
             profile: clause.profile().identity().to_owned(),
@@ -3942,7 +3942,7 @@ pub(super) fn decisive_over(
     let named = fsl_eval::value::HoldsAtom::of_source(node, atom.atom)
         .ok_or_else(|| fault("decisive-atom-is-a-formula-use"))?;
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        node.identity(),
+        node.identity().clone(),
         node.claim().clone(),
     );
     let evaluation = fsl_eval::value::evaluate_holds_traced_at_claim(
@@ -3974,7 +3974,9 @@ pub(super) fn decisive_over(
         }
     }
     let (condition, _) = node
-        .condition(source_atom)
+        .conditions()
+            .get(&source_atom.index())
+            .map(|(body, slots)| (body.root(), *slots))
         .ok_or_else(|| fault("decisive-atom-has-a-condition"))?;
     let stop = crate::witness::decisive_stop(condition, &evaluation)
         .map_err(|internal| Box::new(ClauseDisposition::EvaluateFault(internal)))?;
@@ -4171,16 +4173,10 @@ fn atom_classes(
             if !matches!(nodes.get(index), Some(FormulaNode::Holds { .. })) {
                 return index;
             }
-            let key = node.formula_node_key(
-                filament_checked::model::temporal::FormulaNodeId::from_arena_index(index),
-            );
+            let key = node.formula_nodes().get(index);
             key.and_then(|key| {
                 (0..index).find(|earlier| {
-                    node.formula_node_key(
-                        filament_checked::model::temporal::FormulaNodeId::from_arena_index(
-                            *earlier,
-                        ),
-                    ) == Some(key)
+                    node.formula_nodes().get(*earlier) == Some(key)
                 })
             })
             .unwrap_or(index)
@@ -4195,7 +4191,7 @@ pub(super) fn clause_source_ref(
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> Option<fsl_foundation::source::provenance::RawSourceRef> {
     let graph = package.graph();
-    let location = graph.occurrence(node.identity(), node.claim())?;
+    let location = graph.occurrence(node.identity().clone(), node.claim())?;
     Some(graph.region(location)?.source().clone())
 }
 

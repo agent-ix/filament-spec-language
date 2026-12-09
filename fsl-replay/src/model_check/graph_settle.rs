@@ -18,7 +18,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_package::TemporalClockSelection;
-use fsl_semantics::check::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use ix_trace_rs::implements;
 
 use crate::certificate::closure::TemporalCertificateCheck;

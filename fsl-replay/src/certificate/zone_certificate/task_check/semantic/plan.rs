@@ -29,7 +29,7 @@ pub(in super::super) fn select<'a>(
         .input()
         .source_package()
         .ok_or(TaskProductPlanRefusal::MissingTaskSet)?;
-    let declarations = package.graph().evaluator_task_sets();
+    let declarations = package.graph().task_sets();
     for candidate in declarations.claims() {
         funding::spend(
             funding,
@@ -49,7 +49,7 @@ pub(in super::super) fn select<'a>(
             candidate.name() == authored.name()
                 && candidate.task_set() == authored.task_set()
                 && candidate.occurrence() == authored.occurrence()
-                && candidate.node() == authored.node_id()
+                && candidate.node() == authored.node()
         })
         .ok_or(TaskProductPlanRefusal::MissingClaim)?;
     for candidate in declarations.task_sets() {

@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use filament_exact::{Cancel, ScalarLimits, ValueType};
 use fsl_eval::hyper::ParameterBinding;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_semantics::check::CheckedHyperClause;
+use filament_checked::model::hyper::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use crate::certificate::subject::{CheckedProductSubject, SubjectPackage};
@@ -81,7 +81,7 @@ pub(crate) fn hyper_clause<'a>(
                 .graph()
                 .hyper_clauses()
                 .iter()
-                .find(|clause| clause.assembled_occurrence() == Some(&request.claim))
+                .find(|clause| clause.occurrence() == Some(&request.claim))
                 .ok_or_else(|| shape_error("claim does not select a checked hyper clause"))?,
         ),
         SubjectPackage::Package(owner) => Cow::Owned(
@@ -157,7 +157,7 @@ fn read_instance<T>(
     let systems = clause
         .quantifiers()
         .iter()
-        .map(|quantifier| Ok(&owned[slot(quantifier.alias.as_str())?]))
+        .map(|quantifier| Ok(&owned[slot(quantifier.model_alias())?]))
         .collect::<Result<Vec<_>, ReplayRefusal>>()?;
     if named.len() != clause.parameters().len() {
         return Err(shape_error(
@@ -169,9 +169,9 @@ fn read_instance<T>(
         .iter()
         .map(|parameter| {
             Ok((
-                &parameter.name,
-                &parameter.object,
-                &owned[slot(parameter.alias.as_str())?],
+                &parameter.name(),
+                &parameter.object(),
+                &owned[slot(parameter.alias())?],
             ))
         })
         .collect::<Result<Vec<_>, ReplayRefusal>>()?;

@@ -64,7 +64,7 @@ pub(crate) fn clause_from_source(
         &clause,
         occurrence,
         binding,
-        fsl_semantics::source::temporal_property_form(node),
+        node.clause().property_form(),
     )
 }
 

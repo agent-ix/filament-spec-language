@@ -301,7 +301,7 @@ impl<'p> ValueTarget<'p> {
         };
         let graph = package.graph();
         let function = graph.callable(&self.name.render_dotted())?;
-        let state = graph.function_by_identity(function.identity())?;
+        let state = graph.function_by_identity(function.identity().clone())?;
         Some((graph, state.body()))
     }
 

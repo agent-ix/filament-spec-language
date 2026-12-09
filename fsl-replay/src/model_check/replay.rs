@@ -2085,7 +2085,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
             .temporal_clauses()
             .iter()
             .find(|node| {
-                node.identity() == *envelope.clause_node()
+                node.identity() == envelope.clause_node()
                     && node.claim() == envelope.occurrence_key().origin()
             })
             .or_else(|| {
@@ -2093,20 +2093,20 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
                     .graph()
                     .temporal_clauses()
                     .iter()
-                    .find(|node| node.identity() == *envelope.clause_node())
+                    .find(|node| node.identity() == envelope.clause_node())
             })
             .ok_or_else(|| {
                 refused(ModelTraceRefusal::UnknownTemporalClause {
                     clause_node: envelope.clause_node().clone(),
                 })
             })?;
-        let expected_key = OccurrenceKey::new(node.identity(), node.claim().clone());
+        let expected_key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
         if envelope.clause_node() != &node.identity() || envelope.occurrence_key() != &expected_key
         {
             return Err(refused(ModelTraceRefusal::ItemIdentity {
                 clause_node: envelope.clause_node().clone(),
                 occurrence_key: Box::new(envelope.occurrence_key().clone()),
-                expected_node: node.identity(),
+                expected_node: node.identity().clone(),
                 expected_key: Box::new(expected_key),
             }));
         }
@@ -3208,7 +3208,7 @@ fn names_task_product_item(package: &CheckedPackage, occurrence: &OccurrenceKey)
         matches!(
             claim.claim(),
             filament_checked::model::task::ScheduleClaim::Schedulable(_)
-        ) && claim.occurrence().as_ref() == Some(occurrence)
+        ) && fsl_semantics::source::schedule_claim_occurrence(claim).as_ref() == Some(occurrence)
             && task_sets.task_set_of(claim).is_some_and(|set| {
                 task_sets
                     .releases()
@@ -3380,7 +3380,7 @@ fn resolve_item<'p, T: SubjectTransition>(
         .temporal_clauses()
         .iter()
         .find(|candidate| {
-            candidate.identity() == *item_node && candidate.claim() == item_occurrence.origin()
+            candidate.identity() == item_node && candidate.claim() == item_occurrence.origin()
         })
         // Structurally equal clauses share a node: the whole key names the
         // declaration, and a node whose occurrence is not declared still
@@ -3390,7 +3390,7 @@ fn resolve_item<'p, T: SubjectTransition>(
                 .graph()
                 .temporal_clauses()
                 .iter()
-                .find(|candidate| candidate.identity() == *item_node)
+                .find(|candidate| candidate.identity() == item_node)
         });
     let Some(found) = found else {
         return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
@@ -3447,16 +3447,16 @@ fn resolve_invariant<'p, P: FamilyPayload>(
         .graph()
         .state_clauses()
         .iter()
-        .find(|clause| clause.is_invariant() && clause.identity() == *envelope.clause_node())
+        .find(|clause| clause.is_invariant() && clause.identity() == envelope.clause_node())
     else {
         return Ok(None);
     };
-    let expected = OccurrenceKey::new(clause.identity(), clause.claim().clone());
+    let expected = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     if expected != *envelope.occurrence_key() {
         return Err(refused(ModelTraceRefusal::ItemIdentity {
             clause_node: envelope.clause_node().clone(),
             occurrence_key: Box::new(envelope.occurrence_key().clone()),
-            expected_node: clause.identity(),
+            expected_node: clause.identity().clone(),
             expected_key: Box::new(expected),
         }));
     }
@@ -3611,7 +3611,7 @@ fn own_clause_letters<'s, 'p>(
                 .graph()
                 .temporal_clauses()
                 .iter()
-                .find(|node| node.identity() == *claim.node() && node.claim() == claim.origin())
+                .find(|node| node.identity() == claim.node() && node.claim() == claim.origin())
                 .ok_or_else(|| {
                     refused(ModelTraceRefusal::UnknownTemporalClause {
                         clause_node: claim.node().clone(),

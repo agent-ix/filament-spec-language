@@ -3855,7 +3855,7 @@ fn select(
     })?;
     Ok(Selected {
         name,
-        identity: callable.identity(),
+        identity: callable.identity().clone(),
         parameters,
         parameter_names,
         types,

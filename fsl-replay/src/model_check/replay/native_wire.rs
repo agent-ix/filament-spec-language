@@ -194,7 +194,7 @@ pub fn replay_model_wire(
             .graph()
             .temporal_clauses()
             .iter()
-            .any(|candidate| candidate.identity() == *item.node());
+            .any(|candidate| candidate.identity() == item.node());
         if !authored {
             shell.kind = CounterexampleKind::Deadlock;
         }

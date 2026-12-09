@@ -659,7 +659,7 @@ pub(crate) fn invariant_root(
         })
         .map(|found| {
             filament_semantic_value::provenance::OccurrenceKey::new(
-                found.identity(),
+                found.identity().clone(),
                 found.claim().clone(),
             )
         })

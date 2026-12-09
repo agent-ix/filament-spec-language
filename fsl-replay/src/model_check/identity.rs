@@ -27,7 +27,8 @@ use fsl_package::{
     ClauseRootUnresolved, EmissionGraph, EmissionIdentity, EmissionIdentityKind, EmitRefusal,
     ImportViewRefusal, TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
 };
-use fsl_semantics::check::{CheckedHyperClause, CheckedStateGraphClaim};
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -199,7 +200,7 @@ impl ClauseIdentity {
         if temporal_clause_has_reference_literal(package.graph(), node) {
             return Ok(Self {
                 occurrence: triple,
-                over: Some(node.over()),
+                over: Some(node.over().clone()),
                 captures: node
                     .capture_parameters()
                     .iter()
@@ -565,12 +566,12 @@ impl HyperIdentity {
             .iter()
             .find(|candidate| {
                 candidate.name() == clause.name()
-                    && candidate.assembled_occurrence() == clause.assembled_occurrence()
+                    && candidate.occurrence() == clause.occurrence()
             })
             .ok_or_else(|| ClauseRootRefusal::Undeclared {
                 name: clause.name().to_owned(),
             })?;
-        let occurrence = assembled.assembled_occurrence().cloned().ok_or_else(|| {
+        let occurrence = assembled.occurrence().cloned().ok_or_else(|| {
             ClauseRootRefusal::Undeclared {
                 name: clause.name().to_owned(),
             }
@@ -632,9 +633,11 @@ fn temporal_clause_has_reference_literal(
         let Some(atom) = formula.node_id(index) else {
             return false;
         };
-        node.condition(atom)
+        node.conditions()
+            .get(&atom.index())
+            .map(|(body, slots)| (body.root(), *slots))
             .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
-            || node.aggregate_conditions(atom).is_some_and(|conditions| {
+            || node.aggregates().get(&atom.index()).map(|aggregate| aggregate.read()).is_some_and(|conditions| {
                 [conditions.value, conditions.filter, conditions.predicate]
                     .into_iter()
                     .flatten()
@@ -647,7 +650,7 @@ fn temporal_clause_has_reference_literal(
             .guard()
             .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
         || (0..clause.captures().len()).any(|index| {
-            node.capture(index)
+            node.captures().get(index).map(|(body, slots)| (body.root(), *slots))
                 .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
         })
 }

@@ -50,7 +50,8 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances, PredicateReading, TerminalClass,
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, StateKeySet, TransitionSystem};
-use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole};
+use fsl_semantics::check::{PredicateRole};
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 
 use crate::certificate::check::{
     admit, expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,
@@ -154,7 +155,7 @@ fn bound_over(
         (None, None) => Ok(None),
         (Some(parameter), Some(reference)) => {
             let instances = system
-                .claim_instances(&ValueType::Reference(parameter.object.clone()))
+                .claim_instances(&ValueType::Reference(parameter.object().clone()))
                 .map_err(|refusal| match refusal {
                     NoClaimInstances::NotSimulated(refusal) => {
                         ClosureRefusal::from_not_simulated(refusal)
@@ -164,7 +165,7 @@ fn bound_over(
                 })?;
             for instance in instances.as_slice() {
                 let bound = system
-                    .written_reference(parameter.object.clone(), instance)
+                    .written_reference(parameter.object().clone(), instance)
                     .map_err(ClosureRefusal::Fault)?;
                 if bound == *reference {
                     return Ok(Some(bound));

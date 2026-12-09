@@ -623,10 +623,10 @@ impl TemporalValuation {
             ) {
                 continue;
             }
-            if let Some((condition, _)) = node.condition(atom) {
-                checked_conditions.push((atom, condition.body().clone()));
+            if let Some((body, _)) = node.conditions().get(&atom.index()) {
+                checked_conditions.push((atom, body.clone()));
             }
-            if let Some(key) = node.formula_node_key(atom) {
+            if let Some(key) = node.formula_nodes().get(atom.index()) {
                 atom_identities.insert(atom, key.clone());
             }
         }
@@ -634,10 +634,8 @@ impl TemporalValuation {
             .iter()
             .map(|(_, body)| body.root())
             .collect::<Vec<_>>();
-        for index in clause.aggregates().keys() {
-            if let Some(parts) = node.aggregate_conditions(
-                filament_checked::model::temporal::FormulaNodeId::from_arena_index(*index),
-            ) {
+        for index in node.aggregates().keys() {
+            if let Some(parts) = node.aggregates().get(index).map(|aggregate| aggregate.read()) {
                 roots.extend(
                     [parts.value, parts.filter, parts.predicate]
                         .into_iter()
@@ -1895,7 +1893,7 @@ fn temporal_claim(package: &fsl_package::CheckedPackage, name: &str) -> Option<O
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)
-        .map(|node| OccurrenceKey::new(node.identity(), node.claim().clone()))
+        .map(|node| OccurrenceKey::new(node.identity().clone(), node.claim().clone()))
 }
 
 impl ClauseRunReport {
@@ -2075,9 +2073,9 @@ pub(crate) fn admit_clause_observations(
     observation_limits: ObservationLimits,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let clause_facts = ClauseFacts {
-        identity: clause.identity(),
+        identity: clause.identity().clone(),
         kind: clause.kind(),
-        context: clause.context(),
+        context: clause.context().clone(),
         operation: clause.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
             declaration: operation.declaration().clone(),
@@ -3138,7 +3136,7 @@ pub fn run_bare_value_invariants(
 pub fn run_value_invariants<'m>(
     model_selections: impl Into<fsl_semantics::model::observation::ModelSelections<'m>>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    operations: &fsl_semantics::model::operation::OperationTable,
+    operations: &filament_checked::model::operation::OperationTable,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     request: ValueInvariantsBatchRequest,

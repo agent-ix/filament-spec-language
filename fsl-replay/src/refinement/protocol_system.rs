@@ -218,7 +218,7 @@ impl<'a> AbstractProtocolSystem<'a> {
             };
             required_temporal_fairness.extend(clause.clause().fairness().iter().cloned().map(
                 |constraint| RequiredTemporalFairness {
-                    clause: clause.identity(),
+                    clause: clause.identity().clone(),
                     constraint,
                 },
             ));

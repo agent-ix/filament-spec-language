@@ -8,7 +8,7 @@
 use filament_checked::model::state_graph::StateGraphFormView;
 use fsl_foundation::diagnostic::CatalogCode;
 use fsl_foundation::Span;
-use fsl_semantics::check::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 

@@ -27,9 +27,8 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, Popul
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    check_clauses, check_hyper_clauses, CheckedHyper, CheckedHyperClause, PackageDeclarations,
-};
+use fsl_semantics::check::{check_clauses, check_hyper_clauses, CheckedHyper, PackageDeclarations};
+use filament_checked::model::hyper::CheckedHyperClause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
