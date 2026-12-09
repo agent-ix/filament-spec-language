@@ -5,10 +5,11 @@ mod binding;
 mod result;
 
 use super::super::{CommandRunLimits, RequestOverrides, Result, RunCause, RunResult};
-use fsl_export::evidence::{artifact, replay, tlc, Assembled};
+use fsl_export::evidence::artifact;
+#[cfg(test)]
+use fsl_export::evidence::{replay, tlc, Assembled};
 use ix_trace_rs::implements;
 use serde_json::Value;
-use sha2::Digest;
 use std::path::Path;
 
 /// Every member of `export_evidence`; `trace` and `export` are optional.
@@ -21,22 +22,37 @@ const MEMBERS: [&str; 6] = [
     "export",
 ];
 
-struct SettleContext<'a> {
-    member: &'a Value,
-    assembled: &'a Assembled,
-    input: &'a std::collections::BTreeMap<String, Vec<u8>>,
-    tool: &'a fsl_export::tools::Probed,
-    sandbox: &'a fsl_export::tools::Sandbox,
-    budget: &'a mut fsl_export::tools::EvidenceBudget,
-    versions: &'a Value,
-    limits: fsl_replay::spine::EvidenceLimits,
-}
-
 fn refuse(member: &str, cause: &'static str, reason: impl Into<String>) -> RunCause {
     RunCause::ExportRequest {
         path: format!("/export_evidence{member}"),
         cause,
         reason: reason.into(),
+    }
+}
+
+fn settlement_error(error: fsl_export::evidence::settle::SettlementError) -> RunCause {
+    use fsl_export::evidence::settle::SettlementError;
+
+    match error {
+        SettlementError::ExportRequest {
+            member,
+            cause,
+            reason,
+        } => RunCause::ExportRequest {
+            path: format!("/export_evidence{member}"),
+            cause,
+            reason,
+        },
+        SettlementError::ExportMapper { construct, reason } => {
+            RunCause::ExportMapper { construct, reason }
+        }
+        SettlementError::NativeConstruction {
+            requested,
+            location,
+        } => RunCause::NativeConstruction {
+            requested,
+            location,
+        },
     }
 }
 
@@ -49,80 +65,6 @@ fn package_member(body: &serde_json::Map<String, Value>) -> Result<&Value> {
         return Err(refuse("/package", "wrong-value-kind", "expected an object"));
     }
     Ok(package)
-}
-
-/// Decode and natively replay a TLC trace before projecting it to a result.
-#[implements("FR-1022-AC-18", "FR-1022-AC-22")]
-#[implements("FR-262-AC-14")]
-fn settle_trace(
-    member: &Value,
-    assembled: &Assembled,
-    trace: &[u8],
-    versions: &Value,
-) -> Result<RunResult> {
-    let text = assembled.export["target_text"].as_str().unwrap_or_default();
-    let name_map = assembled.export["name_map"]
-        .as_array()
-        .map_or(&[][..], Vec::as_slice);
-    match tlc::decode_trace(trace, text, name_map) {
-        Ok(decoded) => settle_reproduction(
-            member,
-            assembled,
-            replay::reproduces(
-                assembled,
-                &decoded,
-                member["obligation"].as_str().unwrap_or_default(),
-            ),
-            &decoded,
-            versions,
-        ),
-        Err(error) => Ok(result::inconclusive(
-            member,
-            assembled,
-            &format!(
-                "TLC trace did not decode through the export name map: {}",
-                error.0
-            ),
-            versions,
-        )),
-    }
-}
-
-/// Settle the original native replay result before rendering semantic evidence.
-#[implements("FR-1022-AC-18", "FR-1022-AC-22", "FR-262-AC-14")]
-fn settle_reproduction(
-    member: &Value,
-    assembled: &Assembled,
-    reproduction: std::result::Result<
-        std::result::Result<(), replay::ReplayMismatch>,
-        fsl_eval::simulation::ExpansionStop,
-    >,
-    decoded: &tlc::Trace,
-    versions: &Value,
-) -> Result<RunResult> {
-    let reason = match reproduction {
-        Ok(Ok(())) => return Ok(result::refuted(member, assembled, versions)),
-        Ok(Err(reason)) => reason,
-        Err(stop) => {
-            if let Some(requested) = stop.allocation_requested {
-                return Err(RunCause::NativeConstruction {
-                    requested,
-                    location: None,
-                });
-            }
-            replay::ReplayMismatch::ExpansionRefused
-        }
-    };
-    Ok(result::inconclusive(
-        member,
-        assembled,
-        &format!(
-            "TLC trace with {} states and {} actions did not replay natively: {reason}",
-            decoded.states.len(),
-            decoded.actions.len()
-        ),
-        versions,
-    ))
 }
 
 /// Validate and bind the evidence input, then admit its files and settle the
@@ -424,549 +366,31 @@ fn run_with_host(
             inputs.insert(name.to_owned(), bytes);
         }
     }
+    let context = fsl_export::evidence::settle::SettleContext {
+        member,
+        assembled: &assembled,
+        input: &inputs,
+        tool: &probed,
+        sandbox: &sandbox,
+        budget: &mut budget,
+        versions: &versions,
+        limits: evidence_limits,
+        mapper_version: env!("CARGO_PKG_VERSION"),
+        checker_tool: checker_probed.as_ref(),
+        sandbox_tool: sandbox_probed.as_ref(),
+        host,
+    };
     match selected {
-        fsl_export::tools::Tool::Tlc => settle_tlc(SettleContext {
-            member,
-            assembled: &assembled,
-            input: &inputs,
-            tool: &probed,
-            sandbox: &sandbox,
-            budget: &mut budget,
-            versions: &versions,
-            limits: evidence_limits,
-        }),
-        fsl_export::tools::Tool::Lean => settle_lean(
-            SettleContext {
-                member,
-                assembled: &assembled,
-                input: &inputs,
-                tool: &probed,
-                sandbox: &sandbox,
-                budget: &mut budget,
-                versions: &versions,
-                limits: evidence_limits,
-            },
-            checker_probed.as_ref(),
-            sandbox_probed.as_ref(),
-            host,
-        ),
+        fsl_export::tools::Tool::Tlc => fsl_export::evidence::settle::settle_tlc(context)
+            .map(result::command_result)
+            .map_err(settlement_error),
+        fsl_export::tools::Tool::Lean => fsl_export::evidence::settle::settle_lean(context)
+            .map(result::command_result)
+            .map_err(settlement_error),
         fsl_export::tools::Tool::Lean4Checker | fsl_export::tools::Tool::Bubblewrap => {
             unreachable!("only selected evidence backends are settled")
         }
     }
-}
-
-#[implements(
-    "FR-1022-AC-16",
-    "FR-1022-AC-17",
-    "FR-1022-AC-19",
-    "FR-1022-AC-20",
-    "FR-1022-AC-22"
-)]
-fn settle_tlc(context: SettleContext<'_>) -> Result<RunResult> {
-    let SettleContext {
-        member,
-        assembled,
-        input,
-        tool,
-        sandbox,
-        budget,
-        versions,
-        limits,
-    } = context;
-    let artifact = input.get("artifact").cloned().ok_or_else(|| {
-        refuse(
-            "/artifact",
-            "invalid-value",
-            "configuration was not admitted",
-        )
-    })?;
-    let parsed = tlc::Config::parse(&artifact)
-        .map_err(|error| refuse("/artifact", "invalid-value", error.0))?;
-    let obligation = member["obligation"].as_str().unwrap_or_default();
-    let check = fsl_export::mangle("c_", obligation);
-    let (config, bounded) = parsed
-        .regenerate(&check)
-        .map_err(|error| refuse("/artifact", "invalid-value", error.0))?;
-    let target_text = assembled.export["target_text"].as_str().unwrap_or_default();
-    let module = target_text
-        .lines()
-        .next()
-        .and_then(|line| line.strip_prefix("---- MODULE "))
-        .and_then(|line| line.strip_suffix(" ----"))
-        .filter(|name| {
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        })
-        .ok_or_else(|| RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: "the re-derived TLA+ module has no safe module identity".to_owned(),
-        })?;
-    std::fs::write(sandbox.path().join(format!("{module}.tla")), target_text).map_err(|error| {
-        refuse(
-            "/artifact",
-            "invalid-value",
-            format!("cannot stage mapped module: {error}"),
-        )
-    })?;
-    std::fs::write(sandbox.path().join(format!("{module}.cfg")), config).map_err(|error| {
-        refuse(
-            "/artifact",
-            "invalid-value",
-            format!("cannot stage regenerated configuration: {error}"),
-        )
-    })?;
-    let args = [
-        std::ffi::OsString::from("-workers"),
-        std::ffi::OsString::from("1"),
-        std::ffi::OsString::from("-dumpTrace"),
-        std::ffi::OsString::from("json"),
-        std::ffi::OsString::from("counterexample.json"),
-        std::ffi::OsString::from("-config"),
-        std::ffi::OsString::from(format!("{module}.cfg")),
-        std::ffi::OsString::from(format!("{module}.tla")),
-    ];
-    match budget.run(tool, &args, sandbox) {
-        fsl_export::tools::RunEnd::WallExceeded => Ok(result::incomplete(
-            member,
-            assembled,
-            "export_evidence.max_wall_time",
-            limits.max_wall_time,
-            versions,
-        )),
-        fsl_export::tools::RunEnd::MemoryExceeded => Ok(result::incomplete(
-            member,
-            assembled,
-            "export_evidence.max_memory",
-            limits.max_memory,
-            versions,
-        )),
-        fsl_export::tools::RunEnd::OutputExceeded => Ok(result::incomplete(
-            member,
-            assembled,
-            "export_evidence.max_output",
-            limits.max_output,
-            versions,
-        )),
-        fsl_export::tools::RunEnd::Exited {
-            code: Some(0),
-            stdout,
-            stderr,
-        } => {
-            let report = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&stdout),
-                String::from_utf8_lossy(&stderr)
-            );
-            if report.contains("Error:")
-                || fsl_export::tools::tlc_distinct_states(&report).is_none()
-            {
-                Ok(result::failed(
-                    member,
-                    assembled,
-                    "tlc",
-                    "TLC returned an error after its version probe",
-                    versions,
-                ))
-            } else {
-                Ok(result::proved(member, assembled, &bounded, versions))
-            }
-        }
-        fsl_export::tools::RunEnd::Exited {
-            code: Some(code),
-            stdout,
-            stderr,
-        } => {
-            let report = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&stdout),
-                String::from_utf8_lossy(&stderr)
-            );
-            if report.contains(" is violated.") {
-                let trace = match input.get("trace").cloned() {
-                    Some(trace) => Some(trace),
-                    None => match artifact::read(
-                        sandbox.path(),
-                        "counterexample.json",
-                        limits.max_artifact,
-                    ) {
-                        Ok(trace) => Some(trace),
-                        Err(artifact::AdmissionError::Limit(_)) => {
-                            return Ok(result::incomplete(
-                                member,
-                                assembled,
-                                "export_evidence.max_artifact",
-                                limits.max_artifact,
-                                versions,
-                            ));
-                        }
-                        Err(_) => None,
-                    },
-                };
-                match trace {
-                    Some(trace) => settle_trace(member, assembled, &trace, versions),
-                    None => Ok(result::inconclusive(
-                        member,
-                        assembled,
-                        "TLC reported a violation but produced no admitted JSON trace",
-                        versions,
-                    )),
-                }
-            } else {
-                Ok(result::failed(
-                    member,
-                    assembled,
-                    "tlc",
-                    &format!("TLC exited {code}"),
-                    versions,
-                ))
-            }
-        }
-        fsl_export::tools::RunEnd::Exited { code: None, .. } => Ok(result::failed(
-            member,
-            assembled,
-            "tlc",
-            "TLC could not be started after its version probe",
-            versions,
-        )),
-    }
-}
-
-#[implements(
-    "FR-1022-AC-1",
-    "FR-1022-AC-10",
-    "FR-1022-AC-11",
-    "FR-1022-AC-12",
-    "FR-1022-AC-13",
-    "FR-1022-AC-14",
-    "FR-1022-AC-19",
-    "FR-1022-AC-20",
-    "FR-1022-AC-22"
-)]
-fn settle_lean(
-    context: SettleContext<'_>,
-    checker_tool: Option<&fsl_export::tools::Probed>,
-    sandbox_tool: Option<&fsl_export::tools::Probed>,
-    host: &fsl_export::tools::HostTools,
-) -> Result<RunResult> {
-    let SettleContext {
-        member,
-        assembled,
-        input,
-        tool,
-        sandbox,
-        budget,
-        versions,
-        limits,
-    } = context;
-    let Some(checker_tool) = checker_tool else {
-        return Err(RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: "the admitted Lean route has no probed lean4checker".to_owned(),
-        });
-    };
-    let Some(sandbox_tool) = sandbox_tool else {
-        return Ok(result::unavailable(
-            member,
-            assembled,
-            "sandbox",
-            "the admitted Lean route has no probed namespace sandbox",
-            versions,
-        ));
-    };
-    let (proof, module) = lean_proof_context(assembled, input)?;
-    let proof_name = fsl_export::mangle("Pf_", member["obligation"].as_str().unwrap_or_default());
-    let target_name = fsl_export::mangle("Ob_", member["obligation"].as_str().unwrap_or_default());
-    let base = sandbox.path();
-    let phase0 = base.join("phase0");
-    let compile = base.join("compile");
-    let checker = base.join("checker");
-    for directory in [&phase0, &compile, &checker] {
-        std::fs::create_dir_all(directory).map_err(|error| RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: format!("cannot create private Lean phase directory: {error}"),
-        })?;
-    }
-    let target_source = phase0.join(format!("{module}.lean"));
-    std::fs::write(
-        &target_source,
-        assembled.export["target_text"].as_str().unwrap_or_default(),
-    )
-    .map_err(|error| RunCause::ExportMapper {
-        construct: "export_evidence".to_owned(),
-        reason: format!("cannot stage the re-derived Lean module: {error}"),
-    })?;
-    let mut lean_path = vec![phase0.clone(), checker.clone()];
-    lean_path.extend(host.lean_search_path());
-    lean_path.sort();
-    lean_path.dedup();
-    let env = host.lean_environment(&lean_path);
-    let target_olean = phase0.join(format!("{module}.olean"));
-    let compile_args = [
-        std::ffi::OsString::from("-o"),
-        target_olean.as_os_str().to_owned(),
-        target_source.as_os_str().to_owned(),
-    ];
-    match fsl_export::tools::run_sandboxed(
-        fsl_export::tools::SandboxInvocation {
-            bubblewrap: sandbox_tool,
-            tool,
-            args: &compile_args,
-            workspace: base,
-            writable: &phase0,
-            host,
-            environment: &env,
-        },
-        budget,
-    ) {
-        fsl_export::tools::SandboxRun::Unavailable(reason) => {
-            return Ok(result::unavailable(
-                member, assembled, "sandbox", &reason, versions,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::WallExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_wall_time",
-                limits.max_wall_time,
-                versions,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::MemoryExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_memory",
-                limits.max_memory,
-                versions,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::OutputExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_output",
-                limits.max_output,
-                versions,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited {
-            code: Some(0),
-            ..
-        }) => {}
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited { code, .. }) => {
-            return Ok(result::failed(
-                member,
-                assembled,
-                "lean",
-                &format!("Lean failed to compile the re-derived module (exit {code:?})"),
-                versions,
-            ));
-        }
-    }
-    let compile_source = compile.join("FslArtifact.lean");
-    std::fs::write(&compile_source, proof).map_err(|error| {
-        refuse(
-            "/artifact",
-            "invalid-value",
-            format!("cannot stage proof source: {error}"),
-        )
-    })?;
-    let proof_olean = compile.join("FslArtifact.olean");
-    let args = [
-        std::ffi::OsString::from("-o"),
-        proof_olean.as_os_str().to_owned(),
-        compile_source.as_os_str().to_owned(),
-    ];
-    match fsl_export::tools::run_sandboxed(
-        fsl_export::tools::SandboxInvocation {
-            bubblewrap: sandbox_tool,
-            tool,
-            args: &args,
-            workspace: base,
-            writable: &compile,
-            host,
-            environment: &env,
-        },
-        budget,
-    ) {
-        fsl_export::tools::SandboxRun::Unavailable(reason) => {
-            return Ok(result::unavailable(
-                member, assembled, "sandbox", &reason, versions,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::WallExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_wall_time",
-                limits.max_wall_time,
-                versions,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::MemoryExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_memory",
-                limits.max_memory,
-                versions,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::OutputExceeded) => {
-            return Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_output",
-                limits.max_output,
-                versions,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited {
-            code: Some(0),
-            ..
-        }) => {}
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited { .. }) => {
-            return Err(refuse(
-                "/artifact",
-                "invalid-value",
-                "Lean could not compile the proof artifact",
-            ));
-        }
-    }
-    let admitted = artifact::read(base, "compile/FslArtifact.olean", limits.max_artifact)
-        .map_err(|error| refuse("/artifact", "invalid-value", error.to_string()))?;
-    let owned_olean = checker.join("FslArtifact.olean");
-    std::fs::write(&owned_olean, &admitted).map_err(|error| RunCause::ExportMapper {
-        construct: "export_evidence".to_owned(),
-        reason: format!("cannot retain admitted proof olean: {error}"),
-    })?;
-    match fsl_export::evidence::check_lean_artifact(
-        &lean_path,
-        &owned_olean,
-        &module,
-        &target_name,
-        &proof_name,
-    ) {
-        Ok(()) => {}
-        Err(fsl_export::evidence::StructuralFault::Artifact(reason)) => {
-            return Err(refuse("/artifact", "invalid-value", reason));
-        }
-        Err(fsl_export::evidence::StructuralFault::Mapper(reason)) => {
-            return Ok(result::failed(member, assembled, "lean", &reason, versions));
-        }
-    }
-    let replay_args = [std::ffi::OsString::from("FslArtifact")];
-    match fsl_export::tools::run_sandboxed(
-        fsl_export::tools::SandboxInvocation {
-            bubblewrap: sandbox_tool,
-            tool: checker_tool,
-            args: &replay_args,
-            workspace: base,
-            writable: &checker,
-            host,
-            environment: &env,
-        },
-        budget,
-    ) {
-        fsl_export::tools::SandboxRun::Unavailable(reason) => Ok(result::unavailable(
-            member, assembled, "sandbox", &reason, versions,
-        )),
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::WallExceeded) => {
-            Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_wall_time",
-                limits.max_wall_time,
-                versions,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::MemoryExceeded) => {
-            Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_memory",
-                limits.max_memory,
-                versions,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::OutputExceeded) => {
-            Ok(result::incomplete(
-                member,
-                assembled,
-                "export_evidence.max_output",
-                limits.max_output,
-                versions,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited {
-            code: Some(0),
-            ..
-        }) => {
-            let digest = sha2::Sha256::digest(&admitted);
-            let digest = digest
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            Ok(result::proved_with_olean(
-                member, assembled, versions, &digest,
-            ))
-        }
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited {
-            code: None,
-            ..
-        }) => Ok(result::failed(
-            member,
-            assembled,
-            "lean4checker",
-            "checker vanished after its passing probe",
-            versions,
-        )),
-        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited { .. }) => {
-            Err(refuse(
-                "/artifact",
-                "invalid-value",
-                "lean4checker rejected the admitted proof olean",
-            ))
-        }
-    }
-}
-
-#[implements("FR-1022-AC-16", "FR-1022-AC-17", "FR-1022-AC-19")]
-fn lean_proof_context<'a>(
-    assembled: &Assembled,
-    input: &'a std::collections::BTreeMap<String, Vec<u8>>,
-) -> Result<(&'a [u8], String)> {
-    let proof = input.get("artifact").ok_or_else(|| {
-        refuse(
-            "/artifact",
-            "invalid-value",
-            "proof source was not admitted",
-        )
-    })?;
-    let module = assembled.export["target_text"]
-        .as_str()
-        .and_then(|text| text.lines().next())
-        .and_then(|line| line.strip_prefix("namespace "))
-        .ok_or_else(|| RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: "the re-derived Lean module has no safe module identity".to_owned(),
-        })?;
-    let module = module.split_whitespace().next().unwrap_or_default();
-    if module.is_empty()
-        || !module
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
-        return Err(RunCause::ExportMapper {
-            construct: "export_evidence".to_owned(),
-            reason: "the re-derived Lean module has no safe module identity".to_owned(),
-        });
-    }
-    Ok((proof, module.to_owned()))
 }
 
 #[cfg(test)]
@@ -1279,32 +703,41 @@ mod tests {
         let versions = json!({"tlc": "test-runtime"});
 
         let valid = trace_with_initial_counter_value(&assembled, 0);
-        let settled = settle_trace(&member, &assembled, &valid, &versions).unwrap();
-        assert_eq!(settled.exit_code, 10, "{}", settled.value);
-        assert_eq!(
-            settled.value.as_value()["export_evidence"]["value"],
-            "refuted"
-        );
-        assert_eq!(
-            settled.value.as_value()["export_evidence"]["basis"]["kind"],
-            "native-replay"
-        );
+        let settled = fsl_export::evidence::settle::settle_trace(
+            &member,
+            &assembled,
+            &valid,
+            &versions,
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap();
+        assert_eq!(settled.exit_code(), 10, "{}", settled.document());
+        assert_eq!(settled.document()["value"], "refuted");
+        assert_eq!(settled.document()["basis"]["kind"], "native-replay");
 
         let mutated = trace_with_initial_counter_value(&assembled, 1);
-        let observed = settle_trace(&member, &assembled, &mutated, &versions).unwrap();
-        assert_eq!(observed.exit_code, 22);
-        assert_eq!(
-            observed.value.as_value()["export_evidence"]["value"],
-            "inconclusive"
-        );
+        let observed = fsl_export::evidence::settle::settle_trace(
+            &member,
+            &assembled,
+            &mutated,
+            &versions,
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap();
+        assert_eq!(observed.exit_code(), 22);
+        assert_eq!(observed.document()["value"], "inconclusive");
 
         assembled.replay.initial = None;
-        let no_initial = settle_trace(&member, &assembled, &valid, &versions).unwrap();
-        assert_eq!(no_initial.exit_code, 22);
-        assert_eq!(
-            no_initial.value.as_value()["export_evidence"]["value"],
-            "inconclusive"
-        );
+        let no_initial = fsl_export::evidence::settle::settle_trace(
+            &member,
+            &assembled,
+            &valid,
+            &versions,
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap();
+        assert_eq!(no_initial.exit_code(), 22);
+        assert_eq!(no_initial.document()["value"], "inconclusive");
     }
 
     /// Supplied native records qualify transport, not allocator exhaustion.
@@ -1318,13 +751,15 @@ mod tests {
         let text = assembled.export["target_text"].as_str().unwrap();
         let names = assembled.export["name_map"].as_array().unwrap();
         let decoded = tlc::decode_trace(&bytes, text, names).unwrap();
-        let error = settle_reproduction(
+        let error = fsl_export::evidence::settle::settle_reproduction(
             &member,
             &assembled,
             Err(fsl_eval::simulation::ExpansionStop::allocation(9191)),
             &decoded,
             &json!({"tlc": "test-runtime"}),
+            env!("CARGO_PKG_VERSION"),
         )
+        .map_err(settlement_error)
         .unwrap_err();
         assert!(matches!(
             &error,

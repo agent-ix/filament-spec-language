@@ -14,7 +14,9 @@ use super::{
 };
 use filament_semantic_value::catalog::Category;
 use fsl_export::evidence::{Assembled, InitialSnapshot, ReplayDerivation};
-use fsl_export::{Disposition, MapSelection, Mapped, Target, Unlowered};
+#[cfg(test)]
+use fsl_export::Unlowered;
+use fsl_export::{MapSelection, Mapped};
 use fsl_replay::{OutcomeDocument, OutcomeStage};
 use ix_trace_rs::implements;
 use request::Request;
@@ -396,51 +398,6 @@ fn source_package(value: &Value) -> Result<Program> {
     })
 }
 
-/// A valid `observer` this build cannot run (FSpec FR-817): `unsupported`,
-/// raised after the request is read and its output path admitted, and before
-/// any stage, so `last_stage` is null and no limit, floor or file applies.
-fn unsupported_observer(request: &Request, observer: &str, output: Option<&Path>) -> RunResult {
-    let path = "/request/export/observer";
-    let reason = format!("observer `{observer}` is not run by this build");
-    let mut export = json!({
-        "format": "filament.export-outcome/v1",
-        "mapping_profile_id": request.target.profile(),
-        "target_family": request.target.family(),
-        "status": "refused",
-        "records": [],
-        "refusal": {
-            "code": "unsupported_projection",
-            "cause": "unsupported-requested-capability",
-            "capability": "observer",
-            "observer": observer,
-            "reason": reason,
-            "details": {"path": path},
-        },
-    });
-    if let Some(named) = output_name(request, output) {
-        export["output"] = json!({"path": named, "bytes_written": 0});
-    }
-    let document = OutcomeDocument::new(fsl_replay::Operation::Export, None, Category::Unsupported)
-        .with_export(export.clone())
-        .with_diagnostics(vec![fsl_replay::OutcomeDiagnostic::new(
-            Some("unsupported-requested-capability"),
-            "unsupported_projection",
-            None,
-            reason,
-        )
-        .with_details(Some(serde_json::Map::from_iter([(
-            "path".to_owned(),
-            Value::String(path.to_owned()),
-        )])))]);
-    RunResult {
-        exit_code: Category::Unsupported.exit_code(),
-        value: NativeResult::export_document(json!({"export": export})),
-        outcome: Some(document),
-        requirements: None,
-        sources: crate::Sources::default(),
-    }
-}
-
 /// The path the outcome's `output` member names: the member's spelling, else
 /// the caller's path.
 fn output_name(request: &Request, output: Option<&Path>) -> Option<String> {
@@ -757,103 +714,54 @@ fn finish(
     program: &Program,
     output: Option<&Path>,
 ) -> Result<Option<RunResult>> {
-    if let Some(observer) = request.observer.as_deref() {
-        let can_observe = matches!(
-            mapped,
-            Mapped::Assembled {
-                unlowered: None,
-                records,
-                ..
-            } if records.iter().all(|record| record.disposition != Disposition::Unrepresented)
-        );
-        if !can_observe || observer != "tlc" || request.target != Target::Tla {
-            return Ok(Some(unsupported_observer(request, observer, output)));
+    let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
+    let composition = fsl_export::outcome::compose(
+        mapped,
+        &fsl_export::outcome::OutcomeMetadata {
+            target: request.target,
+            floor: request.floor,
+            limits: request.limits.effective(),
+            source_identity: &program.identity,
+            source_version: &program.version,
+            generator_identity: &application.name,
+            generator_version: &application.version,
+        },
+        request.observer.as_deref(),
+        &request.obligations,
+    )
+    .map_err(producer_error)?;
+    if let (Mapped::Assembled { text, .. }, Category::Success) = (mapped, composition.category) {
+        if let Some(path) = output {
+            output_file::write_new_file(path, text.as_bytes()).map_err(|cause| match cause {
+                RunCause::Io { path, error } => RunCause::ExportOutput { path, error },
+                other => other,
+            })?;
         }
     }
-    let mut export = json!({
-        "format": "filament.export-outcome/v1",
-        "mapping_profile_id": request.target.profile(),
-        "target_family": request.target.family(),
-    });
-    let category = match mapped {
-        Mapped::Assembled {
-            text,
-            name_map,
-            records,
-            unlowered,
-            work,
-            regions_written,
-        } => {
-            let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
-            fsl_export::outcome::assembled(
-                &mut export,
-                &fsl_export::outcome::OutcomeMetadata {
-                    target: request.target,
-                    floor: request.floor,
-                    limits: request.limits.effective(),
-                    source_identity: &program.identity,
-                    source_version: &program.version,
-                    generator_identity: &application.name,
-                    generator_version: &application.version,
-                },
-                records,
-                text,
-                name_map,
-                unlowered.as_ref(),
-                work.saturating_add(*regions_written),
-            )
-            .map_err(producer_error)?
-        }
-        Mapped::Incomplete { setting, bound } => {
-            fsl_export::outcome::incomplete(&mut export, setting, *bound);
-            Category::Incomplete
-        }
-    };
-    let written = match (mapped, category) {
-        (Mapped::Assembled { text, .. }, Category::Success) => {
-            if let Some(path) = output {
-                output_file::write_new_file(path, text.as_bytes()).map_err(
-                    |cause| match cause {
-                        RunCause::Io { path, error } => RunCause::ExportOutput { path, error },
-                        other => other,
-                    },
-                )?;
-            }
-            text.len()
-        }
-        _ => 0,
-    };
-    if category == Category::Success {
-        if let (Some("tlc"), Mapped::Assembled { text, .. }) = (request.observer.as_deref(), mapped)
-        {
-            export["observer"] = fsl_export::tools::observe_tlc(text, &request.obligations);
-        }
-    }
+    let mut export = composition.export;
     if let Some(named) = output_name(request, output) {
-        export["output"] = json!({"path": named, "bytes_written": written});
+        export["output"] = json!({"path": named, "bytes_written": composition.output_bytes});
     }
     let mut document = OutcomeDocument::new(
         fsl_replay::Operation::Export,
-        Some(OutcomeStage::S4),
-        category,
+        (!composition.unsupported_observer).then_some(OutcomeStage::S4),
+        composition.category,
     )
     .with_export(export.clone());
-    if export["refusal"]["code"] == "unimplemented_capability" {
-        let refusal = &export["refusal"];
-        let text = |member: &str| refusal[member].as_str().unwrap_or_default().to_owned();
+    if let Some(diagnostic) = composition.diagnostic {
+        let details = diagnostic
+            .details
+            .and_then(|details| details.as_object().cloned());
         document = document.with_diagnostics(vec![fsl_replay::OutcomeDiagnostic::new(
-            Some("unimplemented-meaning"),
-            "unimplemented_capability",
+            diagnostic.cause,
+            diagnostic.category,
             None,
-            format!("the export does not lower {}", text("construct")),
+            diagnostic.message,
         )
-        .with_details(Some(serde_json::Map::from_iter([(
-            "capability".to_owned(),
-            Value::String(text("capability")),
-        )])))]);
+        .with_details(details)]);
     }
     Ok(Some(RunResult {
-        exit_code: category.exit_code(),
+        exit_code: composition.category.exit_code(),
         value: NativeResult::export_document(json!({"export": export})),
         outcome: Some(document),
         requirements: None,

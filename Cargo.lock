@@ -1450,6 +1450,7 @@ dependencies = [
  "nix",
  "olean-export",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
 ]

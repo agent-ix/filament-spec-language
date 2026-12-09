@@ -4,7 +4,7 @@
 
 use super::super::{Result, RunCause};
 use fsl_analyze::analyze::document::{DocumentSelection, ProtocolSelection};
-use fsl_export::{EffectiveLimits, ExportRequestLimits, Floor, Target};
+use fsl_export::{ExportRequestLimits, Floor, Target};
 use fsl_foundation::Setting;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -238,10 +238,6 @@ fn protocol_inputs(object: &Map<String, Value>) -> Result<Vec<ProtocolSelection>
             Ok(selection)
         })
         .collect()
-}
-
-pub(super) fn pointer_token(value: &str) -> String {
-    value.replace('~', "~0").replace('/', "~1")
 }
 
 fn obligations(object: &Map<String, Value>) -> Result<Vec<String>> {

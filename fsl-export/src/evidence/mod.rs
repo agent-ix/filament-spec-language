@@ -6,6 +6,7 @@ mod derivation;
 mod lean;
 pub mod outcome;
 pub mod replay;
+pub mod settle;
 pub mod tlc;
 
 pub use derivation::{Assembled, InitialSnapshot, ReplayDerivation};
