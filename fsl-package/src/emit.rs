@@ -43,8 +43,8 @@ use filament_contract_model::{
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;

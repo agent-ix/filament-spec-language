@@ -4838,7 +4838,7 @@ pub struct AdmittedImport {
     pub graph: Arc<FslCheckedGraph>,
 }
 
-fsl_foundation::debug_with_struct!(AdmittedImport, "AdmittedImport" { identity: plain, view: with, graph: with });
+filament_semantic_value::debug_with_struct!(AdmittedImport, "AdmittedImport" { identity: plain, view: with, graph: with });
 
 impl PackageDeclarations {
     /// Assemble an admitted set of source units as one declaration namespace.

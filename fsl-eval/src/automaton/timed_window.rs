@@ -51,9 +51,8 @@ use filament_checked::model::temporal::{
 };
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TimedInterval;
-use fsl_foundation::walk::{
-    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
-};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use fsl_semantics::source::{TemporalClauseNode, TimedPropertyForm};
 use ix_trace_rs::implements;
 

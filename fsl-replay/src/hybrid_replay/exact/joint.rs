@@ -90,7 +90,7 @@ enum Decision {
 
 impl Drop for Decision {
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, Self::take_children);
+        filament_walk::drop_children(self, Self::take_children);
     }
 }
 

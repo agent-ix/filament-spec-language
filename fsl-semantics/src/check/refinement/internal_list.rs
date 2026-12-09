@@ -490,7 +490,7 @@ pub(crate) struct ProtocolClasses {
     pub(crate) trigger_type_nodes: Option<Vec<filament_exact::NodeKey>>,
 }
 
-fsl_foundation::debug_with_struct!(ProtocolClasses, "ProtocolClasses" { protocol: plain, node_keys: with, dependency: plain, nodes: plain, node_ids: plain, records: plain, channels: plain, roles: plain, activates: plain, trigger: plain, memory: plain, memory_models: plain, state_names: plain, binder_type_nodes: plain, trigger_type_nodes: plain });
+filament_semantic_value::debug_with_struct!(ProtocolClasses, "ProtocolClasses" { protocol: plain, node_keys: with, dependency: plain, nodes: plain, node_ids: plain, records: plain, channels: plain, roles: plain, activates: plain, trigger: plain, memory: plain, memory_models: plain, state_names: plain, binder_type_nodes: plain, trigger_type_nodes: plain });
 
 /// The checked class view retained with a package so a dependent refinement
 /// can resolve a protocol without reparsing its source.
@@ -501,7 +501,7 @@ pub(crate) struct ImportedProtocolClasses {
     pub(crate) object_types: BTreeSet<filament_exact::EffectiveId>,
 }
 
-fsl_foundation::debug_with_struct!(ImportedProtocolClasses, "ImportedProtocolClasses" { classes: with, model_selections: plain, object_types: plain });
+filament_semantic_value::debug_with_struct!(ImportedProtocolClasses, "ImportedProtocolClasses" { classes: with, model_selections: plain, object_types: plain });
 
 impl ProtocolClasses {
     /// The classes of the clause `form`, checked as `checked`, whose

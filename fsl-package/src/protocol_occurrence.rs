@@ -347,7 +347,7 @@ impl Drop for Term {
     /// Moves every nested term onto one heap stack and drops each with its
     /// children already taken, so dropping a deep term never recurses.
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, |term, out| match term {
+        filament_walk::drop_children(self, |term, out| match term {
             Term::List(items) => out.append(items),
             Term::Group(fields) => out.extend(fields.drain(..).map(|(_, term)| term)),
             Term::Ref(_) | Term::Integer(_) | Term::Text(_) | Term::Other => {}

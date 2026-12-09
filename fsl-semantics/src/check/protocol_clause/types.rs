@@ -6,7 +6,7 @@
 use crate::check::protocol_controls::CheckedChannel;
 use crate::check::protocol_obligation::CheckedObligations;
 use crate::check::state_clause::{ClauseOperation, PopulationDomain};
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 use ix_trace_rs::implements;
@@ -161,7 +161,7 @@ pub struct CheckedProtocolExpressionBindings {
     pub binders: Vec<CheckedProtocolBinderKey>,
 }
 
-fsl_foundation::debug_with_struct!(CheckedProtocolExpressionBindings, "CheckedProtocolExpressionBindings" { location: plain, binders: with });
+filament_semantic_value::debug_with_struct!(CheckedProtocolExpressionBindings, "CheckedProtocolExpressionBindings" { location: plain, binders: with });
 
 /// One protocol `attempt` FR-114's own S3 binding checked: its resolved
 /// operation (already resolved by the FR-091 assembler, `AttemptDeclaration`
@@ -492,7 +492,7 @@ pub struct CheckedParallel {
     pub outstanding: Option<CheckedOutstanding>,
 }
 
-fsl_foundation::debug_with_struct!(CheckedParallel, "CheckedParallel" { node: plain, policy: with, joined: plain, outstanding: plain });
+filament_semantic_value::debug_with_struct!(CheckedParallel, "CheckedParallel" { node: plain, policy: with, joined: plain, outstanding: plain });
 
 /// A checked join policy (FSpec FR-171).
 #[derive(Clone, Eq, PartialEq)]

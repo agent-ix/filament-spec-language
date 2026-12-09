@@ -27,7 +27,7 @@
 //! one object type the model's populations range over.
 
 use crate::check::Edge;
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,12 +39,13 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::temporal::StateClauseKind;
+use filament_walk::drop_children;
 use fsl_forms::{
     BinaryOperator, ExprId, ExprNode, ExpressionForm, QuantityForm, TimeInvariantForm,
     TypeFormHead, UrgentForm, UrgentTarget,
 };
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
-use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -1487,7 +1488,7 @@ pub struct TimedClauseNodes {
     pub invariants: Vec<InvariantNodes>,
 }
 
-fsl_foundation::debug_with_struct!(TimedClauseNodes, "TimedClauseNodes" { guards: with, resets: with, invariants: with });
+filament_semantic_value::debug_with_struct!(TimedClauseNodes, "TimedClauseNodes" { guards: with, resets: with, invariants: with });
 
 /// The nodes of one operation's guard.
 #[derive(Clone, Eq, PartialEq)]
@@ -1574,7 +1575,7 @@ pub struct ConstraintNodes {
     pub span: Span,
 }
 
-fsl_foundation::debug_with_struct!(ConstraintNodes, "ConstraintNodes" { target: with, comparison: plain, bound: plain, span: plain });
+filament_semantic_value::debug_with_struct!(ConstraintNodes, "ConstraintNodes" { target: with, comparison: plain, bound: plain, span: plain });
 
 /// What a clock constraint constrains.
 #[derive(Clone, Eq, PartialEq)]

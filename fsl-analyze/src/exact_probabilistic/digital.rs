@@ -26,6 +26,7 @@ use filament_exact::{
     ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
+use filament_walk::drop_children;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
     same_rewards, Action, ClockValuation, GuardedStep, ModelKeyBudget, ModelKeyError,
@@ -33,7 +34,7 @@ use fsl_eval::simulation::model::{
     TimedState, TimedStop, TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_replay::{
     ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
     DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,

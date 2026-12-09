@@ -10,7 +10,7 @@
 
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 
 use crate::check::node_key::LeafTerm;
 
@@ -253,7 +253,7 @@ pub(crate) struct KeyedRefinementRows {
     pub(crate) ensure: Vec<KeyedFairnessRow>,
 }
 
-fsl_foundation::debug_with_struct!(KeyedRefinementRows, "KeyedRefinementRows" { populations: with, objects: with, steps: with, histories: with, assume: with, ensure: with });
+filament_semantic_value::debug_with_struct!(KeyedRefinementRows, "KeyedRefinementRows" { populations: with, objects: with, steps: with, histories: with, assume: with, ensure: with });
 
 impl KeyedRefinementRows {
     /// Every node of this graph the rows name, which FSpec FR-375 makes the

@@ -326,7 +326,7 @@ impl Drop for TypeForm {
     /// arguments already taken, so dropping a deep type never recurses.
     #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, |form, out| out.append(&mut form.arguments));
+        filament_walk::drop_children(self, |form, out| out.append(&mut form.arguments));
     }
 }
 
