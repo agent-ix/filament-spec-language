@@ -433,7 +433,7 @@ fn request_catalog_parses_selected_extension_definition() {
         },
         fsl_replay::spine::ProfileCatalogInput {
             catalog: &catalog,
-            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+            limits: fsl_semantics::library::bundle::PackageLimits::default(),
         },
         SyntaxLimits::default(),
         &filament_exact::Cancel::new(),

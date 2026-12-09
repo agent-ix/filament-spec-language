@@ -473,7 +473,7 @@ fn check_outcome_inner(
             },
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
-                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+                limits: fsl_semantics::library::bundle::PackageLimits::default(),
             },
             inputs.limits.source,
             &cancel,
@@ -4057,7 +4057,7 @@ fn check_markdown_document(
             .as_ref()
             .map(|catalog| fsl_replay::spine::ProfileCatalogInput {
                 catalog,
-                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+                limits: fsl_semantics::library::bundle::PackageLimits::default(),
             }),
         integer_division: None,
     };
@@ -5592,7 +5592,7 @@ fn check_sources<T>(
                 parse_request,
                 fsl_replay::spine::ProfileCatalogInput {
                     catalog: &extension_catalog,
-                    limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+                    limits: fsl_semantics::library::bundle::PackageLimits::default(),
                 },
                 limits.source,
                 &cancel,
@@ -6746,7 +6746,7 @@ fn prepare_complete_run(
             &parse_request,
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
-                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+                limits: fsl_semantics::library::bundle::PackageLimits::default(),
             },
             stage_limits.source,
             &cancel,
@@ -7004,7 +7004,7 @@ fn execute_prepared(
         integer_division: prepared.integer_division,
         profile_catalog: Some(fsl_replay::spine::ProfileCatalogInput {
             catalog: &prepared.extension_catalog,
-            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+            limits: fsl_semantics::library::bundle::PackageLimits::default(),
         }),
         ..fsl_replay::spine::RunRequest::new(
             fsl_replay::CompileUnit {

@@ -72,7 +72,7 @@ pub struct SourceSelections {
 }
 
 /// The most exact references one catalog or resolved package graph admits.
-/// `library::bundle`'s `ResolvedPackageLimits` default ceiling and [`ProfileCatalog`]
+/// `library::bundle`'s `PackageLimits` default ceiling and [`ProfileCatalog`]
 /// share it.
 pub const MAX_SELECTED_DEFINITIONS: usize = 4_096;
 

@@ -1320,7 +1320,7 @@ pub(super) fn admit_generate_inputs(
                     }))
                 })
                 .map_err(|refusal| invalid("libraries", refusal.to_string()))?;
-            let profile_limits = fsl_semantics::library::bundle::ResolvedPackageLimits::default();
+            let profile_limits = fsl_semantics::library::bundle::PackageLimits::default();
             let parsed_program = if fsl_model_intake::is_model_unit_source(
                 input.source.source().text().as_bytes(),
             ) {

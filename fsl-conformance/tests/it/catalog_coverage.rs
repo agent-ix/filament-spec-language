@@ -19,7 +19,7 @@ use fsl_replay::spine::{
 };
 use fsl_replay::{MonitorTarget, TimingObligationSettings};
 use fsl_semantics::library::bundle::{
-    Definition, DefinitionCatalog, DefinitionRole, ResolvedPackageLimits, ReaderAuthority,
+    Definition, DefinitionCatalog, DefinitionRole, PackageLimits, ReaderAuthority,
 };
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -753,7 +753,7 @@ fn try_compile_supplied_inspecting(
             &request,
             ProfileCatalogInput {
                 catalog: &extension_catalog(supplies.extensions),
-                limits: ResolvedPackageLimits::default(),
+                limits: PackageLimits::default(),
             },
             limits.source,
             &cancel,

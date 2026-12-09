@@ -732,7 +732,7 @@ pub(super) fn prepare(
         &parse_request,
         fsl_replay::spine::ProfileCatalogInput {
             catalog: &extension_catalog,
-            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+            limits: fsl_semantics::library::bundle::PackageLimits::default(),
         },
         limits.source,
         &cancel,
