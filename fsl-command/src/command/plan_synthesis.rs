@@ -385,7 +385,7 @@ pub(super) fn run(
         .graph()
         .population_bounds()
         .iter()
-        .filter(|bound| bound.model == model_alias)
+        .filter(|bound| bound.model() == model_alias)
     {
         let shape = checked
             .plan()
@@ -394,7 +394,7 @@ pub(super) fn run(
         let population = shape
             .populations()
             .iter()
-            .find(|population| population.field() == bound.population.as_str())
+            .find(|population| population.field() == bound.population().as_str())
             .ok_or_else(|| {
                 method_failure("the checked population bound has no admitted plan population")
             })?;
@@ -407,7 +407,7 @@ pub(super) fn run(
                 .populations
                 .get(population.key())
                 .map_or(0, |objects| objects.len());
-            if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum {
+            if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum() {
                 return Err(RunCause::SynthesisSnapshot {
                     file: initial.to_owned(),
                     record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
@@ -418,7 +418,7 @@ pub(super) fn run(
                         fields: std::collections::BTreeMap::from([
                             ("population", population.field().to_owned()),
                             ("count", count.to_string()),
-                            ("maximum", bound.maximum.to_string()),
+                            ("maximum", bound.maximum().to_string()),
                         ]),
                         path: Vec::new(),
                         kernel: None,

@@ -674,7 +674,7 @@ pub(super) fn candidate_source(
     source: &str,
     model: &HybridForm,
     checked_model: &fsl_semantics::check::CheckedHybridModel,
-    checked_graph: &fsl_semantics::check::FslCheckedGraph,
+    checked_graph: &fsl_semantics::check::CheckedGraph,
     synthesis: &SynthesisForm,
     schedule: &[ScheduledTransition],
     goal: &HybridPlanGoal,
@@ -1756,7 +1756,7 @@ fn temporal_interval_bounds(value: &Rational) -> String {
 fn checked_term_text(
     term: &fsl_semantics::check::HybridTerm,
     model: &fsl_semantics::check::CheckedHybridModel,
-    graph: &fsl_semantics::check::FslCheckedGraph,
+    graph: &fsl_semantics::check::CheckedGraph,
 ) -> Option<String> {
     use fsl_semantics::check::{ArithmeticOp, CompareOp, HybridTerm, LogicOp};
 
