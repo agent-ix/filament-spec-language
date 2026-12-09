@@ -8,10 +8,8 @@
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::model::timed::CheckedTimedPredicate;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
-use filament_checked::model::state_graph::CheckedStatePredicate;
 use filament_checked::model::state_graph::CheckedStatePredicateView;
 use filament_checked::model::state_graph::StateGraphFormView;
-use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;

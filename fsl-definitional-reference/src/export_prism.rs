@@ -10,7 +10,10 @@ use std::fmt::Write as _;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_semantics::check::{Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event, ProbForm, ProbScheduler, ReachTarget};
+use filament_checked::model::probabilistic::{
+    Bound, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm,
+    ProbScheduler, ReachTarget,
+};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -53,7 +56,7 @@ fn quantity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<(Quantity<'_>, &Bound, &CheckedPredicate), ReferenceRefusal> {
     const WINDOW: &str = "window other than eventually[0, h] holds(P)";
-    match &claim.form {
+    match claim.form() {
         ProbForm::Probability { bound, event } => {
             let Event::Formula {
                 formula, horizon, ..
@@ -145,10 +148,10 @@ pub fn export_prism(
     initial: &ReferenceFiniteState,
     instance: &Value,
 ) -> Result<ReferencePrismExport, ReferenceRefusal> {
-    if !claim.fairness.is_empty() {
+    if !claim.fairness().is_empty() {
         return Err(refuse("fairness set"));
     }
-    if !matches!(claim.activation, ClaimActivation::Origin) {
+    if !claim.activation().is_each() {
         return Err(refuse("on each activation"));
     }
     let (quantity, bound, target) = quantity(claim)?;
@@ -161,7 +164,7 @@ pub fn export_prism(
         objects,
         operations,
         initial,
-        &claim.scheduler,
+        claim.scheduler(),
         reward,
     )?;
     let states = explored.states();
@@ -170,6 +173,7 @@ pub fn export_prism(
     }
     let body = target
         .body()
+        .map(|body| body.root())
         .ok_or_else(|| refuse("claim predicate without a source body"))?;
     let mut labelled = Vec::new();
     for (index, state) in states.iter().enumerate() {
@@ -181,7 +185,7 @@ pub fn export_prism(
         return Err(refuse("target label on no state"));
     }
 
-    let decides = matches!(claim.scheduler, ProbScheduler::Every);
+    let decides = matches!(claim.scheduler(), ProbScheduler::Every);
     let mut model = String::new();
     // Writing to a `String` cannot fail.
     let _ = writeln!(model, "{}\n", if decides { "mdp" } else { "dtmc" });
