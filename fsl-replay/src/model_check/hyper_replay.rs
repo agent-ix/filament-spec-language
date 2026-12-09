@@ -573,7 +573,7 @@ fn shape(
     counterexample: &HyperCounterexample,
 ) -> Result<(), ReplayRefusal> {
     let traced = match counterexample.kind {
-        HyperCounterexampleKind::WitnessExhausted { .. } => replay.clause.universals(),
+        HyperCounterexampleKind::WitnessExhausted { .. } => fsl_semantics::source::hyper_universals(replay.clause),
         _ => replay.clause.quantifiers().len(),
     };
     about_clause(replay, counterexample, traced)?;
@@ -595,7 +595,7 @@ fn shape(
             loop_entry,
             position,
         } => {
-            if replay.clause.form() != Some(&HyperForm::ForallExistsSafety) {
+            if replay.clause.form() != Some(HyperForm::ForallExistsSafety) {
                 return Err(shape_error(
                     "is of a clause that is not a forall-exists safety hyperproperty",
                 ));
@@ -824,10 +824,10 @@ fn matched(
     counterexample: &HyperCounterexample,
     joint: usize,
 ) -> Result<Option<MatchReading>, ReplayRefusal> {
-    if !replay.clause.has_universal_match() {
+    if !fsl_semantics::source::has_universal_match(replay.clause) {
         return Ok(Some(MatchReading::Holds));
     }
-    let labels: Vec<StepLabel<'_>> = (0..replay.clause.universals())
+    let labels: Vec<StepLabel<'_>> = (0..fsl_semantics::source::hyper_universals(replay.clause))
         .map(|component| label(counterexample, component, joint))
         .collect();
     Ok(universal_reading(replay, &labels))
@@ -852,7 +852,7 @@ fn matched_existentially(
     counterexample: &HyperCounterexample,
     joint: usize,
 ) -> Option<MatchReading> {
-    if !replay.clause.has_existential_match() {
+    if !fsl_semantics::source::has_existential_match(replay.clause) {
         return Some(MatchReading::Holds);
     }
     let labels: Vec<StepLabel<'_>> = (0..counterexample.traces.len())
@@ -1776,7 +1776,7 @@ fn projected(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-    if replay.clause.form() != Some(&HyperForm::ProjectionAligned) {
+    if replay.clause.form() != Some(HyperForm::ProjectionAligned) {
         return Err(shape_error(
             "is of a clause that is not a projection-aligned hyperproperty",
         ));
@@ -1801,7 +1801,7 @@ fn projected(
         return Ok(no_value());
     };
     for joint in 1..=projected {
-        let labels: Vec<StepLabel<'_>> = (0..replay.clause.universals())
+        let labels: Vec<StepLabel<'_>> = (0..fsl_semantics::source::hyper_universals(replay.clause))
             .map(|component| {
                 match &counterexample.traces[component].steps[visible[component][joint - 1]] {
                     HyperStep::Model(step) => StepLabel::Operation(&step.transition),
@@ -1809,7 +1809,7 @@ fn projected(
                 }
             })
             .collect();
-        let reading = if !replay.clause.has_universal_match() {
+        let reading = if !fsl_semantics::source::has_universal_match(replay.clause) {
             Some(MatchReading::Holds)
         } else {
             universal_reading(replay, &labels)
@@ -2005,7 +2005,7 @@ fn closed(
         ));
     }
     let traced = if exists {
-        clause.universals()
+        fsl_semantics::source::hyper_universals(clause)
     } else {
         clause.quantifiers().len()
     };

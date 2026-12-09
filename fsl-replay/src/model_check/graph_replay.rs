@@ -215,7 +215,9 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         (claim, subject.timed.as_ref(), timed.as_ref())
     {
         if reading.digital {
-            admit_digital_state_graph(timed, claim)?;
+            let span = crate::source_facts::state_graph_claim_span(package.graph(), claim)
+                .ok_or_else(|| fault("state-graph-claim-facts"))?;
+            admit_digital_state_graph(timed, claim, span)?;
         }
     }
     let evidence = match (claim, hyper_clause) {
@@ -428,7 +430,13 @@ pub fn replay_model_graph_from_package(
     };
     if let (Some(reading), Some(timed)) = (subject.timed.as_ref(), timed.as_ref()) {
         if reading.digital {
-            admit_digital_state_graph(timed, &claim)?;
+            let span = bare
+                .state_graph_claim_form(envelope.occurrence_key())
+                .map_err(|_| ReplayRefusal::ModelGraphMismatch {
+                    member: "claim_identity",
+                })?
+                .span;
+            admit_digital_state_graph(timed, &claim, span)?;
         }
     }
     let evidence = read_graph_evidence(
@@ -608,7 +616,7 @@ fn state_graph_subject<'a, 'p>(
         claim: occurrence,
         parameters: claim
             .over()
-            .map(|over| (over.name().as_str(), over.object().clone()))
+            .map(|over| (over.name(), over.object().clone()))
             .into_iter()
             .collect(),
         timed,
@@ -626,7 +634,7 @@ fn single_existential_subject<'a, 'p>(
     timed: bool,
     occurrences: OccurrenceTable<'a>,
 ) -> Result<EvidenceSubject<'a, 'p>, ReplayRefusal> {
-    if clause.form() != Some(&HyperForm::SingleExistential) {
+    if clause.form() != Some(HyperForm::SingleExistential) {
         return Err(refused(ModelTraceRefusal::HyperShape {
             reason: "names a hyper clause that is not HP-5",
         }));
@@ -640,7 +648,7 @@ fn single_existential_subject<'a, 'p>(
         parameters: clause
             .parameters()
             .iter()
-            .map(|parameter| (parameter.name().as_str(), parameter.object().clone()))
+            .map(|parameter| (parameter.name(), parameter.object().clone()))
             .collect(),
         timed,
         occurrences,
@@ -1179,13 +1187,14 @@ fn graph_over<S>(
 fn admit_digital_state_graph(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedStateGraphClaim,
+    span: fsl_foundation::Span,
 ) -> Result<(), ReplayRefusal> {
     if crate::digital_closed_constraint(timed).is_some() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "digital_subject",
         });
     }
-    if let Some(declined) = crate::NotDigitisable::of_state_graph(claim) {
+    if let Some(declined) = crate::NotDigitisable::of_state_graph(claim, span) {
         return Err(refused(ModelTraceRefusal::NotDigitisable(declined)));
     }
     Ok(())

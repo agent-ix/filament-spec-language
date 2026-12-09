@@ -311,11 +311,11 @@ fn hyper_clause_has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
     clause: &CheckedHyperClause,
 ) -> bool {
-    (0..clause.body().nodes().len()).any(|index| {
+    (0..clause.formula().nodes().len()).any(|index| {
         clause
-            .body()
+            .formula()
             .node_id(index)
             .and_then(|atom| clause.condition(atom))
-            .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
+            .is_some_and(|condition| node_has_reference_literal(graph, condition.body().root()))
     })
 }

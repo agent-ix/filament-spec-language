@@ -95,7 +95,10 @@ impl Atoms<'_, '_> {
         copy: &StateCopy,
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
         let (condition, _): (CheckedNode<'_>, usize) =
-            fsl_semantics::source::temporal_condition(self.node, atom.index())
+            self.node
+                .conditions()
+                .get(&atom.index())
+                .map(|(body, slots)| (body.root(), *slots))
                 .ok_or(super::admission::fault("an atom with no condition"))?;
         let views = Views::of(StateRef::Copy(copy.clone()));
         Reader::new(
@@ -114,6 +117,7 @@ impl Atoms<'_, '_> {
         let (guard, _): (CheckedNode<'_>, usize) = self
             .node
             .guard()
+            .map(|(body, slots)| (body.root(), slots))
             .ok_or_else(|| fault("a guarded activation has its checked condition"))?;
         let trigger_type = self
             .node

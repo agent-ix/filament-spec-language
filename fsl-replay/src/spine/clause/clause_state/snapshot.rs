@@ -110,7 +110,7 @@ impl<'a> ClauseState<'a> {
             &provision,
             reference,
             self.open.limits.observation,
-            &self.node.named_populations(),
+            &crate::source_facts::named_populations(self.node),
         )
         .map(|(environment, _)| environment)
     }

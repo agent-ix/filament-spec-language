@@ -924,7 +924,7 @@ fn inductive_row(
             }
             let checked_witness =
                 witness.map(|witness| check_match_witness(request, witness, replay_limits));
-            if clause.has_universal_match()
+            if fsl_semantics::source::has_universal_match(clause)
                 && !matches!(checked_witness, Some(MatchWitnessCheck::Accepted))
             {
                 return Ok(Row::inconclusive(InconclusiveCause::VacuousMatch));

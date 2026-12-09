@@ -60,7 +60,7 @@ pub(super) fn replay_evidence<S>(
     accounting: ScalarLimits,
     cancel: &Cancel,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
-    if clause.form() != Some(&HyperForm::SingleExistential) {
+    if clause.form() != Some(HyperForm::SingleExistential) {
         return Err(refused(ModelTraceRefusal::HyperShape {
             reason: "names a hyper clause that is not HP-5",
         }));
@@ -207,7 +207,7 @@ fn hyper_bindings(
                 return Err(refused(ModelTraceRefusal::OverBinding));
             }
             Ok(ParameterBinding {
-                parameter: parameter.name().clone(),
+                parameter: parameter.name().to_owned(),
                 instance: instance.clone(),
             })
         })
@@ -386,7 +386,7 @@ pub(super) fn atom_location(
 ) -> Option<&ExpressionLocation> {
     clause
         .condition(atom)
-        .map(|(condition, _)| condition.location())
+        .map(|condition| condition.body().root().location())
 }
 
 #[implements("FR-090-AC-27")]
@@ -459,12 +459,12 @@ fn replay_undefined(
     }
     let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
     for (position_index, (state, _)) in positions.iter().enumerate() {
-        for (index, node) in clause.body().nodes().iter().enumerate() {
+        for (index, node) in clause.formula().nodes().iter().enumerate() {
             if !matches!(node, FormulaNode::Holds { .. }) {
                 continue;
             }
             let atom = clause
-                .body()
+                .formula()
                 .node_id(index)
                 .ok_or_else(|| fault("a-formula-node-has-an-id"))?;
             let Some(location) = atom_location(clause, atom) else {
@@ -874,7 +874,7 @@ fn fairness_constraints(
     let fairness = clause
         .quantifiers()
         .first()
-        .map_or(&[][..], |quantifier| quantifier.fairness().as_slice());
+        .map_or(&[][..], |quantifier| quantifier.fairness());
     let mut constraints = Vec::new();
     for constraint in fairness {
         let operation = constraint.operation();
