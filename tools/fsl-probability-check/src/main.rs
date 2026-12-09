@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::probabilistic::{Bound, CheckedProbabilisticClaim, ProbForm};
 use filament_exact::{Cancel, CancelCause, Rational};
 use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::{
@@ -23,8 +24,8 @@ use fsl_replay::{
     ProbabilityPackageRequest, ProbabilitySourceError, ProbabilitySourceLimits,
     ProbabilitySourceRequest, ProbabilitySubjectInput,
 };
-use fsl_semantics::check::{Bound, ProbForm};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
+use fsl_semantics::source::ClaimFacts;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -426,7 +427,8 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
         .map_err(|error| format!("probability checker subject refused: {error:?}"))?;
     let system = ModelSystem::new_with_cancel(simulation, cancel)
         .map_err(|error| format!("probability subject refused: {error:?}"))?;
-    let claims = checked.package().graph().probabilistic_model().claims();
+    let graph = checked.package().graph();
+    let claims = graph.probabilistic_model().claims();
     let document_limits = ProbabilityDocumentLimits {
         bytes: request.limits.bytes,
         storage_bytes: request.limits.storage_bytes,
@@ -450,13 +452,16 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
     let expected = request.expected_counterexample.as_ref().ok_or_else(|| {
         "an undefined-witness request supplies expected_counterexample".to_owned()
     })?;
-    let claim = claims
+    let (claim, facts) = claims
         .iter()
-        .find(|claim| checker_claim_identity(claim).is_some_and(|identity| identity == item))
+        .zip(graph.probabilistic_facts().claims())
+        .find(|(claim, facts)| {
+            checker_claim_identity(claim, facts).is_some_and(|identity| identity == item)
+        })
         .ok_or_else(|| "claim identity refused".to_owned())?;
-    let bound = checker_claim_bound(&claim.form)
+    let bound = checker_claim_bound(claim.form())
         .ok_or_else(|| "the checked claim has no probabilistic bound".to_owned())?;
-    let occurrence = claim
+    let occurrence = facts
         .occurrence()
         .ok_or_else(|| "the checked claim has no occurrence identity".to_owned())?;
     let input = system.input();
@@ -512,9 +517,10 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
 /// Derive the claim occurrence identity independently in the checker process.
 #[implements("FR-201-AC-87")]
 fn checker_claim_identity(
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    _claim: &CheckedProbabilisticClaim,
+    facts: &ClaimFacts,
 ) -> Option<ObligationIdentity> {
-    let occurrence = claim.occurrence()?;
+    let occurrence = facts.occurrence()?;
     let ordinal = u32::try_from(occurrence.origin().ordinal()).ok()?;
     Some(ObligationIdentity::new(
         occurrence.node().clone(),
