@@ -442,7 +442,7 @@ fn check_hyper_inner(
     } else {
         instances
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let copy = fsl_eval::hyper::fairness_preserving_copy_group(&evaluator_clause);
     let run = Run {
         accounting: accounting.map(RefCell::new),
@@ -601,11 +601,11 @@ fn instances(
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
         let system = systems
-            .get(slot_of(parameter.alias.as_str())?)
+            .get(slot_of(parameter.alias().as_str())?)
             .ok_or_else(|| fault("a-parameter-names-an-alias-of-the-clause"))?;
         requests.push(ParameterRequest {
-            name: parameter.name.as_str(),
-            object: &parameter.object,
+            name: parameter.name().as_str(),
+            object: &parameter.object(),
             system,
         });
     }
@@ -1921,7 +1921,7 @@ impl<'a> Run<'_, 'a> {
                     variables: clause
                         .quantifiers()
                         .iter()
-                        .map(|quantifier| quantifier.variable.as_str())
+                        .map(|quantifier| quantifier.variable().as_str())
                         .collect(),
                     group: &self.copy,
                 }),
@@ -2409,7 +2409,7 @@ impl<'a> Run<'_, 'a> {
             .iter()
             .map(|quantifier| {
                 (
-                    quantifier.variable.clone(),
+                    quantifier.variable().clone(),
                     quantifier.alias.as_str().to_owned(),
                 )
             })
@@ -2870,7 +2870,7 @@ impl<'a> Run<'_, 'a> {
         let mut constraints = Vec::new();
         for (component, quantifier) in self.request.clause.quantifiers().iter().enumerate() {
             let system = &self.systems[self.slots[component]];
-            for constraint in &quantifier.fairness {
+            for constraint in &quantifier.fairness() {
                 let strength = Strength::from(constraint.kind());
                 let operation = constraint.operation();
                 let text = system
@@ -3064,7 +3064,7 @@ impl<'a> Run<'_, 'a> {
             sequence: sequence.to_vec(),
         };
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
-        let evaluator_clause = self.request.clause.evaluator_view();
+        let evaluator_clause = self.request.clause;
         let outcome = evaluate_tuple(&evaluator_clause, &components, &mut letters, &mut meter)
             .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
         Ok(match outcome {

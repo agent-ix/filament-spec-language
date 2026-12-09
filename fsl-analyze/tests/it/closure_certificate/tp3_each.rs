@@ -39,7 +39,7 @@ struct ValueLetters {
 impl ValueLetters {
     fn of(clause: &CheckedTemporalClause, reads: Vec<Reading>, guard: Option<Reading>) -> Self {
         let automaton = translate(
-            &clause.evaluator_view(),
+            &clause,
             64,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )
@@ -170,7 +170,7 @@ fn walked_before_violation(
     let keys = claim.monitor_keys(object);
     let mut monitor = Monitor::bad_prefix(
         translate(
-            &claim.clause.evaluator_view(),
+            &claim.clause,
             64,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )

@@ -401,7 +401,7 @@ impl<'w> Oracle<'w> {
             seams: &self.seams,
             states: positions.iter().map(|node| node.state.clone()).collect(),
         };
-        let evaluator_clause = self.world.extra.clause.evaluator_view();
+        let evaluator_clause = self.world.extra.clause;
         let outcome = evaluate_tuple(
             &evaluator_clause,
             &[component],
@@ -2003,7 +2003,7 @@ fn with_product<T>(world: &World, read: impl FnOnce(&HyperProduct<'_, '_>) -> T)
     let seams = world.seams();
     let cancel = Cancel::new();
     let instance = instance();
-    let evaluator_clause = world.extra.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause;
     let mut product = HyperProduct::new(HyperInputs {
         systems: vec![&system],
         instance: &instance,

@@ -120,7 +120,7 @@ pub fn select_contract(
             let clause = graph
                 .state_clauses()
                 .iter()
-                .find(|clause| clause.identity() == *node && clause.claim() == claim.origin())
+                .find(|clause| clause.identity() == node && clause.claim() == claim.origin())
                 .ok_or(ContractSelection::NoForm)?;
             let context = clause.context();
             if clause.kind() == StateClauseKind::Constraint {
@@ -137,8 +137,8 @@ pub fn select_contract(
                 ));
             }
             let operation = clause.operation().ok_or(ContractSelection::MissingNode)?;
-            let name = operation.declaration.name().to_owned();
-            let key = operation_key(package, operation.declaring.clone(), &name)?;
+            let name = operation.declaration().name().to_owned();
+            let key = operation_key(package, operation.declaring().clone(), &name)?;
             let elements = graph
                 .item_elements(claim)
                 .transpose()
@@ -154,7 +154,7 @@ pub fn select_contract(
                 Target::Postcondition {
                     clause: node.clone(),
                     context,
-                    operation: (operation.declaring.clone(), name),
+                    operation: (operation.declaring().clone(), name),
                 }
             };
             Ok(selected(ContractForm::Clause, target, bound))
@@ -167,13 +167,13 @@ pub fn select_contract(
                 return Err(ContractSelection::NoForm);
             }
             let operation = frame.operation();
-            if operation.declaration.effect().is_empty() {
+            if operation.declaration().effect().is_empty() {
                 return Err(ContractSelection::NoForm);
             }
             let key = operation_key(
                 package,
-                operation.declaring.clone(),
-                operation.declaration.name(),
+                operation.declaring().clone(),
+                operation.declaration().name(),
             )?;
             let elements = [AbstractionKey::Object(key.declaring.clone())];
             let bound = binding(relation, &key, elements)?;

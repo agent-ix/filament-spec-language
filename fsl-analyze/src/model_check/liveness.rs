@@ -227,7 +227,7 @@ pub(super) fn check<'a>(
         ),
         (None, Some(admitted)) => ClauseIdentity::of_admitted(
             &fsl_package::BarePackage::new(admitted),
-            &clause.evaluator_view(),
+            &clause,
         ),
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
@@ -419,7 +419,7 @@ where
         ),
         (None, Some(admitted)) => ClauseIdentity::of_admitted(
             &fsl_package::BarePackage::new(admitted),
-            &clause.evaluator_view(),
+            &clause,
         ),
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
@@ -428,7 +428,7 @@ where
         Err(ClauseRootRefusal::Cancelled(cause)) => Some(cause),
         Err(refusal) => return Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(refusal))),
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let protocol_fairness = evaluator_clause.protocol_fairness();
     let full_fairness =
         system.fairness_set_with_targets(evaluator_clause.fairness(), protocol_fairness)?;
@@ -4001,7 +4001,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         totals: &mut Totals,
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
-        let evaluator_clause = self.clause.evaluator_view();
+        let evaluator_clause = self.clause;
         let max_automaton_states = self.request.limits.max_automaton_states;
         let meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let translated = if S::COUNTED_STEPS {

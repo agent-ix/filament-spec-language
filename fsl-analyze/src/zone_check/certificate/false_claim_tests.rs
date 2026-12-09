@@ -15,7 +15,7 @@
 //! `t` in (0, 1) neither `zero` (needs `t = 0`) nor `one` (needs `t >= 1`)
 //! is enabled, and a later `first` at `t'` in [`t`, 1) leaves the same trap.
 
-use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use filament_exact::{Cancel, Integer, Rational, ValueType};
 use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
 use fsl_replay::{
@@ -151,10 +151,10 @@ fn settle(claim_name: &str) -> Settled {
         crate::zone_check::TimedStateGraphDecision::Refuted { ef_nodes, .. } => (true, ef_nodes),
         _ => (false, Vec::new()),
     };
-    let form = match claim.form() {
-        StateGraphForm::AlwaysPossible { .. } => StateGraphCertificateForm::AlwaysPossible,
-        StateGraphForm::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
-        StateGraphForm::Possible { .. } => StateGraphCertificateForm::Possible,
+    let form = match claim.form().view() {
+        StateGraphFormView::AlwaysPossible { .. } => StateGraphCertificateForm::AlwaysPossible,
+        StateGraphFormView::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
+        StateGraphFormView::Possible { .. } => StateGraphCertificateForm::Possible,
     };
     let obligation = ItemObligation {
         subject: (),

@@ -1873,8 +1873,8 @@ fn sampling_refusal(
 ) -> Option<ResolvedItem> {
     let member = if temporal.witness_samples.is_some()
         && !matches!(
-            claim.form(),
-            filament_checked::model::state_graph::StateGraphForm::Possible { .. }
+            claim.form().view(),
+            filament_checked::model::state_graph::StateGraphFormView::Possible { .. }
         ) {
         "temporal.witness_samples"
     } else if temporal.seed.is_some() && temporal.seed_count().is_none() {
@@ -1974,14 +1974,14 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
     names.extend(graph.hyper_clauses().iter().filter_map(|clause| {
         Some((
             clause.name().to_owned(),
-            clause.assembled_occurrence()?.node().clone(),
+            clause.occurrence()?.node().clone(),
         ))
     }));
     names.extend(
         graph
             .temporal_clauses()
             .iter()
-            .map(|clause| (clause.clause().name().to_owned(), clause.identity())),
+            .map(|clause| (clause.clause().name().to_owned(), clause.identity().clone())),
     );
     // FR-750: a checked hybrid claim is a claim by its declared name.
     names.extend(
@@ -1997,7 +1997,7 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
             .state_clauses()
             .iter()
             .filter(|clause| clause.is_invariant() || clause.operation().is_some())
-            .map(|clause| (clause.name().to_owned(), clause.identity())),
+            .map(|clause| (clause.name().to_owned(), clause.identity().clone())),
     );
     names.extend(
         graph
@@ -2080,12 +2080,12 @@ fn claim_occurrence(
 ) -> Option<OccurrenceKey> {
     let graph = package.graph();
     if let Some(clause) = graph.state_clauses().iter().find(|clause| {
-        clause.identity() == *node
+        clause.identity() == node
             && clause.operation().is_some()
             && name.is_none_or(|name| clause.name() == name)
     }) {
         return Some(OccurrenceKey::new(
-            clause.identity(),
+            clause.identity().clone(),
             clause.claim().clone(),
         ));
     }
@@ -2095,7 +2095,7 @@ fn claim_occurrence(
     if let Some(occurrence) = graph
         .hyper_clauses()
         .iter()
-        .filter_map(|clause| clause.assembled_occurrence())
+        .filter_map(|clause| clause.occurrence())
         .find(|occurrence| occurrence.node() == node)
     {
         return Some(occurrence.clone());
@@ -2103,10 +2103,10 @@ fn claim_occurrence(
     if let Some(clause) = graph
         .temporal_clauses()
         .iter()
-        .find(|clause| clause.identity() == *node)
+        .find(|clause| clause.identity() == node)
     {
         return Some(OccurrenceKey::new(
-            clause.identity(),
+            clause.identity().clone(),
             clause.claim().clone(),
         ));
     }
@@ -2121,10 +2121,10 @@ fn claim_occurrence(
         ));
     }
     if let Some(clause) = graph.state_clauses().iter().find(|clause| {
-        clause.identity() == *node && (clause.is_invariant() || clause.operation().is_some())
+        clause.identity() == node && (clause.is_invariant() || clause.operation().is_some())
     }) {
         return Some(OccurrenceKey::new(
-            clause.identity(),
+            clause.identity().clone(),
             clause.claim().clone(),
         ));
     }
@@ -2197,7 +2197,7 @@ fn hyper_clause_extent(
         .graph()
         .hyper_clauses()
         .iter()
-        .find(|clause| clause.assembled_occurrence() == Some(claim))
+        .find(|clause| clause.occurrence() == Some(claim))
     else {
         return Ok(None);
     };
@@ -2234,7 +2234,7 @@ fn value_clause_claim_extent(
     };
     let roots: Vec<(filament_exact::NodeKey, &filament_exact::ValueType)> = parameters
         .into_iter()
-        .zip(callable.parameters.iter().map(|(_, value_type)| value_type))
+        .zip(callable.parameters().iter().map(|(_, value_type)| value_type))
         .collect();
     fsl_semantics::family::requirements::classify_extent(&roots, graph.scope().types(), u64::MAX)
         .ok()
@@ -2723,7 +2723,7 @@ fn resolve_one_at_occurrence(
             .temporal_clauses()
             .iter()
             .find(|clause| clause.clause().name() == name)
-            .map(|clause| OccurrenceKey::new(clause.identity(), clause.claim().clone()))
+            .map(|clause| OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()))
             .or_else(|| claim_occurrence(package, &records, &node, Some(name)))
     }) else {
         return unknown_claim(index, name);
@@ -2766,7 +2766,7 @@ fn resolve_one_at_occurrence(
                         .graph()
                         .hyper_clauses()
                         .iter()
-                        .any(|clause| clause.assembled_occurrence() == Some(&claim)) =>
+                        .any(|clause| clause.occurrence() == Some(&claim)) =>
                 {
                     Capability::TemporalSatisfaction
                 }
@@ -2989,7 +2989,7 @@ fn resolve_one_at_occurrence(
         .graph()
         .hyper_clauses()
         .iter()
-        .find(|clause| clause.assembled_occurrence() == Some(&claim))
+        .find(|clause| clause.occurrence() == Some(&claim))
         .filter(|_| kind == Capability::TemporalSatisfaction)
     {
         Some(clause)
@@ -3066,7 +3066,7 @@ fn resolve_one_at_occurrence(
             .graph()
             .temporal_clauses()
             .iter()
-            .any(|clause| clause.identity() == *claim.node())
+            .any(|clause| clause.identity() == claim.node())
     {
         match own_subject.protocol.as_ref() {
             Some(selected) => match selected.binding(package, &own_subject.memory) {
@@ -3207,7 +3207,7 @@ fn resolve_one_at_occurrence(
     }
     let claim_reads_time = claim_timed(package, &claim, binding);
     let single_existential = package.graph().hyper_clauses().iter().any(|clause| {
-        clause.assembled_occurrence() == Some(&claim)
+        clause.occurrence() == Some(&claim)
             && matches!(
                 clause.form(),
                 Some(filament_checked::model::hyper::HyperForm::SingleExistential)
@@ -3466,7 +3466,7 @@ fn resolve_schedule_claim(
         .task_sets()
         .claims()
         .iter()
-        .find(|checked| checked.name == name)?
+        .find(|checked| checked.name() == name)?
         .occurrence()?;
     if selection
         .kind
@@ -3966,7 +3966,7 @@ pub(super) fn claim_timed(
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|clause| &OccurrenceKey::new(clause.identity(), clause.claim().clone()) == claim)
+        .find(|clause| &OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()) == claim)
         .and_then(|clause| match &clause.clause().over().1 {
             filament_exact::ValueType::Reference(object) => {
                 Some(object.original().package().to_owned())
@@ -4097,7 +4097,7 @@ fn temporal_item(
             .graph()
             .temporal_clauses()
             .iter()
-            .find(|clause| clause.identity() == *claim.node())
+            .find(|clause| clause.identity() == claim.node())
         {
             item.fairness = clause.clause().fairness().to_vec();
         }
@@ -4257,7 +4257,7 @@ fn default_items(
                 let clause = graph
                     .temporal_clauses()
                     .iter()
-                    .find(|clause| clause.identity() == *node)?;
+                    .find(|clause| clause.identity() == node)?;
                 let start = u64::try_from(clause.clause().span().start).ok()?;
                 Some((units.first()?.clone(), start))
             });
@@ -4331,7 +4331,7 @@ fn default_items(
     // claims in source order.
     for claim in graph.task_sets().claims() {
         let selection = ItemSelection {
-            claim: Some(claim.name.clone()),
+            claim: Some(claim.name().clone()),
             kind: Some(capability_wire(Capability::Schedulability).to_owned()),
             ..ItemSelection::default()
         };
@@ -4411,7 +4411,7 @@ fn append_hyper_subject_items(
         if let Some(clause) = graph
             .hyper_clauses()
             .iter()
-            .find(|clause| clause.assembled_occurrence() == Some(&claim.item.claim))
+            .find(|clause| clause.occurrence() == Some(&claim.item.claim))
         {
             aliases.extend(
                 clause
@@ -4482,7 +4482,7 @@ fn derived_items_for_selections(
                     && graph
                         .temporal_clauses()
                         .iter()
-                        .any(|clause| clause.identity() == *claim.item.claim.node()) =>
+                        .any(|clause| clause.identity() == claim.item.claim.node()) =>
             {
                 Some(claim.item.claim.clone())
             }
@@ -5940,7 +5940,7 @@ fn with_settlement<'a, R>(
                                 .temporal_clauses()
                                 .iter()
                                 .find(|node| {
-                                    node.identity() == *matching_item.item.claim.node()
+                                    node.identity() == matching_item.item.claim.node()
                                         && node.claim() == matching_item.item.claim.origin()
                                 })
                                 .ok_or(AnalyzeDocumentError::Fault)?;

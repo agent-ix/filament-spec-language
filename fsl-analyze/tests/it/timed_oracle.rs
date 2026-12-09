@@ -70,7 +70,7 @@ fn evaluate(world: &World, stamps: Vec<Rational>, late: Vec<bool>) -> TemporalOu
     let trace = TimedTrace::through(stamps, exact(4, 1)).expect("complete timed trace");
     let clause = world.package.graph().temporal_clauses()[0]
         .clause()
-        .evaluator_view();
+        ;
     let mut meter = Meter::new(world.system().meter_limits());
     evaluate_timed_at(
         &clause,

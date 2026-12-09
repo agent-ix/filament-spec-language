@@ -87,7 +87,7 @@ impl<'c> Plan<'c> {
                 let profile =
                     fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
                         .ok_or(PlanFault::Broken("claim-profile-is-temporal"))?;
-                let evaluator_formula = formula.formula().evaluator_view();
+                let evaluator_formula = formula.formula();
                 let evaluator_profile = profile;
                 let automaton = translate_body(
                     &evaluator_formula,

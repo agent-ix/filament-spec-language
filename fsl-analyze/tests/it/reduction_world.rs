@@ -414,7 +414,7 @@ impl World {
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
         let nodes = translate(
-            &self.extra.clauses[index].evaluator_view(),
+            &self.extra.clauses[index],
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )
@@ -945,7 +945,7 @@ impl Letters {
     fn new(world: &World, index: usize, atoms: Vec<Atom>) -> Self {
         let clause = &world.extra.clauses[index];
         let holds = translate(
-            &clause.evaluator_view(),
+            &clause,
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )

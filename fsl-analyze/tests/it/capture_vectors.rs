@@ -470,7 +470,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
     let capture = identity.captures()[0]
         .clone()
         .expect("read capture parameter");
-    let evaluator = case.clause().evaluator_view();
+    let evaluator = case.clause();
     let context = StateContext::clause(
         &evaluator,
         identity.occurrence().clone(),

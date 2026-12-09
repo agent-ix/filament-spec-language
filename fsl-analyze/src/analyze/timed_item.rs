@@ -72,7 +72,7 @@ pub(super) fn zone_clause_item<'a>(
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|node| node.identity() == *key.node() && node.claim() == key.origin())?;
+        .find(|node| node.identity() == key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
     clause_name(node).ok()?;
     let (binding, form, input, invocation) = (
@@ -233,8 +233,8 @@ fn run(
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
                     members: ReplayTargetMembers::state_clause(name.clone()),
-                    node: node.identity(),
-                    occurrence: OccurrenceKey::new(node.identity(), node.claim().clone()),
+                    node: node.identity().clone(),
+                    occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
                     transcript: CLAUSE_TRANSCRIPT,
                 },
                 payload,

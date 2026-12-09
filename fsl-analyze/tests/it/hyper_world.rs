@@ -791,7 +791,7 @@ impl World {
             panic!("{declaration}: one checked hyper clause");
         };
         let clause = clause.clone();
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let mut snapshots = BTreeMap::new();
         let initial = starts
             .iter()
@@ -988,7 +988,7 @@ impl World {
         let mut output_owner =
             crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
         let seams = self.seams();
-        let evaluator_clause = self.extra.clause.evaluator_view();
+        let evaluator_clause = self.extra.clause;
         check_single_existential(
             SingleExistentialRequest {
                 fingerprint: None,
@@ -1031,7 +1031,7 @@ impl World {
         let mut output_owner =
             crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
         let seams = self.seams();
-        let evaluator_clause = self.extra.clause.evaluator_view();
+        let evaluator_clause = self.extra.clause;
         check_single_existential(
             SingleExistentialRequest {
                 fingerprint,

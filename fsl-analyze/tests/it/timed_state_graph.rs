@@ -1724,7 +1724,7 @@ fn decide_listing(
         admitted: None,
         state_graph: matches!(
             claim.form(),
-            filament_checked::model::state_graph::StateGraphForm::AlwaysPossible { .. }
+            filament_checked::model::state_graph::StateGraphFormView::AlwaysPossible { .. }
         )
         .then(|| fsl_replay::StateGraphPart {
             form: fsl_replay::StateGraphCertificateForm::AlwaysPossible,

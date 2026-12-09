@@ -257,7 +257,7 @@ impl TemporalLetters for LassoLetters {
 
 fn at_origin(case: &Case, letters: &mut LassoLetters) -> Result<TemporalOutcome, TemporalRefusal> {
     evaluate_at(
-        &case.clause().evaluator_view(),
+        case.clause(),
         letters.trace(),
         TemporalPosition::new(0),
         letters,

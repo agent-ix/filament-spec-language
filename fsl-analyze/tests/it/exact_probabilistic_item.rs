@@ -1935,7 +1935,7 @@ fn rekey_undefined(
         panic!("bounded formula");
     };
     let mut monitor = QualifiedBoundedMonitor::for_observations(
-        &formula.formula().evaluator_view(),
+        formula.formula(),
         &context,
         100,
     )
@@ -2159,7 +2159,7 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
         panic!("bounded formula");
     };
     let mut monitor = QualifiedBoundedMonitor::for_observations(
-        &formula.formula().evaluator_view(),
+        formula.formula(),
         &context,
         100,
     )

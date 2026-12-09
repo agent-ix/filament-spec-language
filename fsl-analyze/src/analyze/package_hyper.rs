@@ -434,9 +434,9 @@ impl<'a> PackageHyperSubject<'a> {
                     source_clause
                         .parameters()
                         .first()
-                        .map(|parameter| parameter.name.as_str()),
+                        .map(|parameter| parameter.name().as_str()),
                     reference.as_ref(),
-                    source_clause.assembled_occurrence(),
+                    source_clause.occurrence(),
                 ) {
                     Ok(wire) => Some(wire),
                     Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),

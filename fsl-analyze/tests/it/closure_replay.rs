@@ -266,7 +266,7 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
     let Err(ReplayRefusal::ModelTrace(refusal)) = fsl_replay::evaluate_model_trace(
         &system,
         &payload,
-        &fixture.clauses[0].evaluator_view(),
+        &fixture.clauses[0],
         &letters,
         UNLIMITED,
     ) else {

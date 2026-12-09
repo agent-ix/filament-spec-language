@@ -45,7 +45,7 @@ pub(super) fn invariant_item<'a>(
     let (package, input) = (analysis.package, &analysis.model);
     let clause = package.graph().state_clauses().iter().find(|clause| {
         clause.is_invariant()
-            && clause.identity() == *claim.node()
+            && clause.identity() == claim.node()
             && clause.claim() == claim.origin()
     })?;
     let name =

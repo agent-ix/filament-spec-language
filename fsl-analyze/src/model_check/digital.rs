@@ -200,7 +200,7 @@ pub fn check_digital<L: ModelLetters>(
     {
         return Err(DigitalRefusal::NotDigitisable(declined));
     }
-    let evaluator_clause = request.clause.evaluator_view();
+    let evaluator_clause = request.clause;
     let meter = request.subject.system().meter_limits();
     let mut automaton = match position_automaton(
         &evaluator_clause,
@@ -1187,7 +1187,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         automaton: &mut PositionAutomaton,
         instance: &ModelInstance,
     ) -> Result<Option<TemporalCounterexample>, Halt> {
-        let evaluator_clause = self.request.clause.evaluator_view();
+        let evaluator_clause = self.request.clause;
         let property = match translate_position_clause(
             &evaluator_clause,
             self.request.limits.max_automaton_states,
@@ -1312,7 +1312,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     ) -> Result<InstanceVerdict<ModelCheckOutcome>, Halt> {
         // The claim automaton is this instance's own, so a state limit is
         // counted over what this instance's walk touches (arch ruling Q6).
-        let evaluator_clause = self.request.clause.evaluator_view();
+        let evaluator_clause = self.request.clause;
         let mut automaton = match position_automaton(
             &evaluator_clause,
             self.request.limits.max_automaton_states,

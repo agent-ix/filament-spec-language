@@ -442,7 +442,7 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
         panic!("formula")
     };
     let context = monitor_context(claim, reference).unwrap();
-    let evaluator_formula = formula.formula().evaluator_view();
+    let evaluator_formula = formula.formula();
     let mut monitor = QualifiedBoundedMonitor::new(&evaluator_formula, &context, 1000).unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
     let read = |state| {
@@ -908,7 +908,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
     ] {
         let mut altered = context.clone();
         altered.binding = vec![binding];
-        let evaluator_formula = formula.formula().evaluator_view();
+        let evaluator_formula = formula.formula();
         let mut monitor = QualifiedBoundedMonitor::new(&evaluator_formula, &altered, 1000).unwrap();
         let root = monitor.start(false).unwrap();
         let mut counterfeit = witness.clone();

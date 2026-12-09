@@ -1276,7 +1276,7 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
         odd: vec![Some(short_of_data()), None],
     };
     let node = &world.package.graph().temporal_clauses()[0];
-    let clause = node.clause().evaluator_view();
+    let clause = node.clause();
     let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
     let mut meter = Meter::new(world.system().meter_limits());
     let reference = evaluate_timed_at(
@@ -1634,7 +1634,7 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
         let world = windowed(&[], &[("go", &["phase"])], "", formula);
         let node = &world.package.graph().temporal_clauses()[0];
         let clause = node.clause();
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let mut atoms: Vec<(usize, FormulaNodeId)> = clause
             .formula()
             .nodes()

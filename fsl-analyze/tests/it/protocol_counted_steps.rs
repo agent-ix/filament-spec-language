@@ -861,7 +861,7 @@ impl Behaviour {
     fn at(&self, clause: &CheckedTemporalClause, position: u64) -> TemporalOutcome {
         let len = u64::try_from(self.states.len()).expect("a small trace");
         evaluate_at(
-            &clause.evaluator_view(),
+            &clause,
             TemporalTrace::Finite { len },
             TemporalPosition::new(position),
             &mut self.letters(),
@@ -2164,7 +2164,7 @@ pub(crate) struct CellAtoms {
 impl CellAtoms {
     pub(crate) fn of(clause: &CheckedTemporalClause, reads: &[fn(i64) -> bool]) -> Self {
         let automaton = fsl_eval::automaton::translate(
-            &clause.evaluator_view(),
+            &clause,
             256,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )
@@ -2295,11 +2295,11 @@ fn walked_before_violation(
         identity.over().expect("an over node"),
         "c",
     )];
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let context = StateContext::clause(&evaluator_clause, identity.occurrence().clone(), binding);
     let keys = SafetyStates::clause(&evaluator_clause, &context, SubjectKind::Protocol)
         .expect("translates");
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let mut monitor = Monitor::bad_prefix(
         translate_counted(
             &evaluator_clause,

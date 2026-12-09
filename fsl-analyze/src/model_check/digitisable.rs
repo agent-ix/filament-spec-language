@@ -9,7 +9,7 @@
 //! state-graph item.
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
-use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
@@ -84,10 +84,10 @@ pub(crate) fn digitisation_decline(
     let (subject, clause) = match item {
         DigitalItem::Temporal { subject, clause } => (subject, clause),
         DigitalItem::StateGraph(claim) => {
-            let item = match claim.form() {
-                StateGraphForm::Possible { .. } => SearchItem::Possible,
-                StateGraphForm::AlwaysPossible { .. } => SearchItem::AlwaysPossible,
-                StateGraphForm::UniquePath { .. } => SearchItem::UniquePath,
+            let item = match claim.form().view() {
+                StateGraphFormView::Possible { .. } => SearchItem::Possible,
+                StateGraphFormView::AlwaysPossible { .. } => SearchItem::AlwaysPossible,
+                StateGraphFormView::UniquePath { .. } => SearchItem::UniquePath,
             };
             // ADR-038's EN-1 rows are the declared table; `of_state_graph`
             // names the FR-243 rule of a form no row admits.

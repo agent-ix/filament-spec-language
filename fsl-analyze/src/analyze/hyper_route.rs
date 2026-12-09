@@ -65,7 +65,7 @@ pub(super) fn hyper_item<'a>(
         .graph()
         .hyper_clauses()
         .iter()
-        .find(|clause| clause.assembled_occurrence() == Some(key))?;
+        .find(|clause| clause.occurrence() == Some(key))?;
     let package = analysis.package;
     let input = analysis.model.clone();
     let binding = binding.clone();
@@ -81,7 +81,7 @@ pub(super) fn hyper_item<'a>(
             move |cancel: &Cancel, _engine, _claim, _diagnostic, output_admission| {
                 let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
                 let report = (|| {
-                    let evaluator_clause = clause.evaluator_view();
+                    let evaluator_clause = clause;
                     let simulation = ModelSimulationRequest {
                         input: input.clone(),
                         packages: binding.packages,
@@ -267,7 +267,7 @@ pub(super) fn hyper_item<'a>(
                             });
                             match super::reference_output::hyper(
                                 &record,
-                                clause.assembled_occurrence(),
+                                clause.occurrence(),
                                 &owned,
                                 |_, alias| slot_of(alias),
                                 cancel,
@@ -383,7 +383,7 @@ fn single(
                 Ok(subjects) => subjects,
                 Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             },
-            claim: match clause.assembled_occurrence() {
+            claim: match clause.occurrence() {
                 Some(claim) => claim.clone(),
                 None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             },
@@ -447,7 +447,7 @@ fn single(
                     Ok(reference) => reference,
                     Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                 };
-                references.push((parameter.name.as_str(), reference));
+                references.push((parameter.name().as_str(), reference));
             }
             let bindings: Vec<_> = references
                 .iter()
@@ -456,7 +456,7 @@ fn single(
             let locus = fsl_replay::graph_undefined_occurrence(
                 package,
                 evidence,
-                clause.assembled_occurrence(),
+                clause.occurrence(),
             );
             wire = match fsl_replay::graph_evidence_wire_for_parameters(
                 evidence,
@@ -562,7 +562,7 @@ fn item_binding(
         .iter()
         .find(|found| &found.key == key)?;
     let reference = system.written_reference(declared.clone(), bound).ok()?;
-    fsl_replay::StateGraphInstance::new(Some(parameter.name.as_str()), Some(&reference))
+    fsl_replay::StateGraphInstance::new(Some(parameter.name().as_str()), Some(&reference))
         .ok()
         .map(Some)
 }
@@ -1020,7 +1020,7 @@ impl ReplayEnvelope<'_, '_> {
         };
         let occurrence = self
             .clause
-            .assembled_occurrence()
+            .occurrence()
             .cloned()
             .ok_or_else(|| fault("hyper-occurrence"))?;
         let node = occurrence.node().clone();

@@ -7,7 +7,7 @@
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::CheckedStatePredicate;
-use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use std::collections::VecDeque;
 
 use filament_exact::{Cancel, ObjectReference};
@@ -100,11 +100,11 @@ pub fn decide_timed_state_graph(
 ) -> Result<TimedStateGraphDecision, ZoneCheckRefusal> {
     let system = timed.system();
     let mut zones = Zones::new(timed, graph, limits, cancel)?;
-    let target = match claim.form() {
-        StateGraphForm::Possible { target } | StateGraphForm::AlwaysPossible { target, .. } => {
+    let target = match claim.form().view() {
+        StateGraphFormView::Possible { target } | StateGraphFormView::AlwaysPossible { target, .. } => {
             target
         }
-        StateGraphForm::UniquePath { .. } => {
+        StateGraphFormView::UniquePath { .. } => {
             return decide_unique_path(system, &mut zones, graph, claim, over, cancel);
         }
     };
@@ -127,14 +127,14 @@ pub fn decide_timed_state_graph(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    match claim.form() {
-        StateGraphForm::Possible { .. } => Ok(prefer_undefined(
+    match claim.form().view() {
+        StateGraphFormView::Possible { .. } => Ok(prefer_undefined(
             system,
             graph,
             zones.possible(&p)?,
             undefined,
         )),
-        StateGraphForm::AlwaysPossible { from, .. } => {
+        StateGraphFormView::AlwaysPossible { from, .. } => {
             let mut source_undefined = undefined;
             let q = graph
                 .nodes
@@ -161,7 +161,7 @@ pub fn decide_timed_state_graph(
                 source_undefined,
             ))
         }
-        StateGraphForm::UniquePath { .. } => unreachable!("handled above"),
+        StateGraphFormView::UniquePath { .. } => unreachable!("handled above"),
     }
 }
 
@@ -219,7 +219,7 @@ fn decide_unique_path(
     over: Option<&ObjectReference>,
     cancel: &Cancel,
 ) -> Result<TimedStateGraphDecision, ZoneCheckRefusal> {
-    let StateGraphForm::UniquePath { from, to } = claim.form() else {
+    let StateGraphFormView::UniquePath { from, to } = claim.form().view() else {
         return Err(ZoneCheckRefusal::Fault("state-graph-form"));
     };
     let mut undefined = Vec::new();

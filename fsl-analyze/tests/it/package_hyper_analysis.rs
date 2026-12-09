@@ -446,8 +446,8 @@ fn check_universal_atoms_and_certificate<'a>(
         .expect("source oracle compiles before source deletion");
     let source = compiled.checked();
     let source_clause = &source.graph().hyper_clauses()[0];
-    let evaluator_clause = clause.evaluator_view();
-    let source_evaluator_clause = source_clause.evaluator_view();
+    let evaluator_clause = clause;
+    let source_evaluator_clause = source_clause;
     let snapshot = std::fs::read(ws.path("start.json")).expect("snapshot");
     let snapshots = [(
         fsl_semantics::model::observation::document_reference(&snapshot)

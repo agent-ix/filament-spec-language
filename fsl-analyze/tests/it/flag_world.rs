@@ -511,7 +511,7 @@ struct AllTrue {
 
 impl AllTrue {
     fn new(subject: Subject, clause: &CheckedTemporalClause) -> Self {
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let atoms = translate(
             &evaluator_clause,
             1 << 20,

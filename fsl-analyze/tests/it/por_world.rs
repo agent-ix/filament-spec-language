@@ -463,7 +463,7 @@ impl Fixture {
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
         let clause = &self.clauses[index];
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let nodes = translate(
             &evaluator_clause,
             1 << 20,
