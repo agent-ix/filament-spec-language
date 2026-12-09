@@ -106,16 +106,16 @@ pub struct Definition {
     exact_bytes: Box<[u8]>,
 }
 
-/// Which [`PackageLimits`] ceiling a [`PackageError::ResourceLimit`] names.
+/// Which [`ResolvedPackageLimits`] ceiling a [`PackageError::ResourceLimit`] names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PackageLimitKind {
-    /// [`PackageLimits::definitions`].
+    /// [`ResolvedPackageLimits::definitions`].
     Definitions,
-    /// [`PackageLimits::dependency_edges`].
+    /// [`ResolvedPackageLimits::dependency_edges`].
     DependencyEdges,
-    /// [`PackageLimits::artifact_bytes`].
+    /// [`ResolvedPackageLimits::artifact_bytes`].
     ArtifactBytes,
-    /// [`PackageLimits::single_artifact_bytes`].
+    /// [`ResolvedPackageLimits::single_artifact_bytes`].
     SingleArtifactBytes,
 }
 
@@ -133,7 +133,7 @@ impl PackageLimitKind {
 }
 
 impl std::fmt::Display for PackageLimitKind {
-    /// The [`PackageLimits`] field name this kind bounds.
+    /// The [`ResolvedPackageLimits`] field name this kind bounds.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Definitions => "definitions",
@@ -149,7 +149,7 @@ impl std::fmt::Display for PackageLimitKind {
 /// implementation ceiling is not a domain bound (NFR-001), and the default
 /// is only the starting point for a caller who configures none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PackageLimits {
+pub struct ResolvedPackageLimits {
     /// Maximum number of exact definitions admitted into
     /// one resolved package graph or catalog.
     pub definitions: usize,
@@ -162,22 +162,9 @@ pub struct PackageLimits {
     /// Maximum byte count of any one definition
     /// admitted into one resolved package or catalog.
     pub single_artifact_bytes: usize,
-    /// Maximum canonical output bytes for one emitted package.
-    pub output_bytes: u64,
-    /// Cumulative work allowance for consuming-use metadata production.
-    pub use_location_work_units: u64,
-    /// Cumulative logical storage allowance for consuming-use metadata.
-    pub use_location_storage: u64,
 }
 
-impl PackageLimits {
-    /// These limits with `emit.output_bytes` set to `bound`, including zero.
-    #[must_use]
-    pub const fn with_output_bytes(mut self, bound: u64) -> Self {
-        self.output_bytes = bound;
-        self
-    }
-
+impl ResolvedPackageLimits {
     /// Sets [`Self::definitions`] and nothing else.
     #[must_use]
     pub fn with_definitions(mut self, definitions: usize) -> Self {
@@ -225,7 +212,7 @@ fn field_bound(bound: u64) -> usize {
     usize::try_from(bound).unwrap_or(usize::MAX)
 }
 
-impl SettingLimits for PackageLimits {
+impl SettingLimits for ResolvedPackageLimits {
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let wide = |bound: usize| u64::try_from(bound).unwrap_or(u64::MAX);
         vec![
@@ -236,9 +223,6 @@ impl SettingLimits for PackageLimits {
                 Setting::LibrarySingleArtifactBytes,
                 wide(self.single_artifact_bytes),
             ),
-            (Setting::EmitOutputBytes, self.output_bytes),
-            (Setting::EmitUseLocationWorkUnits, self.use_location_work_units),
-            (Setting::EmitUseLocationStorage, self.use_location_storage),
         ]
     }
 
@@ -249,25 +233,19 @@ impl SettingLimits for PackageLimits {
             Setting::LibraryDependencyEdges => self.dependency_edges = field,
             Setting::LibraryArtifactBytes => self.artifact_bytes = field,
             Setting::LibrarySingleArtifactBytes => self.single_artifact_bytes = field,
-            Setting::EmitOutputBytes => self.output_bytes = bound,
-            Setting::EmitUseLocationWorkUnits => self.use_location_work_units = bound,
-            Setting::EmitUseLocationStorage => self.use_location_storage = bound,
             _ => return false,
         }
         true
     }
 }
 
-impl Default for PackageLimits {
+impl Default for ResolvedPackageLimits {
     fn default() -> Self {
         Self {
             definitions: MAX_SELECTED_DEFINITIONS,
             dependency_edges: 16_384,
             artifact_bytes: 16 * fsl_foundation::source::MAX_SOURCE_BYTES,
             single_artifact_bytes: fsl_foundation::source::MAX_SOURCE_BYTES,
-            output_bytes: Setting::EmitOutputBytes.default_bound().unwrap_or(0),
-            use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
-            use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
         }
     }
 }
@@ -381,13 +359,13 @@ impl DefinitionCatalog {
 
     /// Build a catalog and refuse a definition identity held twice.
     pub fn new(definitions: Vec<Definition>) -> Result<Self, PackageError> {
-        Self::with_limits(definitions, PackageLimits::default())
+        Self::with_limits(definitions, ResolvedPackageLimits::default())
     }
 
     /// Build a catalog under explicit accounting limits.
     pub fn with_limits(
         definitions: Vec<Definition>,
-        limits: PackageLimits,
+        limits: ResolvedPackageLimits,
     ) -> Result<Self, PackageError> {
         if definitions.len() > limits.definitions {
             return Err(PackageError::ResourceLimit {
@@ -593,7 +571,7 @@ impl CompleteBundle {
 pub struct LinkedBundle {
     bundle: CompleteBundle,
     definitions: BTreeMap<DefinitionRef, Arc<Definition>>,
-    limits: PackageLimits,
+    limits: ResolvedPackageLimits,
 }
 
 /// One dependency-closed selection before complete-V1 facet and capability
@@ -622,10 +600,10 @@ impl LinkedBundle {
         &self.definitions
     }
 
-    /// The [`PackageLimits`] this link was checked against, exactly as the
+    /// The [`ResolvedPackageLimits`] this link was checked against, exactly as the
     /// caller supplied them: every field is enforced as given, so a
     /// caller-raised ceiling is visible with the result it produced.
-    pub fn limits(&self) -> PackageLimits {
+    pub fn limits(&self) -> ResolvedPackageLimits {
         self.limits
     }
 }
@@ -717,12 +695,12 @@ impl ResolutionCause {
 /// bundle over `catalog` (FR-111).
 ///
 /// The roots close over their dependency edges depth first. Every
-/// [`PackageLimits`] field applies exactly as supplied. No backend, installed
+/// [`ResolvedPackageLimits`] field applies exactly as supplied. No backend, installed
 /// runtime or support set is an input to the selected bundle.
 pub fn link_bundle(
     roots: &[DefinitionRef],
     catalog: &DefinitionCatalog,
-    limits: PackageLimits,
+    limits: ResolvedPackageLimits,
 ) -> Result<LinkedBundle, BundleRefusal> {
     let closure = resolve_definition_closure(roots, catalog, limits)?;
     let resolved = closure.definitions;
@@ -766,7 +744,7 @@ pub fn link_bundle(
 pub(super) fn resolve_definition_closure(
     roots: &[DefinitionRef],
     catalog: &DefinitionCatalog,
-    limits: PackageLimits,
+    limits: ResolvedPackageLimits,
 ) -> Result<ResolvedDefinitionClosure, BundleRefusal> {
     if roots.len() > limits.definitions {
         return Err(refusal(
@@ -965,7 +943,7 @@ pub enum PackageError {
     #[error("invalid definition identity")]
     InvalidDefinitionIdentity,
     /// Supplied definition artifact bytes were empty. Size is a caller
-    /// limit ([`PackageLimits::single_artifact_bytes`]), checked where the
+    /// limit ([`ResolvedPackageLimits::single_artifact_bytes`]), checked where the
     /// artifact is admitted into a catalog or linked bundle.
     #[error("invalid exact definition artifact bytes")]
     InvalidDefinitionArtifactBytes,
@@ -984,7 +962,7 @@ pub enum PackageError {
     /// Dependency closure omitted one atomic required capability.
     #[error("missing required capability {0:?}")]
     MissingCapability(CapabilityId),
-    /// Package input reached a configured [`PackageLimits`] ceiling.
+    /// Package input reached a configured [`ResolvedPackageLimits`] ceiling.
     #[error("package resource limit exceeded: {kind} (limit {limit}, reached {actual}); raise it with `--limit {setting}=<n>`", setting = .kind.setting())]
     ResourceLimit {
         /// Which ceiling was reached.

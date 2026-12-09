@@ -46,7 +46,7 @@ use fsl_package::number::ExactRational;
 use fsl_semantics::check::{AggregateWindow, FormulaNode, TemporalClauseNode, TemporalProfile};
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
-    admit_record_sample, DocumentProvision, DocumentRef,
+    admit_record_sample, DocumentProvision, DocumentRef, ObservationLimits,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -103,6 +103,22 @@ impl ClauseTraceKind {
     }
 }
 
+/// The limits each evaluation of a carried clause state runs under.
+#[derive(Clone, Copy, Debug)]
+pub struct CarriedClauseLimits {
+    /// The limits admission re-normalizes the domain packages under.
+    pub model: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    /// FR-106's observation limits.
+    pub observation: ObservationLimits,
+    /// The evaluation meter's accounting limits.
+    pub accounting: filament_exact::ScalarLimits,
+    /// FR-194's window limit.
+    pub max_window_values: u64,
+    /// FR-255 `progress.covered_positions`: the most positions the ledger
+    /// covers, each record sample's content fingerprint with it (FR-993).
+    pub covered_positions: u64,
+}
+
 /// FR-820's opening request: the members FR-641 gives the trace kind, as the
 /// batch request (FR-330) carries them, and what each run reads.
 #[derive(Clone)]
@@ -127,7 +143,7 @@ pub struct ClauseOpen<'a> {
     /// The object a model-subject clause's `over` parameter names.
     pub over: Option<OverObject>,
     /// The limits of each run.
-    pub limits: fsl_eval::simulation::ClauseLimits,
+    pub limits: CarriedClauseLimits,
 }
 
 /// One position the caller admitted once (FR-106, FR-641).

@@ -634,8 +634,9 @@ fn prepare_clause(
             definition_catalog: admitted.definition_catalog,
             packages: admitted.packages,
             model_limits: admitted.model_limits,
-            emit_output_bytes: super::overrides::stated_emit(overrides)
-                .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
+            emit_output_bytes: super::overrides::stated_emit(overrides).unwrap_or_else(|| {
+                fsl_replay::spine::PackageEmissionLimits::default().output_bytes
+            }),
             work: Work::State(Box::new(work)),
             // A clause run settles no proof.
             certification: CertificationPolicy::AdmitAny,

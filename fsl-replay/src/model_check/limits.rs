@@ -186,6 +186,11 @@ impl SettingLimits for ExactProbLimits {
                 Setting::ExactProbMaxAutomatonStates,
                 self.model.max_automaton_states,
             ),
+            (Setting::ExactProbMaxRationalBits, self.max_rational_bits),
+            (
+                Setting::ExactProbMaxPolicyIterations,
+                self.max_policy_iterations,
+            ),
         ]
     }
 
@@ -200,6 +205,8 @@ impl SettingLimits for ExactProbLimits {
             Setting::ExactProbMaxAutomatonStates => {
                 self.model.max_automaton_states = bound;
             }
+            Setting::ExactProbMaxRationalBits => self.max_rational_bits = bound,
+            Setting::ExactProbMaxPolicyIterations => self.max_policy_iterations = bound,
             _ => return false,
         }
         true

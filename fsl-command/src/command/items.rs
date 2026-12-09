@@ -2,8 +2,8 @@
 //! FR-651: read several independent selections through the public run command.
 
 use super::{
-    output::NativeResult, prepare_run_bytes, RequestOverrides, Result, RunCause, RunError,
-    CommandRunLimits, RunResult,
+    output::NativeResult, prepare_run_bytes, CommandRunLimits, RequestOverrides, Result, RunCause,
+    RunError, RunResult,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -491,7 +491,8 @@ pub(super) fn run_bytes(
                                 work_units: input.call.accounting.work_units,
                                 output_bytes: super::overrides::stated_emit(overrides)
                                     .unwrap_or_else(|| {
-                                        fsl_replay::spine::PackageEmissionLimits::default().output_bytes
+                                        fsl_replay::spine::PackageEmissionLimits::default()
+                                            .output_bytes
                                     }),
                             },
                         ),

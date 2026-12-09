@@ -135,7 +135,7 @@ pub struct GenerateSourceInputs {
     pub(crate) refinement_internals: Option<Value>,
     pub(crate) integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
     pub(crate) extension_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
-    pub(crate) profile_limits: fsl_semantics::library::bundle::PackageLimits,
+    pub(crate) profile_limits: fsl_semantics::library::bundle::ResolvedPackageLimits,
     pub(crate) clocks: Option<fsl_replay::spine::RequestClocks>,
     pub(crate) check_mode: semantic_value::checking::CheckMode,
 }
@@ -304,7 +304,7 @@ impl GenerateSourceInputs {
         &self.extension_catalog
     }
     /// The profile-closure limits used by the existing compiler path.
-    pub fn profile_limits(&self) -> &fsl_semantics::library::bundle::PackageLimits {
+    pub fn profile_limits(&self) -> &fsl_semantics::library::bundle::ResolvedPackageLimits {
         &self.profile_limits
     }
     /// Caller-supplied compile clock selections, already decoded by FSL.

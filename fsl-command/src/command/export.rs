@@ -12,8 +12,8 @@ mod request;
 mod tools;
 
 use super::{
-    check_sources, intake_with_bytes, output::NativeResult, output_file, wire, ExportSelection,
-    FileCounts, RequestOverrides, Result, RunCause, CommandRunLimits, RunResult,
+    check_sources, intake_with_bytes, output::NativeResult, output_file, wire, CommandRunLimits,
+    ExportSelection, FileCounts, RequestOverrides, Result, RunCause, RunResult,
 };
 use filament_semantic_value::catalog::Category;
 use fsl_replay::{OutcomeDocument, OutcomeStage};

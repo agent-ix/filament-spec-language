@@ -1237,7 +1237,8 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
 fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
-        Definition, DefinitionCatalog, DefinitionRole, PackageError, PackageEmissionLimits, ReaderAuthority,
+        Definition, DefinitionCatalog, DefinitionRole, PackageEmissionLimits, PackageError,
+        ReaderAuthority,
     };
 
     let protocol = DefinitionRef::new("agent-ix", "filament.protocol.finite-global/v1").unwrap();
@@ -3811,7 +3812,8 @@ fn each_operation_reports_the_work_of_its_own_stages() {
     assert_eq!(check_work.e4, 0);
     let checked = checked.into_value();
 
-    let emitted = package(&checked, PackageEmissionLimits::default(), &cancel).expect("the package emits");
+    let emitted =
+        package(&checked, PackageEmissionLimits::default(), &cancel).expect("the package emits");
     let emit_work = emitted.work();
     assert_eq!(
         (emit_work.s1, emit_work.s2, emit_work.s3, emit_work.s4),

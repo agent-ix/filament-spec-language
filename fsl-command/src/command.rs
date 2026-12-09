@@ -473,7 +473,7 @@ fn check_outcome_inner(
             },
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
-                limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
             },
             inputs.limits.source,
             &cancel,
@@ -4057,7 +4057,7 @@ fn check_markdown_document(
             .as_ref()
             .map(|catalog| fsl_replay::spine::ProfileCatalogInput {
                 catalog,
-                limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
             }),
         integer_division: None,
     };
@@ -5034,9 +5034,12 @@ fn compile_formal_model_unit(
     context: &fsl_cst::ParserContext,
     source: &FormalSource,
 ) -> std::result::Result<fsl_model_intake::CompiledModelUnit, RunCause> {
-    let parsed =
-        fsl_forms::cst::parse_source(context, source.source().clone(), fsl_cst::SyntaxLimits::default())
-            .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
+    let parsed = fsl_forms::cst::parse_source(
+        context,
+        source.source().clone(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
     fsl_model_intake::compile_model_unit_with_causes(
         &parsed,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -5592,7 +5595,7 @@ fn check_sources<T>(
                 parse_request,
                 fsl_replay::spine::ProfileCatalogInput {
                     catalog: &extension_catalog,
-                    limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                    limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
                 },
                 limits.source,
                 &cancel,
@@ -6746,7 +6749,7 @@ fn prepare_complete_run(
             &parse_request,
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
-                limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
             },
             stage_limits.source,
             &cancel,
@@ -6810,8 +6813,9 @@ fn prepare_complete_run(
             extension_catalog,
             limits: stage_limits,
             call: spine_call,
-            emit_output_bytes: overrides::stated_emit(overrides)
-                .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
+            emit_output_bytes: overrides::stated_emit(overrides).unwrap_or_else(|| {
+                fsl_replay::spine::PackageEmissionLimits::default().output_bytes
+            }),
             integer_division,
             requirements,
             certification_override: analyze::read_certification_override(
@@ -7004,7 +7008,7 @@ fn execute_prepared(
         integer_division: prepared.integer_division,
         profile_catalog: Some(fsl_replay::spine::ProfileCatalogInput {
             catalog: &prepared.extension_catalog,
-            limits: fsl_semantics::library::bundle::PackageLimits::default(),
+            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
         }),
         ..fsl_replay::spine::RunRequest::new(
             fsl_replay::CompileUnit {

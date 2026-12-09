@@ -493,8 +493,8 @@ pub(super) fn result_record(
     package: &str,
 ) -> Result<wire::ModelBasedTestResultRecord> {
     use wire::model_based_test_result::{
-        Cases, Checks, Count, ModelBasedTestRequestLimits, ModelBasedTestDiagnostic, Profile, Provenance,
-        SizeBounded, Skipped, UnsignedDecimal, ValueBoundCuts, WireNodeId,
+        Cases, Checks, Count, ModelBasedTestDiagnostic, ModelBasedTestRequestLimits, Profile,
+        Provenance, SizeBounded, Skipped, UnsignedDecimal, ValueBoundCuts, WireNodeId,
     };
     let clause = result.clause_node.clone().ok_or_else(|| {
         invalid(
@@ -732,7 +732,7 @@ pub(super) fn prepare(
         &parse_request,
         fsl_replay::spine::ProfileCatalogInput {
             catalog: &extension_catalog,
-            limits: fsl_semantics::library::bundle::PackageLimits::default(),
+            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
         },
         limits.source,
         &cancel,

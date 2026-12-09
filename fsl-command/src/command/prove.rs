@@ -11,7 +11,7 @@ use fsl_analyze::provider::ProviderOptions;
 use fsl_replay::OutcomeDocumentRead;
 use ix_trace_rs::implements;
 
-use super::{CommandLimits, RunError, CommandRunLimits};
+use super::{CommandLimits, CommandRunLimits, RunError};
 
 /// A settled `prove` request with its schema-validated FR-286 document.
 #[derive(Debug)]

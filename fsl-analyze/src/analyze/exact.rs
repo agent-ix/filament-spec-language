@@ -47,6 +47,7 @@ use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::budget::Budget;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
@@ -59,6 +60,7 @@ use fsl_replay::{
     TimedProbabilityObjective, TimedProbabilityRoute,
 };
 use fsl_replay::{CertificateLocus, CertificateRule};
+use crate::exact_probabilistic::{decide_reachability, decide_until};
 use fsl_replay::{
     IncompleteCause, InconclusiveCause, ProbabilityCertificateLocus, ProbabilityCertificateRule,
 };
@@ -116,10 +118,10 @@ use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
     admit_in_scope, build_retaining_monitor_in_scope, build_retaining_monitor_routed,
-    decide_always, decide_bounded_event, decide_expected_reward, decide_reachability, decide_until,
-    manifest as en5, settle_product_refusal, ExtRational, FhError, FhResult, ProbBuild,
-    ProbProduct, ProductRefusal, ProductRequest, ProductStop, TimedRoute, UnboundedError,
-    UnboundedObjective,
+    decide_always_with_budget, decide_bounded_event, decide_expected_reward,
+    decide_reachability_with_budget, decide_until_with_budget, manifest as en5,
+    settle_product_refusal, ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal,
+    ProductRequest, ProductStop, TimedRoute, UnboundedError, UnboundedObjective,
 };
 use crate::model_check::parameter_instances;
 
@@ -3414,6 +3416,7 @@ fn run_product(
     let Some(source_probabilistic) = simulation.input.source_probabilistic else {
         return broken();
     };
+    let policy_budget = Budget::from_settings(&request.limits, simulation.meter, cancel);
     let cx = ProductCx {
         claim: request.claim,
         claims: source_probabilistic.claims(),
@@ -3421,6 +3424,7 @@ fn run_product(
         meter: simulation.meter,
         simulation,
         work,
+        policy_budget,
         cancel,
         tamper,
         tamper_witness,
@@ -3524,6 +3528,7 @@ struct ProductCx<'a> {
     meter: filament_exact::ScalarLimits,
     simulation: ModelSimulationRequest<'a>,
     work: WorkScope,
+    policy_budget: Budget,
     cancel: &'a Cancel,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
@@ -4112,7 +4117,7 @@ fn solve_fair(
         .max_rational_bits
         .max(u64::from(precision).saturating_mul(8));
     let mut refinement_meter = work.meter().with_cancel(cancel.clone());
-    let fair = match crate::exact_probabilistic::decide_fair_reachability_with_meter(
+    let fair = match crate::exact_probabilistic::decide_fair_reachability_with_budget(
         solve_product,
         None,
         &target,
@@ -4120,6 +4125,7 @@ fn solve_fair(
         accounting::solver(accounting, &solve_limits),
         cancel,
         &mut refinement_meter,
+        &cx.policy_budget,
     ) {
         Ok(fair) => fair,
         Err(crate::exact_probabilistic::FairProductError::Product(error)) => {
@@ -4263,24 +4269,26 @@ fn solve_unbounded(
                 .iter()
                 .map(|labels| labels.get(1).copied().unwrap_or(false))
                 .collect::<Vec<_>>();
-            decide_until(
+            decide_until_with_budget(
                 solve_product,
                 &target,
                 &until,
                 objective,
                 accounting::solver(accounting, &limits),
                 cancel,
+                &cx.policy_budget,
             )
         }
         ProbForm::Reach {
             target: ReachTarget::Always(_),
             ..
-        } => decide_always(
+        } => decide_always_with_budget(
             solve_product,
             &target,
             objective,
             accounting::solver(accounting, &limits),
             cancel,
+            &cx.policy_budget,
         ),
         ProbForm::ExpectedReward { reward, .. } => decide_expected_reward(
             solve_product,
@@ -4290,12 +4298,13 @@ fn solve_unbounded(
             accounting::solver(accounting, &limits),
             cancel,
         ),
-        _ => decide_reachability(
+        _ => decide_reachability_with_budget(
             solve_product,
             &target,
             objective,
             accounting::solver(accounting, &limits),
             cancel,
+            &cx.policy_budget,
         ),
     };
     let result = result.and_then(|solved| {

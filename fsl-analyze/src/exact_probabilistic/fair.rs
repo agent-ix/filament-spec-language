@@ -5,13 +5,15 @@ use std::collections::{BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
+use fsl_foundation::budget::Budget;
 use fsl_replay::ExactProbLimits;
 use fsl_semantics::check::Bound;
 use ix_trace_rs::implements;
 
 use super::rows::Evaluation;
 use super::unbounded::{
-    charge_refinement_work, decide_expected_reward, decide_reachability, decide_until,
+    charge_refinement_work, decide_expected_reward, decide_reachability,
+    decide_reachability_with_budget, decide_until, decide_until_with_budget,
     default_refinement_meter, maximal_end_components, maximal_end_components_from_with_work,
     optimize_mec_fraction, policy_iteration, Choice, ComponentValue, ExtRational,
     FractionObjective, GainBias, Graph, LongRunResult, UnboundedError, UnboundedObjective,
@@ -496,6 +498,43 @@ pub(crate) fn decide_fair_reachability_with_meter(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<FairUnboundedResult, FairProductError> {
+    decide_fair_reachability_internal(
+        product, from, target, objective, limits, cancel, meter, None,
+    )
+}
+
+pub(crate) fn decide_fair_reachability_with_budget(
+    product: &ProbProduct,
+    from: Option<&[bool]>,
+    target: &[bool],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    budget: &Budget,
+) -> Result<FairUnboundedResult, FairProductError> {
+    decide_fair_reachability_internal(
+        product,
+        from,
+        target,
+        objective,
+        limits,
+        cancel,
+        meter,
+        Some(budget),
+    )
+}
+
+fn decide_fair_reachability_internal(
+    product: &ProbProduct,
+    from: Option<&[bool]>,
+    target: &[bool],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    shared_budget: Option<&Budget>,
+) -> Result<FairUnboundedResult, FairProductError> {
     if target.len() != product.states.len()
         || from.is_some_and(|labels| labels.len() != product.states.len())
     {
@@ -516,6 +555,7 @@ pub(crate) fn decide_fair_reachability_with_meter(
         limits,
         cancel,
         meter,
+        shared_budget,
     )?;
     result.values = evaluation.restrict(result.values);
     result.components = result
@@ -554,6 +594,39 @@ fn restrict_component(
     FairEndComponent { states, actions }
 }
 
+fn decide_reachability_with_optional_budget(
+    product: &ProbProduct,
+    target: &[bool],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    shared_budget: Option<&Budget>,
+) -> Result<super::unbounded::UnboundedResult, UnboundedError> {
+    match shared_budget {
+        Some(budget) => {
+            decide_reachability_with_budget(product, target, objective, limits, cancel, budget)
+        }
+        None => decide_reachability(product, target, objective, limits, cancel),
+    }
+}
+
+fn decide_until_with_optional_budget(
+    product: &ProbProduct,
+    from: &[bool],
+    target: &[bool],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    shared_budget: Option<&Budget>,
+) -> Result<super::unbounded::UnboundedResult, UnboundedError> {
+    match shared_budget {
+        Some(budget) => {
+            decide_until_with_budget(product, from, target, objective, limits, cancel, budget)
+        }
+        None => decide_until(product, from, target, objective, limits, cancel),
+    }
+}
+
 fn fair_reachability(
     product: &ProbProduct,
     from: Option<&[bool]>,
@@ -562,6 +635,7 @@ fn fair_reachability(
     limits: &ExactProbLimits,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
+    shared_budget: Option<&Budget>,
 ) -> Result<FairUnboundedResult, FairProductError> {
     if product.kind != ProductKind::Mdp
         || target.len() != product.states.len()
@@ -592,9 +666,24 @@ fn fair_reachability(
     let (values, policy_values, optimizing_policy) = match objective {
         UnboundedObjective::Max => {
             let result = if let Some(from) = from {
-                decide_until(product, from, target, objective, limits, cancel)?
+                decide_until_with_optional_budget(
+                    product,
+                    from,
+                    target,
+                    objective,
+                    limits,
+                    cancel,
+                    shared_budget,
+                )?
             } else {
-                decide_reachability(product, target, objective, limits, cancel)?
+                decide_reachability_with_optional_budget(
+                    product,
+                    target,
+                    objective,
+                    limits,
+                    cancel,
+                    shared_budget,
+                )?
             };
             (result.values.clone(), result.values, result.policy)
         }
@@ -606,22 +695,24 @@ fn fair_reachability(
                 }
             }
             let transformed = if let Some(from) = from {
-                decide_until(
+                decide_until_with_optional_budget(
                     product,
                     from,
                     &fair_states,
                     UnboundedObjective::Max,
                     limits,
                     cancel,
+                    shared_budget,
                 )?
             } else {
-                decide_until(
+                decide_until_with_optional_budget(
                     product,
                     &all_non_target,
                     &fair_states,
                     UnboundedObjective::Max,
                     limits,
                     cancel,
+                    shared_budget,
                 )?
             };
             let values = transformed
@@ -682,6 +773,50 @@ pub(crate) fn decide_fair_long_run_mdp_with_meter(
     limits: &ExactProbLimits,
     cancel: &Cancel,
     refinement_meter: &mut filament_exact::Meter,
+) -> Result<FairLongRunResult, FairProductError> {
+    decide_fair_long_run_mdp_internal(
+        product,
+        predicate,
+        weight,
+        bound,
+        limits,
+        cancel,
+        refinement_meter,
+        None,
+    )
+}
+
+pub(crate) fn decide_fair_long_run_mdp_with_budget_and_meter(
+    product: &ProbProduct,
+    predicate: &[bool],
+    weight: Option<&str>,
+    bound: &Bound,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    refinement_meter: &mut filament_exact::Meter,
+    budget: &Budget,
+) -> Result<FairLongRunResult, FairProductError> {
+    decide_fair_long_run_mdp_internal(
+        product,
+        predicate,
+        weight,
+        bound,
+        limits,
+        cancel,
+        refinement_meter,
+        Some(budget),
+    )
+}
+
+fn decide_fair_long_run_mdp_internal(
+    product: &ProbProduct,
+    predicate: &[bool],
+    weight: Option<&str>,
+    bound: &Bound,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    refinement_meter: &mut filament_exact::Meter,
+    shared_budget: Option<&Budget>,
 ) -> Result<FairLongRunResult, FairProductError> {
     if product.kind != ProductKind::Mdp || predicate.len() != product.states.len() {
         return Err(FairProductError::InvalidForm);
@@ -824,7 +959,10 @@ pub(crate) fn decide_fair_long_run_mdp_with_meter(
         &collapsed_fixed,
         objective,
         initial_policy,
-        super::unbounded::PolicyBudget::new(limits, cancel),
+        shared_budget.map_or_else(
+            || super::unbounded::PolicyBudget::new(limits, cancel),
+            |budget| super::unbounded::PolicyBudget::with_shared(limits, cancel, budget),
+        ),
     )?;
     let original_policy =
         expand_collapsed_policy(&graph, &deterministic_policy, &state_map, &collapsed)?;

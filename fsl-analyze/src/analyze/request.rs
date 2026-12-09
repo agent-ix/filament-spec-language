@@ -471,7 +471,7 @@ impl Default for TemporalItem {
             max_depth: None,
             limits: fsl_replay::ModelCheckLimits::default(),
             requested_limits: Vec::new(),
-            max_candidates: fsl_eval::simulation::DEFAULT_CLAUSE_MAX_CANDIDATES,
+            max_candidates: super::DEFAULT_CLAUSE_MAX_CANDIDATES,
             smt_encoding: None,
             reductions: fsl_route::reductions::Reductions::default(),
             constraint_node_key: None,
@@ -1368,7 +1368,7 @@ pub(super) fn protocol_analysis_item<'a>(
         model_input,
         binding,
         limits,
-        fsl_eval::simulation::DEFAULT_CLAUSE_MAX_CANDIDATES,
+        super::DEFAULT_CLAUSE_MAX_CANDIDATES,
         protocol_binding,
         &over,
     ) else {
@@ -1697,11 +1697,11 @@ fn work<'a>(
                 *limits,
                 provision,
                 &item.claim,
-                super::ClauseLimits {
+                super::ClauseExplorationLimits {
                     limits: form.limits.limits,
                     max_depth: form.max_depth,
                     max_candidates: form.max_candidates,
-                    ..super::ClauseLimits::default()
+                    ..super::ClauseExplorationLimits::default()
                 },
                 form.proof_bounds.clone(),
             ) {

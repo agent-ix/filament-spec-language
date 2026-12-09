@@ -2055,7 +2055,7 @@ fn a_finite_session_ignores_a_non_matching_selection_list() {
 // clause state, so its own properties are tested here, over the unit above.
 
 use fsl_replay::spine::{
-    AdmittedPosition, AdmittedValue, ClauseExplorationLimits, ClauseOpen, ClauseRunReport, ClauseState,
+    AdmittedPosition, AdmittedValue, CarriedClauseLimits, ClauseOpen, ClauseRunReport, ClauseState,
     ClauseTraceKind,
 };
 
@@ -2086,7 +2086,7 @@ fn clause_open<'a>(
         authentication: None,
         packages: &world.packages,
         over: None,
-        limits: ClauseExplorationLimits {
+        limits: CarriedClauseLimits {
             model: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             accounting: UNLIMITED,
@@ -3785,7 +3785,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
         authentication: None,
         packages: &documents.packages,
         over: Some(over.clone()),
-        limits: ClauseExplorationLimits {
+        limits: CarriedClauseLimits {
             model: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             accounting: UNLIMITED,
@@ -3951,7 +3951,7 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
         authentication: None,
         packages: &documents.packages,
         over: Some(over.clone()),
-        limits: ClauseExplorationLimits {
+        limits: CarriedClauseLimits {
             model: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             accounting: UNLIMITED,

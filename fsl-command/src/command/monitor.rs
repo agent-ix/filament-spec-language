@@ -32,8 +32,8 @@ use super::limits::{CommandLimits, MonitorPreparationLimits};
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, request_with_overrides,
-    require_native_header, wire, FileCounts, NativeResult, RequestOverrides, Result, RunCause,
-    RunError, CommandRunLimits, RunResult,
+    require_native_header, wire, CommandRunLimits, FileCounts, NativeResult, RequestOverrides,
+    Result, RunCause, RunError, RunResult,
 };
 
 /// The format of one event.
@@ -677,11 +677,10 @@ fn read_routed(
     if items.is_empty() {
         return Err(invalid("items", "is a non-empty array of analysis items"));
     }
-    let mut limits =
-        super::analyze::analyze_limits(
-            &wire::AnalyzeRequestLimitOverrides::default(),
-            request.deadline_ms,
-        );
+    let mut limits = super::analyze::analyze_limits(
+        &wire::AnalyzeRequestLimitOverrides::default(),
+        request.deadline_ms,
+    );
     caller.apply_to_analyze(&mut limits);
     super::analyze::refuse_engine_conflict(Some(&items), &limits)?;
     super::analyze::validate_items(Some(&items))?;

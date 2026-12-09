@@ -16,7 +16,7 @@ use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
 use fsl_foundation::{
     AccountingSetting, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
 };
-use fsl_semantics::library::bundle::PackageLimits as LibraryLimits;
+use fsl_semantics::library::bundle::ResolvedPackageLimits as LibraryLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
@@ -1098,7 +1098,8 @@ mod tests {
             );
             let by_builder = CallerLimits {
                 spine: SpineLimits {
-                    package: crate::spine::PackageEmissionLimits::default().with_output_bytes(bound),
+                    package: crate::spine::PackageEmissionLimits::default()
+                        .with_output_bytes(bound),
                     ..SpineLimits::default()
                 },
                 ..CallerLimits::default()

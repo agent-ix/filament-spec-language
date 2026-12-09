@@ -24,7 +24,7 @@ use fsl_package::CheckedPackage;
 use fsl_replay::spine::{
     assertion_json, assertion_of, authenticate_emission, authenticate_package_trace,
     incomplete_json, incomplete_of, pending_report, read_ledger, write_ledger, AdmittedPosition,
-    AdmittedValue, ClauseDisposition, ClauseMark, ClauseOpen, ClauseProgress,
+    AdmittedValue, CarriedClauseLimits, ClauseDisposition, ClauseMark, ClauseOpen, ClauseProgress,
     ClauseRefusal, ClauseRunReport, ClauseState, ClauseTraceKind, ContradictedDimension,
     LedgerBinding, PackageAuthentication, ProgressAssertion, ProgressClosure, ProgressCompleteness,
     ProgressContradiction, ProgressLedger, ProgressLimitReached, ProgressLowerBoundary,
@@ -707,13 +707,12 @@ impl<'a> MonitorSession<'a> {
             authentication: self.authentication.clone(),
             packages: self.request.packages,
             over: clause.over.clone(),
-            limits: fsl_eval::simulation::ClauseLimits {
+            limits: CarriedClauseLimits {
                 model: self.limits.normalization,
                 observation: self.limits.observation,
                 accounting: self.limits.accounting,
                 max_window_values: self.limits.max_window_values,
                 covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
-                ..Default::default()
             },
         }
     }

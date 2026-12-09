@@ -5791,10 +5791,14 @@ fn the_spine_converts_a_duration_window_to_the_selected_clock_unit() {
         ..
     } = mixed_unit_clock(true);
     let cancel = filament_exact::Cancel::new();
-    let emitted =
-        package_with_temporal_selections(&checked, &selections, PackageEmissionLimits::default(), &cancel)
-            .unwrap_or_else(|failure| panic!("the unit emits: {failure:?}"))
-            .into_value();
+    let emitted = package_with_temporal_selections(
+        &checked,
+        &selections,
+        PackageEmissionLimits::default(),
+        &cancel,
+    )
+    .unwrap_or_else(|failure| panic!("the unit emits: {failure:?}"))
+    .into_value();
     let wire: serde_json::Value =
         serde_json::from_slice(emitted.package().bytes()).expect("the package is JSON");
     let nodes = wire["semantic_graph"]["nodes"].as_array().expect("nodes");

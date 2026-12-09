@@ -11,8 +11,8 @@ use filament_exact::{Cancel, Origin, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
-    analyze_items, AnalyzeLimits, ClauseItemRefusal, ClauseLimits, ClauseSubject, DeadlineSupply,
-    Engine, Engines, SourceProvision,
+    analyze_items, AnalyzeLimits, ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject,
+    DeadlineSupply, Engine, Engines, SourceProvision,
 };
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -81,7 +81,7 @@ pub(crate) fn world() -> World {
     )
 }
 
-pub(crate) fn subject(world: &World, limits: ClauseLimits) -> ClauseSubject<'_> {
+pub(crate) fn subject(world: &World, limits: ClauseExplorationLimits) -> ClauseSubject<'_> {
     let node = &world.package.graph().temporal_clauses()[0];
     let key = OccurrenceKey::new(node.identity(), node.claim().clone());
     ClauseSubject::new(
@@ -95,7 +95,7 @@ pub(crate) fn subject(world: &World, limits: ClauseLimits) -> ClauseSubject<'_> 
     .expect("the package holds the clause")
 }
 
-fn run(world: &World, limits: ClauseLimits) -> fsl_analyze::analyze::AnalyzeRecord {
+fn run(world: &World, limits: ClauseExplorationLimits) -> fsl_analyze::analyze::AnalyzeRecord {
     let subject = subject(world, limits);
     let mut engines = Engines::default();
     engines
@@ -122,7 +122,7 @@ fn run(world: &World, limits: ClauseLimits) -> fsl_analyze::analyze::AnalyzeReco
 
 /// A source invocation with its caller-owned ledger, matching the package
 /// fixture's retained output context while keeping the two admissions separate.
-fn subject_with_native_budget(world: &World, limits: ClauseLimits) -> ClauseSubject<'_> {
+fn subject_with_native_budget(world: &World, limits: ClauseExplorationLimits) -> ClauseSubject<'_> {
     let mut input = fsl_analyze::analyze::RunInput::source(&world.package);
     input.model = input.model.with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(
@@ -145,7 +145,7 @@ fn subject_with_native_budget(world: &World, limits: ClauseLimits) -> ClauseSubj
 
 fn run_with_native_budget(
     world: &World,
-    limits: ClauseLimits,
+    limits: ClauseExplorationLimits,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
     let subject = subject_with_native_budget(world, limits);
     let mut engines = Engines::default();
@@ -179,7 +179,7 @@ fn run_with_native_budget(
 #[test]
 fn a_clause_a_transition_breaks_settles_refuted_with_a_replayed_counterexample() {
     let world = world();
-    let record = run(&world, ClauseLimits::default());
+    let record = run(&world, ClauseExplorationLimits::default());
     let terminal = record.terminal().expect("a terminal record");
     assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(terminal.value().category(), Category::Violation);
@@ -203,7 +203,7 @@ fn a_clause_a_transition_breaks_settles_refuted_with_a_replayed_counterexample()
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
             analyze_items(
                 &engines,
-                vec![subject(&world, ClauseLimits::default()).item(RequestIndex::new(0))],
+                vec![subject(&world, ClauseExplorationLimits::default()).item(RequestIndex::new(0))],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
@@ -219,7 +219,7 @@ fn a_clause_a_transition_breaks_settles_refuted_with_a_replayed_counterexample()
     assert_eq!(spelled["kind"], "formula");
     assert_eq!(spelled["over_binding"]["type"], "reference");
     assert!(spelled["interval"].is_null());
-    let replay = subject(&world, ClauseLimits::default())
+    let replay = subject(&world, ClauseExplorationLimits::default())
         .replay_with_fixture_output(&counterexample, &filament_exact::Cancel::new())
         .expect("the counterexample replays");
     assert!(
@@ -254,7 +254,7 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
         }],
         &[("c", json!({"value": {"integer": "2"}}))],
     );
-    let record = run(&world, ClauseLimits::default());
+    let record = run(&world, ClauseExplorationLimits::default());
     let terminal = record.terminal().expect("a terminal record");
     assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(terminal.value().category(), Category::Violation);
@@ -267,7 +267,7 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
         panic!("an undefined evaluation: {:?}", counterexample.kind);
     };
     assert_eq!(evaluation.site.position, 0);
-    let replay = subject(&world, ClauseLimits::default())
+    let replay = subject(&world, ClauseExplorationLimits::default())
         .replay_with_fixture_output(&counterexample, &filament_exact::Cancel::new())
         .expect("the counterexample replays");
     assert!(
@@ -282,7 +282,7 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
         replay.settlement
     );
     let (mut terminals, found) = {
-        let subject = subject(&world, ClauseLimits::default());
+        let subject = subject(&world, ClauseExplorationLimits::default());
         let mut engines = Engines::default();
         engines
             .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
@@ -369,7 +369,7 @@ fn an_unspelled_counterexample_fails_its_item_and_not_the_document() {
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
             analyze_items(
                 &engines,
-                vec![subject(world, ClauseLimits::default()).item(RequestIndex::new(0))],
+                vec![subject(world, ClauseExplorationLimits::default()).item(RequestIndex::new(0))],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
@@ -413,12 +413,12 @@ fn an_unspelled_counterexample_fails_its_item_and_not_the_document() {
 fn the_same_clause_under_one_state_settles_incomplete_naming_the_state_budget() {
     let record = run(
         &world(),
-        ClauseLimits {
+        ClauseExplorationLimits {
             limits: ExplorationLimits {
                 max_states: 1,
                 ..ExplorationLimits::default()
             },
-            ..ClauseLimits::default()
+            ..ClauseExplorationLimits::default()
         },
     );
     let terminal = record.terminal().expect("a terminal record");
@@ -439,7 +439,7 @@ fn refused(world: &World, key: &OccurrenceKey) -> ClauseItemRefusal {
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &world.extra.provision,
         key,
-        ClauseLimits::default(),
+        ClauseExplorationLimits::default(),
     )
     .err()
     .expect("the subject is refused")
@@ -537,7 +537,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &provision,
         &key,
-        ClauseLimits::default(),
+        ClauseExplorationLimits::default(),
     )
     .expect("the complete multi-unit subject is accepted");
     let mut raw_subject = world.subject(&["c"], crate::counter::UNLIMITED);
@@ -620,7 +620,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
 #[test]
 fn a_tampered_counterexample_or_another_unit_is_refused_by_the_replay() {
     let world = world();
-    let record = run(&world, ClauseLimits::default());
+    let record = run(&world, ClauseExplorationLimits::default());
     let counterexample = record
         .model_check
         .as_ref()
@@ -629,7 +629,7 @@ fn a_tampered_counterexample_or_another_unit_is_refused_by_the_replay() {
 
     let mut outside = counterexample.clone();
     outside.initial_state = 1;
-    assert!(subject(&world, ClauseLimits::default())
+    assert!(subject(&world, ClauseExplorationLimits::default())
         .replay_with_fixture_output(&outside, &filament_exact::Cancel::new())
         .is_err());
 
@@ -643,7 +643,7 @@ fn a_tampered_counterexample_or_another_unit_is_refused_by_the_replay() {
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &other_provision,
         &key,
-        ClauseLimits::default(),
+        ClauseExplorationLimits::default(),
     )
     .expect("construction does not compare the bytes");
     assert!(wrong
@@ -671,7 +671,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let source = run_with_native_budget(&world, ClauseLimits::default());
+    let source = run_with_native_budget(&world, ClauseExplorationLimits::default());
     assert!(matches!(
         source.terminal().expect("a terminal record").value(),
         TerminalValue::Refuted
@@ -732,7 +732,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         world.binding(&["c"]),
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &key,
-        ClauseLimits::default(),
+        ClauseExplorationLimits::default(),
     )
     .expect("the package holds the clause");
     let mut engines = Engines::default();
@@ -835,7 +835,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let source = run_with_native_budget(&world, ClauseLimits::default());
+    let source = run_with_native_budget(&world, ClauseExplorationLimits::default());
     let terminal = source.terminal().expect("the source clause settles");
     assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(terminal.value().category().exit_code(), 10);
@@ -849,7 +849,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
             world.binding(&["c"]),
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &key,
-            ClauseLimits::default(),
+            ClauseExplorationLimits::default(),
         )
         .expect("fairness is an admitted package fact");
         let mut engines = Engines::default();
@@ -903,7 +903,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
             clause.identity(),
             clause.claim().clone(),
         );
-        let source = run_with_native_budget(&world, ClauseLimits::default());
+        let source = run_with_native_budget(&world, ClauseExplorationLimits::default());
         assert_eq!(
             source
                 .terminal()
@@ -929,7 +929,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
                 world.binding(&["c"]),
                 AnalyzeLimits::published(DeadlineSupply::Unbounded),
                 &key,
-                ClauseLimits::default(),
+                ClauseExplorationLimits::default(),
             )
             .expect("captures are admitted package facts");
             let mut engines = Engines::default();
@@ -990,7 +990,7 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
         limits,
         &world.extra.provision,
         &key,
-        ClauseLimits::default(),
+        ClauseExplorationLimits::default(),
     )
     .expect("the package holds the clause");
     let mut engines = Engines::default();
@@ -1362,7 +1362,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
     };
 
     let source = |selected: bool| {
-        subject_with_native_budget(&world, ClauseLimits::default())
+        subject_with_native_budget(&world, ClauseExplorationLimits::default())
             .configured(temporal(selected))
             .replay_with_fixture_output(&payload, &filament_exact::Cancel::new())
     };
@@ -1377,7 +1377,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
                     world.binding(&["c"]),
                     AnalyzeLimits::published(DeadlineSupply::Unbounded),
                     &key,
-                    ClauseLimits::default(),
+                    ClauseExplorationLimits::default(),
                 )
                 .expect("the package holds the clause")
                 .configured(temporal(selected))
@@ -1466,8 +1466,8 @@ fn closure_round_trip(formula: &str, stem: usize) {
         .remove(0)
     }
 
-    let source_subject =
-        subject_with_native_budget(&world, ClauseLimits::default()).configured(temporal());
+    let source_subject = subject_with_native_budget(&world, ClauseExplorationLimits::default())
+        .configured(temporal());
     let source = settle(source_subject.item(RequestIndex::new(0)));
     assert!(
         matches!(
@@ -1533,7 +1533,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
             world.binding(&["c"]),
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &key,
-            ClauseLimits::default(),
+            ClauseExplorationLimits::default(),
         )
         .expect("the package holds the clause")
         .configured(temporal());
@@ -1595,7 +1595,7 @@ fn replay_under_work(
         limits,
         &world.extra.provision,
         &key,
-        ClauseLimits::default(),
+        ClauseExplorationLimits::default(),
     )
     .expect("the package holds the clause")
     .replay_with_fixture_output(cx, &filament_exact::Cancel::new())
@@ -1609,7 +1609,7 @@ fn replay_under_work(
 #[test]
 fn the_callers_i2_work_units_bounds_the_replay_re_read_and_a_refusal_names_it() {
     let world = world();
-    let record = run(&world, ClauseLimits::default());
+    let record = run(&world, ClauseExplorationLimits::default());
     let cx = record
         .model_check
         .as_ref()
@@ -1755,7 +1755,7 @@ fn every_replay_request_site_carries_the_runs_stage_limits() {
 #[test]
 fn source_and_package_model_replay_preserve_the_original_cancellation() {
     let world = world();
-    let record = run_with_native_budget(&world, ClauseLimits::default());
+    let record = run_with_native_budget(&world, ClauseExplorationLimits::default());
     let payload = record
         .model_check
         .as_ref()
@@ -1763,7 +1763,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
         .expect("the actual violated clause carries its native witness");
     let node = &world.package.graph().temporal_clauses()[0];
     let key = OccurrenceKey::new(node.identity(), node.claim().clone());
-    let source = subject_with_native_budget(&world, ClauseLimits::default());
+    let source = subject_with_native_budget(&world, ClauseExplorationLimits::default());
     assert!(matches!(
         source
             .replay_with_fixture_output(payload, &Cancel::new())
@@ -1791,7 +1791,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
             world.binding(&["c"]),
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &key,
-            ClauseLimits::default(),
+            ClauseExplorationLimits::default(),
         )
         .expect("the admitted package owns the actual clause");
         assert!(matches!(
@@ -1822,7 +1822,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
 #[test]
 fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
     let world = world();
-    let record = run_with_native_budget(&world, ClauseLimits::default());
+    let record = run_with_native_budget(&world, ClauseExplorationLimits::default());
     let payload = record
         .model_check
         .as_ref()
@@ -1840,7 +1840,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
         source_limits,
         &world.extra.provision,
         &key,
-        ClauseLimits::default(),
+        ClauseExplorationLimits::default(),
     )
     .expect("the checked source owns the clause before replay emission");
     assert!(matches!(
@@ -1869,7 +1869,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
             world.binding(&["c"]),
             limits,
             &key,
-            ClauseLimits::default(),
+            ClauseExplorationLimits::default(),
         )
         .expect("the native package owns the clause before replay byte admission");
         assert!(matches!(

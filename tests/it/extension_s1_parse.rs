@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 
 use filament_semantic_value::selection::DefinitionRef;
 use filament_spec_language::complete::parse_with_extensions;
-use fsl_cst::{CompleteCause, CompleteCode, CompleteDiagnostic, SyntaxLimits, ParsedSource, Production};
+use fsl_cst::{
+    CompleteCause, CompleteCode, CompleteDiagnostic, ParsedSource, Production, SyntaxLimits,
+};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority,
@@ -433,7 +435,7 @@ fn request_catalog_parses_selected_extension_definition() {
         },
         fsl_replay::spine::ProfileCatalogInput {
             catalog: &catalog,
-            limits: fsl_semantics::library::bundle::PackageLimits::default(),
+            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
         },
         SyntaxLimits::default(),
         &filament_exact::Cancel::new(),

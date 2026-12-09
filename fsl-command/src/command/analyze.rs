@@ -31,7 +31,8 @@ use super::limits::CommandLimits;
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, require_native_header, wire,
-    FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, CommandRunLimits, RunResult,
+    CommandRunLimits, FileCounts, FormalSource, NativeResult, Result, RunCause, RunError,
+    RunResult,
 };
 
 fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
@@ -419,7 +420,11 @@ pub fn prepare_analyze(
     })
 }
 
-fn prepare_bytes(directory: &Path, bytes: &[u8], limits: CommandRunLimits) -> Result<PreparedAnalyze> {
+fn prepare_bytes(
+    directory: &Path,
+    bytes: &[u8],
+    limits: CommandRunLimits,
+) -> Result<PreparedAnalyze> {
     match read(
         directory,
         bytes,
@@ -1320,7 +1325,7 @@ pub(super) fn admit_generate_inputs(
                     }))
                 })
                 .map_err(|refusal| invalid("libraries", refusal.to_string()))?;
-            let profile_limits = fsl_semantics::library::bundle::PackageLimits::default();
+            let profile_limits = fsl_semantics::library::bundle::ResolvedPackageLimits::default();
             let parsed_program = if fsl_model_intake::is_model_unit_source(
                 input.source.source().text().as_bytes(),
             ) {

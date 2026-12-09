@@ -1160,7 +1160,7 @@ mod tests {
     #[test]
     #[ix_trace_rs::trace("FR-1047-AC-7")]
     fn evidence_example_binds_to_its_rederived_counter_package() {
-        use crate::command::{ExportSelection, RequestOverrides, CommandRunLimits};
+        use crate::command::{CommandRunLimits, ExportSelection, RequestOverrides};
 
         let text =
             super::super::request_example("native-run/1", Some(ExportSelection::Evidence)).unwrap();
