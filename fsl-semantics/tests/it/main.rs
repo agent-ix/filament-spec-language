@@ -11,6 +11,8 @@
 
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
+#[path = "../../../tests/support/cargo_artifacts.rs"]
+mod cargo_artifacts;
 #[path = "../support/reward_evaluator.rs"]
 mod reward_evaluator;
 
@@ -58,6 +60,7 @@ mod narrowing_conversions;
 mod native_literals;
 mod native_scalar_equality;
 mod null_value;
+mod one_checked_type;
 mod option_values;
 mod optionals;
 mod profile_defaults;

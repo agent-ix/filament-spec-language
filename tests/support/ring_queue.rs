@@ -31,7 +31,7 @@ impl fsl_semantics::check::RewardEvaluator for NoRewards {
     fn evaluate(
         &self,
         _graph: &CheckedGraph,
-        _reward: &fsl_semantics::check::Reward,
+        _reward: &filament_checked::model::probabilistic::CheckedReward,
         _arguments: Vec<filament_exact::Value>,
         _meter: &mut filament_exact::Meter,
     ) -> Result<filament_exact::Value, fsl_semantics::check::RewardEvaluationFailure> {

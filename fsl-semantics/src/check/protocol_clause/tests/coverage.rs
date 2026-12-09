@@ -348,11 +348,11 @@ fn a_fully_covered_attempt_protocol_checks() {
     let [protocol] = graph.protocols() else {
         panic!("one protocol: {:?}", graph.protocols());
     };
-    assert_eq!(protocol.name, "Flow");
-    let [attempt] = protocol.attempts.as_slice() else {
-        panic!("one attempt: {:?}", protocol.attempts);
+    assert_eq!(protocol.name(), "Flow");
+    let [attempt] = protocol.attempts() else {
+        panic!("one attempt: {:?}", protocol.attempts());
     };
-    assert_ne!(attempt.anchor, attempt.frame);
+    assert_ne!(attempt.anchor(), attempt.frame());
 }
 
 /// One `content` refusal per unchecked or ill-formed part of an

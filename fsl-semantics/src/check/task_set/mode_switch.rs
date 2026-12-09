@@ -12,11 +12,11 @@
 //! `CheckedModeSwitch` on the unit's task sets beside its releases. A
 //! mode switch does not make a claim release-backed.
 
-use super::release::provider_operation;
 use super::{TaskSetDeclaration, TaskSetsDraft};
-use filament_checked::construct;
-use crate::check::probabilistic::{ProbabilisticInput, ProbabilisticOperation, Unresolved};
+use crate::check::probabilistic::{ProbabilisticInput, Unresolved};
 use crate::check::refusal::TemporalCause;
+use filament_checked::construct;
+use filament_checked::model::task::ProbabilisticOperation;
 
 /// Check the unit's `mode` switch declarations against its task sets and the
 /// operations `input` resolves, recording each valid one in `model`.
@@ -73,10 +73,7 @@ pub(in crate::check) fn check_mode_switches(
             continue;
         }
         model.mode_switches.push((
-            construct::checked_mode_switch(
-                form.task_set.name.clone(),
-                provider_operation(&operation),
-            ),
+            construct::checked_mode_switch(form.task_set.name.clone(), operation.clone()),
             form.span,
         ));
     }

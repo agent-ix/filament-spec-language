@@ -70,7 +70,7 @@
 // accidental collision this file introduced.
 use crate::check::node_walk::NodeWalk;
 use filament_checked::model::dispatch::DispatchTable;
-use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys, ProtocolNodeId};
 use filament_checked::model::timed::ClockPlaceStep;
 use filament_checked::node::CollectionLoss;
 #[cfg(any(test, feature = "test-support"))]
@@ -200,7 +200,8 @@ pub(crate) mod step_read;
 pub mod test_support {
     use filament_exact::{Integer, Meter, Value};
 
-    use super::{FslCheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
+    use super::{FslCheckedGraph, RewardEvaluationFailure, RewardEvaluator};
+    use filament_checked::model::probabilistic::CheckedReward;
 
     /// Test-only signature index used by downstream family contract tests.
     #[derive(Default)]
@@ -296,7 +297,7 @@ pub mod test_support {
         fn evaluate(
             &self,
             _graph: &FslCheckedGraph,
-            _reward: &Reward,
+            _reward: &CheckedReward,
             _arguments: Vec<Value>,
             _meter: &mut Meter,
         ) -> Result<Value, RewardEvaluationFailure> {
@@ -322,9 +323,7 @@ mod step_simulation;
 mod sum_case;
 mod synthesis;
 pub use hybrid_synthesis::{CheckedHybridSynthesis, HybridPlanGoal};
-pub use synthesis::{
-    CheckedPlan, CheckedSynthesis, CheckedSynthesisClaim, PlanOperation, PlanPopulation, PlanShape,
-};
+pub use synthesis::{CheckedSynthesis, CheckedSynthesisClaim};
 mod task_set;
 mod temporal_clause;
 mod terminal;
@@ -332,20 +331,23 @@ mod time_units;
 pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
-    admit_confidence, weighting_reward, weighting_reward_name, ActivationGuard, Bound,
-    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedProbabilisticModel,
-    CheckedTemporalFormula, ClaimActivation, ClaimClockPart, ClaimMemberPath, ClaimNormalForm,
-    ClaimReadFault, ClaimReads, ConfidenceFault, Delay, DelayFault, Event, FairnessRead,
-    FractionMeasure, ModelSubjectRef, OverBinding, PackageEachActivation, PackageGuard,
-    PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite, ProbForm,
-    ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
-    ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
-    Statement, SupportValue, TimeTypeMismatchReason, WeightOwner, Workload,
+    admit_confidence, claim_application_location, claim_bounded_measure,
+    claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
+    claim_over_location, claim_reads_clock, formula_member_path, package_claim,
+    package_probabilistic_model, package_temporal_formula, probabilistic_claim_requirements,
+    reward_node_key, timed_form_member_path, weighting_reward, weighting_reward_name,
+    ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, ConfidenceFault, DelayFault,
+    FairnessRead, OverBinding, PackageDelay, PackageDelayFamily, PackageEachActivation,
+    PackageLiteral, PackageProbabilistic, PackageProbabilisticRefusal, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm, PackageRandomParameter, PackageReward, PackageSupport,
+    PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration,
+    ProbabilisticFeature, QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason,
+    WeightOwner,
 };
-pub use probabilistic::{
-    PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
-    PackageProbabilisticRefusal, PackageRandomParameter, PackageReward, PackageSupport,
-    PackageWeight, PackageWorkload, ReadReward,
+pub(crate) use probabilistic::{
+    ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
+    PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft,
+    TemporalFormulaDraft,
 };
 pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
@@ -357,15 +359,16 @@ pub mod stratum;
 mod termination;
 pub mod wire_id;
 pub use refinement::{
-    observation, AbstractSide, AbstractStepClass, AbstractStepKind, ChannelStepKind,
-    CheckedRefinement, CheckedRow, FieldRow, HistoryRow, HistoryUpdate, KeyedCatalogClass,
-    KeyedClassCatalog, KeyedMemoryClass, LabelStep, ListDefect, ListDefectKind, MemoryStepKind,
-    ObjectRow, PopulationRow, PopulationUse, PopulationValue, ProtocolStepKind,
+    observation, AbstractSide, AbstractStepClass, AbstractStepKind, KeyedCatalogClass,
+    KeyedClassCatalog, KeyedMemoryClass, LabelStep, ListDefect, ListDefectKind,
     RefinementCatalogClass, RefinementCatalogNode, RefinementCause, RefinementClassCatalog,
     RefinementDeclaration, RefinementFairness, RefinementFairnessOrigin, RefinementRefusal,
     RefinementStepSource, RefinementSupport, RefinementThreadTarget, RefinementV2Emission,
-    RefinementV2EncodingError, RoleStepKind, RowClass, RowObservation, StepClass, StepLabel,
-    StepRow, StepTarget, UnsupportedFeature,
+    RefinementV2EncodingError, RowClass, RowObservation, StepLabel, UnsupportedFeature,
+};
+pub(crate) use refinement::{
+    FieldRowDraft, HistoryRowDraft, HistoryUpdateDraft, ObjectRowDraft, RefinementDraft, RowDraft,
+    StepRowDraft, StepTargetDraft, UseDraft,
 };
 pub use terminal::{
     terminal_predicate_site, TerminalClauseDeclaration, TerminalClauseKind, TerminalKeys,
@@ -739,10 +742,10 @@ pub use hyper_clause::CheckedHyper;
 pub use hyper_clause::{
     argument_read_type, classify_package_hyper_facts, decodable_argument, has_existential_match,
     has_universal_match, hyper_universals, hyper_unsupported_reason, operation_text,
-    package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, HyperCause,
-    HyperDeclaration, HyperDeclarations, MatchPart, OperationContractClaim, PackageAlignSkip,
-    PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct,
-    STUTTER_TEXT,
+    package_hyper_clause, relation_code_claim, CheckedFiniteHyperClause,
+    CheckedFiniteTraceQuantifier, HyperCause, HyperDeclaration, HyperDeclarations, MatchPart,
+    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
+    PackageHyperQuantifier, PackageMatchConjunct, STUTTER_TEXT,
 };
 pub use identity::{
     to_kernel_value_type, CheckedClauseKind, CheckedTypeNode, CompositeForm,
@@ -753,12 +756,6 @@ pub use ir::DispatchProducerDecision;
 pub use model_conformance::ModelConformanceFailure;
 pub use navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
 pub use profile::AssuranceProfile;
-pub use protocol_clause::{
-    CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
-    CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
-    CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolNodeKeys, CheckedRole, CheckedVia,
-    ControlStep, EdgeKind, Port, PortRef,
-};
 
 /// Convert a checker-owned protocol control identity to the checked-term
 /// identity used by package projection.
@@ -770,22 +767,7 @@ pub fn checked_protocol_node_id(
     filament_checked::model::protocol::ProtocolNodeId::new(node.index())
 }
 
-pub use protocol_controls::{CheckedChannel, CheckedOrdering};
-pub use protocol_memory::{
-    AccessClass, CheckedAccess, CheckedFence, CheckedMemory, CheckedParallelMemory,
-};
-pub use protocol_obligation::{
-    CheckedActivation, CheckedBinder, CheckedCapture, CheckedCommit, CheckedCompensation,
-    CheckedDeadline, CheckedObligations, CheckedRecovery, CheckedRetry, ObligationCause,
-    ObligationOwner, ObligationStage, ReadClass,
-};
-pub use protocol_relationship::CheckedRelationship;
-pub use protocol_requirement::CheckedRequirement;
-pub use protocol_slots::{
-    CheckedCase, CheckedChoice, CheckedLifetime, CheckedLoopProof, CheckedNodeBody, CheckedReaders,
-    CheckedRelated, CheckedRepeat, CheckedReplicatedRole, CheckedScheduling, CheckedSlotBinder,
-    CheckedSlots, CheckedTerminalMember,
-};
+pub use protocol_obligation::{ObligationCause, ObligationOwner, ObligationStage, ReadClass};
 pub use refusal::{
     imported_source_location, AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd,
     CheckCause, CheckingLimitKind, CheckingStage, ClockSelectionFault, DispatchFunctionRole,
@@ -1313,7 +1295,10 @@ pub struct FslCheckedGraph {
         BTreeMap<(filament_exact::NodeKey, String, String), filament_exact::NodeKey>,
     clock_declaration_table: crate::model::clock_reference::normalization::ClockDeclarationTable,
     /// FR-135 to FR-137: every checked refinement, in declaration order.
-    refinements: std::sync::Arc<Vec<CheckedRefinement>>,
+    refinements: std::sync::Arc<Vec<filament_checked::model::refinement::CheckedRefinement>>,
+    /// The FSL-only facts of each checked refinement, index-aligned with
+    /// `refinements`.
+    refinement_facts: std::sync::Arc<Vec<source_facts::RefinementFacts>>,
     /// FR-304: the unit's `abstraction` declarations, in declaration order,
     /// checked into [`Self::abstraction`].
     abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
@@ -1352,6 +1337,9 @@ pub struct FslCheckedGraph {
     predicate_names: std::collections::BTreeSet<String>,
     /// FR-113: every checked protocol declaration, in declaration order.
     protocols: Vec<CheckedProtocol>,
+    /// The FSL-only facts of each checked protocol, index-aligned with
+    /// `protocols`.
+    protocol_facts: Vec<source_facts::ProtocolFacts>,
     /// FR-383: the unit's protocol names in authored declaration order,
     /// including declarations that have a scoped refusal.
     protocol_order: Vec<String>,
@@ -1408,10 +1396,10 @@ pub struct FslCheckedGraph {
     /// each checked hybrid claim, in declaration order.
     hybrid_claim_sites: Vec<ClauseSite>,
     /// FR-185: every checked random parameter, reward and workload.
-    probabilistic: std::sync::Arc<CheckedProbabilisticModel>,
-    /// FR-400: source-free probabilistic evaluator records. Source records
-    /// above remain on the graph for claim regions and reward locations.
-    evaluator_probabilistic: filament_checked::model::probabilistic::CheckedProbabilisticModel,
+    probabilistic:
+        std::sync::Arc<filament_checked::model::probabilistic::CheckedProbabilisticModel>,
+    /// The FSL-only facts of the probabilistic claims, by claim index.
+    probabilistic_facts: std::sync::Arc<source_facts::ProbabilisticModelFacts>,
     /// FSL FR-246: every checked task set and the claims over them.
     task_sets: filament_checked::model::task::CheckedTaskSets,
     /// The declaration spans of the task-set records, by position.
@@ -1549,6 +1537,7 @@ impl DebugWith for FslCheckedGraph {
             source_parameter_nodes,
             clock_declaration_table,
             refinements,
+            refinement_facts: _,
             abstractions,
             model_names,
             abstraction,
@@ -1563,6 +1552,7 @@ impl DebugWith for FslCheckedGraph {
             temporal_subject_aliases,
             predicate_names,
             protocols,
+            protocol_facts: _,
             protocol_order,
             protocol_refusals,
             unit_refusals,
@@ -1586,7 +1576,7 @@ impl DebugWith for FslCheckedGraph {
             hybrid_claims,
             hybrid_claim_sites,
             probabilistic,
-            evaluator_probabilistic: _,
+            probabilistic_facts: _,
             task_sets,
             task_set_facts: _,
             operation_frames,
@@ -1744,10 +1734,6 @@ impl DebugWith for FslCheckedGraph {
             .field("hybrid_claims", &hybrid_claims)
             .field("hybrid_claim_sites", &hybrid_claim_sites)
             .field("probabilistic", &probabilistic)
-            .field(
-                "evaluator_probabilistic",
-                &"<source-free evaluator projection>",
-            )
             .field("task_sets", &With(task_sets, table))
             .field("operation_frames", &Seq(operation_frames, table))
             .field("model_objects", &model_objects)
@@ -3433,7 +3419,7 @@ impl FslCheckedGraph {
     pub(crate) fn protocol_clause_key(&self, name: &str) -> Option<&filament_exact::NodeKey> {
         self.protocol_node_keys
             .get(name)
-            .and_then(|keys| keys.clause.as_ref())
+            .and_then(|keys| keys.clause())
     }
 
     /// FSL's typed equality facts, keyed by their lowered application node
@@ -4323,16 +4309,16 @@ impl FslCheckedGraph {
 
     /// FR-185: the package's checked random parameters, rewards and
     /// workloads.
-    pub fn probabilistic_model(&self) -> &CheckedProbabilisticModel {
+    pub fn probabilistic_model(
+        &self,
+    ) -> &filament_checked::model::probabilistic::CheckedProbabilisticModel {
         &self.probabilistic
     }
 
-    /// The source-free probabilistic model projections consumed by evaluator
-    /// paths.
-    pub fn evaluator_probabilistic_model(
-        &self,
-    ) -> &filament_checked::model::probabilistic::CheckedProbabilisticModel {
-        &self.evaluator_probabilistic
+    /// FR-186: the FSL-only facts of the probabilistic claims, by the claim's
+    /// index in [`Self::probabilistic_model`].
+    pub fn probabilistic_facts(&self) -> &source_facts::ProbabilisticModelFacts {
+        &self.probabilistic_facts
     }
 
     /// FSL FR-246: the package's checked task sets and the schedulability
@@ -4485,13 +4471,25 @@ impl FslCheckedGraph {
     }
 
     /// FR-135 to FR-137: every checked refinement, in declaration order.
-    pub fn refinements(&self) -> &[CheckedRefinement] {
+    pub fn refinements(&self) -> &[filament_checked::model::refinement::CheckedRefinement] {
         &self.refinements
+    }
+
+    /// FR-135 to FR-137: the FSL-only facts of each checked refinement,
+    /// index-aligned with [`Self::refinements`].
+    pub fn refinement_facts(&self) -> &[source_facts::RefinementFacts] {
+        &self.refinement_facts
     }
 
     /// FR-113: every checked protocol declaration, in declaration order.
     pub fn protocols(&self) -> &[CheckedProtocol] {
         &self.protocols
+    }
+
+    /// FR-113: the FSL-only facts of each checked protocol, index-aligned
+    /// with [`Self::protocols`].
+    pub fn protocol_facts(&self) -> &[source_facts::ProtocolFacts] {
+        &self.protocol_facts
     }
 
     /// FR-488: every emitted hyper clause over `behaviours`, in declaration
@@ -4590,7 +4588,9 @@ impl FslCheckedGraph {
 
     /// FR-113: the checked protocol declared `name`, or `None`.
     pub fn protocol(&self, name: &str) -> Option<&CheckedProtocol> {
-        self.protocols.iter().find(|protocol| protocol.name == name)
+        self.protocols
+            .iter()
+            .find(|protocol| protocol.name() == name)
     }
 
     /// FR-383: typed refusals attributed to individual protocol declarations.
@@ -5245,7 +5245,7 @@ impl FslCheckedGraph {
 /// `finish` constraint's expression tree to its own spans.
 fn register_protocol_sites(
     protocol: &fsl_forms::ProtocolDeclarationForm,
-    checked: &protocol_clause::CheckedProtocol,
+    checked: &protocol_clause::ProtocolDraft,
     type_spans: &mut BTreeMap<String, fsl_foundation::Span>,
     site_spans: &mut BTreeMap<String, fsl_forms::ExpressionSpans>,
 ) {
@@ -5347,16 +5347,16 @@ fn register_protocol_sites(
             template.recover.predicate.spans.clone(),
         );
     }
-    for control in &checked.controls.controls {
-        if let Some(declaration) = protocol.declarations.get(control.node.index()) {
+    for control in checked.controls.controls() {
+        if let Some(declaration) = protocol.declarations.get(control.node().index()) {
             type_spans.insert(
-                protocol_site(name, ProtocolSite::Control(&control.path)),
+                protocol_site(name, ProtocolSite::Control(&control.path())),
                 declaration.name.span,
             );
             for end in declaration.related.iter().flat_map(|related| &related.ends) {
                 if let Some(span) = protocol_slots::decision_span(end) {
                     site_spans.insert(
-                        protocol_site(name, ProtocolSite::Related(&control.path, span)),
+                        protocol_site(name, ProtocolSite::Related(&control.path(), span)),
                         end.spans.clone(),
                     );
                 }
@@ -5390,7 +5390,7 @@ fn register_protocol_sites(
                 ))
         {
             site_spans.insert(
-                protocol_site(name, ProtocolSite::ControlBody(&control.path)),
+                protocol_site(name, ProtocolSite::ControlBody(&control.path())),
                 body.expression.spans.clone(),
             );
         }
@@ -5430,7 +5430,7 @@ fn register_protocol_sites(
         for entry in entries {
             if let Some(span) = protocol_slots::decision_span(entry) {
                 site_spans.insert(
-                    protocol_site(name, ProtocolSite::Decision(&control.path, span)),
+                    protocol_site(name, ProtocolSite::Decision(&control.path(), span)),
                     entry.spans.clone(),
                 );
             }
@@ -5450,7 +5450,7 @@ fn register_protocol_sites(
             site_spans.insert(
                 protocol_site(
                     name,
-                    ProtocolSite::CaseGuard(&control.path, &case.name.name),
+                    ProtocolSite::CaseGuard(&control.path(), &case.name.name),
                 ),
                 case.guard.spans.clone(),
             );

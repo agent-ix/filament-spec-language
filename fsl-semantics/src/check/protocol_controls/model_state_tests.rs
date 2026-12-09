@@ -100,10 +100,10 @@ fn check_with_limits(
 /// The one channel's checked ordering.
 fn ordering(text: &str) -> CheckedOrdering {
     let graph = check(text).unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
-    let [channel] = graph.protocols()[0].channels.as_slice() else {
+    let [channel] = graph.protocols()[0].channels() else {
         panic!("one channel");
     };
-    channel.ordering.clone()
+    channel.ordering().clone()
 }
 
 /// The one refusal's cause, its catalog pair and the text at its span.
@@ -134,13 +134,13 @@ fn only(
 #[trace("TC-1056", "FR-218-AC-12")]
 #[test]
 fn a_fifo_key_is_checked_over_its_binder() {
-    let CheckedOrdering::Fifo { binder, key } =
+    let CheckedOrdering::Fifo(fifo) =
         ordering(&with_channel("M::Flag", "fifo by (m: M::Flag) { m.ready }"))
     else {
         panic!("a Fifo ordering");
     };
-    assert_eq!(binder.name, "m");
-    assert_eq!(key.root().value_type(), &ValueType::Boolean);
+    assert_eq!(fifo.binder(), "m");
+    assert_eq!(fifo.key().root().value_type(), &ValueType::Boolean);
     assert_eq!(
         ordering(&with_channel("M::Flag", "unordered")),
         CheckedOrdering::Unordered
@@ -316,7 +316,7 @@ fn choice_partition_charges_once_per_valuation() {
         let [protocol] = graph.protocols() else {
             panic!("one checked protocol");
         };
-        assert_eq!(protocol.slots.choices.len(), 1);
+        assert_eq!(protocol.slots().choices().len(), 1);
     }
     for (text, budget, denied) in [(&one_atom, 1_u64, 2_u128), (&three_atoms, 7, 8)] {
         let refusals = check_with_limits(text, CheckingLimits::default().with_work_budget(budget))

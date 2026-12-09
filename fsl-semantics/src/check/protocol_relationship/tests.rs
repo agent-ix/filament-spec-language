@@ -236,10 +236,10 @@ fn a_channel_binds_to_a_connection_between_port_roles() {
     let channel = graph
         .protocol("Pipeline")
         .unwrap()
-        .channels
+        .channels()
         .first()
         .unwrap();
-    assert_eq!(channel.connection.as_ref(), Some(&key("link")));
+    assert_eq!(channel.connection(), Some(&key("link")));
 }
 
 /// FR-897-AC-3/AC-4: reverse port order and a nonconforming payload refuse at
@@ -438,19 +438,14 @@ fn reference(graph: &FslCheckedGraph, name: &str) -> ValueType {
 #[test]
 fn a_relationship_binds_its_model_relationship() {
     let graph = checks(&pipeline("relationship Pipe = M::pipe;", ""));
-    let [pipe] = graph
-        .protocol("Pipeline")
-        .expect("checked")
-        .relationships
-        .as_slice()
-    else {
+    let [pipe] = graph.protocol("Pipeline").expect("checked").relationships() else {
         panic!("one relationship");
     };
-    assert_eq!(pipe.name, "Pipe");
-    assert_eq!(pipe.key, key("pipe"));
+    assert_eq!(pipe.name(), "Pipe");
+    assert_eq!(pipe.key(), &key("pipe"));
     assert_eq!(
-        pipe.ends,
-        [reference(&graph, "M::Peer"), reference(&graph, "M::Node")]
+        pipe.ends(),
+        &[reference(&graph, "M::Peer"), reference(&graph, "M::Node")]
     );
     checks(&pipeline("relationship Pay = M::pipe;", ""));
 
@@ -507,14 +502,17 @@ fn a_related_clause_types_each_end_by_its_relationship() {
     let members = "relationship Pipe = M::pipe;\nrelationship Owns = M::owns;";
     let graph = checks(&pipeline(members, "related by Pipe (sent.peer, view)"));
     let checked = graph.protocol("Pipeline").expect("checked");
-    let [clause] = checked.slots.related.as_slice() else {
+    let [clause] = checked.slots().related() else {
         panic!("one related clause");
     };
-    assert_eq!(checked.relationships[clause.relationship].name, "Pipe");
+    assert_eq!(
+        checked.relationships()[clause.relationship()].name(),
+        "Pipe"
+    );
     let peer = reference(&graph, "M::Peer");
     let node = reference(&graph, "M::Node");
-    assert_eq!(clause.ends[0].root().value_type(), &peer);
-    assert_eq!(clause.ends[1].root().value_type(), &node);
+    assert_eq!(clause.ends()[0].root().value_type(), &peer);
+    assert_eq!(clause.ends()[1].root().value_type(), &node);
 
     let graph = checks(&pipeline(
         members,
@@ -523,10 +521,10 @@ fn a_related_clause_types_each_end_by_its_relationship() {
     ));
     let checked = graph.protocol("Pipeline").expect("checked");
     let names: Vec<&str> = checked
-        .slots
-        .related
+        .slots()
+        .related()
         .iter()
-        .map(|clause| checked.relationships[clause.relationship].name.as_str())
+        .map(|clause| checked.relationships()[clause.relationship()].name())
         .collect();
     assert_eq!(names, ["Pipe", "Owns", "Pipe"]);
 

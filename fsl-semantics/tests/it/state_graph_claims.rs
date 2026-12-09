@@ -7,6 +7,7 @@
 //! is a bound integer, so one fixture gives every form a state predicate.
 
 use filament_checked::model::capability::Capability;
+use filament_checked::model::state_graph::{CheckedStateGraphClaim, StateGraphFormView};
 use filament_checked::node::NodeKind;
 use filament_checked::CheckedNode;
 use filament_semantic_value::bound::DomainKey;
@@ -15,9 +16,10 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    CheckCause, CheckedStateGraphClaim, SemanticCheckRefusal, StateGraphCause, StateGraphForm,
+    CheckCause, SemanticCheckRefusal, StateGraphCause,
 };
 use fsl_semantics::family::ClaimExtent;
+use fsl_semantics::source::state_graph_requirements;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -138,7 +140,7 @@ fn reference(predicate: &str) -> Vec<String> {
         "possible Ref using v over (c: Config::ConfigVersion) {{ {predicate} }}\n"
     ))
     .expect("the reference claim checks");
-    let StateGraphForm::Possible { target } = claim(&graph, "Ref").form() else {
+    let StateGraphFormView::Possible { target } = claim(&graph, "Ref").form().view() else {
         panic!("possible");
     };
     literals(target.body().expect("checked"))
@@ -153,9 +155,9 @@ fn possible_checks_to_the_possible_form() {
     let graph = check(&format!("{REACHES_TWO}{REACHES_THREE}")).expect("both claims check");
     for name in ["ReachesTwo", "ReachesThree"] {
         let checked = claim(&graph, name);
-        assert_eq!(checked.over().expect("over recorded").name, "c");
-        let StateGraphForm::Possible { target } = checked.form() else {
-            panic!("{name} is Possible: {:?}", checked.form());
+        assert_eq!(checked.over().expect("over recorded").name(), "c");
+        let StateGraphFormView::Possible { target } = checked.form().view() else {
+            panic!("{name} is Possible: {:?}", checked.form().view());
         };
         assert!(!target.is_constant_true());
         let body = target.body().expect("a written target is checked");
@@ -180,7 +182,7 @@ fn possible_checks_to_the_possible_form() {
 #[test]
 fn always_possible_checks_with_the_constant_true_or_the_written_from() {
     let graph = check(&format!("{STILL_TWO}{GUARDED}")).expect("both claims check");
-    let StateGraphForm::AlwaysPossible { from, target } = claim(&graph, "StillTwo").form() else {
+    let StateGraphFormView::AlwaysPossible { from, target } = claim(&graph, "StillTwo").form().view() else {
         panic!("always possible");
     };
     assert!(from.is_constant_true());
@@ -190,7 +192,7 @@ fn always_possible_checks_with_the_constant_true_or_the_written_from() {
         reference("c.versionNumber = 2")
     );
 
-    let StateGraphForm::AlwaysPossible { from, target } = claim(&graph, "Guarded").form() else {
+    let StateGraphFormView::AlwaysPossible { from, target } = claim(&graph, "Guarded").form().view() else {
         panic!("always possible");
     };
     assert!(!from.is_constant_true());
@@ -208,7 +210,7 @@ fn always_possible_checks_with_the_constant_true_or_the_written_from() {
 #[test]
 fn unique_path_checks_to_the_unique_path_form() {
     let graph = check(UNIQUE).expect("the claim checks");
-    let StateGraphForm::UniquePath { from, to } = claim(&graph, "InOneWay").form() else {
+    let StateGraphFormView::UniquePath { from, to } = claim(&graph, "InOneWay").form().view() else {
         panic!("unique path");
     };
     let (from, to) = (
@@ -242,8 +244,8 @@ fn a_claim_accepts_the_temporal_complete_header_layer_as_its_value_profile() {
         )
         .expect("the temporal-complete header layer is state-bearing");
     assert!(matches!(
-        claim(&graph, "ReachesTwo").form(),
-        StateGraphForm::Possible { .. }
+        claim(&graph, "ReachesTwo").form().view(),
+        StateGraphFormView::Possible { .. }
     ));
 }
 
@@ -254,12 +256,12 @@ fn a_claim_accepts_the_temporal_complete_header_layer_as_its_value_profile() {
 fn possible_and_always_possible_over_one_predicate_differ_in_form() {
     let graph = check(&format!("{REACHES_TWO}{STILL_TWO}")).expect("both claims check");
     assert!(matches!(
-        claim(&graph, "ReachesTwo").form(),
-        StateGraphForm::Possible { .. }
+        claim(&graph, "ReachesTwo").form().view(),
+        StateGraphFormView::Possible { .. }
     ));
     assert!(matches!(
-        claim(&graph, "StillTwo").form(),
-        StateGraphForm::AlwaysPossible { .. }
+        claim(&graph, "StillTwo").form().view(),
+        StateGraphFormView::AlwaysPossible { .. }
     ));
 }
 
@@ -273,7 +275,7 @@ fn a_claim_records_temporal_satisfaction_over_an_unbounded_extent() {
         let record = claim(&graph, name).claim();
         assert_eq!(record.kind(), Capability::TemporalSatisfaction);
         let node = fixture_key(7);
-        let requirements = record.requirements(node.clone());
+        let requirements = state_graph_requirements(record, node.clone());
         assert_eq!(requirements.kind(), Capability::TemporalSatisfaction);
         let ClaimExtent::Unbounded(domains) = requirements.extent() else {
             panic!("{name}: an unbounded extent");
@@ -287,7 +289,7 @@ fn a_claim_records_temporal_satisfaction_over_an_unbounded_extent() {
         assert_eq!(requirements.extent().to_wire(), "unbounded");
         // The record names the node it is keyed by and no other.
         let other = fixture_key(8);
-        let ClaimExtent::Unbounded(other_domains) = record.requirements(other).extent().clone()
+        let ClaimExtent::Unbounded(other_domains) = state_graph_requirements(record, other).extent().clone()
         else {
             panic!("{name}: an unbounded extent");
         };
@@ -488,16 +490,16 @@ fn a_claim_without_over_checks_and_records_no_binding() {
     ))
     .expect("the claims check");
     assert!(matches!(
-        claim(&graph, "Anything").form(),
-        StateGraphForm::Possible { .. }
+        claim(&graph, "Anything").form().view(),
+        StateGraphFormView::Possible { .. }
     ));
     assert!(matches!(
-        claim(&graph, "Still").form(),
-        StateGraphForm::AlwaysPossible { .. }
+        claim(&graph, "Still").form().view(),
+        StateGraphFormView::AlwaysPossible { .. }
     ));
     assert!(matches!(
-        claim(&graph, "One").form(),
-        StateGraphForm::UniquePath { .. }
+        claim(&graph, "One").form().view(),
+        StateGraphFormView::UniquePath { .. }
     ));
     for name in ["Anything", "Still", "One"] {
         assert!(claim(&graph, name).over().is_none(), "{name}");
@@ -505,7 +507,7 @@ fn a_claim_without_over_checks_and_records_no_binding() {
 
     let graph = check(REACHES_TWO).expect("the claim checks");
     let over = claim(&graph, "ReachesTwo").over().expect("over recorded");
-    assert_eq!(over.name, "c");
+    assert_eq!(over.name(), "c");
 }
 
 /// FR-165-AC-4: a claim with no `over` has no object to name, so a predicate

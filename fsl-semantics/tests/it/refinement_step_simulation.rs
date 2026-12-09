@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::capability::Capability;
+use filament_checked::model::refinement::CheckedStepClass;
 use filament_exact::Identifier;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -14,7 +15,7 @@ use filament_semantic_value::step_simulation::{StepObligation, StepRowRef, StepS
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::FiniteBoundKind;
 use fsl_foundation::Code;
-use fsl_semantics::check::{CheckedRefinement, StepClass, StepSimulationEntry};
+use fsl_semantics::check::StepSimulationEntry;
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -23,11 +24,11 @@ use serde_json::Value;
 use super::refinement_declarations::{
     cas_refines_counter, check_with, checked_counter, counter_cas_with, counter_spec,
     counter_spec_with, mutated, node, object_type, object_type_under, only_refinement, operation,
-    population, Refused, CAS, INTEGER, SPEC,
+    population, Refinement, Refused, CAS, INTEGER, SPEC,
 };
 
 /// The refinement's V2 node, which keys its records.
-fn refinement_node(refinement: &CheckedRefinement) -> filament_exact::NodeKey {
+fn refinement_node(refinement: Refinement<'_>) -> filament_exact::NodeKey {
     refinement
         .requirement_occurrence()
         .expect("the refinement record is written")
@@ -116,8 +117,8 @@ fn row_refs_by_operation(graph: &CheckedGraph) -> BTreeMap<String, StepRowRef> {
         .iter()
         .enumerate()
         .map(|(source, row)| {
-            let StepClass::Operation(operation) = &row.class else {
-                panic!("an operation row: {:?}", row.class);
+            let CheckedStepClass::Operation(operation) = &row.class() else {
+                panic!("an operation row: {:?}", row.class());
             };
             let source = u32::try_from(source).expect("a small position");
             (operation.node.clone(), StepRowRef::new(source))
