@@ -35,7 +35,7 @@ struct Allowed {
     expires: (i64, u32, u32),
 }
 
-const ALLOWED: [Allowed; 19] = [
+const ALLOWED: [Allowed; 20] = [
     Allowed {
         file: "fsl-analyze/src/analyze/exact/model_graph.rs",
         name: "Node",
@@ -88,6 +88,12 @@ const ALLOWED: [Allowed; 19] = [
         file: "fsl-forms/src/hyper_clause.rs",
         name: "QuantifierKind",
         reason: "the parsed `forall|exists trace` form of layer S2; fsl-forms is below filament-checked and does not depend on it, and fsl-semantics maps this form to the provider kind at the S3 boundary; confirmed another layer, QSL-4412",
+        expires: (2027, 3, 31),
+    },
+    Allowed {
+        file: "fsl-package/src/protocol_view.rs",
+        name: "PortRef",
+        reason: "a wire-node port reference holding a CheckedNodeId, read from and written to package wire nodes; the provider port reference uses ProtocolNodeId; confirmed another concept, QSL-4412",
         expires: (2027, 3, 31),
     },
     Allowed {
