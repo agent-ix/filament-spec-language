@@ -284,7 +284,7 @@ pub(super) fn fair_scheduler_is_fair(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if claim.fairness().is_empty()
         || !matches!(
             &claim.form(),
@@ -1800,7 +1800,7 @@ fn check_with_context(
     }
     if cx.reward
         != matches!(
-            bind_claim(claims, item, cx.cancel)?.form(),
+            bind_claim(claims, claim_facts(system), item, cx.cancel)?.form(),
             ProbForm::ExpectedReward { .. }
         )
     {
@@ -2073,7 +2073,7 @@ fn check_with_context(
     }
     let mut result = check_threshold(&graph, &values, &bound, true, limits, cancel)?;
     if event.is_some() {
-        let ProbForm::Reach { bound, .. } = &bind_claim(claims, item, cancel)?.form() else {
+        let ProbForm::Reach { bound, .. } = &bind_claim(claims, claim_facts(system), item, cancel)?.form() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
         result = super::super::cyclic_state::claim_acceptance(

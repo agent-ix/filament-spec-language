@@ -7,10 +7,10 @@ use filament_checked::model::protocol::{
     CaptureOwner, CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol,
     CheckedRetry, CheckedSlots, CheckedTerminalMember, ProtocolNodeId,
 };
-use filament_checked::CheckedBody;
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::{protocol_site, ProtocolSite, RelatedSide};
+use filament_checked::CheckedBody;
 
 /// Plain-data request for one protocol expression member.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,11 +119,7 @@ fn identify<'a>(
         if keys.clause() == Some(&key) {
             return Ok((protocol, Node::Clause));
         }
-        if let Some((name, _)) = keys
-            .roles()
-            .iter()
-            .find(|(_, candidate)| **candidate == key)
-        {
+        if let Some((name, _)) = keys.roles().iter().find(|(_, candidate)| **candidate == key) {
             return Ok((protocol, Node::Role(name)));
         }
         if let Some((name, _)) = keys
@@ -145,11 +141,7 @@ fn identify<'a>(
         if keys.terminal() == Some(&key) {
             return Ok((protocol, Node::Terminal));
         }
-        if let Some((node, _)) = keys
-            .nodes()
-            .iter()
-            .find(|(_, candidate)| **candidate == key)
-        {
+        if let Some((node, _)) = keys.nodes().iter().find(|(_, candidate)| **candidate == key) {
             return Ok((protocol, Node::Run(*node)));
         }
     }
@@ -275,7 +267,10 @@ fn run_body<'a>(
     index: Option<usize>,
 ) -> Option<(&'a CheckedBody, Vec<FrameSlot>)> {
     let slots = checked_slots(protocol.slots());
-    if protocol.finish().is_some_and(|(finish, _)| finish == node) {
+    if protocol
+        .finish()
+        .is_some_and(|(finish, _)| finish == node)
+    {
         if member != "constraint" {
             return None;
         }
@@ -748,7 +743,8 @@ pub(crate) fn select<'a>(
                 source.level = keys
                     .binders()
                     .iter()
-                    .position(|keyed| keyed.node() == binder.node())
+                    .find(|keyed| keyed.node() == binder.node())
+                    .map(|keyed| keyed.level())
                     .ok_or_else(|| {
                         SlotSelectionFailure::Fault(
                             filament_semantic_value::catalog::InternalFault::new(

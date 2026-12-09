@@ -880,7 +880,7 @@ pub(super) fn check_window_from_activation(
     if &document.identity != item || !fairness_records.is_empty() {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if !matches!(claim.scheduler(), ProbScheduler::Workload(_)) || !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -3490,7 +3490,9 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
             return None;
         }
     }
-    use filament_checked::model::probabilistic::{BoundedMeasure, Event, ProbForm};
+    use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
     let measure_bound_value = |bound: &Bound| match bound {
         Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
     };
@@ -9545,7 +9547,7 @@ fn region_route(
             filament_checked::model::task::ClockOp::Less
                 | filament_checked::model::task::ClockOp::Greater
         )
-    }) || matches!(&claim.form(), filament_checked::model::probabilistic::ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|(constraint, _)| matches!(constraint.op(), filament_checked::model::task::ClockOp::Less | filament_checked::model::task::ClockOp::Greater))))
+    }) || matches!(&claim.form(), filament_checked::model::probabilistic::ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), filament_checked::model::task::ClockOp::Less | filament_checked::model::task::ClockOp::Greater))))
         || elapsed::query(claim).is_some_and(|query| matches!(query.bound, Bound::AtLeast(_)))
         || matches!(
             &claim.form(),
@@ -9569,7 +9571,8 @@ fn region_route(
 /// Whether the claim is a bounded deadline event over a clock (no elapsed
 /// measure): the one form whose document scale is the plain LCD.
 fn plain_deadline_form(claim: &CheckedProbabilisticClaim) -> bool {
-    use filament_checked::model::probabilistic::{Event, ProbForm};
+    use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
     if elapsed::query(claim).is_some() {
         return false;
     }

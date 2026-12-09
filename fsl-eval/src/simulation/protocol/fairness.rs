@@ -37,6 +37,7 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity,
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 
+
 use super::identity::{ProtocolTransition, StepKind, ThreadPath};
 use super::memory::MemoryBranch;
 use crate::fairness::{visibility_constraints, Constraint, Identity, Strength, VisibilityPair};
@@ -542,13 +543,14 @@ pub(super) fn fairness_set<'t>(
             filament_checked::model::protocol::CheckedProtocolTarget::CompensationTemplate {
                 index,
             } => {
-                let compensation = protocol
-                    .obligations()
-                    .compensations()
-                    .get(*index)
-                    .ok_or_else(|| ProtocolFairnessError::UnknownProtocolTarget {
-                        name: constraint.protocol().to_owned(),
-                    })?;
+                let compensation =
+                    protocol
+                        .obligations()
+                        .compensations()
+                        .get(*index)
+                        .ok_or_else(|| ProtocolFairnessError::UnknownProtocolTarget {
+                            name: constraint.protocol().to_owned(),
+                        })?;
                 ProtocolTarget::CompensationTemplate {
                     template: format!("{}::{}", protocol.name(), compensation.name()),
                 }

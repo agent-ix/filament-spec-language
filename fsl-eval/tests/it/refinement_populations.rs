@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use std::collections::BTreeMap;
 
-use filament_checked::model::refinement::{CheckedRefinement, PopulationValue};
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{

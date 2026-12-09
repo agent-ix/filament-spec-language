@@ -379,7 +379,7 @@ type Systems<'a> = (ModelSystem<'a>, Option<ModelSystem<'a>>);
 struct SourceSimulationInput<'a> {
     package: &'a CheckedPackage,
     world: &'a CheckedPackage,
-    refinement: &'a filament_checked::model::refinement::CheckedRefinement,
+    refinement: fsl_replay::SourceRefinement<'a>,
     abstract_initial: &'a [DocumentRef],
 }
 

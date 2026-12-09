@@ -10,7 +10,7 @@ use filament_exact::{Cancel, IntegerDecimalBudget, Rational, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_replay::ProbabilityKeyAdmission;
-use filament_checked::model::probabilistic::{CheckedProbabilisticClaim};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
@@ -675,7 +675,7 @@ impl SourceGraph {
             })?;
         let delay_class =
             super::super::route::delay_class_with_admission(system, claim, &mut admission)?;
-        if !matches!(claim.scheduler, filament_checked::model::probabilistic::ProbScheduler::Every)
+        if !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
             || !matches!(
                 delay_class,
                 Some(fsl_eval::simulation::model::DelayClass::Free)

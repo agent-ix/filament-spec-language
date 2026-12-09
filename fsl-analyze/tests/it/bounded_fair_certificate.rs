@@ -34,7 +34,8 @@ fn assert_cancelled<T: std::fmt::Debug>(
 fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     use fsl_eval::simulation::model::PredicateReading;
     use fsl_eval::simulation::TransitionSystem;
-    use filament_checked::model::probabilistic::{Event, ProbForm};
+    use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
     let source = CLAIM
         .replace(">= 0.95", "<= 0.5")
         .replace("eventually[0,2]", "eventually[0,0]");

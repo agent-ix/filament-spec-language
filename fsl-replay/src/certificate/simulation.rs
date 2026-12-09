@@ -45,7 +45,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{TransitionSystem, BOUND_POSITIONS};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_package::CheckedPackage;
-use filament_checked::model::refinement::{CheckedRefinement};
+use filament_checked::model::refinement::CheckedRefinement;
 use ix_trace_rs::implements;
 use serde::{Serialize, Serializer};
 

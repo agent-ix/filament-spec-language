@@ -8,7 +8,7 @@ use fsl_replay::{
     GeneralLongRunControl, ProbabilityDocumentError, ProbabilityKeyAdmission,
     ProbabilityProductKey, Schedule,
 };
-use filament_checked::model::probabilistic::{ProbScheduler};
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::super::Geometry;

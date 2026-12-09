@@ -32,7 +32,12 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityObjective,
     ProbabilityProductKey, ProbabilityRewardObjective,
 };
-use filament_checked::model::probabilistic::{Bound, BoundedMeasure, CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;

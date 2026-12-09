@@ -625,8 +625,8 @@ fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pai
 #[test]
 fn probability_candidate_then_claim_predicate_and_reward_use_the_same_allowance() {
     use super::super::PredicateReading;
-    use filament_checked::model::probabilistic::{ProbForm, ReachTarget};
     use filament_exact::{LimitKind, WorkScope};
+    use fsl_semantics::check::{ProbForm, ReachTarget};
     let mut model = probability_link_fixture();
     model.body.push_str("reward cost on Msg::send_a = 1 + 0;\nprobabilistic Check using inf on M over (m: M::Msg) under every scheduler on origin { probability >= 0.5 [ eventually holds(m.delivered) ] }\n");
     let world = World::with_profiles(&model, &[("inf", "filament.temporal.infinite-trace/v1")]);
@@ -972,8 +972,8 @@ fn probability_reward_admission_preserves_owner_incomplete_and_cancellation() {
 #[test]
 fn caller_cancellation_enters_qualified_contract_and_state_predicate_meters() {
     use super::super::PredicateReading;
-    use filament_checked::model::probabilistic::{ProbForm, ReachTarget};
     use filament_exact::{Cancel, CancelCause};
+    use fsl_semantics::check::{ProbForm, ReachTarget};
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, OnceLock};
     let mut model = world::link();
@@ -2864,7 +2864,7 @@ fn a_reward_whose_function_is_missing_does_not_project() {
             .rewards()
             .first()
             .expect("the source graph retains the reward");
-        let mut reward = filament_checked::model::probabilistic::CheckedReadReward {
+        let mut reward = fsl_semantics::source::ReadReward {
             declared: 0,
             name: package_reward.name.clone(),
             operation: source_reward.operation().clone(),

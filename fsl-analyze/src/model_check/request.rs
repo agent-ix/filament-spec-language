@@ -20,7 +20,7 @@ use fsl_replay::{node_occurrence, SubjectIdentity};
 use fsl_route::deadlock::{ModelRefinementItem, ModelTemporalItem};
 use fsl_route::model_request::ModelRequest;
 use fsl_route::request::AbstractSubject;
-use filament_checked::model::refinement::{CheckedRefinement};
+use filament_checked::model::refinement::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 
 /// Why [`SubjectContext::author_clause`] wrote no item.

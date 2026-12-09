@@ -4,7 +4,7 @@
 use super::*;
 use filament_semantic_value::bound::TimedInterval;
 use fsl_eval::simulation::model::{TimedState, TimedSystem};
-use filament_checked::model::probabilistic::{Event};
+use filament_checked::model::probabilistic::Event;
 
 pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
     serde_json::from_slice::<serde_json::Value>(key.as_bytes())
@@ -580,10 +580,10 @@ fn activation_instance<'a>(
     claim: &CheckedProbabilisticClaim,
     named: Option<&'a filament_exact::ObjectReference>,
 ) -> Result<Option<&'a filament_exact::ObjectReference>, ProbabilityWitnessError> {
-    match (&claim.activation(), named) {
-        (filament_checked::model::probabilistic::ClaimActivation::Origin, None) => Ok(None),
-        (filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. }, Some(named)) => {
-            let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
+    match (claim.activation().value_type(), named) {
+        (None, None) => Ok(None),
+        (Some(value_type), Some(named)) => {
+            let filament_exact::ValueType::Reference(object) = value_type else {
                 return Err(ProbabilityWitnessError::Refused);
             };
             let instances = system
@@ -596,8 +596,7 @@ fn activation_instance<'a>(
             }
             Err(ProbabilityWitnessError::Refused)
         }
-        (filament_checked::model::probabilistic::ClaimActivation::Origin, Some(_))
-        | (filament_checked::model::probabilistic::ClaimActivation::Each { .. }, None) => {
+        (None, Some(_)) | (Some(_), None) => {
             Err(ProbabilityWitnessError::Refused)
         }
     }
@@ -620,8 +619,8 @@ fn activation_reading(
     let mut readings = system
         .state_predicates_bound_with_cancel(
             state,
-            [(
-                &guard,
+            &[(
+                guard,
                 over,
                 vec![filament_exact::Value::Reference(instance.clone())],
             )],
@@ -1225,7 +1224,7 @@ fn measure_window(claim: &CheckedProbabilisticClaim) -> Option<&Rational> {
             measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { within, .. },
             ..
         } => Some(within),
-        ProbForm::MeanOfFraction { fraction, .. } => fraction.timed_window().as_ref(),
+        ProbForm::MeanOfFraction { fraction, .. } => fraction.timed_window(),
         _ => None,
     }
 }

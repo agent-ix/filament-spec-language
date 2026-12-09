@@ -24,7 +24,7 @@ use fsl_eval::simulation::model::{
     operation_identity_text, ModelSimState, ModelSystem, ResolvedStep, RowReading,
 };
 use fsl_replay::RefinementRead;
-use filament_checked::model::refinement::{CheckedHistoryRow as HistoryRow};
+use filament_checked::model::refinement::CheckedHistoryRow;
 use fsl_semantics::model::state::ModelState;
 
 use super::map::{

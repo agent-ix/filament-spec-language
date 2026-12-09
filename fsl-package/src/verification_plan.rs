@@ -8,6 +8,7 @@ use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use serde::{Deserialize, Serialize};
 
 use crate::{CheckedPackage, EmitRefusal};
+use fsl_semantics::check::claim_reads_clock;
 use ix_trace_rs::implements;
 
 mod native;
@@ -405,7 +406,7 @@ pub fn emit_verification_plans(
                 .claims()
                 .iter()
                 .find(|claim| claim.name() == step.claim.name)
-                .is_some_and(fsl_semantics::check::claim_reads_clock)
+                .is_some_and(claim_reads_clock)
         })
     {
         return Err(clock_claim_unnamed());

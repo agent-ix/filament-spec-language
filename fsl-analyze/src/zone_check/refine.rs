@@ -68,7 +68,7 @@ use fsl_replay::{
     Taken, TemporalCounterexample, UndefinedEvaluation, Undetermined, ZoneCertificate,
 };
 use fsl_route::deadlock::ItemObligation;
-use filament_checked::model::refinement::{CheckedRefinement};
+use filament_checked::model::refinement::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 

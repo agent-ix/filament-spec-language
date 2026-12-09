@@ -18,7 +18,7 @@ use super::{
 };
 use filament_exact::{Cancel, CancelCause};
 use fsl_eval::probabilistic::MonitorState;
-use filament_checked::model::probabilistic::{Bound};
+use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::implements;
 
 /// The scheduler objective for a bounded claim over every scheduler.

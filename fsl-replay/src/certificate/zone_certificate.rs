@@ -119,7 +119,6 @@ use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, EmitRefusal, EmittedPackage};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
-use filament_checked::model::refinement::{CheckedRefinement};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;

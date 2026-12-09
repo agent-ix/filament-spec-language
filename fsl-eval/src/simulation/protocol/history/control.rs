@@ -10,6 +10,7 @@ use std::ops::ControlFlow;
 use filament_checked::model::protocol::ProtocolNodeId;
 use fsl_foundation::budget::DiagnosticBudget;
 
+
 use super::admission::ProjectionStop;
 use crate::simulation::protocol::program::{Cursor, Program, Rest};
 use crate::simulation::protocol::ProtocolRefusal;

@@ -3216,8 +3216,8 @@ fn inspect_effect_sources<M: MemoryModel>(
             .edges
             .iter()
             .find(|edge| {
-                edge.kind == filament_checked::model::protocol::EdgeKind::Effect
-                    && Some(edge.to.node) == observation.checked_node
+                edge.kind() == filament_checked::model::protocol::EdgeKind::Effect
+                    && Some(edge.to().node()) == observation.checked_node
             })
             .map(|edge| edge.from().node())
         else {

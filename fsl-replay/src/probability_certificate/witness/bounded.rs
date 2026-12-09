@@ -5,7 +5,7 @@ use super::*;
 use crate::probability_certificate::bounded_monitor::{
     BoundedMonitor, Handle, MonitorError, Verdict,
 };
-use filament_checked::model::probabilistic::{Event};
+use filament_checked::model::probabilistic::Event;
 use ix_trace_rs::implements;
 
 #[implements("FR-203-AC-32", "FR-1051-AC-25")]

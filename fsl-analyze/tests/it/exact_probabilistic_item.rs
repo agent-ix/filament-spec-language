@@ -64,7 +64,9 @@ fn reidentified_base(
     claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> ProbabilityCertificateDocument {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-    use filament_checked::model::probabilistic::{Bound, ProbForm, ProbScheduler};
+    use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
     let base = &doc["objective"]["base"];
     assert!(
         base.get("reward").is_none(),
@@ -1920,7 +1922,8 @@ fn rekey_undefined(
 ) {
     use fsl_eval::automaton::QualifiedBoundedMonitor;
     use fsl_eval::simulation::model::PredicateReading;
-    use filament_checked::model::probabilistic::{Event, ProbForm};
+    use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim(name);
     witness.path.item = claim_identity(claim).unwrap();
@@ -2146,7 +2149,8 @@ fn external_always_world(bound: &str) -> World {
 
 fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> ProbabilityProductKey {
     use fsl_eval::automaton::QualifiedBoundedMonitor;
-    use filament_checked::model::probabilistic::{Event, ProbForm};
+    use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
     let claim = world.claim("External");
     let binding = claim_binding(system, claim).unwrap();
     let reference = binding.as_ref().map(|binding| &binding.reference);

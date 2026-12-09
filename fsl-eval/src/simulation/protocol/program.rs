@@ -19,15 +19,12 @@ use std::ops::ControlFlow;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::protocol::CaptureOwner;
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_checked::model::protocol::{
-    
-    
-};
-use filament_checked::CheckedBody;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::protocol::{
     AccessOrdering, ChannelDelivery, ChannelOverflow, LossSelector,
 };
+
+use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
 use super::{Capacities, ProtocolRefusal, Unsupported};
@@ -467,9 +464,7 @@ fn refuse_unsupported(
     refuse_unenumerable_records(
         model,
         protocol
-            .slots()
-            .scopes()
-            .binders()
+            .slots().scopes().binders()
             .iter()
             .filter(|binder| binder.ranged())
             .map(|binder| binder.value_type()),
@@ -760,8 +755,7 @@ fn replicated_roles(
     protocol: &CheckedProtocol,
 ) -> Result<Vec<(usize, Replicated<'_>)>, ProtocolRefusal> {
     protocol
-        .slots()
-        .replicated_roles()
+        .slots().replicated_roles()
         .iter()
         .map(|checked| {
             let role = protocol
@@ -770,13 +764,13 @@ fn replicated_roles(
                 .ok_or_else(|| ProtocolRefusal::fault("a-replicated-role-is-a-role"))?;
             let object = role
                 .context()
-                .clone()
+                .cloned()
                 .ok_or_else(|| ProtocolRefusal::fault("a-replicated-role-has-an-object-type"))?;
             Ok((
                 checked.role(),
                 Replicated {
                     name: role.name().to_owned(),
-                    object: object.clone(),
+                    object,
                     max: checked.max(),
                     lifetime: match &checked.lifetime() {
                         CheckedLifetime::Workflow => Lifetime::Workflow,
@@ -906,7 +900,7 @@ impl<'a> Program<'a> {
                 control.node(),
                 Control {
                     step: control.step(),
-                    name: control.name().to_string(),
+                    name: control.name().to_owned(),
                     text: control.path().join("/"),
                     parent: None,
                     children: control.children().to_vec(),
@@ -922,9 +916,7 @@ impl<'a> Program<'a> {
         }
 
         let slots: Vec<Option<ProtocolNodeId>> = protocol
-            .slots()
-            .scopes()
-            .binders()
+            .slots().scopes().binders()
             .iter()
             .map(|binder| binder.node())
             .collect();
@@ -934,11 +926,9 @@ impl<'a> Program<'a> {
             .filter_map(|(slot, node)| node.map(|node| (node, slot)))
             .collect();
         let readers: Vec<BTreeSet<ProtocolNodeId>> = protocol
-            .slots()
-            .scopes()
-            .readers()
+            .slots().scopes().readers()
             .iter()
-            .map(|(_, readers)| readers.iter().copied().collect())
+            .map(|readers| readers.1.iter().copied().collect())
             .collect();
         if readers.len() != slots.len() {
             return Err(ProtocolRefusal::fault("readers-align-with-binders"));
@@ -962,9 +952,7 @@ impl<'a> Program<'a> {
             CheckedActivation::Origin => None,
             CheckedActivation::OnEach { binder, .. } => Some(
                 protocol
-                    .slots()
-                    .scopes()
-                    .binders()
+                    .slots().scopes().binders()
                     .iter()
                     .position(|candidate| candidate.node().is_none() && candidate.name() == *binder)
                     .ok_or_else(|| ProtocolRefusal::fault("an-activation-binder-has-a-slot"))?,
@@ -984,9 +972,7 @@ impl<'a> Program<'a> {
             .iter()
             .map(|capture| {
                 protocol
-                    .slots()
-                    .scopes()
-                    .binders()
+                    .slots().scopes().binders()
                     .iter()
                     .position(|candidate| {
                         candidate.node().is_none() && candidate.name() == capture.name
@@ -1008,14 +994,9 @@ impl<'a> Program<'a> {
             let node = ProtocolNodeId::new(attempt.declaration());
             let binder = binder_of.get(&node).copied();
             let binds = binder.filter(|slot| {
-                protocol
-                    .slots()
-                    .scopes()
-                    .binders()
-                    .get(*slot)
-                    .is_some_and(|binder| {
-                        attempt.operation().declaration().result() == Some(binder.value_type())
-                    })
+                protocol.slots().scopes().binders().get(*slot).is_some_and(|binder| {
+                    attempt.operation().declaration().result() == Some(&binder.value_type())
+                })
             });
             attempts.insert(
                 node,
@@ -1036,7 +1017,7 @@ impl<'a> Program<'a> {
             recommendations.insert(
                 node,
                 Recommendation {
-                    role: recommendation.role().to_string(),
+                    role: recommendation.role().to_owned(),
                     declaring: recommendation.operation().declaring().clone(),
                     operation: recommendation.operation().declaration().name().to_owned(),
                     receiver: recommendation.receiver().clone(),
@@ -1078,9 +1059,7 @@ impl<'a> Program<'a> {
             protocol
                 .edges()
                 .iter()
-                .find(|edge| {
-                    edge.kind() == kind && edge.from().node() == from && edge.from().port() == port
-                })
+                .find(|edge| edge.kind() == kind && edge.from().node() == from && edge.from().port() == port)
                 .map(|edge| edge.to().node())
         };
         let child_of = |node: &ProtocolNodeId| controls.get(node).map(|c| c.children.clone());
@@ -1155,9 +1134,7 @@ impl<'a> Program<'a> {
                 .copied()
                 .ok_or_else(|| ProtocolRefusal::fault("an-event-node-has-a-binder"))?;
             let record_type = protocol
-                .slots()
-                .scopes()
-                .binders()
+                .slots().scopes().binders()
                 .get(slot)
                 .map(|binder| binder.value_type().clone())
                 .ok_or_else(|| ProtocolRefusal::fault("an-event-binder-has-a-type"))?;
@@ -1210,7 +1187,7 @@ impl<'a> Program<'a> {
                 capacity: usize::try_from(capacity).unwrap_or(usize::MAX),
                 overflow,
                 delivery,
-                send_ordered: *channel.ordering() == CheckedOrdering::Unordered
+                send_ordered: matches!(channel.ordering(), CheckedOrdering::Unordered)
                     && matches!(
                         overflow,
                         ChannelOverflow::Loss(LossSelector::Head | LossSelector::Tail)
@@ -1252,15 +1229,13 @@ impl<'a> Program<'a> {
             .copied()
             .ok_or_else(|| ProtocolRefusal::fault("a-finish-has-a-binder"))?;
         let finish_type = protocol
-            .slots()
-            .scopes()
-            .binders()
+            .slots().scopes().binders()
             .get(finish_slot)
             .map(|binder| binder.value_type().clone())
             .ok_or_else(|| ProtocolRefusal::fault("a-finish-binder-has-a-type"))?;
         let finish = Finish {
             node: finish_node,
-            text: finish_name.to_string(),
+            text: finish_name.to_owned(),
             constraint: body_of(finish_node),
             binder: (finish_slot, finish_type),
         };
@@ -1334,9 +1309,7 @@ impl<'a> Program<'a> {
             readers,
             binder_of,
             binder_types: protocol
-                .slots()
-                .scopes()
-                .binders()
+                .slots().scopes().binders()
                 .iter()
                 .map(|binder| binder.value_type().clone())
                 .collect(),

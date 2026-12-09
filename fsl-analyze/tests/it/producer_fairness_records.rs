@@ -14,7 +14,7 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{FairnessRecord, MeasurePayoffKind, ProbabilityDocumentError};
-use filament_checked::model::probabilistic::{CheckedProbabilisticClaim};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::trace;
 
 /// FR-201's canonical record: `{fairness_kind, granularity, target:

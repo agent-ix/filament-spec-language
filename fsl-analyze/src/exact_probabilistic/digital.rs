@@ -46,7 +46,14 @@ use fsl_replay::{
     DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
     RegionKey, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
-use filament_checked::model::probabilistic::{Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -411,8 +418,8 @@ fn configured_with_starts<'s, 'a, 'c>(
     };
     let each_bindings = match claim.activation().value_type() {
         _ if window_instance => vec![None],
-        filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. } => {
-            let ValueType::Reference(object) = &**value_type else {
+        Some(value_type) => {
+            let ValueType::Reference(object) = value_type else {
                 return Err(fault("on-each-activation-is-an-object-type"));
             };
             system
@@ -428,7 +435,7 @@ fn configured_with_starts<'s, 'a, 'c>(
                 })
                 .collect::<Result<Vec<_>, ProductRefusal>>()?
         }
-        filament_checked::model::probabilistic::ClaimActivation::Origin => vec![None],
+        None => vec![None],
     };
     let bindings = over_bindings
         .into_iter()
@@ -890,15 +897,15 @@ fn window_form<'c>(
     claim: &'c filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Option<WindowForm<'c>> {
     use filament_checked::model::probabilistic::Weighting;
-    use filament_checked::model::probabilistic::{ClaimActivation};
+    use filament_checked::model::probabilistic::ClaimActivation;
     let timed_profile =
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(filament_checked::model::temporal::TemporalProfile::Timed);
     // Every activation is read: an `on each` window starts per instance at
     // its first activating position (FR-875-AC-11).
     let weighted = |fraction: &'_ filament_checked::model::probabilistic::FractionMeasure| match (
-        &fraction.weight,
-        &fraction.timed_window,
+        fraction.weight(),
+        fraction.timed_window(),
     ) {
         (Some(Weighting::Reward(name)), Some(h)) => {
             Some((Some(name.clone()), h.clone(), FractionWeight::Reward))
@@ -1930,7 +1937,7 @@ fn scale_of_in(
     }
     for (_, predicate) in form.reads() {
         for part in predicate.clock_parts().into_iter().flatten() {
-            for (constraint, _) in part.clocks() {
+            for constraint in part.clocks() {
                 note(constraint.bound())?;
             }
         }
@@ -2241,7 +2248,7 @@ fn caps_of_in(
     }
     for (_, predicate) in form.reads() {
         for part in predicate.clock_parts().into_iter().flatten() {
-            for (constraint, _) in part.clocks() {
+            for constraint in part.clocks() {
                 let constant =
                     units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
                 let entry = largest

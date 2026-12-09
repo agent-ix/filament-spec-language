@@ -7,7 +7,6 @@
 //! operation's joined effect frame, and no population, so the model-check
 //! input of such a package stays refused (FR-940-AC-6).
 
-use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use fsl_package::{

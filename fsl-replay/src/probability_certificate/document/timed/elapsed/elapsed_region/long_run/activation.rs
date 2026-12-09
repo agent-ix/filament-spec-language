@@ -6,7 +6,8 @@ use crate::{ActivationPhase, ClaimPredicate, UndefinedLocus};
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{ObjectReference, Value, ValueType};
 use fsl_eval::simulation::model::{ModelSystem, PredicateReading, TimedState, TimedSystem};
-use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ClaimActivation, ProbForm};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
 use ix_trace_rs::implements;
 
 /// Resolve through the original ModelSystem instance owner. The original
@@ -130,9 +131,9 @@ fn activation_at_state(
     else {
         return Err(Error::ObjectiveMismatch);
     };
-    let next = match (&claim.activation(), current) {
-        (ClaimActivation::Origin, None) => None,
-        (ClaimActivation::Each { .. }, Some((instance, phase))) => {
+    let next = match (claim.activation().is_each(), current) {
+        (false, None) => None,
+        (true, Some((instance, phase))) => {
             let active = match phase {
                 ActivationPhase::Active => true,
                 ActivationPhase::Waiting => {
@@ -143,7 +144,7 @@ fn activation_at_state(
                             budget.retain(std::mem::size_of::<Value>())?;
                             let reading = timed.system().state_predicates_bound_with_cancel(
                                 state,
-                                [(&guard, over, vec![Value::Reference(instance.clone())])],
+                                &[(guard, over, vec![Value::Reference(instance.clone())])],
                                 budget.cancel,
                             );
                             // Prefer the original typed cancellation outcome

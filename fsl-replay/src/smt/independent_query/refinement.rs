@@ -43,7 +43,11 @@ use fsl_eval::smt::{RefinementCertificateRequest, RefinementQueryKind};
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use fsl_package::CheckedPackage;
-use filament_checked::model::refinement::{CheckedRefinement, CheckedRow, CheckedStepClass as StepClass, CheckedStepTarget as StepTarget};
+use filament_checked::model::refinement::CheckedRefinement;
+use fsl_semantics::source::RefinementFacts;
+use filament_checked::model::refinement::CheckedRow;
+use filament_checked::model::refinement::CheckedStepClass;
+use filament_checked::model::refinement::CheckedStepTarget;
 
 use super::expression::{Encoded, Reader, Sym, Views};
 use super::layout::{value_term, FieldTerms, StateCopy, StateLayout, StateRef};
@@ -151,17 +155,18 @@ pub(crate) fn encode_refinement_query(
         return Err(out_of_fragment(&hidden.node, "a hidden field"));
     }
     if let Some(history) = refinement.history().first() {
-        return Err(out_of_fragment(&history.field(), "a history field"));
+        return Err(out_of_fragment(history.field(), "a history field"));
     }
     // Refusals 2 to 5, for the row of a step query.
     let operation = match row {
         None => None,
         Some((position, row)) => {
-            if matches!(row.target(), StepTarget::Any) {
+            let spelling = step_spelling(facts, position)?;
+            if matches!(row.target(), CheckedStepTarget::Any) {
                 return Err(Refusal::RefinementAnyRow { row: position }.into());
             }
-            let StepClass::Operation(operation) = &row.class() else {
-                return Err(out_of_fragment(row.spelling(), "a protocol step class"));
+            let CheckedStepClass::Operation(operation) = &row.class() else {
+                return Err(out_of_fragment(spelling, "a protocol step class"));
             };
             if let CheckedStepTarget::Abstract {
                 binds_result,
@@ -290,7 +295,7 @@ fn preimages(
                 .populations()
                 .iter()
                 .find(|row| *row.abstract_population() == object.population)
-                .map(|row| &row.concrete_population())
+                .map(|row| row.concrete_population())
                 .ok_or_else(|| fault("every abstract population has a population row"))?;
             concrete
                 .objects
@@ -543,6 +548,7 @@ impl Sides<'_, '_> {
     fn rule(
         &self,
         row: &filament_checked::model::refinement::CheckedStepRow,
+        spelling: &str,
         application: &Application<'_, '_>,
         (from, to): (&StateCopy, &StateCopy),
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
@@ -550,7 +556,7 @@ impl Sides<'_, '_> {
         let after = self.map(to)?;
         let mapped = || before.defined.iter().chain(&after.defined).cloned();
         match &row.target() {
-            StepTarget::Stutter => {
+            CheckedStepTarget::Stutter => {
                 let mut conjuncts = Vec::new();
                 for (at, later) in &after.fields {
                     let earlier = before

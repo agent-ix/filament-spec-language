@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact probability claims and predicates read from admitted package nodes.
 
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::probabilistic::{
-    Bound, CheckedPredicate, CheckedTemporalFormula, ProbScheduler,
-};
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_checked::model::temporal::UnaryTemporal;
 use filament_contract_model::{
     BoundDirection, CheckedNodeId, CheckedOccurrenceRole, CheckedSelectionRole,
     ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent,
@@ -20,9 +17,12 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use filament_checked::construct;
-use filament_checked::model::probabilistic::ModelSubjectRef;
+use filament_checked::model::probabilistic::{
+    Bound, CheckedTemporalFormula, ModelSubjectRef, ProbScheduler,
+};
 use fsl_semantics::check::{
-    PackageFormulaNode, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
+    package_temporal_formula, PackageFormulaNode, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm,
 };
 use std::collections::BTreeMap;
 
@@ -91,7 +91,7 @@ impl BarePackage<'_> {
                 {
                     conditions.insert(
                         index,
-                        filament_checked::construct::checked_probabilistic_predicate(
+                        construct::checked_probabilistic_predicate(
                             None,
                             Some((claim.clone(), predicate.clone())),
                             projected.projection().frame_slots(),
@@ -132,7 +132,7 @@ impl BarePackage<'_> {
             };
             nodes.push(node);
         }
-        fsl_semantics::check::package_temporal_formula(claim, &nodes, conditions)
+        package_temporal_formula(claim, &nodes, conditions)
             .map_err(|_| pending("probabilistic-bounded-formula"))
     }
 
@@ -524,7 +524,7 @@ impl BarePackage<'_> {
                 start: usize::try_from(row.declaration_region.start).map_err(|_| malformed())?,
                 end: usize::try_from(row.declaration_region.end).map_err(|_| malformed())?,
             },
-            subject: filament_checked::model::probabilistic::ModelSubjectRef {
+            subject: ModelSubjectRef {
                 alias: subject.identity.clone(),
                 package: subject,
             },

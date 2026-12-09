@@ -31,7 +31,7 @@ impl SlotHost for CheckedHost<'_, '_, '_> {
         graph
             .protocols()
             .iter()
-            .filter_map(|protocol| graph.protocol_node_keys(&protocol.name()))
+            .filter_map(|protocol| graph.protocol_node_keys(protocol.name()))
             .flat_map(|keys| keys.binders())
             .find(|binder| binder.node() == key)
             .map_or(usize::MAX, |binder| binder.level())

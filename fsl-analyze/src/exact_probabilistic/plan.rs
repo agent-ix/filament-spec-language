@@ -10,7 +10,13 @@ use fsl_eval::automaton::{
     translate_body, Atom, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_foundation::Span;
-use filament_checked::model::probabilistic::{Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm, ReachTarget};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 
 use crate::model_check::false_extension::false_extension_rejects;
 

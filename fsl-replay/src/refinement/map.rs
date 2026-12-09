@@ -1089,7 +1089,7 @@ fn lift_type(
 
 #[cfg(test)]
 mod tests {
-    use filament_checked::model::refinement::{CheckedPopulationRow as PopulationRow};
+    use filament_checked::model::refinement::CheckedPopulationRow;
     use ix_trace_rs::trace;
 
     use super::*;

@@ -25,8 +25,6 @@ use filament_canonical::Encode;
 use filament_checked::model::state_graph::StatePredicate;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ScheduledIdentity, TransitionId, WeightedStep};
-use fsl_semantics::check::{ActivationGuard};
-use filament_checked::model::probabilistic::{ClaimActivation};
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -404,7 +402,7 @@ impl Spent {
 
 struct Subject<'a> {
     claim: &'a CheckedProbabilisticClaim,
-    guard: Option<ActivationGuard<'a>>,
+    guard: Option<&'a filament_checked::model::probabilistic::CheckedPredicate>,
     target: &'a filament_checked::model::probabilistic::CheckedPredicate,
     bound: &'a Bound,
     workload: Option<&'a Workload>,
@@ -422,7 +420,7 @@ fn each_claim<'a>(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if !claim.activation().is_each() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -2780,7 +2778,7 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if claim.activation().is_each()
         && super::timed::is_window_claim(claim)
         && evidence.instance.is_some()
@@ -5593,7 +5591,7 @@ fn check_timed_windows_mode(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if !claim.activation().is_each()
         || !super::timed::is_window_claim(claim)
         || !matches!(claim.scheduler(), ProbScheduler::Workload(_))

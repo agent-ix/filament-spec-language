@@ -30,7 +30,7 @@ use fsl_replay::{
     FreeDelayActionRow, FreeDelaysRace, FreeRacer, GivenRacer, ProbabilisticSchedulerChoice,
     ProductAction as ReplayProductAction, ProductActionRefusal, Schedule,
 };
-use filament_checked::model::probabilistic::{Bound};
+use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::trace;
 
 use crate::timed_world::{self, World};

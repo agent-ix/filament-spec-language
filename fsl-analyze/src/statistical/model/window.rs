@@ -28,7 +28,8 @@ use fsl_eval::temporal::{
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_replay::statistical::{IdleTailReason, IdleTailUndecided, MeasureValue};
 use fsl_replay::{ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite};
-use filament_checked::model::probabilistic::{CheckedPredicate, CheckedTemporalFormula};
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
 use ix_trace_rs::implements;
 
 use super::idle_clock::{activated_reading, monotone, settled_over, Monotone};

@@ -1678,7 +1678,7 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
     result: &mut Vec<(LawCell, Vec<PendingTree>)>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    use filament_checked::model::probabilistic::{ProbScheduler};
+    use filament_checked::model::probabilistic::ProbScheduler;
     let workload = match scheduler {
         ProbScheduler::Every => None,
         ProbScheduler::Workload(name) => Some(name.as_str()),

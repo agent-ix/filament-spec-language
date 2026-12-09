@@ -8,7 +8,8 @@
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{ExactProbabilityGraphError, ProbabilityDocumentError};
-use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ClaimActivation};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ClaimActivation;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -35,13 +36,11 @@ pub(super) fn claim_parameters<'a, 'm>(
     let over = claim
         .over()
         .as_ref()
-        .map(|over| (over.name.as_str(), over.1));
-    let each = match &claim.activation {
-        ClaimActivation::Each {
-            binder, value_type, ..
-        } => Some((binder.as_str(), &**value_type)),
-        _ => None,
-    };
+        .map(|over| (over.0, over.1));
+    let each = claim
+        .activation()
+        .binder()
+        .zip(claim.activation().value_type());
     over.into_iter()
         .chain(each)
         .filter_map(|(name, value_type)| match value_type {

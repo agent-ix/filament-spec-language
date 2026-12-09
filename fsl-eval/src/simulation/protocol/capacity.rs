@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use filament_semantic_value::protocol::ChannelCapacity;
 use fsl_foundation::diagnostic::Code;
+
 use ix_trace_rs::implements;
 
 use super::ProtocolRefusal;
@@ -101,11 +102,10 @@ impl Capacities {
         for channel in protocol.channels() {
             let capacity = fsl_semantics::evaluator::channel_capacity(&channel.capacity());
             if let ChannelCapacity::Symbolic(name) = capacity {
-                names.entry(name).or_default().push(format!(
-                    "{}::{}",
-                    protocol.name(),
-                    channel.name()
-                ));
+                names
+                    .entry(name)
+                    .or_default()
+                    .push(format!("{}::{}", protocol.name(), channel.name()));
             }
         }
         Self::bind(names, bindings)

@@ -5,7 +5,7 @@
 
 use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
-use filament_checked::model::probabilistic::{Bound};
+use filament_checked::model::probabilistic::Bound;
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,7 +14,10 @@ use filament_exact::ObjectReference;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
-use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use serde_json::{json, Value};
 
 use fsl_package::ObligationIdentity;
@@ -2034,10 +2037,7 @@ pub(crate) fn instancing_outcome(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ExactProbabilityGraphError> {
     use fsl_eval::simulation::model::NoClaimInstances;
-    let each = match &claim.activation() {
-        filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. } => Some(&**value_type),
-        _ => None,
-    };
+    let each = claim.activation().value_type();
     let mut no_initial = false;
     let mut no_instance = false;
     let mut typed = false;
@@ -2046,7 +2046,7 @@ pub(crate) fn instancing_outcome(
     for value_type in claim.over().iter().map(|over| over.1).chain(each) {
         if let filament_exact::ValueType::Reference(object) = value_type {
             system
-                .check_parameter_bound(&object)
+                .check_parameter_bound(object)
                 .map_err(instance_graph_error)?;
         }
     }

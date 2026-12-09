@@ -20,7 +20,7 @@ use fsl_replay::statistical::{
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
 use fsl_replay::{CounterexampleKind, UndefinedLocus};
-use filament_checked::model::probabilistic::{ProbScheduler};
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};

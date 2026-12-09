@@ -39,14 +39,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_checked::model::protocol::{CheckedProtocol, CheckedTerminalMember};
-use filament_checked::model::refinement::CheckedRefinement;
-use filament_checked::model::terminal::TerminalDeclaration;
 use filament_exact::NodeKey;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
+use filament_checked::model::protocol::{CheckedProtocol, CheckedTerminalMember};
+use filament_checked::model::refinement::CheckedRefinement;
+use filament_checked::model::terminal::TerminalDeclaration;
 use fsl_semantics::check::TerminalKeys;
+use fsl_semantics::source::{ProtocolFacts, RefinementFacts};
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -97,8 +98,8 @@ impl<S: Clone> ModelTemporalItem<'_, S> {
 pub struct ModelRefinementItem<'g, S> {
     /// The checked refinement.
     pub refinement: &'g CheckedRefinement,
-    /// The FSL-only facts of [`Self::refinement`].
-    pub facts: &'g fsl_semantics::source::RefinementFacts,
+    /// The refinement's FSL-only facts, at the refinement's index.
+    pub facts: &'g RefinementFacts,
     /// The concrete subject (ADR-018 SM-2), which the item is over.
     pub subject: &'g S,
     /// The abstract subject's FR-106 initial snapshots.
@@ -508,8 +509,8 @@ pub struct ProtocolTemporalItem<'g, S> {
     pub subject: &'g S,
     /// The subject's checked protocol clause.
     pub protocol: &'g CheckedProtocol,
-    /// The FSL-only facts of [`Self::protocol`].
-    pub facts: &'g fsl_semantics::source::ProtocolFacts,
+    /// The protocol's FSL-only facts, at the protocol's index.
+    pub facts: &'g ProtocolFacts,
     /// The resolved model of each outermost `parallel`, by scoped path, in
     /// ascending path order.
     pub models: &'g [(String, MemoryModelName)],

@@ -4030,7 +4030,7 @@ fn compiled_edge_obligations(
     // runtime message-correlation obligations above.
     for edge in &protocol.edges {
         if !matches!(
-            edge.kind,
+            edge.kind(),
             filament_checked::model::protocol::EdgeKind::Message | filament_checked::model::protocol::EdgeKind::Effect
         ) {
             continue;
@@ -4060,7 +4060,7 @@ fn compiled_edge_obligations(
                         && entry.instance.as_ref() == instance_filter
                 })
                 .collect::<Vec<_>>();
-            let pairs = match edge.kind {
+            let pairs = match edge.kind() {
                 filament_checked::model::protocol::EdgeKind::Message => document
                     .correlations
                     .iter()
@@ -4130,7 +4130,7 @@ fn compiled_edge_obligations(
                 continue;
             }
             for (source_pos, target_pos) in pairs {
-                let send_receive_mismatch = edge.kind == filament_checked::model::protocol::EdgeKind::Message
+                let send_receive_mismatch = edge.kind() == filament_checked::model::protocol::EdgeKind::Message
                     && !correlation_matches(
                         protocol,
                         &document.observations[source_pos],
@@ -4382,7 +4382,7 @@ fn control_obligations(
                         .iter()
                         .filter(|completed| completed.is_none())
                         .count();
-                    let policy_holds = match &parallel.policy {
+                    let policy_holds = match &parallel.policy() {
                         filament_checked::model::protocol::CheckedJoinPolicy::All => {
                             if completed_branches == branch_names.len() {
                                 Some(true)
@@ -4413,7 +4413,7 @@ fn control_obligations(
                             })
                         }
                         filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } => {
-                            let mut labels = parallel.joined.clone();
+                            let mut labels = parallel.joined().to_vec();
                             labels.sort();
                             let arguments = labels
                                 .iter()
@@ -7317,7 +7317,7 @@ impl<'r> Predecessors<'r, '_, '_, '_> {
     /// The node of the last iteration of `repeat` begun causally before the
     /// step: its body with that iteration, or `None` for zero iterations.
     fn last_iteration(&self, repeat: &filament_checked::model::protocol::CheckedControl) -> Option<Reach<'r>> {
-        let body = repeat.children.first()?;
+        let body = repeat.children().first()?;
         let iterations = iteration_count(self.protocol, self.document, self.position, *body);
         (iterations > 0).then_some(Reach::Node(*body, Some(iterations)))
     }
@@ -7562,7 +7562,7 @@ fn join_reached(
     control: &filament_checked::model::protocol::CheckedControl,
     branches: &[BranchSteps],
 ) -> bool {
-    use filament_checked::model::protocol::{CheckedJoinPolicy};
+    use filament_checked::model::protocol::CheckedJoinPolicy;
     let completed = branches.iter().filter(|branch| branch.done).count();
     let policy = protocol
         .parallels
@@ -7816,8 +7816,8 @@ fn after_cancel(
         let parallel = ancestry[level];
         let cancels = parallel.kind().label() == "parallel"
             && protocol.parallels.iter().any(|entry| {
-                entry.node == parallel.node
-                    && entry.outstanding == Some(filament_checked::model::protocol::CheckedOutstanding::Cancel)
+                entry.node() == parallel.node()
+                    && entry.outstanding() == Some(filament_checked::model::protocol::CheckedOutstanding::Cancel)
             });
         if !cancels {
             return false;
@@ -7916,7 +7916,7 @@ fn predicate_join_tables(
 ) -> Result<JoinTables, RecordingRefusal> {
     let mut tables = BTreeMap::new();
     for parallel in &protocol.parallels {
-        let filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } = &parallel.policy
+        let filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } = &parallel.policy()
         else {
             continue;
         };
@@ -8084,7 +8084,7 @@ fn observation_owned_by(protocol: &CheckedProtocol, observation: &Observation) -
 
     if owner.is_none() && observation.kind == ObservationKind::Effect {
         let attempt = protocol.edges.iter().find(|edge| {
-            edge.kind == filament_checked::model::protocol::EdgeKind::Effect && edge.to.node == node
+            edge.kind() == filament_checked::model::protocol::EdgeKind::Effect && edge.to().node() == node
         });
         if let Some(attempt) = attempt {
             owner = protocol
@@ -8339,7 +8339,8 @@ mod walk_tests {
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
     };
     use filament_semantic_value::protocol::ProtocolNodeKind;
-    use filament_checked::model::protocol::{CheckedControl, CheckedControlTree};
+    use filament_checked::model::protocol::CheckedControl;
+use filament_checked::model::protocol::CheckedControlTree;
     use ix_trace_rs::trace;
 
     #[trace("FR-990-AC-12")]

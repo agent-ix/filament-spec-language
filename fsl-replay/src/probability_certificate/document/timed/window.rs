@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_exact::{Integer, Rational};
 use fsl_eval::probabilistic::MeasureComparison;
 use fsl_eval::simulation::model::{WindowLock, WindowLockValue, LOCKED_WINDOW_MEASURE};
-use filament_checked::model::probabilistic::{Bound};
+use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::implements;
 
 /// The window query of a checked claim.
@@ -624,7 +624,13 @@ use crate::probability_certificate::{
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{Cancel, Identifier, Value};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedSystem};
-use filament_checked::model::probabilistic::{BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::FractionMeasure;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use serde_json::{json, Value as JsonValue};
 
 /// FR-196's reward descriptor of an `accumulate` or a weighted fraction, as
@@ -2099,9 +2105,9 @@ pub(in crate::probability_certificate) fn replay(
     if binding != witness.binding {
         return Err(Error::Refused);
     }
-    let activation = match &claim.activation() {
-        filament_checked::model::probabilistic::ClaimActivation::Origin if witness.instance.is_none() => None,
-        filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. } => {
+    let activation = match claim.activation().value_type() {
+        None if witness.instance.is_none() => None,
+        Some(value_type) => {
             let Some(instance) = witness.instance.as_ref() else {
                 return Err(Error::Refused);
             };

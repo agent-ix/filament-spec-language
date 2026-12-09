@@ -8,7 +8,7 @@ use crate::probability_certificate::{
     ExactProbabilityCertificateCheck,
 };
 use fsl_eval::simulation::model::ModelSystem;
-use filament_checked::model::probabilistic::{Bound};
+use filament_checked::model::probabilistic::Bound;
 
 #[path = "conditional.rs"]
 pub(super) mod conditional;

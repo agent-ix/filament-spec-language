@@ -2189,7 +2189,7 @@ fn evaluate_protocol_slot_diagnostic_using(
 /// FSpec FR-800: evaluate one checked `satisfies` or objective body of a
 /// plan synthesis over `package`. `scope` is the unit's scope with the plan
 /// value's records and operation enum declared
-/// ([`filament_checked::model::plan::CheckedPlan::scope`]), which the body's record
+/// ([`fsl_semantics::source::CheckedPlan::scope`]), which the body's record
 /// reads resolve against; `frame[0]` is the plan value. A plan value reads
 /// no object, so the body observes no object environment.
 pub fn evaluate_plan_body(

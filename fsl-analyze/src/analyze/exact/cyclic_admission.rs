@@ -29,7 +29,9 @@ use fsl_replay::{
     ProbabilityDocumentLimits,
 };
 #[cfg(feature = "test-support")]
-use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm, ReachTarget};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 
 use super::model_graph::Built;
 #[cfg(feature = "test-support")]
