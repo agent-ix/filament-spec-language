@@ -107,7 +107,11 @@ pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, TimedIdl
         .package
         .graph()
         .probabilistic_model()
-        .claim("Probe")
+        .claims()
+        .iter()
+        .zip(world.package.graph().probabilistic_facts().claims())
+        .find(|(claim, _)| claim.name() == "Probe")
+        .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .ok_or(TimedIdleError::ClaimNotChecked)?;
     let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
         .map_err(TimedIdleError::SamplerIdentity)?;
