@@ -5,16 +5,16 @@
 //! call the producer evaluator; the checker driver owns their execution.
 
 use filament_checked::model::dispatch::DispatchOperation;
+use filament_checked::node::NodeChildIds;
+use filament_checked::node::NodeId;
 use filament_checked::node::{CheckedLiteral, NodeKind, RecordField};
+use filament_checked::CheckedNode;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::{BareWorld, ReaderProtocolProjection};
-use filament_checked::CheckedNode;
-use filament_checked::node::NodeChildIds;
-use filament_checked::node::NodeId;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

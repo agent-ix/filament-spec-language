@@ -11,6 +11,8 @@
 //! and the tables it evaluates are always the checked package's, never a
 //! value the producer built and paired.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::{NodeKey, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
@@ -23,7 +25,6 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::StepReads;
 use fsl_foundation::bound::ProofBound;
 use fsl_package::{CheckedPackage, EmitLimits, SourceRead};
-use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
@@ -186,7 +187,7 @@ pub(crate) fn protocol_subject<'a>(subject: &ProtocolCheckSubject<'a>) -> Protoc
 /// route's clause read back at its claim occurrence.
 pub(crate) enum OwnClause<'p> {
     /// A node of the source package's graph.
-    Source(&'p TemporalClauseNode),
+    Source(&'p CheckedTemporalClauseNode),
     /// A clause the package route read at `node`'s claim occurrence.
     Package {
         /// The clause.
@@ -442,7 +443,7 @@ mod tests {
                 filament_exact::OriginalDeclarationKey::new("model", "T"),
             ),
             operation: None,
-            observation: fsl_semantics::model::clause_observation::Observation::Current,
+            observation: filament_checked::model::observation::Observation::Current,
             invariant,
         }
     }

@@ -2,11 +2,10 @@
 //! Projection through the admitted package formula constructor.
 use super::*;
 use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::{bound::TimedInterval, provenance::OccurrenceKey};
-use fsl_semantics::check::{
-    CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode, UnaryTemporal,
-};
+use fsl_semantics::check::{CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode};
 use ix_trace_rs::trace;
 
 // Retained parent body; only its name and recursive call are renamed.
@@ -18,7 +17,8 @@ fn prior_window_written<'a>(
 ) -> Option<residual::Written> {
     use filament_checked::model::temporal::BinaryTemporal;
     use filament_checked::model::temporal::CheckedInterval;
-    use fsl_semantics::check::{FormulaNode, UnaryTemporal};
+    use filament_checked::model::temporal::FormulaNode;
+    use filament_checked::model::temporal::UnaryTemporal;
     use residual::{Span, Written};
     let span = |interval: &filament_semantic_value::bound::TimedInterval| {
         Some(Span {

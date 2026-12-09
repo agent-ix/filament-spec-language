@@ -16,7 +16,9 @@
 //! (FR-337-AC-5), so no caller names an occurrence or an `over` node.
 
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Cancel, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
@@ -30,7 +32,6 @@ use fsl_eval::automaton::{
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::NotSimulated;
-use fsl_semantics::check::{CheckedStateClause, CheckedTemporalClause};
 use ix_trace_rs::implements;
 
 use crate::model_check::identity::{ClauseIdentity, ClauseRootRefusal};

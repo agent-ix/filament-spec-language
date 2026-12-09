@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::certificate::scc::{has_fair_cycle, ProductGraph};
 use filament_checked::model::temporal::CaptureSite;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -45,7 +46,6 @@ use fsl_eval::fairness::{EdgeLabel, Identity};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{states_non_zeno, GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
-use fsl_semantics::check::CheckedTemporalClause;
 use ix_trace_rs::implements;
 
 use super::{

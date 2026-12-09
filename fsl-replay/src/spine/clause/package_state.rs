@@ -15,6 +15,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::observation::Observation;
 use filament_checked::node::{Connective, NodeKind};
 use filament_exact::{Meter, ScalarLimits};
 use filament_semantic_value::temporal::StateClauseKind;
@@ -22,7 +23,6 @@ use fsl_eval::value::{CheckedPackageEvaluation, ClauseEvaluation};
 use fsl_foundation::source::Source;
 use fsl_foundation::QualifiedName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_observations, ClauseFacts, ClauseSelection, ClauseSelectionInput, DocumentRef,

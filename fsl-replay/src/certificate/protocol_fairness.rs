@@ -27,7 +27,7 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{ConstraintError, SubjectSystem, TransitionNumbering};
 use fsl_package::protocol_view::{ControlBody, ProtocolExecutionView, Scheduling};
-use fsl_semantics::source::{CheckedProtocol, CheckedScheduling, ControlStep};
+use fsl_semantics::check::{CheckedProtocol, CheckedScheduling, ControlStep};
 use ix_trace_rs::implements;
 
 use crate::certificate::fairness::enablement_constraint;

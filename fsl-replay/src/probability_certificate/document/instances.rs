@@ -22,9 +22,10 @@
 
 use super::*;
 use filament_canonical::Encode;
+use filament_checked::model::state_graph::StatePredicate;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ScheduledIdentity, TransitionId, WeightedStep};
-use fsl_semantics::check::{ActivationGuard, ClaimActivation, StatePredicate};
+use fsl_semantics::check::{ActivationGuard, ClaimActivation};
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::cmp::Ordering;

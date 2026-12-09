@@ -13,11 +13,11 @@
 //! evaluation `run_clause`'s `Clause` selection runs (FR-109) -- and
 //! settles an FR-072 result on the envelope's arm.
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_semantics::check::CheckedStateClause;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{

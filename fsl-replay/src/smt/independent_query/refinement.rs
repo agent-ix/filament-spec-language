@@ -40,11 +40,10 @@ use std::rc::Rc;
 
 use fsl_eval::smt::{RefinementCertificateRequest, RefinementQueryKind};
 
+use filament_checked::model::observation::Observation;
+use filament_checked::model::state_clause::CheckedStateClause;
 use fsl_package::CheckedPackage;
-use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::source::{
-    CheckedRefinement, CheckedRow, CheckedStateClause, StepClass, StepTarget,
-};
+use fsl_semantics::check::{CheckedRefinement, CheckedRow, StepClass, StepTarget};
 
 use super::expression::{Encoded, Reader, Sym, Views};
 use super::layout::{value_term, FieldTerms, StateCopy, StateLayout, StateRef};

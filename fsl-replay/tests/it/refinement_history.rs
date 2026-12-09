@@ -93,7 +93,7 @@ fn identities(graph: &CheckedGraph) -> Vec<filament_exact::NodeKey> {
     graph
         .state_clauses()
         .iter()
-        .map(fsl_semantics::check::CheckedStateClause::identity)
+        .map(filament_checked::model::state_clause::CheckedStateClause::identity)
         .collect()
 }
 

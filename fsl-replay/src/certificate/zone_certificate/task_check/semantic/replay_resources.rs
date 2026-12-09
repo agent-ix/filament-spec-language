@@ -36,7 +36,7 @@ impl Scope<'_, '_> {
     pub(in super::super) fn replay(
         &self,
         source: &TimedSystem<'_, '_>,
-        claim: &fsl_semantics::check::CheckedScheduleClaim,
+        claim: &filament_checked::model::task::CheckedScheduleClaim,
         trace: &fsl_eval::simulation::model::TaskProductTrace,
         post_keys: &[&StateKey],
     ) -> Result<(), TaskProductTraceReplayRefusal> {

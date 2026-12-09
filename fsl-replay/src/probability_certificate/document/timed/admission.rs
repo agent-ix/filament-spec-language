@@ -14,13 +14,15 @@ use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RegionCause,
     RouteChoice, RouteConditions,
 };
 use fsl_semantics::check::{
-    BoundedMeasure, CheckedTemporalFormula, ClaimActivation, Event, FormulaNode, FractionMeasure,
-    ProbForm, ReachTarget, UnaryTemporal,
+    BoundedMeasure, CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm,
+    ReachTarget,
 };
 
 use super::region::CheckerRegion;
@@ -597,7 +599,7 @@ fn time_lock_reachable(
     if timed.timed_model().is_some_and(|model| {
         matches!(
             timed.source().source,
-            fsl_semantics::check::TimeSourceKind::Dense
+            filament_checked::model::temporal::TimeSourceKind::Dense
         ) && model.invariants().is_empty()
             && model.urgency().is_empty()
     }) {

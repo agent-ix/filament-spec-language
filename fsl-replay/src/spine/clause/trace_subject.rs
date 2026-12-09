@@ -3,10 +3,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::state_graph::StatePredicate;
+use filament_checked::model::temporal::CheckedAggregateConditionsRef;
 use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::UnaryTemporal;
+use filament_checked::CheckedNode;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
     Cancel, Meter, Origin, Outcome, Rational, Role, ScalarLimits, Value, ValueType,
@@ -21,8 +27,6 @@ use fsl_eval::temporal::{
     DEFAULT_MAX_WINDOW_VALUES,
 };
 use fsl_foundation::source_map::NativeLanguage;
-use fsl_semantics::check::{CheckedAggregateConditionsRef, FormulaNode, StatePredicate, TemporalClauseNode, UnaryTemporal};
-use filament_checked::CheckedNode;
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
 use ix_trace_rs::implements;
 
@@ -311,7 +315,7 @@ impl<'a> SubjectSamples<'a> {
 /// beside the letter.
 pub(crate) fn read_subject_letter(
     package: &fsl_package::CheckedPackage,
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     samples: SubjectSamples<'_>,
     position: u64,
     max_window_values: u64,
@@ -520,7 +524,7 @@ pub(super) fn run_subject_observing(
 /// `usage`. The batch run and FR-820's carried state build it alike.
 #[implements("FR-330-AC-17")]
 pub(crate) fn subject_report(
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     result: Result<fsl_eval::temporal::TemporalOutcomeView, fsl_eval::temporal::TemporalRefusal>,
     inactive: bool,
     undefined_atom: Option<usize>,
@@ -605,7 +609,7 @@ pub(crate) struct SubjectRead {
 /// read, by position, the newest included.
 fn carried_letters<'a>(
     package: &'a fsl_package::CheckedPackage,
-    node: &'a TemporalClauseNode,
+    node: &'a CheckedTemporalClauseNode,
     values: &'a BTreeMap<u64, Value>,
     captures: &'a [Value],
     empty: &'a LetterTape,
@@ -644,7 +648,7 @@ fn carried_letters<'a>(
 /// stream is unchanged.
 pub(crate) fn push_subject_sample(
     package: &fsl_package::CheckedPackage,
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     stream: &mut fsl_eval::temporal::ClauseStream,
     values: &BTreeMap<u64, Value>,
     captures: &[Value],
@@ -682,7 +686,7 @@ pub(crate) fn push_subject_sample(
 /// stream; returns what [`push_subject_sample`] recorded there.
 pub(crate) fn reread_subject_stop(
     package: &fsl_package::CheckedPackage,
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     stream: &mut fsl_eval::temporal::ClauseStream,
     values: &BTreeMap<u64, Value>,
     captures: &[Value],
@@ -721,7 +725,7 @@ pub(crate) fn reread_subject_stop(
 /// violation at `at` reads: the aggregate root's own position, or the window
 /// of a root `always[l, u]`; `None` when the clause reports no decisive
 /// aggregate.
-pub(crate) fn decisive_reach(node: &TemporalClauseNode) -> Option<(u64, u64)> {
+pub(crate) fn decisive_reach(node: &CheckedTemporalClauseNode) -> Option<(u64, u64)> {
     let formula = node.clause().formula();
     if !formula
         .nodes()
@@ -747,7 +751,7 @@ pub(crate) fn decisive_reach(node: &TemporalClauseNode) -> Option<(u64, u64)> {
 }
 
 fn decisive_aggregate(
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
     outcome: &TemporalOutcome,
     atom_values: &BTreeMap<(usize, u64), Option<bool>>,
 ) -> Option<(usize, u64)> {
@@ -1081,7 +1085,7 @@ impl StatePredicate for Predicate<'_> {
 
 struct TraceSubjectLetters<'a> {
     package: &'a fsl_package::CheckedPackage,
-    node: &'a TemporalClauseNode,
+    node: &'a CheckedTemporalClauseNode,
     samples: SubjectSamples<'a>,
     /// FR-194's window limit.
     max_window_values: u64,

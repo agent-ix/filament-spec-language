@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Meter, NodeKey, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -10,7 +12,6 @@ use fsl_eval::temporal::{HoldsStop, PackagePositions, TimestampedTrace};
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::{Source, SourceIdentity, Span};
 use fsl_package::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
 use ix_trace_rs::implements;
 
 use super::package_selection::PackageSelectionNotRead;

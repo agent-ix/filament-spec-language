@@ -1643,7 +1643,12 @@ fn observed_replay_request(
                 .formula()
                 .nodes()
                 .iter()
-                .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+                .position(|node| {
+                    matches!(
+                        node,
+                        filament_checked::model::temporal::FormulaNode::Holds { .. }
+                    )
+                })
                 .and_then(|index| clause_node.clause().formula().node_id(index))
                 .map(|node| {
                     filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())

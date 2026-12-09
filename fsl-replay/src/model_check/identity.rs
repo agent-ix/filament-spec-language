@@ -14,6 +14,8 @@
 //! the lookup does not find, is `clause-root-unresolved`
 //! ([`ClauseRootRefusal`]).
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::NodeKey;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -25,15 +27,13 @@ use fsl_package::{
     ClauseRootUnresolved, EmissionGraph, EmissionIdentity, EmissionIdentityKind, EmitRefusal,
     ImportViewRefusal, TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
 };
-use fsl_semantics::check::{
-    CheckedHyperClause, CheckedStateGraphClaim, CheckedTemporalClause, TemporalClauseNode,
-};
+use fsl_semantics::check::{CheckedHyperClause, CheckedStateGraphClaim};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
 /// The `claim` occurrence of a checked clause `node`: its node id and claim
 /// origin (ADR-013 O-07).
-pub fn node_occurrence(node: &TemporalClauseNode) -> OccurrenceKey {
+pub fn node_occurrence(node: &CheckedTemporalClauseNode) -> OccurrenceKey {
     OccurrenceKey::new(node.identity().clone(), node.claim().clone())
 }
 
@@ -624,7 +624,7 @@ fn node_has_reference_literal(
 
 fn temporal_clause_has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> bool {
     let clause = node.clause();
     let formula = clause.formula();

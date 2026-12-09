@@ -22,10 +22,11 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use filament_checked::model::state_graph::StateGraphForm;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::StateKey;
-use fsl_semantics::check::{PredicateRole, StateGraphForm};
+use fsl_semantics::check::PredicateRole;
 use ix_trace_rs::implements;
 
 use super::{

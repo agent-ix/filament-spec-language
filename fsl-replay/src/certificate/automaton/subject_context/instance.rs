@@ -2,6 +2,7 @@
 //! Checker instancing over resolved checked declarations and the admitted model.
 
 use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Cancel, NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
@@ -12,7 +13,6 @@ use fsl_eval::automaton::{
 };
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
-use fsl_semantics::check::CheckedTemporalClause;
 use ix_trace_rs::implements;
 
 use super::super::shape::{closure_shape, invariant_atom};

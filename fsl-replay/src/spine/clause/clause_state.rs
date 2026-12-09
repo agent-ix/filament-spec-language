@@ -33,6 +33,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use filament_checked::model::temporal::AggregateWindow;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -44,7 +47,6 @@ use fsl_eval::temporal::{
 use fsl_foundation::serde_object::Object;
 use fsl_foundation::source::Source;
 use fsl_package::number::ExactRational;
-use fsl_semantics::check::{AggregateWindow, FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_record_sample, DocumentProvision, DocumentRef, ObservationLimits,
@@ -316,7 +318,7 @@ fn canonical_order(left: &Seen, right: &Seen) -> std::cmp::Ordering {
 #[derive(Clone)]
 pub struct ClauseState<'a> {
     package: &'a fsl_package::CheckedPackage,
-    node: &'a TemporalClauseNode,
+    node: &'a CheckedTemporalClauseNode,
     open: ClauseOpen<'a>,
     reading: Reading,
     seen: Vec<Seen>,
@@ -554,7 +556,7 @@ impl<'a> ClauseState<'a> {
     #[implements("FR-643-AC-10")]
     pub fn open(
         package: &'a fsl_package::CheckedPackage,
-        clause: &'a TemporalClauseNode,
+        clause: &'a CheckedTemporalClauseNode,
         request: &ClauseOpen<'a>,
     ) -> Result<Self, ClauseRefusal> {
         let declared = package
@@ -2411,7 +2413,7 @@ impl<'a> ClauseState<'a> {
     #[implements("FR-643-AC-4", "FR-820-AC-3")]
     pub fn from_bytes(
         package: &'a fsl_package::CheckedPackage,
-        clause: &'a TemporalClauseNode,
+        clause: &'a CheckedTemporalClauseNode,
         request: &ClauseOpen<'a>,
         bytes: &[u8],
         cancel: &Cancel,

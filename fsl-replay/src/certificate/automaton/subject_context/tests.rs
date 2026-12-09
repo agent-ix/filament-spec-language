@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Hand-derived FR-338 vectors against the checker's private translations.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::source::TemporalClauseNode;
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
@@ -93,14 +93,14 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
     }
 }
 
-fn declaration(unit: &crate::spine::ComposedUnit) -> &TemporalClauseNode {
+fn declaration(unit: &crate::spine::ComposedUnit) -> &CheckedTemporalClauseNode {
     let [node] = unit.package.graph().temporal_clauses() else {
         panic!("the fixture contains exactly one checked temporal declaration");
     };
     node
 }
 
-fn context(node: &TemporalClauseNode) -> StateContext {
+fn context(node: &CheckedTemporalClauseNode) -> StateContext {
     context::clause_from_source(
         node,
         OccurrenceKey::new(node.identity(), node.claim().clone()),

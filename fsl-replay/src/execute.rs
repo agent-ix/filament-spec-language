@@ -3658,7 +3658,7 @@ struct Selected {
 /// Shared so the two entries cannot silently drift apart (SR-780 FND-002).
 pub(crate) fn callable_parameter_keys(
     package: &CheckedPackage,
-    callable: &fsl_semantics::check::CallableFunction<'_>,
+    callable: &filament_checked::model::function::CallableFunction<'_>,
 ) -> Result<Vec<NodeKey>, InternalFault> {
     let parameters = package
         .graph()
@@ -3777,7 +3777,13 @@ pub(crate) fn check_envelope_target(
 pub(crate) fn lookup<'a>(
     declaring: Declaring<'a>,
     name: &'a QualifiedName,
-) -> Result<(&'a Identifier, fsl_semantics::check::CallableFunction<'a>), ReplayRefusal> {
+) -> Result<
+    (
+        &'a Identifier,
+        filament_checked::model::function::CallableFunction<'a>,
+    ),
+    ReplayRefusal,
+> {
     let unknown = || ReplayRefusal::UnknownFunction {
         selection: name.clone(),
         package: declaring.library.clone(),

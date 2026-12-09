@@ -240,7 +240,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
             selected.occurrence().as_ref() == Some(claim)
                 && matches!(
                     selected.claim,
-                    fsl_semantics::check::ScheduleClaim::Schedulable(_)
+                    filament_checked::model::task::ScheduleClaim::Schedulable(_)
                 )
         })
         .ok_or(TaskProductTraceReplayRefusal::Claim)?;

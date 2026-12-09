@@ -318,7 +318,7 @@ pub fn replay_model_wire(
 struct WireRun<'r> {
     wire: &'r ProtocolCounterexampleWire,
     subject: &'r ProtocolTraceSubject,
-    clause: Option<&'r fsl_semantics::check::CheckedTemporalClause>,
+    clause: Option<&'r filament_checked::model::temporal::CheckedTemporalClause>,
     inputs: FairnessInputs,
     meter: ScalarLimits,
     item: &'r OccurrenceKey,
