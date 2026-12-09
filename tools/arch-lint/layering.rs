@@ -168,7 +168,7 @@ impl Policy {
     }
 
     /// Module-level direction rules checked by the layering command.
-    #[implements("FR-059-AC-12")]
+    #[implements("FR-059-AC-20")]
     pub fn module_rules(&self) -> &[ModuleRule] {
         &self.module_rules
     }

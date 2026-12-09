@@ -485,6 +485,7 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     }
 }
 
+#[implements("FR-059-AC-20")]
 fn run_layering(root: &Path) -> Result<(String, bool)> {
     let policy = layering::Policy::load(root)?;
     let (mut report, mut passed) = layering::run(root)?;

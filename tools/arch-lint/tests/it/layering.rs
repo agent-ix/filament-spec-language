@@ -116,7 +116,7 @@ fn assert_result(output: Output, code: i32, message: &str) {
     assert!(text.contains(message), "expected {message:?}: {text}");
 }
 
-#[trace("QSL-4408", "FR-059-AC-12")]
+#[trace("QSL-4408", "FR-059-AC-20")]
 #[test]
 fn module_direction_accepts_references_toward_lower_layers() {
     let dir = module_fixture();
@@ -127,7 +127,7 @@ fn module_direction_accepts_references_toward_lower_layers() {
     );
 }
 
-#[trace("QSL-4408", "FR-059-AC-12")]
+#[trace("QSL-4408", "FR-059-AC-20")]
 #[test]
 fn module_direction_rejects_a_new_reference_toward_a_higher_layer() {
     let dir = module_fixture();

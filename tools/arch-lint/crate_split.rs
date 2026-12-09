@@ -823,12 +823,14 @@ struct Counts {
 }
 
 /// Direction counts for a plan, without applying that plan's own ratchet.
+#[implements("FR-059-AC-20")]
 pub(crate) struct DirectionCounts {
     pub(crate) upward: usize,
     pub(crate) sideways: usize,
 }
 
 /// Count module-direction edges using a plan's ownership map and current source.
+#[implements("FR-059-AC-20")]
 pub(crate) fn direction_counts(root: &Path, plan_path: &Path) -> Result<DirectionCounts> {
     let policy = load_policy(root, plan_path)?;
     let counts = analyse(root, &policy)?;
