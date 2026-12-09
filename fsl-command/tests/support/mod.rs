@@ -14,8 +14,6 @@ pub mod canonical_reference;
 pub mod config_version_spine;
 #[path = "../../../tests/support/front_end.rs"]
 pub mod front_end;
-#[path = "../../../fsl-semantics/tests/support/abstraction.rs"]
-pub(crate) mod probabilistic_model;
 #[path = "../../../tests/support/refinement_cas.rs"]
 pub mod refinement_cas;
 #[path = "../../../tests/support/replay_model.rs"]
