@@ -285,7 +285,10 @@ fn a_refused_record_names_its_member_and_reason() {
         })
         .collect();
     let invalid = json!("invalid-request");
-    let end = (json!("end"), json!("is not a member of this record"));
+    let end = (
+        json!("end"),
+        json!("is true; the stream ends, the trace takes no closure"),
+    );
     let repeated = (json!("observation"), json!("duplicate JSON member"));
     assert_eq!(
         refused,
