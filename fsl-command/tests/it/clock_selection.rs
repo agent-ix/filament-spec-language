@@ -460,7 +460,7 @@ fn malformed_and_reserved_members_refuse() {
 fn a_model_steps_clause_compiles_without_clocks_and_derives_its_sequence_authority() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::copy(
-        "examples/config-version/model.semantic-ir.json",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/config-version/model.semantic-ir.json"),
         directory.path().join("m.json"),
     )
     .unwrap();

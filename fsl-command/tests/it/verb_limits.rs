@@ -14,7 +14,7 @@ use serde_json::json;
 fn a_compile_request_over_its_ceiling_names_the_option() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::copy(
-        "tests/fixtures/spine-compile.native",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/spine-compile.native"),
         directory.path().join("program.native"),
     )
     .unwrap();

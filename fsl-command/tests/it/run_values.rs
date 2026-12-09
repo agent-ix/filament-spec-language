@@ -382,7 +382,7 @@ fn seven_completes_as_a_tagged_integer() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
         directory.path().join("program.native"),
-        std::fs::read("tests/fixtures/spine-compile.native").unwrap(),
+        std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/spine-compile.native")).unwrap(),
     )
     .unwrap();
     let request = json!({"format":"native-run/1","request":{
