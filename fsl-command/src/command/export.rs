@@ -13,6 +13,7 @@ use super::{
     FileCounts, RequestOverrides, Result, RunCause, CommandRunLimits, RunResult,
 };
 use filament_semantic_value::catalog::Category;
+use fsl_export::evidence::{Assembled, InitialSnapshot, ReplayDerivation};
 use fsl_export::{Disposition, MapSelection, Mapped, Record, Target, Unlowered};
 use fsl_replay::{OutcomeDocument, OutcomeStage};
 use ix_trace_rs::implements;
@@ -824,115 +825,6 @@ fn compile_and_map(
         )?;
     let (mapped, derivation) = mapped;
     Ok((mapped, program, derivation))
-}
-
-/// The initial snapshot admitted during the one export re-derivation.
-struct InitialSnapshot {
-    document: Value,
-    reference: fsl_semantics::model::observation::DocumentRef,
-    snapshots: fsl_semantics::model::observation::DocumentProvision,
-}
-
-/// Native replay inputs retained from the export's existing compile pass.
-struct ReplayDerivation {
-    cancel: filament_exact::Cancel,
-    checked: fsl_replay::spine::CheckedUnit,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
-    initial: Option<InitialSnapshot>,
-    limits: fsl_replay::spine::SpineLimits,
-    package_identity: String,
-}
-
-impl ReplayDerivation {
-    /// Rebuild the native model runtime from the checked package and
-    /// observation bytes retained by the same re-derivation pass.
-    #[implements("FR-1022-AC-18")]
-    fn model_system(&self) -> Option<fsl_eval::simulation::model::ModelSystem<'_>> {
-        let initial = self.initial.as_ref()?;
-        self.model_system_for(&initial.reference, &initial.snapshots)
-    }
-
-    /// Construct the same checked model system over one admitted trace state.
-    /// The checked unit and selected source packages remain those retained by
-    /// the original re-derivation; only its initial observation changes.
-    #[implements("FR-1022-AC-18")]
-    fn simulation_for<'a>(
-        &'a self,
-        reference: &fsl_semantics::model::observation::DocumentRef,
-        snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
-    ) -> Option<fsl_eval::simulation::model::ModelSimulationRequest<'a>> {
-        use fsl_analyze::analyze::document::DocumentSelection;
-        use fsl_eval::simulation::model::{
-            ExpansionLimits, ModelCheckInput, ModelSimulationRequest,
-        };
-        use fsl_replay::spine::DEFAULT_MODEL_MAX_CANDIDATES;
-
-        let selected = fsl_analyze::analyze::document::SubjectSelection {
-            initial_states: vec![DocumentSelection {
-                authority: reference.authority.clone(),
-                identity: reference.identity.clone(),
-            }],
-            universes: vec![DocumentSelection {
-                authority: reference.authority.clone(),
-                identity: reference.identity.clone(),
-            }],
-            ..Default::default()
-        };
-        let package = self.checked.package();
-        let binding = selected
-            .binding_with_source_packages(
-                &self.packages,
-                snapshots,
-                package.graph().source_packages(),
-            )
-            .ok()?;
-        Some(ModelSimulationRequest {
-            input: ModelCheckInput::source(package),
-            packages: binding.packages,
-            normalization: self.limits.model,
-            snapshots: binding.snapshots,
-            initial: binding.initial,
-            universes: binding.universes,
-            observation: fsl_semantics::model::observation::ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: DEFAULT_MODEL_MAX_CANDIDATES,
-            },
-            meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
-            emit: self.limits.package.emit(),
-        })
-    }
-    #[implements("FR-1022-AC-18", "FR-128-AC-20")]
-    fn model_system_for<'a>(
-        &'a self,
-        reference: &fsl_semantics::model::observation::DocumentRef,
-        snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
-    ) -> Option<fsl_eval::simulation::model::ModelSystem<'a>> {
-        fsl_eval::simulation::model::ModelSystem::new_with_cancel(
-            self.simulation_for(reference, snapshots)?,
-            &self.cancel,
-        )
-        .ok()
-    }
-
-    #[implements("FR-1022-AC-18")]
-    fn checked_subject(&self) -> Option<fsl_replay::CheckedSubject<'_>> {
-        let initial = self.initial.as_ref()?;
-        fsl_replay::checked_subject(
-            &self.simulation_for(&initial.reference, &initial.snapshots)?,
-            Vec::new(),
-        )
-    }
-}
-
-/// An export that assembled when an evidence request re-derived it.
-struct Assembled {
-    /// The `export` member of the outcome `finish` wrote: the package, the
-    /// records, the text and the name map, as the ordinary export writes them.
-    export: Value,
-    /// One record per obligation, as the mapper made them.
-    records: Vec<Record>,
-    /// Typed package/model inputs retained by the same pass for native replay.
-    replay: ReplayDerivation,
 }
 
 /// What re-deriving the export of an evidence request made of it.
