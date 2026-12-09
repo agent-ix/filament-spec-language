@@ -83,6 +83,9 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::select",
 ];
 pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
+    "fsl_eval::automaton::capture_vector::CaptureBound",
+    "fsl_eval::automaton::capture_vector::CaptureVector",
+    "fsl_eval::automaton::capture_vector::CapturedLane",
     "fsl_replay::target::ModelSubjectTarget",
     "fsl_replay::target::ReplayTarget",
     "fsl_replay::hybrid_replay::certificate::wire::HybridCertificate",
@@ -516,6 +519,52 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    (
+        "fsl_replay::shared_wire::diagnostic::RecordedDiagnosticStream::validate_catalog",
+        "C-1",
+    ),
+    (
+        "fsl_replay::reference_codec::clone_recording_json_with_budget",
+        "C-2",
+    ),
+    (
+        "fsl_replay::result::wire::ProtocolWitnessWire::recording",
+        "C-2",
+    ),
+    ("fsl_model_intake::parse_neutral_document", "C-1"),
+    (
+        "fsl_replay::outcome::counterexample::protocol_step_members_with",
+        "C-1",
+    ),
+    (
+        "fsl_replay::reference_codec::written_native_json_with_budget",
+        "C-1",
+    ),
+    (
+        "fsl_replay::reference_codec::materialize_recording_document_with_budget",
+        "C-1",
+    ),
+    (
+        "fsl_replay::reference_codec::materialize_recording_document_with_ordinary_items",
+        "C-1",
+    ),
+    ("fsl_replay::shared_wire::join_pointer_with", "C-1"),
+    (
+        "fsl_replay::shared_wire::transition::protocol_transition_wire_with_budget",
+        "C-1",
+    ),
+    (
+        "fsl_replay::shared_wire::transition::protocol_send_record_wire_with_budget",
+        "C-1",
+    ),
+    (
+        "fsl_replay::shared_wire::transition::protocol_wire_from_native",
+        "C-1",
+    ),
+    (
+        "fsl_replay::shared_wire::state::StateLocus::read_with_budget",
+        "C-1",
+    ),
     ("fsl_replay::target::ModelSubjectTarget::model_root", "C-3"),
     ("fsl_replay::contract_check::DocumentLocus::new", "C-2"),
     ("fsl_replay::certificate::zone::Zone::from_stored_bounds", "C-2"),

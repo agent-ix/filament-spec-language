@@ -26,11 +26,11 @@ use fsl_replay::spine::{
     incomplete_json, incomplete_of, pending_report, read_ledger, write_ledger, AdmittedPosition,
     AdmittedValue, ClauseDisposition, ClauseLimits, ClauseMark, ClauseOpen, ClauseProgress,
     ClauseRefusal, ClauseRunReport, ClauseState, ClauseTraceKind, ContradictedDimension,
-    LedgerBinding, LedgerReadError, PackageAuthentication, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLimitReached,
-    ProgressLowerBoundary, ProgressRefusal, ProgressValue, SpineLimits, TemporalVerdict,
-    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
-    TimestampedWindow, TraceBinding, TraceInput,
+    LedgerBinding, PackageAuthentication, ProgressAssertion, ProgressClosure, ProgressCompleteness,
+    ProgressContradiction, ProgressLedger, ProgressLimitReached, ProgressLowerBoundary,
+    ProgressRefusal, ProgressValue, SpineLimits, TemporalVerdict, TimestampedCover,
+    TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
+    TraceBinding, TraceInput,
 };
 use fsl_semantics::check::{FormulaNode, TemporalClauseNode, TemporalProfile};
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -1730,7 +1730,7 @@ impl<'a> MonitorSession<'a> {
         if let ledger @ Json::Object(_) = &object["ledger"] {
             session.ledger = Some(
                 read_ledger(&serde_json::to_vec(ledger).map_err(|_| state_mismatch())?)
-                    .map_err(|_: LedgerReadError| state_mismatch())?,
+                    .map_err(|_: fsl_replay::shared_wire::LocatedReason| state_mismatch())?,
             );
         }
         let clauses = object["clauses"].as_array().ok_or_else(state_mismatch)?;

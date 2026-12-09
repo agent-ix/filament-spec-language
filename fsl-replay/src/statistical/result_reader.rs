@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{Decision, UndecidedCause, VerdictBound};
-use crate::shared_wire::ProbabilisticBound;
+use crate::shared_wire::{LocatedReason, ProbabilisticBound};
 
 /// Why a statistical result's claim bound could not be trusted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -75,13 +75,8 @@ pub enum StatisticalVerdictReadError {
     #[error(transparent)]
     Bound(#[from] StatisticalBoundReadError),
     /// The verdict violates the pinned FSpec FR-410 schema.
-    #[error("FR-410 schema violation at {pointer}: {message}")]
-    Schema {
-        /// The JSON pointer of the first invalid member.
-        pointer: String,
-        /// The schema validator's reason for rejection.
-        message: String,
-    },
+    #[error("FR-410 schema violation at {0}")]
+    Schema(LocatedReason),
     /// The published FR-410 schema is unavailable or cannot be compiled.
     #[error("the published FR-410 schema could not be loaded: {0}")]
     SchemaDefinition(SchemaDefinitionError),
@@ -93,7 +88,7 @@ impl StatisticalVerdictReadError {
     pub fn wire_path(&self) -> &str {
         match self {
             Self::Bound(_) => "/bound",
-            Self::Schema { pointer, .. } => pointer,
+            Self::Schema(located) => &located.at,
             Self::SchemaDefinition(_) => "",
         }
     }
@@ -121,15 +116,17 @@ pub fn read_statistical_verdict(
             .into_iter()
             .next()
             .expect("a failed schema validation has at least one error");
-        return Err(StatisticalVerdictReadError::Schema {
-            pointer: error.instance_path.to_string(),
-            message: error.to_string(),
-        });
+        return Err(StatisticalVerdictReadError::Schema(LocatedReason::new(
+            error.instance_path.to_string(),
+            error.to_string(),
+        )));
     }
 
-    let decision = read_decision(value).ok_or_else(|| StatisticalVerdictReadError::Schema {
-        pointer: "/decision".to_owned(),
-        message: "the FR-410 decision has no recognized measured spelling".to_owned(),
+    let decision = read_decision(value).ok_or_else(|| {
+        StatisticalVerdictReadError::Schema(LocatedReason::new(
+            "/decision".to_owned(),
+            "the FR-410 decision has no recognized measured spelling".to_owned(),
+        ))
     })?;
     let bound = value
         .as_object()

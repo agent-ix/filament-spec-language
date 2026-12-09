@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-059-AC-12 to AC-15: declared workspace edges checked against one policy.
 
-use std::{collections::BTreeSet, fs, path::Path, process::Command};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use ix_trace_rs::implements;
 use serde::Deserialize;
@@ -323,4 +328,143 @@ pub fn run(root: &Path) -> Result<(String, bool)> {
     }
     report.push_str(if passed { "PASS\n" } else { "FAIL\n" });
     Ok((report, passed))
+}
+
+/// The layers of the layering policy whose packages ship.
+pub const PRODUCTION_LAYERS: [&str; 17] = [
+    "root",
+    "F",
+    "I3",
+    "1",
+    "2",
+    "3",
+    "3-adapter",
+    "4",
+    "5",
+    "6",
+    "A",
+    "command",
+    "H",
+    "P",
+    "R",
+    "X",
+    "product-support",
+];
+
+/// The layers whose packages are tools or test support.
+pub const OTHER_LAYERS: [&str; 3] = ["repository-tool", "acceptance-support", "test-support"];
+
+/// A workspace package and the roots of its library and binary targets.
+#[derive(Clone, Debug)]
+pub struct Member {
+    /// The package name the layering policy knows.
+    pub name: String,
+    /// The root source file of each library and binary target.
+    pub roots: Vec<PathBuf>,
+}
+
+/// The workspace members of the manifest at `root`, with the roots of their library
+/// and binary targets.
+///
+/// # Errors
+///
+/// A failing `cargo metadata` or one of an unexpected shape.
+pub fn workspace_members(root: &Path) -> Result<Vec<Member>> {
+    let manifest = root.join("Cargo.toml");
+    let output = Command::new("cargo")
+        .args([
+            "metadata",
+            "--format-version=1",
+            "--no-deps",
+            "--offline",
+            "--locked",
+        ])
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .output()
+        .map_err(|error| Error::io(&manifest, error))?;
+    if !output.status.success() {
+        return Err(Error::new(
+            Code::CargoMetadata,
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
+    }
+    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| Error::new(Code::InvalidMetadata, error.to_string()))?;
+    let malformed = || Error::new(Code::InvalidMetadata, "unexpected cargo metadata shape");
+    let mut members = Vec::new();
+    for package in metadata["packages"].as_array().ok_or_else(malformed)? {
+        let name = package["name"].as_str().ok_or_else(malformed)?;
+        let mut roots = Vec::new();
+        for target in package["targets"].as_array().ok_or_else(malformed)? {
+            let ships = target["kind"]
+                .as_array()
+                .ok_or_else(malformed)?
+                .iter()
+                .any(|kind| {
+                    !matches!(
+                        kind.as_str(),
+                        Some("test" | "bench" | "example" | "custom-build")
+                    )
+                });
+            if ships {
+                roots.push(PathBuf::from(
+                    target["src_path"].as_str().ok_or_else(malformed)?,
+                ));
+            }
+        }
+        members.push(Member {
+            name: name.to_owned(),
+            roots,
+        });
+    }
+    Ok(members)
+}
+
+impl Policy {
+    /// Whether `package` is production code: `Ok(false)` for a tool or test
+    /// support layer.
+    ///
+    /// # Errors
+    ///
+    /// A package without a policy row or with a layer no check knows, as
+    /// `code`.
+    pub fn production(&self, package: &str, code: Code) -> Result<bool> {
+        let layer = self.layer(package).ok_or_else(|| {
+            Error::new(
+                code,
+                format!("{package}: workspace package has no layering policy"),
+            )
+        })?;
+        if OTHER_LAYERS.contains(&layer) {
+            return Ok(false);
+        }
+        if !PRODUCTION_LAYERS.contains(&layer) {
+            return Err(Error::new(
+                code,
+                format!("{package}: unknown layer {layer}"),
+            ));
+        }
+        Ok(true)
+    }
+}
+
+/// The failure of a scan, as `code`, for a module tree that could not be read.
+pub fn source_tree_error(code: Code, error: crate::walk::SourceTreeError) -> Error {
+    use crate::walk::SourceTreeError as E;
+    match error {
+        E::Io(path, error) => Error::io(&path, error),
+        E::Parse(path, error) => Error::source_parse(&path, error),
+        E::Unresolved {
+            module,
+            declared_in,
+            expected,
+        } => Error::new(
+            code,
+            format!(
+                "unresolved module `{module}` declared in {declared_in}: no file {}",
+                expected.display()
+            ),
+        ),
+    }
 }

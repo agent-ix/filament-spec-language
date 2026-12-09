@@ -71,7 +71,13 @@ fn refused(error: &NativeRunReadError) -> Value {
         NativeRunReadError::AnalysisKey(KeyReadError::Missing(missing)) => {
             Some(missing.member.clone())
         }
-        _ => None,
+        NativeRunReadError::Malformed(_)
+        | NativeRunReadError::Read(_)
+        | NativeRunReadError::WorkingBytes { .. }
+        | NativeRunReadError::Witness(_)
+        | NativeRunReadError::AnalysisKey(
+            KeyReadError::Malformed(_) | KeyReadError::UnknownKind(_),
+        ) => None,
     };
     let (code, cause) = if matches!(error, NativeRunReadError::UnsupportedFormat(_)) {
         ("unknown_wire", "unsupported-version")
