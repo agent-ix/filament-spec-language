@@ -2,7 +2,7 @@
 //! FR-248's settlement of EN-7's outcome: the checker's recomputation gates
 //! every claimed verdict, and an owned stop is retained without copying.
 
-use super::settle_analyzed;
+use super::{settle_analyzed, ClosedFormRetentionError};
 use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use fsl_replay::{
@@ -74,8 +74,14 @@ fn retaining_denial_returns_original_native_cause() {
     let original = dynamic_stop();
     let identity = lower(original.stopped_cause().unwrap()) as *const ExactRational;
     let mut output = owner(0);
-    let (returned, failure) = settle_analyzed(&subject(), original, &mut output, &Cancel::new())
-        .expect_err("retention must precede source allocation");
+    let ClosedFormRetentionError::OutputAdmission {
+        original: returned,
+        failure,
+    } = settle_analyzed(&subject(), original, &mut output, &Cancel::new())
+        .expect_err("retention must precede source allocation")
+    else {
+        panic!("the configured output limit must refuse retention")
+    };
     assert!(std::ptr::eq(
         lower(returned.stopped_cause().unwrap()),
         identity

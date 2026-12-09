@@ -2004,6 +2004,23 @@ pub enum AnalyzeRefusal {
         /// Original request admission failure.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
+    /// Retention returned a terminal value that cannot represent a closed-form stop.
+    #[error("closed-form source retention returned a non-stop terminal: {terminal:?}")]
+    ClosedFormRetentionInvariant {
+        /// Original checked scheduling subject.
+        subject: fsl_replay::ScheduleSubject,
+        /// Unexpected terminal returned by retention.
+        terminal: fsl_replay::TerminalValue,
+        /// Native miss projection established before source retention.
+        miss: Option<serde_json::Value>,
+        /// Native accounting retained without substituting a successful record.
+        accounting: Box<
+            Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
+    },
     /// A provider returned a shared proof before the trust policy's owning phase.
     #[error("hybrid trust certification encountered a prematurely shared proof")]
     HybridCertificationPhase(Box<fsl_replay::HybridSettlement>),
@@ -2391,7 +2408,8 @@ impl AnalyzeRefusal {
             }
             Self::HybridCertificationPhase(_)
             | Self::ProtocolCertificationPhase(_)
-            | Self::FiniteReplaySourcePhase(_) => {
+            | Self::FiniteReplaySourcePhase(_)
+            | Self::ClosedFormRetentionInvariant { .. } => {
                 let code = fsl_foundation::Code::RuntimeInvariant;
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
