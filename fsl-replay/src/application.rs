@@ -300,11 +300,11 @@ impl CheckedClosureHandle {
                         key,
                         signature: Signature::new(
                             function
-                                .parameters
+                                .parameters()
                                 .iter()
                                 .map(|(_, ty)| ty.clone())
                                 .collect::<Vec<_>>(),
-                            function.result.clone(),
+                            function.result().clone(),
                         ),
                         acquisition: Arc::clone(&self.acquisition),
                     });
@@ -487,7 +487,7 @@ impl CheckedClosureHandle {
         let Some(caller_function) = graph.function_by_identity(caller.key.clone()) else {
             return Err(NestedCallSiteRefusal::Unreachable);
         };
-        if !body_holds_call_at(caller_function.body, site) {
+        if !body_holds_call_at(caller_function.body(), site) {
             return Err(NestedCallSiteRefusal::Unreachable);
         }
         Ok(NestedCallSite {

@@ -66,7 +66,7 @@ pub(super) fn replay(
     }
     let context = probabilistic_formula_monitor_context(claim, reference)?;
     let mut monitor = BoundedMonitor::new(
-        &formula.formula().evaluator_view(),
+        &formula.formula(),
         &context,
         limits.model.max_automaton_states,
     )

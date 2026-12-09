@@ -1008,7 +1008,7 @@ fn function_site(
     let keys = callable_parameter_keys(package, callable)
         .map_err(|fault| Box::new(CallSiteRefusal::Fault(fault)))?;
     let parameters = callable
-        .parameters
+        .parameters()
         .iter()
         .zip(keys.iter().cloned())
         .map(|((name, _value_type), key)| {
@@ -1018,11 +1018,11 @@ fn function_site(
             ))
         })
         .collect::<Result<Vec<_>, Box<CallSiteRefusal>>>()?;
-    let function = callable.identity.clone();
-    let value_parity = if *callable.result == ValueType::Boolean {
+    let function = callable.identity().clone();
+    let value_parity = if *callable.result() == ValueType::Boolean {
         None
     } else {
-        let preimage = value_parity_preimage(package, callable.identity.clone(), &keys)
+        let preimage = value_parity_preimage(package, callable.identity().clone(), &keys)
             .map_err(|fault| Box::new(CallSiteRefusal::Fault(fault)))?;
         let obligation_identity = value_parity_obligation(&preimage).map_err(|error| {
             Box::new(CallSiteRefusal::Fault(
@@ -1169,7 +1169,7 @@ fn operation_site(
         )))
     };
     let object = graph
-        .declaring_object(model, operation.declaring.clone())
+        .declaring_object(model, operation.declaring().clone())
         .ok_or_else(|| fault("declaring-object-is-a-declaration-of-the-selected-model"))?;
     let object = QualifiedName::new(vec![model.clone(), object.clone()])
         .map_err(|_| fault("frame-operation-object-has-segments"))?;
@@ -1182,7 +1182,7 @@ fn operation_site(
         frame_operation: FrameOperation {
             object,
             operation: identifier(
-                operation.declaration.name(),
+                operation.declaration().name(),
                 "declared-operation-name-is-a-valid-identifier",
             )?,
         },

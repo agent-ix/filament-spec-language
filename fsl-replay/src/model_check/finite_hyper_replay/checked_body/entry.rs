@@ -173,7 +173,7 @@ impl<'a> CheckedClosure for Closure<'a> {
             .function_by_identity(identity.clone())
             .ok_or_else(|| InputRefusal::UnknownFunction(identity.to_string()))?;
         admission::admit_arguments(
-            function.parameters,
+            function.parameters(),
             arguments,
             environment,
             graph.evaluator_scope().types(),
@@ -191,12 +191,12 @@ impl<'a> CheckedClosure for Closure<'a> {
         let function = graph
             .function_by_identity(identity.clone())
             .ok_or(RequestRefusal::NotAdmitted)?;
-        if function.parameters.len() != arguments.len() {
+        if function.parameters().len() != arguments.len() {
             return Err(RequestRefusal::NotAdmitted);
         }
         let types = graph.evaluator_scope().types();
         for (parameter, ((_, ty), argument)) in
-            function.parameters.iter().zip(arguments).enumerate()
+            function.parameters().iter().zip(arguments).enumerate()
         {
             let member = match (ty, argument) {
                 (ValueType::Population(maximum), Value::Population(id)) => environment

@@ -463,7 +463,7 @@ pub(crate) fn resolve_target<'g>(
         });
     }
     let (context, frame) = graph.operation_frame(&selection).ok_or_else(unknown)?;
-    if frame.operation().declaring != context {
+    if frame.operation().declaring() != context {
         return Err(ReplayRefusal::MalformedOperationTarget {
             operation: target.clone(),
             package: package.clone(),

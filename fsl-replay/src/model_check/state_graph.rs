@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
-use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use filament_exact::{NodeKey, ObjectReference, ScalarLimits};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::simulation::SampleProvenance;
@@ -81,10 +81,10 @@ impl StateGraphPropertyForm {
 
 impl From<&StateGraphForm> for StateGraphPropertyForm {
     fn from(form: &StateGraphForm) -> Self {
-        match form {
-            StateGraphForm::Possible { .. } => Self::Possible,
-            StateGraphForm::AlwaysPossible { .. } => Self::AlwaysPossible,
-            StateGraphForm::UniquePath { .. } => Self::UniquePath,
+        match form.view() {
+            StateGraphFormView::Possible { .. } => Self::Possible,
+            StateGraphFormView::AlwaysPossible { .. } => Self::AlwaysPossible,
+            StateGraphFormView::UniquePath { .. } => Self::UniquePath,
         }
     }
 }

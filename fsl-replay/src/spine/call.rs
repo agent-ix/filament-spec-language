@@ -1989,7 +1989,7 @@ pub(crate) fn select<'a>(
     let callable = package.graph().callable(first).ok_or_else(missing)?;
     let graph_scope = package.graph().scope();
     let result_has_form =
-        Forms::new(graph_scope.types(), graph_scope.enums()).has_form(callable.result);
+        Forms::new(graph_scope.types(), graph_scope.enums()).has_form(callable.result());
     if !result_has_form {
         return Err(Box::new(RunRefusal::UnsupportedResult {
             function: function.to_owned(),
@@ -1998,7 +1998,7 @@ pub(crate) fn select<'a>(
     let name = fsl_foundation::QualifiedName::unqualified(first).map_err(|_| missing())?;
     Ok(Selected {
         name,
-        parameters: callable.parameters,
+        parameters: callable.parameters(),
     })
 }
 

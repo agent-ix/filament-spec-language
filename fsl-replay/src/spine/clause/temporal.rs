@@ -1678,7 +1678,7 @@ pub fn run_package_valuation(
     request: &PackageSampledRequest<'_>,
 ) -> Result<crate::spine::ObservedValuation, Box<ClauseRunReport>> {
     let (clause, key, samples, shape) = package_samples(request)?;
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let mut meter = Meter::new(request.accounting);
     fsl_eval::temporal::package_observed_valuation(
         request.evaluator.as_inner(),
@@ -1960,7 +1960,7 @@ fn evaluate_sampled(
         finished.authenticated_temporal_selection = authenticated;
         return Ok(Box::new(finished));
     }
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let observed = if !clause.aggregates().is_empty() && matches!(trace, TraceInput::Finite(_)) {
         fsl_eval::temporal::evaluate_package_positions_with_aggregates(
             request.evaluator.as_inner(),
@@ -2437,7 +2437,7 @@ fn run_temporal_meter(
                     }
                 },
             };
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             let facts = if tape.is_some_and(|tape| tape.open_aggregates) {
                 fsl_eval::temporal::evidence::ClauseFacts::of_checked_letters(&evaluator_clause)
             } else {
@@ -3439,7 +3439,7 @@ fn run_finite_window_core<E>(
     let mut window = evaluate(&trace, &absent, meter)?;
     if let (Some(screened), Some(report)) = (screened, window.report.as_mut()) {
         let reach = match fsl_eval::temporal::window_reach(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&clause.evaluator_view()),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&clause),
         ) {
             Ok(reach) => reach,
             Err(_) => return fault("finite-window-reach-fits"),

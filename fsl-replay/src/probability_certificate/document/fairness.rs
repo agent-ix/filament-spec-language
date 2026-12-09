@@ -230,7 +230,7 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
     if claim.fairness.is_empty()
         || !matches!(claim.scheduler, ProbScheduler::Every)
         || !super::super::bounded_monitor::BoundedMonitor::supports(
-            &formula.formula().evaluator_view(),
+            &formula.formula(),
             profile,
         )
         || !matches!(

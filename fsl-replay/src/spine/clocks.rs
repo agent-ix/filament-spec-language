@@ -543,8 +543,8 @@ fn declarations(
                 let mut types = hyper
                     .parameters()
                     .iter()
-                    .filter(|parameter| parameter.alias == quantifier.alias)
-                    .map(|parameter| subject_authority(parameter.object.original()))
+                    .filter(|parameter| parameter.alias() == quantifier.alias)
+                    .map(|parameter| subject_authority(parameter.object().original()))
                     .collect::<Result<Vec<_>, _>>()?;
                 types.sort();
                 types.dedup();
@@ -563,7 +563,7 @@ fn declarations(
                 hyper
                     .quantifiers()
                     .iter()
-                    .map(|quantifier| quantifier.variable.clone())
+                    .map(|quantifier| quantifier.variable().clone())
                     .collect(),
             ),
             source,

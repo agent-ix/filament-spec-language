@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::state_graph::CheckedStatePredicate;
-use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::state_graph::StateGraphFormView;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::Category;
@@ -600,8 +600,8 @@ fn state_graph_subject<'a, 'p>(
     EvidenceSubject {
         system,
         form: EvidenceForm::StateGraph {
-            unique_path: matches!(claim.form(), StateGraphForm::UniquePath { .. }),
-            always_possible: matches!(claim.form(), StateGraphForm::AlwaysPossible { .. }),
+            unique_path: matches!(claim.form().view(), StateGraphFormView::UniquePath { .. }),
+            always_possible: matches!(claim.form().view(), StateGraphFormView::AlwaysPossible { .. }),
         },
         claim: occurrence,
         parameters: claim
@@ -734,7 +734,7 @@ pub(super) fn replay_evidence<S>(
     max_states: usize,
     max_transitions: usize,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
-    let unique_path = matches!(claim.form(), StateGraphForm::UniquePath { .. });
+    let unique_path = matches!(claim.form().view(), StateGraphFormView::UniquePath { .. });
     if let Some(Err(reached)) = state_graph_truth {
         return Ok(GraphReplayResult {
             settlement: GraphReplaySettlement::Stopped(reached),
@@ -932,7 +932,7 @@ fn replay_claim_evidence<S>(
                 replayed_stem.final_timed,
                 second,
             )?;
-            let (first_ok, second_ok) = if matches!(claim.form(), StateGraphForm::UniquePath { .. })
+            let (first_ok, second_ok) = if matches!(claim.form().view(), StateGraphFormView::UniquePath { .. })
             {
                 (
                     check_target_endpoint(
@@ -1231,7 +1231,7 @@ fn digital_state_graph_truth<S>(
             .collect::<Result<Vec<_>, _>>()
     };
     // The only form read here: the others are refused before replay (FR-243).
-    let StateGraphForm::Possible { .. } = claim.form() else {
+    let StateGraphFormView::Possible { .. } = claim.form().view() else {
         return Err(ReplayRefusal::ModelGraphMismatch { member: "timing" });
     };
     let target_values = read_values()?;
@@ -1398,18 +1398,18 @@ fn target_role(_claim: &CheckedStateGraphClaim) -> PredicateRole {
 }
 
 fn source_role(claim: &CheckedStateGraphClaim) -> PredicateRole {
-    match claim.form() {
-        StateGraphForm::Possible { .. } => PredicateRole::Target,
-        StateGraphForm::AlwaysPossible { .. } => PredicateRole::From,
-        StateGraphForm::UniquePath { .. } => PredicateRole::From,
+    match claim.form().view() {
+        StateGraphFormView::Possible { .. } => PredicateRole::Target,
+        StateGraphFormView::AlwaysPossible { .. } => PredicateRole::From,
+        StateGraphFormView::UniquePath { .. } => PredicateRole::From,
     }
 }
 
 fn from_target_roles(claim: &CheckedStateGraphClaim) -> (Option<Slot<'_>>, Slot<'_>) {
     let slot = |role| Slot { claim, role };
-    match claim.form() {
-        StateGraphForm::Possible { .. } => (None, slot(PredicateRole::Target)),
-        StateGraphForm::AlwaysPossible { .. } | StateGraphForm::UniquePath { .. } => {
+    match claim.form().view() {
+        StateGraphFormView::Possible { .. } => (None, slot(PredicateRole::Target)),
+        StateGraphFormView::AlwaysPossible { .. } | StateGraphFormView::UniquePath { .. } => {
             (Some(slot(PredicateRole::From)), slot(PredicateRole::Target))
         }
     }

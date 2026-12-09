@@ -659,7 +659,7 @@ impl ClauseState<'_> {
         }
         if self.stream.is_some() && self.exhausted.is_none() {
             let mut stream = ClauseStream::from_state(
-                &self.node.clause().evaluator_view(),
+                &self.node.clause(),
                 carried.as_bytes(),
                 meter,
             )

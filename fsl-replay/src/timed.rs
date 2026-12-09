@@ -11,7 +11,7 @@ use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::model::timed::ClockPlaceStep;
 use filament_exact::Rational;
 use fsl_eval::simulation::model::TimedSystem;
-use fsl_semantics::check::ConvexPart;
+use filament_checked::model::timed::CheckedClockGuardPart;
 use ix_trace_rs::implements;
 
 /// Every atomic clock constraint the checked timed model compares with: each
@@ -33,14 +33,14 @@ pub(crate) fn clock_constraints_with_budget<'a, E>(
     admit: &mut impl FnMut(usize, usize) -> Result<(), E>,
 ) -> Result<Vec<&'a CheckedClockConstraint>, E> {
     let model = timed.model();
-    let mut parts: Vec<&ConvexPart> = Vec::new();
+    let mut parts: Vec<&CheckedClockGuardPart> = Vec::new();
     for guard in model.guards() {
         admit(
             1,
             guard
                 .parts()
                 .len()
-                .saturating_mul(std::mem::size_of::<&ConvexPart>()),
+                .saturating_mul(std::mem::size_of::<&CheckedClockGuardPart>()),
         )?;
         parts.extend(guard.parts());
     }
@@ -61,7 +61,7 @@ pub(crate) fn clock_constraints_with_budget<'a, E>(
                 family
                     .parts()
                     .len()
-                    .saturating_mul(std::mem::size_of::<&ConvexPart>()),
+                    .saturating_mul(std::mem::size_of::<&CheckedClockGuardPart>()),
             )?;
             parts.extend(family.parts());
         }
@@ -119,16 +119,16 @@ pub(crate) fn follow_carries_with_budget<T: Clone + Ord, E>(
     admit: &mut impl FnMut(usize, usize) -> Result<(), E>,
 ) -> Result<(), E> {
     let model = timed.model();
-    let mut slotted: Vec<(usize, &str, Vec<Option<&PlaceStep>>)> = Vec::new();
+    let mut slotted: Vec<(usize, &str, Vec<Option<&ClockPlaceStep>>)> = Vec::new();
     for (id, field) in model.clock_fields() {
         admit(1, 0)?;
-        if let [PlaceStep::Field(collection), PlaceStep::Slot(_), below @ ..] = field.path() {
+        if let [ClockPlaceStep::Field(collection), ClockPlaceStep::Slot(_), below @ ..] = field.path() {
             admit(
                 0,
-                std::mem::size_of::<(usize, &str, Vec<Option<&PlaceStep>>)>().saturating_add(
+                std::mem::size_of::<(usize, &str, Vec<Option<&ClockPlaceStep>>)>().saturating_add(
                     below
                         .len()
-                        .saturating_mul(std::mem::size_of::<Option<&PlaceStep>>()),
+                        .saturating_mul(std::mem::size_of::<Option<&ClockPlaceStep>>()),
                 ),
             )?;
             slotted.push((
@@ -136,19 +136,19 @@ pub(crate) fn follow_carries_with_budget<T: Clone + Ord, E>(
                 collection.as_str(),
                 below
                     .iter()
-                    .map(|step| (!matches!(step, PlaceStep::Slot(_))).then_some(step))
+                    .map(|step| (!matches!(step, ClockPlaceStep::Slot(_))).then_some(step))
                     .collect(),
             ));
         }
     }
     let mut written_into: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for write in model.resets().iter().flat_map(|resets| resets.writes()) {
-        admit(1, std::mem::size_of::<&Written>())?;
+        admit(1, std::mem::size_of::<&CheckedClockWritten>())?;
         let mut pending = vec![write.written()];
         while let Some(written) = pending.pop() {
             admit(1, 0)?;
             match written {
-                Written::Field { field, .. } => {
+                CheckedClockWritten::Field { field, .. } => {
                     admit(
                         0,
                         2_usize
@@ -161,22 +161,22 @@ pub(crate) fn follow_carries_with_budget<T: Clone + Ord, E>(
                         .or_default()
                         .insert(write.field());
                 }
-                Written::Element(_) | Written::Fresh(_) => {}
-                Written::Literal { occurrences, .. } => {
+                CheckedClockWritten::Element(_) | CheckedClockWritten::Fresh(_) => {}
+                CheckedClockWritten::Literal { occurrences, .. } => {
                     admit(
                         0,
                         occurrences
                             .len()
-                            .saturating_mul(std::mem::size_of::<&Written>()),
+                            .saturating_mul(std::mem::size_of::<&CheckedClockWritten>()),
                     )?;
                     pending.extend(occurrences);
                 }
-                Written::Filter(inner) | Written::Flatten(inner) | Written::Convert(inner) => {
-                    admit(0, std::mem::size_of::<&Written>())?;
+                CheckedClockWritten::Filter(inner) | CheckedClockWritten::Flatten(inner) | CheckedClockWritten::Convert(inner) => {
+                    admit(0, std::mem::size_of::<&CheckedClockWritten>())?;
                     pending.push(inner);
                 }
-                Written::Map { source, body } => {
-                    admit(0, 2_usize.saturating_mul(std::mem::size_of::<&Written>()))?;
+                CheckedClockWritten::Map { source, body } => {
+                    admit(0, 2_usize.saturating_mul(std::mem::size_of::<&CheckedClockWritten>()))?;
                     pending.extend([&**source, &**body]);
                 }
             }

@@ -119,7 +119,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             let context = probabilistic_formula_monitor_context(claim, reference)?;
             Some(
                 BoundedMonitor::new(
-                    &formula.formula().evaluator_view(),
+                    &formula.formula(),
                     &context,
                     limits.model.max_automaton_states,
                 )
