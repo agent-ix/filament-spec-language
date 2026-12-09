@@ -35,7 +35,7 @@ fn record(kind: &str, granularity: &str, package: &str, node: &str, name: &str) 
 
 /// The declaring type's model key of the claim's first constraint.
 fn declaring(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> (String, String) {
-    let operation = claim.fairness[0].operation();
+    let operation = claim.fairness()[0].operation();
     let key = system
         .declaration_key_with_work(&operation.declaring_type(), &mut |_| Ok::<(), ()>(()))
         .unwrap()
@@ -71,9 +71,9 @@ fn bounded_fair_records_are_canonical_sorted_and_deduplicated() {
         let world = World::new(&prob_world::link(&claim));
         let system = ModelSystem::new(world.subject().simulation).unwrap();
         let claim = world.claim("Likely");
-        let (package, node) = declaring(&system, claim);
+        let (package, node) = declaring(&system, claim.claim());
         assert_eq!(
-            derive(&system, claim, &Cancel::new()).unwrap(),
+            derive(&system, claim.claim(), &Cancel::new()).unwrap(),
             vec![
                 record("strong", "each", &package, &node, "send_b"),
                 record("weak", "whole", &package, &node, "send_a"),
@@ -100,7 +100,7 @@ fn bounded_fair_records_equal_the_checker_documents() {
         .collect();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     assert_eq!(
-        derive(&system, world.claim("Likely"), &Cancel::new()).unwrap(),
+        derive(&system, world.claim.claim()("Likely"), &Cancel::new()).unwrap(),
         checker
     );
 }
@@ -114,9 +114,9 @@ fn cyclic_mdp_fair_records() {
     ));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim("Fair");
-    let (package, node) = declaring(&system, claim);
+    let (package, node) = declaring(&system, claim.claim());
     assert_eq!(
-        derive(&system, claim, &Cancel::new()).unwrap(),
+        derive(&system, claim.claim(), &Cancel::new()).unwrap(),
         vec![record("strong", "whole", &package, &node, "send_a")]
     );
 }
@@ -155,13 +155,8 @@ fn timed_world(fair: bool) -> timed_world::World {
     )
 }
 
-fn timed_claim(world: &timed_world::World) -> &CheckedProbabilisticClaim {
-    world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("MeanLow")
-        .expect("the claim checks")
+fn timed_claim(world: &timed_world::World) -> fsl_replay::ClaimRef<'_> {
+    crate::claims::claim_ref(world.package.graph(), "MeanLow")
 }
 
 /// Timed expected-elapsed fair (FR-198-AC-6's `MeanLow`).
@@ -171,9 +166,9 @@ fn timed_expected_elapsed_fair_records() {
     let world = timed_world(true);
     let system = world.system();
     let claim = timed_claim(&world);
-    let (package, node) = declaring(&system, claim);
+    let (package, node) = declaring(&system, claim.claim());
     assert_eq!(
-        derive(&system, claim, &Cancel::new()).unwrap(),
+        derive(&system, claim.claim(), &Cancel::new()).unwrap(),
         vec![record("strong", "whole", &package, &node, "send")]
     );
 }
@@ -185,7 +180,7 @@ fn elapsed_document(
     claim: &CheckedProbabilisticClaim,
     form: fsl_replay::TimedProbabilityForm,
 ) -> fsl_replay::ProbabilityCertificateDocument {
-    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
+    let timed = fsl_eval::si()mulation::model::TimedSystem::new(system, &claim.subject().alias)
         .unwrap_or_else(|_| panic!("a timed subject"));
     fsl_replay::ProbabilityCertificateDocument {
         cyclic_dtmc: false,
@@ -218,12 +213,12 @@ fn timed_fair_writer_carries_the_records() {
     let world = timed_world(true);
     let system = world.system();
     let claim = timed_claim(&world);
-    let (package, node) = declaring(&system, claim);
+    let (package, node) = declaring(&system, claim.claim());
     let limits = limits();
     let cancel = Cancel::new();
     let elapsed = elapsed_document(
         &system,
-        claim,
+        claim.claim(),
         fsl_replay::TimedProbabilityForm::ExpectedElapsed,
     );
     let bytes = write_timed_fair_document(&system, claim, &elapsed, limits, &cancel).unwrap();
@@ -252,7 +247,7 @@ fn timed_fair_writer_carries_the_records() {
     )
     .unwrap();
     assert_eq!(decoded, expected);
-    let reach = elapsed_document(&system, claim, fsl_replay::TimedProbabilityForm::Reach);
+    let reach = elapsed_document(&system, claim.claim(), fsl_replay::TimedProbabilityForm::Reach);
     assert!(matches!(
         write_timed_fair_document(&system, claim, &reach, limits, &cancel),
         Err(ProbabilityDocumentError::ObjectiveMismatch)
@@ -262,7 +257,7 @@ fn timed_fair_writer_carries_the_records() {
     let unfair_claim = timed_claim(&unfair);
     let elapsed = elapsed_document(
         &unfair_system,
-        unfair_claim,
+        unfair_claim.claim(),
         fsl_replay::TimedProbabilityForm::ExpectedElapsed,
     );
     assert!(matches!(
@@ -306,7 +301,7 @@ fn long_run_fair_subject_and_records() {
     );
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim("Growth");
-    let (package, node) = declaring(&system, claim);
+    let (package, node) = declaring(&system, claim.claim());
     let cancel = Cancel::new();
     let limits = limits();
     let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
@@ -519,7 +514,7 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
         fsl_replay::LongRunOptimization::Minimum
     );
     assert_eq!(document.predicate_states, vec![grown]);
-    let (package, node) = declaring(&system, claim);
+    let (package, node) = declaring(&system, claim.claim());
     let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
     assert_eq!(
         document.fairness,
@@ -617,10 +612,10 @@ fn weighted_long_run_document_carries_the_reward_objective() {
     assert_eq!(document.weight.name.as_str(), "cost");
     assert_eq!(document.weight.unit, None);
     let root = weighted
-        .package
+        .p()ackage
         .graph()
         .model_roots()
-        .find(|(selection, _)| **selection == claim.subject.package)
+        .find(|(selection, _)| **selection == claim.subject().package)
         .map(|(_, node)| node)
         .expect("the claim's model root");
     assert_eq!(document.weight.model, root);
@@ -659,7 +654,7 @@ fn producer_octets_read_back_as_the_checkers_record() {
     let world = World::new(&prob_world::link(BOUNDED_FAIR));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim("Likely");
-    let octets = derive(&system, claim, &Cancel::new()).unwrap();
+    let octets = derive(&system, claim.claim(), &Cancel::new()).unwrap();
     assert_eq!(octets.len(), 2);
     let cancel = Cancel::new();
     let limits = limits();

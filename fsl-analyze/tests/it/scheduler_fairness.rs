@@ -469,13 +469,13 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
         .checked
         .graph()
         .protocol_node_keys("Chatter")
-        .and_then(|keys| keys.clause.clone())
+        .and_then(|keys| keys.clause().clone())
         .expect("emitted protocol clause");
     let fair_package = fair
         .checked
         .graph()
         .protocol_node_keys("Chatter")
-        .and_then(|keys| keys.clause.clone())
+        .and_then(|keys| keys.clause().clone())
         .expect("emitted protocol clause");
     assert_ne!(
         adversarial_package, fair_package,
@@ -748,17 +748,17 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         .protocol("Chatter")
         .expect("protocol");
     let parallel = protocol
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.name == "Both")
+        .find(|control| control.name() == "Both")
         .expect("Both");
     let fairness: Vec<_> = branch.clause().protocol_fairness().collect(); // 4e
     assert_eq!(fairness.len(), 1);
     assert_eq!(
         fairness[0].0.target,
         CheckedProtocolTarget::Branch {
-            parallel: parallel.node,
+            parallel: parallel.node(),
             branch: "s".to_owned(),
         }
     );
@@ -794,10 +794,10 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
         .protocol("Chatter")
         .expect("protocol");
     let done = protocol
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.name == "Done")
+        .find(|control| control.name() == "Done")
         .expect("Done");
     assert_eq!(
         attempt
@@ -807,7 +807,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
             .expect("target")
             .0
             .target,
-        CheckedProtocolTarget::AttemptNode { node: done.node }
+        CheckedProtocolTarget::AttemptNode { node: done.node() }
     );
     assert_eq!(
         package_clause_fairness(&attempt),
@@ -991,11 +991,11 @@ fn a_compensation_uses_its_finite_temporal_profile() {
     let mut selections = tcb_01_event_position_selection(&checked);
     selections.extend(checked.graph().protocols().iter().flat_map(|protocol| {
         protocol
-            .obligations
-            .compensations
+            .obligations()
+            .compensations()
             .iter()
             .filter(|template| {
-                template.temporal_profile
+                template.temporal_profile()
                     == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
             })
             .map(|template| {

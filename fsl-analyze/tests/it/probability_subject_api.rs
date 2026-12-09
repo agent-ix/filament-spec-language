@@ -94,7 +94,7 @@ fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
         routes.push(route.to_owned());
         let claim = claims
             .iter()
-            .find(|claim| claim.name == "Bounded")
+            .find(|claim| claim.name() == "Bounded")
             .expect("both routes carry the bounded claim");
         let item = route_item(claim);
         let checked = subject.check_document(claims, &item, &bytes, limits(), &Cancel::new());
@@ -138,7 +138,7 @@ fn bounded_population_predicate_reads_the_admitted_catalog_on_both_routes() {
         routes.push(route.to_owned());
         let claim = claims
             .iter()
-            .find(|claim| claim.name == "Present")
+            .find(|claim| claim.name() == "Present")
             .expect("both routes project the population predicate");
         let checked =
             subject.check_document(claims, &route_item(claim), &bytes, limits(), &Cancel::new());
@@ -172,7 +172,7 @@ fn bounded_undefined_observation_replays_on_source_and_package_routes() {
         routes.push(route.to_owned());
         let claim = claims
             .iter()
-            .find(|claim| claim.name == "Undefined")
+            .find(|claim| claim.name() == "Undefined")
             .expect("the package projection retains the bounded G claim");
         let item = route_item(claim);
         assert_eq!(
@@ -228,7 +228,7 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
     let name = "Likely";
     let work = WorkScope::new(prob_world::UNLIMITED);
     world.on_both_routes(|route, subject, claims| {
-        let item = route_item(world.claim(name));
+        let item = route_item(world.claim.claim()(name));
         let item = &item;
         let cancel = Cancel::new();
         assert!(
@@ -353,7 +353,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
     let bytes = produce(&world, "Lower");
     let name = "Lower";
     world.on_both_routes(|route, subject, claims| {
-        let item = route_item(world.claim(name));
+        let item = route_item(world.claim.claim()(name));
         let item = &item;
         assert!(
             matches!(
@@ -449,7 +449,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     world.on_both_routes(|route, subject, claims| {
-        let item = route_item(world.claim(name));
+        let item = route_item(world.claim.claim()(name));
         let item = &item;
         assert!(
             matches!(
@@ -466,7 +466,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
             "{route}: the bounded-fair entry refuses another list"
         );
         assert!(
-            claims.iter().any(|claim| claim.name == name),
+            claims.iter().any(|claim| claim.name() == name),
             "{route}: the bounded-fair claim is projected"
         );
         for phase in [
@@ -515,7 +515,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     world.on_both_routes(|route, subject, claims| {
-        let item = route_item(world.claim(name));
+        let item = route_item(world.claim.claim()(name));
         let item = &item;
         assert!(
             matches!(
@@ -622,7 +622,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
     let bytes = produce(&world, "Cost");
     let name = "Cost";
     world.on_both_routes(|route, subject, claims| {
-        let item = route_item(world.claim(name));
+        let item = route_item(world.claim.claim()(name));
         let item = &item;
         assert!(
             matches!(

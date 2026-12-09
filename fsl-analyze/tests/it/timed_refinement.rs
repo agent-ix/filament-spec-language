@@ -89,7 +89,7 @@ pub(crate) fn replay_request<'w, 'r>(
         subject: fsl_replay::SimulationCertificateRequest {
             concrete: fsl_replay::checked_subject(&world.concrete_request(), Vec::new())
                 .expect("the native concrete timed subject"),
-            refinement: fsl_replay::RefinementRead::name(the_refinement(world)).to_owned(),
+            refinement: fsl_replay::RefinementRead::name(&the_refinement(world)).to_owned(),
             abstract_initial: abstract_initial.into(),
         },
         abstract_protocol_binding: None,
@@ -137,7 +137,10 @@ fn the_timed_refinement_record_routes_to_en6_alone() {
     let [refinement] = graph.refinements() else {
         panic!("one refinement");
     };
-    let occurrence = refinement
+    let [facts] = graph.refinement_facts() else {
+        panic!("one refinement's facts");
+    };
+    let occurrence = facts
         .requirement_occurrence()
         .expect("the refinement has a record");
     let record = graph.requirements().get(occurrence).expect("its record");
@@ -159,6 +162,7 @@ fn the_timed_refinement_record_routes_to_en6_alone() {
         &[],
         &[ModelRefinementItem {
             refinement,
+            facts,
             subject: &subject,
             abstract_initial: &initial,
             package: graph,
@@ -250,7 +254,7 @@ fn an_abstract_clock_guard_refutes_and_replays_the_exact_delay() {
     .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let refinement = the_refinement(&world);
     let systems = open_systems(
-        refinement,
+        &refinement,
         &world.concrete_request(),
         &world.package,
         vec![world.abstract_initial.clone()],
@@ -489,7 +493,7 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
     *initial = serde_json::to_vec(&snapshot).expect("snapshot JSON");
     concrete_request.snapshots = &snapshots;
     let systems = open_systems(
-        the_refinement(&world),
+        &the_refinement(&world),
         &concrete_request,
         &world.package,
         world.abstract_initials.clone(),

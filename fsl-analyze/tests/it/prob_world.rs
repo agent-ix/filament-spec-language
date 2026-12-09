@@ -904,12 +904,8 @@ impl World {
     }
 
     /// The claim declared `name`.
-    pub(crate) fn claim(&self, name: &str) -> &CheckedProbabilisticClaim {
-        self.package
-            .graph()
-            .probabilistic_model()
-            .claim(name)
-            .unwrap_or_else(|| panic!("the claim {name} checks"))
+    pub(crate) fn claim(&self, name: &str) -> fsl_replay::ClaimRef<'_> {
+        crate::claims::claim_ref(self.package.graph(), name)
     }
 
     /// The model subject over the initial snapshot.

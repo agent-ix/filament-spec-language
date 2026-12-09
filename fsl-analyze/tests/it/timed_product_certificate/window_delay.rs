@@ -23,12 +23,7 @@ fn check_measured(
 ) {
     let claims = world.package.graph().probabilistic_model().claims();
     let identity = claim_identity(
-        world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(claim)
-            .expect("original claim"),
+        crate::claims::claim_ref(world.package.graph(), claim),
     )
     .expect("original identity");
     let scope = filament_exact::WorkScope::new(limits.accounting);
@@ -52,12 +47,7 @@ fn check_with_limits(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let claims = world.package.graph().probabilistic_model().claims();
     let identity = claim_identity(
-        world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(claim)
-            .expect("original claim"),
+        crate::claims::claim_ref(world.package.graph(), claim),
     )
     .expect("original identity");
     world.checker().check_document(
@@ -577,12 +567,7 @@ fn duration_certificate_rejects_changed_sum_unit_phase_and_clock_reading_claim()
     // The delivered monitor retains the clock-free profile. A clock P can
     // change during a delay while its held observation stays unchanged.
     let clock = source("2 ms", "10 ms", "5 ms", "c.x >= 3 ms", "0.6");
-    assert!(clock
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Claim")
-        .expect("claim")
+    assert!(crate::claims::claim_ref(clock.package.graph(), "Claim")
         .reads_clock());
     let stopped = settle(&clock, "Claim");
     assert!(stopped.terminal().is_none_or(|terminal| !matches!(

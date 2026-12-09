@@ -162,7 +162,7 @@ fn certificate(
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement,
+            refinement: &refinement,
             concrete: ModelSubject {
                 simulation: concrete(world, input),
                 proof_bounds: Vec::new(),
@@ -183,19 +183,25 @@ fn certificate(
     *certificate
 }
 
+/// The package's `RingIsQueueTwin` refinement with its facts.
+fn twin_refinement(world: &RingWorld) -> fsl_replay::SourceRefinement<'_> {
+    let graph = world.package().graph();
+    graph
+        .refinements()
+        .iter()
+        .zip(graph.refinement_facts())
+        .find(|(row, _)| row.name() == "RingIsQueueTwin")
+        .map(|(row, facts)| fsl_replay::SourceRefinement::new(row, facts))
+        .expect("the package declares the twin")
+}
+
 /// FR-126-AC-33 (TC-3244): a clean package refinement route settles through
 /// the collision-bound outcome and does not publish a simulation certificate.
 #[trace("TC-3244", "FR-126-AC-33")]
 #[test]
 fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
     let world = twin_world();
-    let refinement = world
-        .package()
-        .graph()
-        .refinements()
-        .iter()
-        .find(|row| row.name() == "RingIsQueueTwin")
-        .expect("the package declares the twin");
+    let refinement = twin_refinement(&world);
     let seed = FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid seed");
     let checked = check_refinement(
         RefinementCheckRequest {
@@ -204,7 +210,7 @@ fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
                 seed,
             }),
             spill_memory_ceiling_bytes: None,
-            refinement,
+            refinement: &refinement,
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -370,18 +376,12 @@ fn a_same_named_refinement_with_another_body_is_not_accepted_on_the_package_rout
 #[test]
 fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_the_source_route() {
     let world = twin_world();
-    let twin = world
-        .package()
-        .graph()
-        .refinements()
-        .iter()
-        .find(|row| row.name() == "RingIsQueueTwin")
-        .expect("the package declares the twin");
+    let twin = twin_refinement(&world);
     let checked = check_refinement(
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: twin,
+            refinement: &twin,
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),

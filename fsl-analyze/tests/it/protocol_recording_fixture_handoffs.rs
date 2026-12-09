@@ -148,10 +148,10 @@ impl FixtureDocuments {
             .graph()
             .protocol(protocol)
             .expect("actual checked protocol")
-            .roles
+            .roles()
             .iter()
             .map(|role| fsl_eval::model_subject::RoleBinding {
-                role: role.name.clone(),
+                role: role.name().clone(),
                 model: model.to_owned(),
             })
             .collect();

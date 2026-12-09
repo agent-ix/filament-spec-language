@@ -145,12 +145,7 @@ fn wake() -> World {
 }
 
 fn template<'w>(world: &'w World, name: &str) -> &'w CheckedProbabilisticClaim {
-    world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim(name)
-        .unwrap_or_else(|| panic!("the template {name} checks"))
+    crate::claims::claim_ref(world.package.graph(), name)
 }
 
 /// The checked `phase = 0` and `phase = 1` predicates of the `Ge` template.
@@ -162,7 +157,7 @@ fn phases(world: &World) -> (CheckedPredicate, CheckedPredicate) {
                 ..
             },
         ..
-    } = &template(world, "Ge").form
+    } = &template(world, "Ge").form()
     else {
         panic!("an elapsed comparison");
     };
@@ -219,7 +214,7 @@ fn measured(
         },
         other => panic!("an elapsed or steps measure: {other:?}"),
     };
-    let form = match &base.form {
+    let form = match &base.form() {
         ProbForm::Probability {
             bound,
             event:
@@ -253,11 +248,11 @@ fn fraction(world: &World, name: &str, predicate: CheckedPredicate) -> CheckedPr
     let base = template(world, name);
     let replaced = |fraction: &FractionMeasure| FractionMeasure {
         predicate,
-        window: fraction.window,
-        timed_window: fraction.timed_window.clone(),
-        weight: fraction.weight.clone(),
+        window: fraction.window(),
+        timed_window: fraction.timed_window().clone(),
+        weight: fraction.weight().clone(),
     };
-    let form = match &base.form {
+    let form = match &base.form() {
         ProbForm::MeanOfFraction { bound, fraction } => ProbForm::MeanOfFraction {
             bound: bound.clone(),
             fraction: replaced(fraction),
@@ -293,7 +288,7 @@ fn formula(world: &World, name: &str, atom: CheckedPredicate) -> CheckedProbabil
                 horizon,
                 timed_horizon,
             },
-    } = &base.form
+    } = &base.form()
     else {
         panic!("a formula event");
     };
@@ -859,7 +854,7 @@ fn the_direction_of_a_formula_is_read_from_its_operators() {
         let ProbForm::Probability {
             event: Event::Formula { formula, .. },
             ..
-        } = &template(&world, &format!("Case{index}")).form
+        } = &template(&world, &format!("Case{index}")).form()
         else {
             panic!("{event}: a formula event");
         };

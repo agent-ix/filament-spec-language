@@ -152,23 +152,23 @@ fn a_repeat_visible_and_guard_read_the_latest_body_attempt_result() {
         .evaluator
         .protocol("SB")
         .expect("the protocol checks");
-    let repeat = &checked.slots.repeats[0];
+    let repeat = &checked.slots().repeats()()[0];
     assert_eq!(repeat.max, Some(2));
     assert!(repeat.post_test, "the guard reads its body attempt result");
     assert!(repeat.decisions_read_body);
     assert_eq!(repeat.visible.len(), 1);
     let binder = checked
-        .slots
+        .slots()
         .binders
         .iter()
         .position(|binder| binder.name == "loaded")
         .expect("the attempt binder is retained");
     assert_eq!(
-        checked.slots.binders[binder].value_type,
+        checked.slots().binders[binder].value_type,
         filament_exact::ValueType::Boolean
     );
     assert_eq!(
-        checked.slots.readers[binder].readers,
+        checked.slots().readers[binder].readers,
         vec![repeat.node],
         "the repeat owned by role c reads both the visibility and guard binder"
     );

@@ -157,7 +157,7 @@ fn checked_dispatch(
     };
     let mut selections = Vec::new();
     for protocol in graph.protocols() {
-        for template in &protocol.obligations.compensations {
+        for template in &protocol.obligations().compensations() {
             if matches!(
                 template.temporal_profile,
                 Some(
@@ -173,7 +173,7 @@ fn checked_dispatch(
                 ));
             }
         }
-        for awaited in &protocol.awaits {
+        for awaited in &protocol.awaits() {
             if matches!(
                 awaited.profile,
                 Some(

@@ -33,7 +33,7 @@ use crate::refinement_liveness_support::{
 
 fn check(world: &World) -> RefinementOutcome {
     run(
-        world.refinement(),
+        &world.refinement(),
         world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
@@ -104,13 +104,13 @@ fn the_compare_and_set_counter_holds_and_its_divergence_is_a_peek_loop() {
 fn refinement_safety_and_liveness_spill_preserves_outcome() {
     let world = World::new(&cas_refines_counter());
     let exact = run(
-        world.refinement(),
+        &world.refinement(),
         world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
     );
     let spilled = run_with_spill(
-        world.refinement(),
+        &world.refinement(),
         world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
@@ -361,6 +361,7 @@ fn cx2_requires_one_candidate_run_to_satisfy_all_fairness_constraints() {
     // Replay does not reproduce the same lasso under another constraint's name.
     let fire1 = world
         .refinement()
+        .facts()
         .abstract_operation_fairness()
         .find(|constraint| constraint.operation().name() == "fire1")
         .cloned()
@@ -573,7 +574,7 @@ fn the_lasso_names_the_initial_state_it_starts_from() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(AUX_UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -603,7 +604,7 @@ fn peeker_run(limits: ModelCheckLimits, cancel: &Cancel) -> RefinementOutcome {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(AUX_UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -770,7 +771,7 @@ fn run_cancel(world: &AuxWorld<'_>, cancel: &Cancel) -> RefinementOutcome {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(AUX_UNLIMITED),
                 proof_bounds: Vec::new(),

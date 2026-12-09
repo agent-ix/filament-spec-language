@@ -724,7 +724,7 @@ fn kernel_replay_items_without(
     let anchor = package
         .graph()
         .protocol_node_keys("Flow")
-        .and_then(|keys| keys.clause.clone())
+        .and_then(|keys| keys.clause().clone())
         .expect("the protocol's clause node");
     let claim = OccurrenceKey::new(
         anchor,

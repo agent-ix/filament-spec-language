@@ -41,7 +41,7 @@ fn outcome_in(world: &World) -> SafetyOutcome {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -169,7 +169,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
         &SimulationCertificateRequest {
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
                 .expect("the concrete input names its package"),
-            refinement: RefinementRead::name(world.refinement()).to_owned(),
+            refinement: RefinementRead::name(&world.refinement()).to_owned(),
             abstract_initial: initials.clone().into(),
         },
         &mut output_owner,
@@ -182,7 +182,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
                     subject: SimulationCertificateRequest {
                         concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
                             .expect("the native concrete subject"),
-                        refinement: RefinementRead::name(world.refinement()).to_owned(),
+                        refinement: RefinementRead::name(&world.refinement()).to_owned(),
                         abstract_initial: initials.clone().into(),
                     },
                     abstract_protocol_binding: None,

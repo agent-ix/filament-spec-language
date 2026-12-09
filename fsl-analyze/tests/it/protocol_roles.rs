@@ -3058,18 +3058,18 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         .protocol("R")
         .expect("original checked protocol");
     let work = checked
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|node| node.name == "Work")
+        .find(|node| node.name() == "Work")
         .expect("authored checked Work")
-        .node;
+        .node();
     let deciding_node = world
         .package
         .graph()
         .protocol_node_keys("R")
         .expect("original checked identities")
-        .nodes[&work]
+        .nodes()[&work]
         .clone();
     let payload = ConformanceCounterexample::Recording {
         recording: bytes,
@@ -3099,7 +3099,7 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
             .graph()
             .protocol_node_keys("R")
             .expect("original checked keys")
-            .nodes[&checked.finish.as_ref().expect("declared Finish").0]
+            .nodes()[&checked.finish().as_ref().expect("declared Finish").0]
             .clone(),
     };
     assert!(matches!(
@@ -3162,14 +3162,14 @@ fn recording_replay_closed_absence_compares_its_actual_checked_target_without_na
         .graph()
         .protocol_node_keys("R")
         .expect("original checked identities");
-    let finish = keys.nodes[&checked.finish.as_ref().expect("declared Finish").0].clone();
+    let finish = keys.nodes()[&checked.finish().as_ref().expect("declared Finish").0].clone();
     let work = checked
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.name == "Work")
+        .find(|control| control.name() == "Work")
         .expect("original Work")
-        .node;
+        .node();
     let selected_instance =
         fsl_foundation::WorkflowInstanceKey::try_new("test-runtime".to_owned(), vec![0, 255, 128])
             .expect("original selected workflow");
@@ -3199,7 +3199,7 @@ fn recording_replay_closed_absence_compares_its_actual_checked_target_without_na
         ConformanceReplay::Reproduced
     );
     assert!(matches!(
-        replay(&recording, keys.nodes[&work].clone()).expect("different checked target"),
+        replay(&recording, keys.nodes()[&work].clone()).expect("different checked target"),
         ConformanceReplay::ReplayParity { .. }
     ));
     let mut open = recording;

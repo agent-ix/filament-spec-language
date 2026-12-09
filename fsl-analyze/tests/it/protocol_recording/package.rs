@@ -26,10 +26,10 @@ fn both_case(
         .graph()
         .protocol(name)
         .unwrap()
-        .roles
+        .roles()
         .iter()
         .map(|role| fsl_eval::model_subject::RoleBinding {
-            role: role.name.clone(),
+            role: role.name().clone(),
             model: crate::fill::PACKAGE.to_owned(),
         })
         .collect();
@@ -39,11 +39,11 @@ fn both_case(
         .iter()
         .flat_map(|protocol| {
             protocol
-                .obligations
-                .compensations
+                .obligations()
+                .compensations()
                 .iter()
                 .map(|template| template.span)
-                .chain(protocol.awaits.iter().map(|awaited| awaited.span))
+                .chain(protocol.awaits().iter().map(|awaited| awaited.span))
         })
         .map(|span| {
             fsl_package::TemporalClockSelection::new(

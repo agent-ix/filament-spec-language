@@ -1574,7 +1574,7 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
     )
     .unwrap();
     let synthesis = &world.package.graph().syntheses()[0];
-    assert_eq!(synthesis.plan().unwrap().shape().receiver_cases.len(), 2);
+    assert_eq!(synthesis.plan().unwrap().shape().receiver_cases().len(), 2);
     let mut rules = SourcePlan::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
     let result = search(
         &system,
@@ -1597,8 +1597,8 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
         .collect();
     assert_eq!(names, ["drain", "drain", "drain"]);
     assert_ne!(
-        rules.operation(&plan.steps[0]).unwrap().declaring,
-        rules.operation(&plan.steps[2]).unwrap().declaring,
+        rules.operation(&plan.steps[0]).unwrap().declaring(),
+        rules.operation(&plan.steps[2]).unwrap().declaring(),
         "the declaring type keeps equal operation basenames distinct"
     );
     let receivers: Vec<_> = plan

@@ -121,12 +121,7 @@ fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget:
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
-        claim: world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(claim)
-            .unwrap_or_else(|| panic!("the claim {claim} checks")),
+        claim: crate::claims::claim_ref(world.package.graph(), claim),
         limits: ExactProbLimits::default(),
     };
     let analysis_request = request;
@@ -150,12 +145,7 @@ fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget:
 
 fn checker(world: &World, claim: &str) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
     world.checker().timed_certificate_route(
-        world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(claim)
-            .unwrap_or_else(|| panic!("the claim {claim} checks")),
+        crate::claims::claim_ref(world.package.graph(), claim),
         ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 16_000_000,
@@ -279,12 +269,7 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
                 simulation,
                 proof_bounds: Vec::new(),
             },
-            claim: world
-                .package
-                .graph()
-                .probabilistic_model()
-                .claim("Overtake")
-                .expect("claim"),
+            claim: crate::claims::claim_ref(world.package.graph(), "Overtake"),
             limits: ExactProbLimits::default(),
         };
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -401,12 +386,7 @@ fn an_unbuilt_route_over_no_initial_state_settles_no_initial_state() {
     );
     // The positive control: with an initial state the route is not built.
     assert_region_not_built(&world, "FairLoop", RegionCause::Fairness);
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("FairLoop")
-        .expect("the claim FairLoop checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "FairLoop");
     let mut simulation = world.request();
     simulation.initial.clear();
     let request = ProductRequest {
@@ -537,12 +517,7 @@ fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
             vec![universe("others"), universe("subs")],
         ),
     ] {
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(name)
-            .unwrap_or_else(|| panic!("the claim {name} checks"));
+        let claim = crate::claims::claim_ref(world.package.graph(), name);
         let mut simulation = world.request();
         let mut input = world.subject_input();
         simulation.universes = universes.clone();
@@ -620,12 +595,7 @@ fn an_unbuilt_on_each_route_settles_its_instancing_outcome_first() {
     );
     // The positive control: with an initial state the route is not built.
     assert_region_not_built(&world, "Each", RegionCause::Fairness);
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Each")
-        .expect("the claim Each checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "Each");
     let settle = |bounded: bool| {
         let mut simulation = world.request();
         simulation.initial.clear();

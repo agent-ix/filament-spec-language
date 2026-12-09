@@ -126,12 +126,7 @@ fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget:
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
-        claim: world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Probe")
-            .expect("the claim checks"),
+        claim: crate::claims::claim_ref(world.package.graph(), "Probe"),
         limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
@@ -426,12 +421,7 @@ fn window_limits() -> fsl_replay::ProbabilityDocumentLimits {
 fn check_window_document(world: &timed_world::World, bytes: &[u8]) -> Result<(), String> {
     let claims = world.package.graph().probabilistic_model().claims();
     let identity = fsl_analyze::analyze::claim_identity(
-        world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Probe")
-            .expect("the claim checks"),
+        crate::claims::claim_ref(world.package.graph(), "Probe"),
     )
     .expect("identity");
     match world

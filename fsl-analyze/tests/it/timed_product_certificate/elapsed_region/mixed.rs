@@ -35,7 +35,7 @@ fn check(
     let identity = claim_identity(
         claims
             .iter()
-            .find(|item| item.name == claim)
+            .find(|item| item.name() == claim)
             .expect("checked claim"),
     )
     .expect("claim identity");
@@ -371,12 +371,7 @@ fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuou
     let bytes = serde_json::to_vec(&doc).expect("document");
     let claims = world.package.graph().probabilistic_model().claims();
     let identity = claim_identity(
-        world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Upper")
-            .expect("claim"),
+        crate::claims::claim_ref(world.package.graph(), "Upper"),
     )
     .expect("claim identity");
     let subject = world.checker();

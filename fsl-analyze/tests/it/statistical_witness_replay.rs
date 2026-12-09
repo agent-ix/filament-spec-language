@@ -110,7 +110,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
     // A seed under which the recomputed attempt step draws `d = 1 ms`, where
     // the record has another `d`.
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
-    let ProbScheduler::Workload(name) = &world.claim("Two").scheduler else {
+    let ProbScheduler::Workload(name) = &world.claim("Two").scheduler() else {
         panic!("a workload claim");
     };
     let evaluator_model =
@@ -414,7 +414,7 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
     let checked = world.claim("Two");
-    let ProbScheduler::Workload(name) = &checked.scheduler else {
+    let ProbScheduler::Workload(name) = &checked.scheduler() else {
         panic!("a workload claim");
     };
     let evaluator_model =

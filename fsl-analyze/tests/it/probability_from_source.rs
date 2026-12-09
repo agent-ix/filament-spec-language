@@ -1300,7 +1300,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     let model_product = ProbabilityProductKey::for_model_state(None, &model_key)
         .expect("the initial model key forms a product key");
     let filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. } =
-        &world.claim("E").activation
+        &world.claim("E").activation()
     else {
         panic!("E is an on-each claim");
     };
@@ -1894,12 +1894,7 @@ fn exact_every_scheduler_from_source() {
 fn exact_fair_scheduler_from_source() {
     reset_exact_work_checkpoints();
     let checked_source = crate::prob_world::World::new(&crate::prob_world::link(FAIR_DELIVER));
-    let claim = checked_source
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("DeliverFair")
-        .expect("the source claim checks");
+    let claim = crate::claims::claim_ref(checked_source.package.graph(), "DeliverFair");
     assert_eq!(claim.scheduler, filament_checked::model::probabilistic::ProbScheduler::Every);
     assert!(!claim.fairness.is_empty(), "the fairness set is checked");
     assert!(

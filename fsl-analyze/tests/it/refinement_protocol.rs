@@ -101,7 +101,7 @@ fn replay_request<'p, 'r>(
 ) -> fsl_replay::RefinementReplayRequest<'p, 'r> {
     native_replay_request(
         world.concrete_request(UNLIMITED),
-        fsl_replay::RefinementRead::name(world.refinement()),
+        fsl_replay::RefinementRead::name(&world.refinement()),
         vec![world.abstract_initial()],
         protocol_binding(),
         cancel,
@@ -148,7 +148,7 @@ fn a_twice_protocol_refinement_holds_uncertified() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -177,7 +177,7 @@ fn a_twice_protocol_refinement_holds_uncertified() {
                 Vec::new(),
             )
             .expect("the concrete input names its package"),
-            refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+            refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
             abstract_initial: vec![world.abstract_initial()].into(),
         },
         &mut output_admission(),
@@ -221,7 +221,7 @@ fn a_one_byte_retention_allowance_stops_a_protocol_refinement_at_its_first_closu
             RefinementCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                refinement: world.refinement(),
+                refinement: &world.refinement(),
                 concrete: ModelSubject {
                     simulation: world.concrete_request(UNLIMITED),
                     proof_bounds: Vec::new(),
@@ -290,7 +290,7 @@ fn a_protocol_refinement_checks_hidden_fairness_state_liveness() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -344,7 +344,7 @@ fn cas_twice_without_peek_holds_weak_abstract_inc_fairness() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -401,7 +401,7 @@ fn a_required_temporal_clause_without_fairness_adds_no_authored_constraint() {
         serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
     );
     let systems = open_protocol_systems(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
@@ -443,7 +443,7 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -525,7 +525,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -548,7 +548,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         panic!("the strengthened assumption is not established");
     };
     let systems = open_protocol_systems(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
@@ -576,7 +576,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let verdict = check_protocol_initial(
-        world.refinement(),
+        &world.refinement(),
         &systems.concrete,
         &systems.abstract_system,
         protocol,
@@ -639,7 +639,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -662,7 +662,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
         panic!("the strengthened assumption is not established");
     };
     let systems = open_protocol_systems(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
@@ -767,7 +767,7 @@ fn protocol_scheduler_fairness_can_imply_a_concrete_assumption() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -867,7 +867,7 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: concrete.clone(),
                 proof_bounds: Vec::new(),
@@ -968,7 +968,7 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
     let native_replay_cancel = Cancel::new();
     let native_replay = native_replay_request(
         concrete,
-        fsl_replay::RefinementRead::name(world.refinement()),
+        fsl_replay::RefinementRead::name(&world.refinement()),
         vec![world.abstract_initial()],
         protocol_binding(),
         &native_replay_cancel,
@@ -1001,7 +1001,7 @@ fn a_protocol_product_limit_stops_assumption_decision_incomplete() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -1080,7 +1080,7 @@ fn required_strong_each_fairness_implies_concrete_weak_whole() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -1122,7 +1122,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -1224,7 +1224,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
             Vec::new(),
         )
         .expect("the concrete input names its package"),
-        refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+        refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
     let replay_cancel = Cancel::new();
@@ -1281,7 +1281,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -1352,7 +1352,7 @@ fn a_satisfied_ensure_does_not_change_the_assumption_relation() {
             RefinementCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                refinement: world.refinement(),
+                refinement: &world.refinement(),
                 concrete: ModelSubject {
                     simulation: world.concrete_request(UNLIMITED),
                     proof_bounds: Vec::new(),
@@ -1372,7 +1372,7 @@ fn a_satisfied_ensure_does_not_change_the_assumption_relation() {
             SafetyOutcome::HoldsUncertified { .. }
         ));
         let systems = open_protocol_systems(
-            world.refinement(),
+            &world.refinement(),
             &world.concrete_request(UNLIMITED),
             world.package(),
             vec![world.abstract_initial()],
@@ -1388,11 +1388,13 @@ fn a_satisfied_ensure_does_not_change_the_assumption_relation() {
             .to_vec();
         let implementation_assumptions: Vec<_> = world
             .refinement()
+            .facts()
             .concrete_operation_fairness()
             .cloned()
             .collect();
         let specification_guarantees: Vec<_> = world
             .refinement()
+            .facts()
             .abstract_operation_fairness()
             .cloned()
             .collect();
@@ -1485,11 +1487,18 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
             "memory flush"
         ]}]),
     );
-    let refinement = checked
-        .graph()
-        .refinements()
-        .first()
-        .expect("the protocol refinement is checked");
+    let refinement = fsl_replay::SourceRefinement::new(
+        checked
+            .graph()
+            .refinements()
+            .first()
+            .expect("the protocol refinement is checked"),
+        checked
+            .graph()
+            .refinement_facts()
+            .first()
+            .expect("the protocol refinement has facts"),
+    );
     let mut snapshots = world.snapshot_provision().clone();
     snapshots.extend(documents.snapshots.clone());
     let mut package_provision = world.package_provision().clone();
@@ -1521,7 +1530,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
     let native_replay_cancel = Cancel::new();
     let native_replay = native_replay_request(
         concrete_request.clone(),
-        fsl_replay::RefinementRead::name(refinement),
+        fsl_replay::RefinementRead::name(&refinement),
         abstract_initial.clone(),
         fsl_replay::AbstractProtocolBinding {
             over: abstract_over.clone(),
@@ -1530,7 +1539,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
         &native_replay_cancel,
     );
     let preopened = open_protocol_systems(
-        refinement,
+        &refinement,
         &concrete_request,
         &checked,
         abstract_initial.clone(),
@@ -1545,7 +1554,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
     let request = RefinementCheckRequest {
         fingerprint: None,
         spill_memory_ceiling_bytes: None,
-        refinement,
+        &refinement,
         concrete,
         abstract_package: &checked,
         abstract_initial: abstract_initial.clone().into(),
@@ -1705,7 +1714,7 @@ fn unknown_fairness_outcome(unknown_at_one: &str) -> (World, fsl_replay::SafetyO
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -1783,7 +1792,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
             Vec::new(),
         )
         .expect("the concrete input names its package"),
-        refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+        refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
     let replay_cancel = Cancel::new();
@@ -1840,7 +1849,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -1937,7 +1946,7 @@ fn an_undetermined_protocol_assumption_has_a_typed_finite_witness() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -2030,7 +2039,7 @@ fn refuted_and_replayed_with(
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -2219,7 +2228,7 @@ fn changed_protocol_refinement_failure_kind_and_position_are_actual_replay_parit
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -2311,7 +2320,7 @@ fn a_stuttering_peek_loop_is_protocol_observable_divergence() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -2389,7 +2398,7 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -2495,7 +2504,7 @@ fn a_refusal_is_permitted_when_one_stable_protocol_candidate_refuses() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -2548,7 +2557,7 @@ fn an_incoming_step_rule_failure_precedes_refusal_at_the_same_state() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -2613,7 +2622,7 @@ fn an_intended_protocol_terminal_mismatch_replays() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -2720,7 +2729,7 @@ fn a_concrete_terminal_success_mismatch_replays() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -2777,7 +2786,7 @@ fn model_abstract_refinements_exclude_protocol_refusal_and_terminal_failures() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -2819,7 +2828,7 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
         serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
     );
     let systems = open_protocol_systems(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
@@ -2834,7 +2843,7 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
-        world.refinement(),
+        &world.refinement(),
         &systems.concrete,
         &systems.abstract_system,
         protocol,
@@ -2879,7 +2888,7 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
             .find(|(identity, _)| identity.operation() == transition)
             .unwrap_or_else(|| panic!("the concrete step {name} is enabled"));
         let result = check_protocol_step(
-            world.refinement(),
+            &world.refinement(),
             &systems.concrete,
             &systems.abstract_system,
             protocol,
@@ -2942,7 +2951,7 @@ fn an_any_row_can_take_a_visible_protocol_transition() {
         serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
     );
     let systems = open_protocol_systems(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
@@ -2957,7 +2966,7 @@ fn an_any_row_can_take_a_visible_protocol_transition() {
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
-        world.refinement(),
+        &world.refinement(),
         &systems.concrete,
         &systems.abstract_system,
         protocol,
@@ -2986,7 +2995,7 @@ fn an_any_row_can_take_a_visible_protocol_transition() {
             .find(|(step, _)| step.operation() == operation)
             .unwrap_or_else(|| panic!("{name} is enabled"));
         let result = check_protocol_step(
-            world.refinement(),
+            &world.refinement(),
             &systems.concrete,
             &systems.abstract_system,
             protocol,
@@ -3038,7 +3047,7 @@ fn a_node_row_matches_the_attempt_identity_and_binder() {
         serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
     );
     let systems = open_protocol_systems(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
@@ -3053,7 +3062,7 @@ fn a_node_row_matches_the_attempt_identity_and_binder() {
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
-        world.refinement(),
+        &world.refinement(),
         &systems.concrete,
         &systems.abstract_system,
         protocol,
@@ -3082,7 +3091,7 @@ fn a_node_row_matches_the_attempt_identity_and_binder() {
             .find(|(step, _)| step.operation() == operation)
             .unwrap_or_else(|| panic!("{name} is enabled"));
         let result = check_protocol_step(
-            world.refinement(),
+            &world.refinement(),
             &systems.concrete,
             &systems.abstract_system,
             protocol,
@@ -3158,7 +3167,7 @@ fn node_row_verdict(
         key: "r".to_owned(),
     };
     let systems = open_protocol_systems(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_request(RING_UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
@@ -3176,7 +3185,7 @@ fn node_row_verdict(
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
-        world.refinement(),
+        &world.refinement(),
         &systems.concrete,
         &systems.abstract_system,
         protocol,
@@ -3198,7 +3207,7 @@ fn node_row_verdict(
         .find(|(transition, _)| transition.operation() == operation)
         .expect("put is enabled");
     let result = check_protocol_step(
-        world.refinement(),
+        &world.refinement(),
         &systems.concrete,
         &systems.abstract_system,
         protocol,
@@ -3279,7 +3288,7 @@ fn the_engine_refuses_a_refinement_over_a_protocol() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -3309,7 +3318,7 @@ fn the_certificate_checker_refuses_a_refinement_over_a_protocol() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: model.refinement(),
+            refinement: &model.refinement(),
             concrete: ModelSubject {
                 simulation: model.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -3339,7 +3348,7 @@ fn the_certificate_checker_refuses_a_refinement_over_a_protocol() {
                 Vec::new(),
             )
             .expect("the concrete input names its package"),
-            refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+            refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
             abstract_initial: vec![world.abstract_initial()].into(),
         },
         &certificate,
@@ -3397,7 +3406,7 @@ fn an_abstract_protocol_side_takes_its_capacity_binding_from_the_request() {
     };
     let open = |capacities: &[CapacityBinding]| {
         open_protocol_systems(
-            world.refinement(),
+            &world.refinement(),
             &world.concrete_request(UNLIMITED),
             world.package(),
             vec![world.abstract_initial()],
@@ -3428,7 +3437,7 @@ fn an_abstract_protocol_side_takes_its_capacity_binding_from_the_request() {
             RefinementCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                refinement: world.refinement(),
+                refinement: &world.refinement(),
                 concrete: ModelSubject {
                     simulation: world.concrete_request(UNLIMITED),
                     proof_bounds: Vec::new(),
@@ -3490,7 +3499,7 @@ fn an_absent_abstract_subject_starts_a_protocol_abstract_side_at_the_mapped_stat
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -3565,7 +3574,7 @@ fn check_forever(
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(crate::refinement_aux::UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -3646,7 +3655,7 @@ fn a_protocol_enabled_class_the_concrete_loop_never_takes_is_hidden_unfair_and_r
         replay_refinement_trace(
             &native_replay_request(
                 unfair.concrete_request(AUX_UNLIMITED),
-                fsl_replay::RefinementRead::name(unfair.refinement()),
+                fsl_replay::RefinementRead::name(&unfair.refinement()),
                 vec![unfair.abstract_initial()],
                 forever_binding(&unit),
                 &filament_exact::Cancel::new(),
@@ -3743,7 +3752,7 @@ fn last_taken(world: &World, systems: &fsl_replay::RefinementSystems<'_>, names:
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
-        world.refinement(),
+        &world.refinement(),
         &systems.concrete,
         &systems.abstract_system,
         protocol,
@@ -3773,7 +3782,7 @@ fn last_taken(world: &World, systems: &fsl_replay::RefinementSystems<'_>, names:
             .find(|(step, _)| step.operation() == operation)
             .unwrap_or_else(|| panic!("{name} is enabled"));
         let result = check_protocol_step(
-            world.refinement(),
+            &world.refinement(),
             &systems.concrete,
             &systems.abstract_system,
             protocol,
@@ -3797,7 +3806,7 @@ fn last_taken(world: &World, systems: &fsl_replay::RefinementSystems<'_>, names:
 /// The abstract protocol systems of `world`, over its counter `c`.
 fn counter_protocol_systems(world: &World) -> fsl_replay::RefinementSystems<'_> {
     open_protocol_systems(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
@@ -4016,6 +4025,7 @@ fn a_failed_compensation_attempt_takes_no_abstract_operation_class() {
 
     let fairness: Vec<_> = world
         .refinement()
+        .facts()
         .abstract_operation_fairness()
         .cloned()
         .collect();
@@ -4040,7 +4050,7 @@ fn a_loop_of_failed_compensation_attempts_reaches_the_hand_set_depth_two_horizon
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -4079,7 +4089,7 @@ fn a_loop_of_failed_compensation_attempts_leaves_the_operation_unfair() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -4134,7 +4144,7 @@ fn protocol_initial_closures_share_the_product_transition_budget() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: concrete,
                 proof_bounds: Vec::new(),

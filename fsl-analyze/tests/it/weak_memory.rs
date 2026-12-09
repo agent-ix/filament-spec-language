@@ -71,13 +71,13 @@ fn the_request_selects_the_model_of_an_outermost_parallel() {
         let resolved = case.subject(selection).memory;
         let governing = resolved.governing(protocol).expect("governs");
         let mut by_name: Vec<(String, MemoryModelName)> = protocol
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
             .filter_map(|control| {
                 governing
-                    .get(&control.node)
-                    .map(|model| (control.name.clone(), *model))
+                    .get(&control.node())
+                    .map(|model| (control.name().clone(), *model))
             })
             .collect();
         by_name.sort();

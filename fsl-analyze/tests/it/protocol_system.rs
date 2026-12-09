@@ -2202,9 +2202,9 @@ fn a_protocol_model_check_is_deterministic() {
                 .checked
                 .graph()
                 .protocol_node_keys("P")
-                .and_then(|keys| keys.binders.iter().find(|key| key.name == "tally"))
+                .and_then(|keys| keys.binders().iter().find(|key| key.name() == "tally"))
                 .expect("the protocol keys its tally binder")
-                .node
+                .node()
                 .clone(),
             path: vec![0],
         }]
@@ -2335,9 +2335,9 @@ fn a_finite_field_record_binder_steps_in_domain_order() {
                 .checked
                 .graph()
                 .protocol_node_keys("P")
-                .and_then(|keys| keys.binders.iter().find(|key| key.name == "e"))
+                .and_then(|keys| keys.binders().iter().find(|key| key.name() == "e"))
                 .expect("the protocol keys its e binder")
-                .node
+                .node()
                 .clone(),
             path: vec![1],
         }]

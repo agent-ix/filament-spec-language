@@ -148,12 +148,7 @@ fn admitted() -> crate::timed_world::World {
 }
 
 fn checked<'w>(world: &'w crate::timed_world::World, name: &str) -> &'w CheckedProbabilisticClaim {
-    world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim(name)
-        .unwrap_or_else(|| panic!("{name} checks"))
+    crate::claims::claim_ref(world.package.graph(), name)
 }
 
 /// FSpec FR-420-AC-20: each claim of FR-254-AC-11, checked from source,
@@ -1014,12 +1009,7 @@ fn wake(still: bool) -> crate::timed_world::World {
 
 /// The `phase = 0` predicate of [`wake`]'s claim.
 fn phase_zero(world: &crate::timed_world::World) -> &CheckedPredicate {
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Clk")
-        .expect("the claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "Clk");
     let ProbForm::Probability {
         event:
             Event::Compare {
