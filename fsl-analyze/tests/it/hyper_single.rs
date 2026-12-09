@@ -84,7 +84,7 @@ fn settle_at_depth(
                 })
                 .collect(),
             claim: (&world.extra.clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,
@@ -1807,7 +1807,7 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                         })
                         .collect(),
                     claim: (&world.extra.clause)
-                        .assembled_occurrence()
+                        .occurrence()
                         .expect("authored claim occurrence")
                         .clone(),
                     position_limit: u64::MAX,
@@ -2003,7 +2003,7 @@ fn with_product<T>(world: &World, read: impl FnOnce(&HyperProduct<'_, '_>) -> T)
     let seams = world.seams();
     let cancel = Cancel::new();
     let instance = instance();
-    let evaluator_clause = world.extra.clause;
+    let evaluator_clause = &world.extra.clause;
     let mut product = HyperProduct::new(HyperInputs {
         systems: vec![&system],
         instance: &instance,

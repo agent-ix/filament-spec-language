@@ -2538,7 +2538,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
                 })
                 .collect(),
             claim: (clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,

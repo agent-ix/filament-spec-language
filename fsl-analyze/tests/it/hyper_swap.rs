@@ -719,7 +719,7 @@ fn a_reduction_whose_row_reads_no_settles_before_any_expansion() {
          match { s.step.Vault::step.i = n.step.Vault::step.i } \
          { always holds(d.l @ s = e.l @ n) }",
     );
-    assert_eq!(power.extra.clause.aliases().len(), 2);
+    assert_eq!(power.extra.clause.identity().aliases().len(), 2);
     assert_eq!(
         not_preserving(power.run_selecting(symmetry())),
         (ReductionKind::Symmetry, HyperForm::Universal)
@@ -1204,7 +1204,7 @@ fn a_projected_clause_is_stored_unreduced() {
     let world = World::busy(Vault::Busy, &IDLE, &aligned(&[]));
     assert_eq!(
         world.extra.clause.form(),
-        Some(&HyperForm::ProjectionAligned)
+        Some(HyperForm::ProjectionAligned)
     );
     assert!(!world.extra.clause.copy_group().classes.is_empty());
     let HyperOutcome::Holds { stats, .. } = run(&world) else {

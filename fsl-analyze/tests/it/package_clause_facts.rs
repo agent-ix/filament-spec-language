@@ -547,7 +547,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
     );
     let world = bare.world().expect("package type environment");
-    let clause = filament_checked::model::temporal::CheckedTemporalClause::of_package_run_form(
+    let (clause, _) = fsl_semantics::source::package_run_clause(
         bare.temporal_clause_run_form_for_use(&claim, &mut budget)
             .expect("admitted aggregate form"),
         world.types(),

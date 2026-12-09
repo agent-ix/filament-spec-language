@@ -719,8 +719,8 @@ fn an_other_clause_settles_unsupported_at_negotiation_with_no_run() {
         (projected, HyperUnsupported::ProjectionOutsideSafety),
     ] {
         let form = world.extra.clause.form().expect("the clause has a form");
-        assert_eq!(form, &HyperForm::Other { reason }, "{}", world.extra.text);
-        let Some(TerminalValue::Unsupported(cause)) = settle_hyper_form(form) else {
+        assert_eq!(form, HyperForm::Other { reason }, "{}", world.extra.text);
+        let Some(TerminalValue::Unsupported(cause)) = settle_hyper_form(&form) else {
             panic!("an HP-4 clause settles unsupported");
         };
         assert_eq!(cause, UnavailabilityCause::UnsupportedHyperForm { reason });
@@ -733,8 +733,8 @@ fn an_other_clause_settles_unsupported_at_negotiation_with_no_run() {
         &STARTS,
         &non_interference(EQUAL_INPUTS),
     );
-    assert_eq!(admitted.extra.clause.form(), Some(&HyperForm::Universal));
-    assert!(settle_hyper_form(admitted.extra.clause.form().expect("a form")).is_none());
+    assert_eq!(admitted.extra.clause.form(), Some(HyperForm::Universal));
+    assert!(settle_hyper_form(&admitted.extra.clause.form().expect("a form")).is_none());
 }
 
 /// FR-396-AC-2: the HP-4 request goes through fsl-route, whose typed

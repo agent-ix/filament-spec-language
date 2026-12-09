@@ -1384,7 +1384,7 @@ impl Library {
                         })
                         .collect(),
                     claim: (&self.package.graph().hyper_clauses()[0])
-                        .assembled_occurrence()
+                        .occurrence()
                         .expect("authored claim occurrence")
                         .clone(),
                     position_limit: u64::MAX,

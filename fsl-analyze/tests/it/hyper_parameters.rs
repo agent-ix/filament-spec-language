@@ -29,6 +29,7 @@ fn the_adr_clauses_check_with_their_aliases_instances_and_match_conjuncts() {
     );
     let clause = &world.extra.clause;
     let aliases: Vec<&str> = clause
+        .identity()
         .aliases()
         .iter()
         .map(|alias| alias.as_str())
@@ -39,9 +40,9 @@ fn the_adr_clauses_check_with_their_aliases_instances_and_match_conjuncts() {
         .iter()
         .map(|quantifier| {
             (
-                quantifier.kind,
-                quantifier.variable.as_str(),
-                quantifier.alias.as_str(),
+                quantifier.kind(),
+                quantifier.variable(),
+                quantifier.model_alias(),
             )
         })
         .collect();
@@ -56,14 +57,14 @@ fn the_adr_clauses_check_with_their_aliases_instances_and_match_conjuncts() {
         panic!("one object parameter");
     };
     assert_eq!(
-        (parameter.name.as_str(), parameter.alias.as_str()),
+        (parameter.name(), parameter.alias()),
         ("v", "V")
     );
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     assert_eq!(
         system
             .instances(&filament_exact::ValueType::Reference(
-                parameter.object.clone()
+                parameter.object().clone()
             ))
             .expect("the vaults have a universe"),
         [ModelInstance {
@@ -96,7 +97,7 @@ fn the_adr_clauses_check_with_their_aliases_instances_and_match_conjuncts() {
         Some(Ok(CheckedHyper::Behaviours(clause))) => *clause,
         other => panic!("the power comparison checks: {other:?}"),
     };
-    let aliases: Vec<&str> = power.aliases().iter().map(|alias| alias.as_str()).collect();
+    let aliases: Vec<&str> = power.0.identity().aliases().iter().map(|alias| alias.as_str()).collect();
     assert_eq!(aliases, ["S", "N"]);
 
     let world = World::new(Vault::Secure, false, &STARTS, &opaque(""));
