@@ -71,6 +71,56 @@ fn each_string_typed_error_is_reported_at_its_line() {
 
 #[test]
 #[trace("TC-3305", "FR-1066-AC-2")]
+fn string_errors_in_nested_modules_are_reported_where_they_are() {
+    const BAD: &str = "\nfn f() -> Result<(), String> {}";
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "src/lib.rs",
+        "mod child;\n#[path = \"elsewhere/moved.rs\"] mod moved;\nmod inline {\n    \
+         fn f() -> Result<(), String> {}\n    mod deeper;\n}",
+    );
+    write(dir.path(), "src/child.rs", BAD);
+    write(dir.path(), "src/elsewhere/moved.rs", BAD);
+    write(dir.path(), "src/inline/deeper.rs", BAD);
+    let member = Member {
+        name: "subject".to_owned(),
+        roots: vec![dir.path().join("src/lib.rs")],
+    };
+    let found: Vec<_> = scan(dir.path(), &policy("F"), &[member])
+        .unwrap()
+        .findings
+        .into_iter()
+        .map(|finding| (finding.file, finding.line))
+        .collect();
+    let expected = [
+        ("src/child.rs", 2),
+        ("src/elsewhere/moved.rs", 2),
+        ("src/inline/deeper.rs", 2),
+        ("src/lib.rs", 4),
+    ]
+    .map(|(file, line)| (file.to_owned(), line));
+    assert_eq!(found, expected);
+}
+
+#[test]
+#[trace("TC-3305", "FR-1066-AC-3")]
+fn a_type_past_the_alias_limit_fails_the_scan() {
+    let chain = |length: usize| {
+        let mut source: String = (0..length)
+            .map(|index| format!("type A{index} = A{};\n", index + 1))
+            .collect();
+        source.push_str(&format!(
+            "type A{length} = String;\nfn f() -> Result<(), A0> {{}}\n"
+        ));
+        source
+    };
+    assert!(!findings(&chain(8)).is_empty());
+    assert!(scan_as("subject", "F", &chain(70)).is_err());
+}
+
+#[test]
+#[trace("TC-3305", "FR-1066-AC-2")]
 fn other_uses_of_a_string_are_accepted() {
     for source in [
         "fn f() -> Result<String, Refusal> {}",

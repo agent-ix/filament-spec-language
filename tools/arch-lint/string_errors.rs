@@ -13,8 +13,9 @@
 //! use's arguments are substituted, and an `Error` or `Err` associated type.
 //!
 //! **Known limits.** Macro bodies are not read, an alias declared in another
-//! crate is not resolved, aliases are matched by name within a crate, and a
-//! named type that wraps a string is not judged.
+//! crate is not resolved, aliases are matched by name within a crate, a
+//! named type that wraps a string is not judged, and a module path given by
+//! `#[cfg_attr(…, path = …)]` is not followed.
 
 use std::{
     collections::BTreeMap,
@@ -25,6 +26,7 @@ use std::{
     rc::Rc,
 };
 
+use filament_walk::{walk, Children, Walk};
 use ix_trace_rs::implements;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
@@ -60,7 +62,7 @@ const OTHER_LAYERS: [&str; 3] = ["repository-tool", "acceptance-support", "test-
 /// Wrappers that leave a string a string.
 const CONTAINERS: [&str; 6] = ["Option", "Vec", "Box", "Rc", "Arc", "Cow"];
 
-/// How many alias substitutions one type may take before it is left alone.
+/// How many alias substitutions one type may take before the scan fails.
 const ALIAS_STEPS: usize = 64;
 
 /// A workspace package and the roots of its library and binary targets.
@@ -380,95 +382,177 @@ impl Resolver<'_> {
 
     /// Whether `ty` under `bindings` is a string, directly or inside a
     /// wrapper.
-    fn is_string(&self, ty: &syn::Type, bindings: &Rc<Bindings>) -> bool {
-        let mut pending = vec![(ty.clone(), Rc::clone(bindings))];
-        let mut steps = 0;
-        while let Some((ty, bindings)) = pending.pop() {
-            match ty {
-                syn::Type::Reference(inner) => pending.push((*inner.elem, bindings)),
-                syn::Type::Paren(inner) => pending.push((*inner.elem, bindings)),
-                syn::Type::Group(inner) => pending.push((*inner.elem, bindings)),
-                syn::Type::Array(inner) => pending.push((*inner.elem, bindings)),
-                syn::Type::Slice(inner) => pending.push((*inner.elem, bindings)),
-                syn::Type::Tuple(tuple) => pending.extend(
-                    tuple
-                        .elems
-                        .into_iter()
-                        .map(|element| (element, Rc::clone(&bindings))),
-                ),
-                syn::Type::Path(path) => {
-                    let Some(last) = path.path.segments.last() else {
-                        continue;
-                    };
-                    let arguments = type_arguments(last);
-                    if path.path.segments.len() == 1 && arguments.is_empty() {
-                        if let Some((bound, outer)) = bindings.0.get(&last.ident.to_string()) {
-                            pending.push((bound.clone(), Rc::clone(outer)));
-                            continue;
+    #[implements("FR-356-AC-10")]
+    fn is_string(
+        &self,
+        ty: &syn::Type,
+        bindings: &Rc<Bindings>,
+    ) -> std::result::Result<bool, AliasLimit> {
+        let mut types = Types {
+            resolver: self,
+            steps: 0,
+        };
+        match walk(&mut types, (ty.clone(), Rc::clone(bindings))) {
+            ControlFlow::Continue(()) => Ok(false),
+            ControlFlow::Break(Ending::Found) => Ok(true),
+            ControlFlow::Break(Ending::Limit) => Err(AliasLimit),
+        }
+    }
+
+    /// Whether `segment` of `path`, with its type arguments, is a `Result`
+    /// whose error type is a string.
+    #[implements("FR-1066-AC-2", "FR-356-AC-10")]
+    fn has_string_error(
+        &self,
+        path: &syn::Path,
+        segment: &syn::PathSegment,
+    ) -> std::result::Result<bool, AliasLimit> {
+        let mut results = Results {
+            resolver: self,
+            steps: 0,
+        };
+        let root = (path.clone(), segment.clone(), Rc::<Bindings>::default());
+        match walk(&mut results, root) {
+            ControlFlow::Continue(()) => Ok(false),
+            ControlFlow::Break(Ending::Found) => Ok(true),
+            ControlFlow::Break(Ending::Limit) => Err(AliasLimit),
+        }
+    }
+}
+
+/// A type that takes more than [`ALIAS_STEPS`] alias substitutions: it is
+/// not known to be clean.
+struct AliasLimit;
+
+/// Why a walk over a type ended early.
+enum Ending {
+    /// A string error type was reached.
+    Found,
+    /// The alias substitutions ran out.
+    Limit,
+}
+
+/// The walk over the parts of one type that may hold a string.
+struct Types<'r, 'a> {
+    resolver: &'r Resolver<'a>,
+    steps: usize,
+}
+
+impl Walk for Types<'_, '_> {
+    type Node = (syn::Type, Rc<Bindings>);
+    type Frame = ();
+    type Stop = Ending;
+
+    fn enter(
+        &mut self,
+        (ty, bindings): Self::Node,
+        children: &mut Children<'_, Self::Node>,
+    ) -> ControlFlow<Ending> {
+        match ty {
+            syn::Type::Reference(inner) => children.push((*inner.elem, bindings)),
+            syn::Type::Paren(inner) => children.push((*inner.elem, bindings)),
+            syn::Type::Group(inner) => children.push((*inner.elem, bindings)),
+            syn::Type::Array(inner) => children.push((*inner.elem, bindings)),
+            syn::Type::Slice(inner) => children.push((*inner.elem, bindings)),
+            syn::Type::Tuple(tuple) => children.extend(
+                tuple
+                    .elems
+                    .into_iter()
+                    .map(|element| (element, Rc::clone(&bindings))),
+            ),
+            syn::Type::Path(path) => {
+                let Some(last) = path.path.segments.last() else {
+                    return ControlFlow::Continue(());
+                };
+                let arguments = type_arguments(last);
+                if path.path.segments.len() == 1 && arguments.is_empty() {
+                    if let Some((bound, outer)) = bindings.0.get(&last.ident.to_string()) {
+                        children.push((bound.clone(), Rc::clone(outer)));
+                        return ControlFlow::Continue(());
+                    }
+                }
+                let name = self.resolver.name(last);
+                if name == "String" || name == "str" {
+                    return ControlFlow::Break(Ending::Found);
+                }
+                if CONTAINERS.contains(&name.as_str()) {
+                    children.extend(
+                        arguments
+                            .into_iter()
+                            .map(|argument| (argument, Rc::clone(&bindings))),
+                    );
+                } else if !from_the_standard_library(&path.path) {
+                    for alias in self.resolver.aliases(&name, arguments.len()) {
+                        if self.steps >= ALIAS_STEPS {
+                            return ControlFlow::Break(Ending::Limit);
                         }
-                    }
-                    let name = self.name(last);
-                    if name == "String" || name == "str" {
-                        return true;
-                    }
-                    if CONTAINERS.contains(&name.as_str()) {
-                        pending.extend(
-                            arguments
-                                .into_iter()
-                                .map(|argument| (argument, Rc::clone(&bindings))),
-                        );
-                        continue;
-                    }
-                    if from_the_standard_library(&path.path) || steps >= ALIAS_STEPS {
-                        continue;
-                    }
-                    for alias in self.aliases(&name, arguments.len()) {
-                        steps += 1;
-                        pending.push((
+                        self.steps += 1;
+                        children.push((
                             alias.body.clone(),
                             Bindings::of(alias, &arguments, &bindings),
                         ));
                     }
                 }
-                _ => {}
             }
+            _ => {}
         }
-        false
+        ControlFlow::Continue(())
     }
 
-    /// Whether `segment` of `path`, with its type arguments, is a `Result`
-    /// whose error type is a string.
-    #[implements("FR-1066-AC-2")]
-    fn has_string_error(&self, path: &syn::Path, segment: &syn::PathSegment) -> bool {
-        let mut pending = vec![(path.clone(), segment.clone(), Rc::<Bindings>::default())];
-        let mut steps = 0;
-        while let Some((path, segment, bindings)) = pending.pop() {
-            let name = self.name(&segment);
-            let arguments = type_arguments(&segment);
-            if name == "Result" && arguments.len() == 2 {
-                if self.is_string(&arguments[1], &bindings) {
-                    return true;
-                }
-                continue;
+    fn exit(&mut self, (): ()) -> ControlFlow<Ending> {
+        ControlFlow::Continue(())
+    }
+}
+
+/// The walk from one path segment through the `Result` aliases it names.
+struct Results<'r, 'a> {
+    resolver: &'r Resolver<'a>,
+    steps: usize,
+}
+
+impl Walk for Results<'_, '_> {
+    type Node = (syn::Path, syn::PathSegment, Rc<Bindings>);
+    type Frame = ();
+    type Stop = Ending;
+
+    fn enter(
+        &mut self,
+        (path, segment, bindings): Self::Node,
+        children: &mut Children<'_, Self::Node>,
+    ) -> ControlFlow<Ending> {
+        let name = self.resolver.name(&segment);
+        let arguments = type_arguments(&segment);
+        if let ("Result", [_, error]) = (name.as_str(), arguments.as_slice()) {
+            return match self.resolver.is_string(error, &bindings) {
+                Ok(false) => ControlFlow::Continue(()),
+                Ok(true) => ControlFlow::Break(Ending::Found),
+                Err(AliasLimit) => ControlFlow::Break(Ending::Limit),
+            };
+        }
+        if from_the_standard_library(&path) {
+            return ControlFlow::Continue(());
+        }
+        for alias in self.resolver.aliases(&name, arguments.len()) {
+            if self.steps >= ALIAS_STEPS {
+                return ControlFlow::Break(Ending::Limit);
             }
-            if from_the_standard_library(&path) || steps >= ALIAS_STEPS {
+            self.steps += 1;
+            let syn::Type::Path(body) = &alias.body else {
                 continue;
-            }
-            for alias in self.aliases(&name, arguments.len()) {
-                steps += 1;
-                let syn::Type::Path(body) = &alias.body else {
-                    continue;
-                };
-                if let Some(last) = body.path.segments.last() {
-                    pending.push((
-                        body.path.clone(),
-                        last.clone(),
-                        Bindings::of(alias, &arguments, &bindings),
-                    ));
-                }
+            };
+            if let Some(last) = body.path.segments.last() {
+                children.push((
+                    body.path.clone(),
+                    last.clone(),
+                    Bindings::of(alias, &arguments, &bindings),
+                ));
             }
         }
-        false
+        ControlFlow::Continue(())
+    }
+
+    fn exit(&mut self, (): ()) -> ControlFlow<Ending> {
+        ControlFlow::Continue(())
     }
 }
 
@@ -495,6 +579,8 @@ fn item_attributes(item: &syn::Item) -> Option<&[syn::Attribute]> {
 struct Errors<'a> {
     resolver: Resolver<'a>,
     findings: &'a mut Vec<Finding>,
+    /// The first type whose aliases ran past [`ALIAS_STEPS`].
+    unread: &'a mut Option<String>,
 }
 
 impl Errors<'_> {
@@ -508,9 +594,34 @@ impl Errors<'_> {
         });
     }
 
+    /// Report `written` when it was read as a string error, or record that
+    /// it could not be read.
+    fn judge(
+        &mut self,
+        read: std::result::Result<bool, AliasLimit>,
+        span: proc_macro2::Span,
+        written: &impl quote::ToTokens,
+    ) {
+        match read {
+            Ok(false) => {}
+            Ok(true) => self.report(span, written),
+            Err(AliasLimit) => {
+                let file = &self.resolver.package.sources[self.resolver.source].name;
+                self.unread.get_or_insert_with(|| {
+                    format!(
+                        "{file}:{}: more than {ALIAS_STEPS} alias substitutions in `{}`",
+                        span.start().line,
+                        written.to_token_stream()
+                    )
+                });
+            }
+        }
+    }
+
     fn associated(&mut self, name: &syn::Ident, ty: &syn::Type) {
-        if (name == "Error" || name == "Err") && self.resolver.is_string(ty, &Rc::default()) {
-            self.report(ty.span(), ty);
+        if name == "Error" || name == "Err" {
+            let read = self.resolver.is_string(ty, &Rc::default());
+            self.judge(read, ty.span(), ty);
         }
     }
 }
@@ -582,10 +693,9 @@ impl<'ast> Visit<'ast> for Errors<'_> {
 
     fn visit_path(&mut self, path: &'ast syn::Path) {
         for segment in &path.segments {
-            if matches!(segment.arguments, syn::PathArguments::AngleBracketed(_))
-                && self.resolver.has_string_error(path, segment)
-            {
-                self.report(segment.span(), segment);
+            if matches!(segment.arguments, syn::PathArguments::AngleBracketed(_)) {
+                let read = self.resolver.has_string_error(path, segment);
+                self.judge(read, segment.span(), segment);
             }
         }
         syn::visit::visit_path(self, path);
@@ -598,10 +708,12 @@ impl<'ast> Visit<'ast> for Errors<'_> {
 /// # Errors
 ///
 /// A member without a policy row or with an unknown layer, an unreadable or
-/// unparsable source, an unresolved module, and a scan that reads no file.
+/// unparsable source, an unresolved module, a type past the alias limit, and
+/// a scan that reads no file.
 #[implements("FR-1066-AC-1", "FR-1066-AC-3")]
 pub fn scan(root: &Path, policy: &Policy, members: &[Member]) -> Result<Scan> {
     let mut scan = Scan::default();
+    let mut unread = None;
     for member in members {
         let layer = policy.layer(&member.name).ok_or_else(|| {
             fail(format!(
@@ -641,9 +753,13 @@ pub fn scan(root: &Path, policy: &Policy, members: &[Member]) -> Result<Scan> {
                     source: *source,
                 },
                 findings: &mut scan.findings,
+                unread: &mut unread,
             }
             .visit_item(item);
         }
+    }
+    if let Some(unread) = unread {
+        return Err(fail(unread));
     }
     if scan.files == 0 {
         return Err(fail("no production source file was read"));

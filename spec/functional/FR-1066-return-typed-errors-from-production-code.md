@@ -44,7 +44,8 @@ the value of an `Error` or `Err` associated type in an `impl`. A string type is
 of the same crate are resolved.
 
 The check does not read inside macro bodies, does not resolve an alias declared
-in another crate, and does not judge a named type that wraps a string.
+in another crate, does not judge a named type that wraps a string, and does not
+follow a module path given by `#[cfg_attr(…, path = …)]`.
 
 ## Acceptance Criteria
 
@@ -52,7 +53,7 @@ in another crate, and does not judge a named type that wraps a string.
 | --- | --- | --- |
 | FR-1066-AC-1 | Run over this workspace, the check scans the production packages the layering policy names and reports no string-typed error. | Test (TC-3305) |
 | FR-1066-AC-2 | The check reports `String`, `&str`, `Box<str>`, `Cow<str>`, a tuple or `Option` holding a string, a renamed or aliased string, a `Result` alias that fixes a string or puts the error first, an `Error` or `Err` associated type, a `dyn Fn` return type, a turbofish and code under `cfg(not(test))`. It accepts a string success value, a named error holding strings, a generic alias whose error is a named wrapper, `fmt::Result`, text in comments and literals, test-only and `test-support` items, and the targets and packages outside production. | Test (TC-3305) |
-| FR-1066-AC-3 | An unreadable or unparsable source, an unresolved `mod` file or `#[path]` target, a scan that reads no production file, a workspace package without a policy row and a layer the check does not know each fail the check; none gives a clean result. | Test (TC-3305) |
+| FR-1066-AC-3 | An unreadable or unparsable source, an unresolved `mod` file or `#[path]` target, a scan that reads no production file, a workspace package without a policy row, a layer the check does not know and a type that takes more than 64 alias substitutions each fail the check; none gives a clean result. | Test (TC-3305) |
 
 ## Dependencies
 

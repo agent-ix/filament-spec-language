@@ -58,56 +58,60 @@ pub fn is_test_atom(atom: &syn::Meta) -> bool {
     matches!(atom, syn::Meta::Path(path) if path.is_ident("test"))
 }
 
+/// The `cfg` predicate walk of [`cfg_implies`]: one value per finished
+/// member, joined where its `all` or `any` closes.
+struct Implies<F> {
+    atom: F,
+    values: Vec<bool>,
+}
+
+impl<F: Fn(&syn::Meta) -> bool> Walk for Implies<F> {
+    type Node = syn::Meta;
+    /// For `all` (`true`) or `any`, where its members' values start.
+    type Frame = Option<(bool, usize)>;
+    type Stop = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        meta: syn::Meta,
+        children: &mut Children<'_, syn::Meta>,
+    ) -> ControlFlow<Self::Stop, Self::Frame> {
+        if let syn::Meta::List(list) = &meta {
+            let all = list.path.is_ident("all");
+            if all || list.path.is_ident("any") {
+                children.extend(meta_members(&list.tokens).unwrap_or_default());
+                return ControlFlow::Continue(Some((all, self.values.len())));
+            }
+        }
+        self.values.push((self.atom)(&meta));
+        ControlFlow::Continue(None)
+    }
+
+    fn exit(&mut self, junction: Self::Frame) -> ControlFlow<Self::Stop> {
+        if let Some((all, start)) = junction {
+            let members = self.values.split_off(start.min(self.values.len()));
+            self.values.push(if all {
+                members.contains(&true)
+            } else {
+                !members.is_empty() && !members.contains(&false)
+            });
+        }
+        ControlFlow::Continue(())
+    }
+}
+
 /// Whether the `cfg` predicate holds only where an atom `atom` admits holds:
 /// such an atom, an `all` with one that implies it, or a non-empty `any`
 /// whose members all do.
 #[implements("FR-356-AC-10")]
 #[must_use]
 pub fn cfg_implies(predicate: &syn::Meta, atom: impl Fn(&syn::Meta) -> bool) -> bool {
-    use syn::punctuated::Punctuated;
-    // `Some(true)` for `all`, `Some(false)` for `any`.
-    let junction = |list: &syn::MetaList| {
-        if list.path.is_ident("all") {
-            Some(true)
-        } else {
-            list.path.is_ident("any").then_some(false)
-        }
+    let mut implies = Implies {
+        atom,
+        values: Vec::new(),
     };
-    enum Task {
-        Read(Box<syn::Meta>),
-        Join(bool, usize),
-    }
-    let read = |meta: syn::Meta| Task::Read(Box::new(meta));
-    let mut tasks = vec![read(predicate.clone())];
-    let mut values = Vec::new();
-    while let Some(task) = tasks.pop() {
-        match task {
-            Task::Read(meta) => {
-                let syn::Meta::List(list) = &*meta else {
-                    values.push(atom(&meta));
-                    continue;
-                };
-                let Some(all) = junction(list) else {
-                    values.push(atom(&meta));
-                    continue;
-                };
-                let members = list
-                    .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
-                    .unwrap_or_default();
-                tasks.push(Task::Join(all, members.len()));
-                tasks.extend(members.into_iter().map(read));
-            }
-            Task::Join(all, count) => {
-                let members = values.split_off(values.len().saturating_sub(count));
-                values.push(if all {
-                    members.contains(&true)
-                } else {
-                    !members.is_empty() && !members.contains(&false)
-                });
-            }
-        }
-    }
-    values.pop().unwrap_or(false)
+    let ControlFlow::Continue(()) = walk(&mut implies, predicate.clone());
+    implies.values.pop().unwrap_or(false)
 }
 
 /// What one leaf of a `use` tree binds.
@@ -729,6 +733,21 @@ mod tests {
             });
         }
         tree
+    }
+
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn cfg_implies_walks_a_100000_deep_predicate_on_a_small_stack() {
+        let found = on_stack(512 * 1024, || {
+            let source = format!("{}test{}", "all(".repeat(DEEP), ")".repeat(DEEP));
+            let stream = TokenStream::from_str(&source).expect("lex the nested predicate");
+            let predicate = meta_members(&stream).expect("one member").remove(0);
+            (
+                cfg_implies(&predicate, is_test_atom),
+                cfg_implies(&predicate, |_| false),
+            )
+        });
+        assert_eq!(found, (true, false));
     }
 
     #[test]
