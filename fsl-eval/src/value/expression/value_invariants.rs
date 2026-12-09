@@ -19,7 +19,7 @@ use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::runtime_value_path::{
     runtime_value_path_cmp_with_funding, RuntimeValuePathCompareFailure,
 };
-use fsl_package::{BarePackage, CheckedPackage};
+use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     AdmittedObservations, Observation, SelfKind, ValueInvariantObservations,
@@ -523,21 +523,19 @@ pub(crate) fn evaluate_selection(
 #[implements("FR-366-AC-4", "FR-940-AC-65")]
 #[implements("FSpec-FR-331-AC-87")]
 pub(super) fn evaluate_selection_over_package(
-    package: &BarePackage<'_>,
     world: &fsl_package::BareWorld,
     invariants: &[fsl_package::BareTypeInvariant],
     observations: &ValueInvariantObservations,
     meter: &mut Meter,
     owner: &mut OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
-    over_package(package, world, invariants, meter, owner, |types| {
+    over_package(world, invariants, meter, owner, |types| {
         collect_selection(types, observations)
     })
 }
 
 #[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
 fn over_package<'o>(
-    package: &BarePackage<'_>,
     world: &fsl_package::BareWorld,
     invariants: &[fsl_package::BareTypeInvariant],
     meter: &mut Meter,

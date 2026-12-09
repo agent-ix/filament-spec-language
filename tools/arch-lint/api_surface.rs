@@ -805,6 +805,7 @@ fn scan_file(
 /// an alias of it and whose second is the module, a glob import of the
 /// crate, or (for macro arguments `syn` does not parse) a `crate::module`
 /// token run.
+#[expect(clippy::arc_with_non_send_sync, reason = "cached syntax trees are clone-shared among single-threaded source guards")]
 fn forbidden_module_lines(
     path: &Path,
     text: &str,
@@ -946,6 +947,7 @@ impl<'ast> Visit<'ast> for ModuleReferences<'_> {
 /// excludes `#[cfg(test)]` items; and resolves each site's enclosing function.
 /// Tags each site the same way [`scan_file`] does (`forbidden_patterns` vs.
 /// `call_patterns`).
+#[expect(clippy::arc_with_non_send_sync, reason = "cached syntax trees are clone-shared among single-threaded source guards")]
 fn scan_shipped_file(
     path: &Path,
     crate_src: &str,
@@ -1166,6 +1168,7 @@ impl<'ast> Visit<'ast> for ConstructorReferences<'_> {
 /// it, is test-only even though the file itself carries no `#[cfg(test)]`.
 /// A declaration with a `#[path]` attribute is not resolved, so its file is
 /// still scanned.
+#[expect(clippy::arc_with_non_send_sync, reason = "cached syntax trees are clone-shared among single-threaded source guards")]
 pub(crate) fn cfg_test_module_declarations(
     modules: &[(PathBuf, String)],
 ) -> Result<BTreeSet<String>> {
@@ -1416,6 +1419,7 @@ fn collect_spine_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()>
 ///
 /// `fsl_replay_src` is the `fsl-replay` crate's `src/` directory. Returns
 /// one finding per offending public item, `"<file>: <description>"`.
+#[expect(clippy::arc_with_non_send_sync, reason = "cached syntax trees are clone-shared among single-threaded source guards")]
 pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<Vec<String>> {
     // FR-100-AC-8: a `fsl_eval` path is named either literally
     // (`fsl_eval::value::QualifiedName`) or through a local name a `use` import
@@ -1479,7 +1483,7 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
     // doc above).
     fn use_aliases(file: &syn::File) -> std::collections::HashSet<String> {
         #[implements("FR-356-AC-10")]
-        fn walk(tree: &syn::UseTree, out: &mut std::collections::HashSet<String>) {
+    fn walk(tree: &syn::UseTree, out: &mut std::collections::HashSet<String>) {
             for leaf in walk::use_leaves(tree) {
                 if !leaf.prefix.iter().any(|segment| *segment == "fsl_eval") {
                     continue;

@@ -637,7 +637,8 @@ fn unknown_members_are_classified_by_name_at_every_level() {
         edit(&mut document);
         hold(vec![extension("ext.a", &[], &document)], &["ext.a"]).unwrap_err()
     };
-    let cases: [(&str, &dyn Fn(&mut Value)); 4] = [
+    type ExtensionCase<'a> = (&'a str, &'a dyn Fn(&mut Value));
+    let cases: [ExtensionCase<'_>; 4] = [
         ("production", &|d| {
             d["grammar_schema"]["productions"][0]["surprise"] = json!(1)
         }),

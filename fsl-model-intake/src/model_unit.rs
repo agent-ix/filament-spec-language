@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-710: compile an FSL model unit to its FR-154 domain-package document.
+#![expect(clippy::result_large_err, reason = "ModelRefusal retains declaration-key context on the cold typed-refusal path")]
 
 use fsl_forms::cst::{
     self, CompleteCause, CompleteCode, CompleteDiagnostic, FormsSource, ParserContext,

@@ -126,6 +126,9 @@ pub trait DiagnosticPreparationBudget: IntegerDecimalBudget {
     /// # Errors
     /// Original native construction/allocation failure or the unchanged caller
     /// marker; the implementation retains its first exact typed stop.
+    // This callback shape is deliberately explicit to preserve the public API
+    // while exposing both the allocation permit and typed constructor failure.
+    #[allow(clippy::type_complexity)]
     fn construct_node_input(
         &mut self,
         build: &mut dyn FnMut(

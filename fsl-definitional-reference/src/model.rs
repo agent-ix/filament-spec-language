@@ -571,8 +571,6 @@ fn formula_holds(
 #[cfg(test)]
 mod tests {
     use super::{can_reach_target, has_exactly_one_path};
-    use ix_trace_rs::trace;
-
     fn graph(rows: &[&[usize]]) -> Vec<Vec<(usize, usize)>> {
         rows.iter()
             .map(|row| row.iter().copied().enumerate().collect())

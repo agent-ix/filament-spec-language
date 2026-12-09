@@ -390,9 +390,7 @@ fn causes(declarations: &str) -> Vec<crate::check::CheckCause> {
         unit,
         vec![obligation_model()],
         Vec::new(),
-    )
-    .ok()
-    .expect("assembles");
+    ).expect("assembles");
     assembled
         .check(
             CheckMode::Linked,

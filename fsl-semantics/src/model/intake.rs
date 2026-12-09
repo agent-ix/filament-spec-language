@@ -632,7 +632,7 @@ pub fn admit(
         return Err(input_bytes_exceeded(limits.input_bytes, length));
     }
     document.check_collection_maxima(limits.sequence_maximum)?;
-    let actual_identity = declared_member(&document, "identity");
+    let actual_identity = declared_member(document, "identity");
     if actual_identity != identity {
         return Err(ModelRefusal {
             code: Code::InvalidModelBinding,
@@ -6283,8 +6283,7 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
                 origin: node.get("origin").cloned().unwrap_or(Value::Null),
                 path: at
                     .trim_start_matches('$')
-                    .replace('.', "/")
-                    .replace('[', "/")
+                    .replace(['.', '['], "/")
                     .replace(']', "")
                     .parse()
                     .expect("a generated JSON pointer is valid"),
@@ -6302,9 +6301,7 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
     let clauses = nested_identities(document, "clauses");
     let meanings = meaning_index(document).ok();
     let is_state_machine_member = |reference: &str| -> Option<bool> {
-        let Some((owner, _)) = reference.rsplit_once('/') else {
-            return None;
-        };
+        let (owner, _) = reference.rsplit_once('/')?;
         let kind = document
             .get("types")
             .and_then(Value::as_array)

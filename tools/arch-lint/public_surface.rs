@@ -1108,11 +1108,7 @@ impl UseVisitor<'_> {
                 glob: false,
             }
         };
-        let rest = if self.local_aliases.contains_key(first) {
-            &segments[1..]
-        } else {
-            &segments[1..]
-        };
+        let rest = &segments[1..];
         reference.path.extend(rest.iter().cloned());
         reference.glob = false;
         Some(reference)

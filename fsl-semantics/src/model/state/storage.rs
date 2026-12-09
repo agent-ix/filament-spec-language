@@ -39,6 +39,10 @@ pub trait StateStorageSink {
     /// use their native element size. No allocator capacity is supplied as LEN.
     fn entries(&mut self, len: usize, entry_bytes: usize) -> Result<(), Self::Error>;
     /// Borrow an actual owned string, without converting its capacity to LEN.
+    #[expect(
+        clippy::ptr_arg,
+        reason = "the storage accounting route reads the original String capacity"
+    )]
     fn owned_text(&mut self, text: &String) -> Result<(), Self::Error>;
     /// Admission/cancellation before acquisition and every native next.
     fn visit(&mut self) -> Result<(), Self::Error>;

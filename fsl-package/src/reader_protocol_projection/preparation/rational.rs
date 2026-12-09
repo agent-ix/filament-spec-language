@@ -85,7 +85,7 @@ fn stop(record: filament_exact::Incomplete, meter: &Meter) -> DiagnosticStop {
         Some(source) => DiagnosticStop::Budget(BudgetStop::Cancelled(source)),
         None => DiagnosticStop::KernelAccounting {
             configured_limit: diagnostic_configured_limit(meter, &record),
-            record,
+            record: Box::new(record),
         },
     }
 }

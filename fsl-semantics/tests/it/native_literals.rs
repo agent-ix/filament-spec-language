@@ -81,10 +81,6 @@ fn refused(declarations: &str) -> SemanticCheckRefusal {
     refusals.remove(0)
 }
 
-fn mismatch() -> CheckCause {
-    CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-}
-
 /// The literal nodes of `all` with `kind`, as `(node, printed value)`.
 fn literals<'a>(all: &[&'a SemanticNode], kind: &str) -> Vec<(&'a SemanticNode, String)> {
     all.iter()

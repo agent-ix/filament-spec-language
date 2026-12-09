@@ -75,7 +75,7 @@ impl PlaceIdentity {
         bytes
             .try_reserve_exact(decoded)
             .map_err(|_| PopulationProjectionError::Allocation { requested: decoded })?;
-        for pair in component.as_bytes().chunks_exact(2) {
+        for pair in component.as_bytes().as_chunks::<2>().0 {
             budget
                 .work(2)
                 .map_err(|_| PopulationProjectionError::Denied)?;

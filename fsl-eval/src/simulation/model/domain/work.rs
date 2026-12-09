@@ -16,6 +16,7 @@ macro_rules! domain_result {
         Ok($value)
     };
 }
+#[expect(unused_macros, reason = "shared implementation macro is consumed by sibling domain modules during test compilation")]
 macro_rules! domain_call {
     (plain, $before:ident, $plain:path, $funded:path, [$($argument:expr),*]) => {
         $plain($($argument),*)

@@ -890,20 +890,20 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
             continue;
         };
         let parsed = &source.parsed;
-        let excluded = cfg_test_lines(&parsed);
+        let excluded = cfg_test_lines(parsed);
         let mut scan = Collector::new(&source.module).with_known(&known);
-        AliasScan(&mut scan).visit_file(&parsed);
+        AliasScan(&mut scan).visit_file(parsed);
         let mut defs = DefCollector {
             module: &source.module,
             excluded: &excluded,
             imports: std::rc::Rc::new(scan.aliases),
             defs: Vec::new(),
         };
-        defs.visit_file(&parsed);
+        defs.visit_file(parsed);
         all_defs.extend(defs.defs);
         for reference in Collector::new(&source.module)
             .with_known(&known)
-            .read(&parsed)
+            .read(parsed)
         {
             if excluded.contains(&reference.line) {
                 continue;

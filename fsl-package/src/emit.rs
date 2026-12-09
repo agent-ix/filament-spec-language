@@ -77,10 +77,9 @@ use crate::source_operation::{
 };
 use crate::wire_form::{OperationSuffix, WireForm};
 #[cfg(any(test, feature = "test-support"))]
-use crate::test_support::{
-    DocumentNodeDiagnostics, EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts,
-    WriteIndexDiagnostics,
-};
+use crate::test_support::{EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts};
+#[cfg(feature = "test-support")]
+use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 
 /// Whether a member binding is named `body`, the binding that carries a
 /// function's body term.
@@ -150,52 +149,6 @@ pub(crate) enum S4Phase {
     RetainedDisposition,
     RetainedEmissionAssembly,
     RetainedIdentitySelection,
-}
-
-/// Test-only write-index rewrite work report.
-#[derive(Clone, Copy, Debug, Default)]
-#[cfg(not(any(test, feature = "test-support")))]
-#[cfg_attr(
-    not(any(test, feature = "test-support")),
-    allow(
-        dead_code,
-        reason = "read only by test-support observers; shipped builds pass NoopEmitProbe"
-    )
-)]
-pub(crate) struct WriteIndexDiagnostics {
-    /// Linear mapping build, one-pass slot visits/lookups and sidecars.
-    pub linear_work_units: usize,
-    /// Slot visits and path allowances for the repeated replacement scans.
-    pub repeated_scan_work_units: usize,
-    /// ID slots visited by the simulated one-pass node traversal.
-    pub one_pass_id_slots: usize,
-    /// Number of structural ID rewrites collected.
-    pub changed_ids: usize,
-    /// Structural-key lookups in the linear mapping and sidecar passes.
-    pub structural_key_lookups: usize,
-}
-
-/// Test-only work report for document-node operand restoration.
-#[derive(Clone, Copy, Debug, Default)]
-#[cfg(not(any(test, feature = "test-support")))]
-#[cfg_attr(
-    not(any(test, feature = "test-support")),
-    allow(
-        dead_code,
-        reason = "read only by test-support observers; shipped builds pass NoopEmitProbe"
-    )
-)]
-pub(crate) struct DocumentNodeDiagnostics {
-    /// Linear slot visits, path inspections, and operand-row lookups.
-    pub linear_work_units: usize,
-    /// Slot visits and path allowances for repeated replacement scans.
-    pub repeated_scan_work_units: usize,
-    /// ID slots visited by one pass over document nodes.
-    pub one_pass_id_slots: usize,
-    /// Number of structural ID replacements collected.
-    pub changed_ids: usize,
-    /// Operand-row lookups performed while restoring index segments.
-    pub operand_row_lookups: usize,
 }
 
 /// Retained-path counts for interpreting the S4 subphase timings.
@@ -9263,7 +9216,7 @@ fn emit_package_nodes(
         &mut sources,
     )?;
     let clock_union_reset_projection =
-        project_clock_union_resets(graph, &mut nodes, &source_map, &order, &mut use_budget)?;
+        project_clock_union_resets(graph, &mut nodes, &source_map, &order, use_budget)?;
     for node in &mut nodes {
         rewrite_source_keys_in_clock_place(node, &source_keys)?;
     }
@@ -9321,7 +9274,7 @@ fn emit_package_nodes(
             &timed_models_by_source,
             &mut nodes,
             &mut source_map,
-            &mut use_budget,
+            use_budget,
         )?);
         #[cfg(test)]
         probe.event(EmitProbeEvent::TypedGraph(&nodes, &source_map));
@@ -9432,7 +9385,7 @@ fn emit_package_nodes(
         .map_err(source_use_refusal)?
         .is_some();
     let original_roots = if has_consuming_roots {
-        Some(original_roots::OriginalRoots::new(&order, &mut use_budget)?)
+        Some(original_roots::OriginalRoots::new(&order, use_budget)?)
     } else {
         None
     };
@@ -9442,7 +9395,7 @@ fn emit_package_nodes(
         &source_map,
         has_consuming_roots.then_some(&mut use_source_keys),
         original_roots.as_ref(),
-        &mut use_budget,
+        use_budget,
     )?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Inspection));
 
@@ -9531,7 +9484,7 @@ fn emit_package_nodes(
         &equality_producer_identity_rows,
     )?;
     let omitted_use_keys = if has_consuming_roots && !dropped.is_empty() {
-        original_omitted_use_keys(&candidates, &dropped, &mut use_budget)?
+        original_omitted_use_keys(&candidates, &dropped, use_budget)?
     } else {
         Vec::new()
     };
@@ -9564,7 +9517,7 @@ fn emit_package_nodes(
         if let Some(data) = &mut checked_term_data {
             value_validity
                 .renumbering
-                .relabel_term_data(&row_ids, data, &mut use_budget)?;
+                .relabel_term_data(&row_ids, data, use_budget)?;
         }
         value_validity.renumbering.relabel_equality_rows(
             &row_ids,
@@ -9657,7 +9610,7 @@ fn emit_package_nodes(
                 &operand_rows,
                 &producer_node_ids,
                 cancel,
-                &mut use_budget,
+                use_budget,
                 probe,
             )?;
         }
@@ -10077,7 +10030,7 @@ fn emit_time_source_models(
     for node in nodes.iter() {
         clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
     }
-    let text_type = match literal_type(&nodes, "text") {
+    let text_type = match literal_type(nodes, "text") {
         Some(id) => id,
         None => node_id(
             ids,
@@ -10114,7 +10067,7 @@ fn emit_time_source_models(
     // FSpec FR-322 "Aggregate order": the lists are written in declared
     // order, which reads the nodes' regions and structure alone, and
     // the nodes whose lists moved are rekeyed.
-    if timed_order::order_timed_aggregates(nodes, &source_map).map_err(EmitRefusal::TimedOrder)? {
+    if timed_order::order_timed_aggregates(nodes, source_map).map_err(EmitRefusal::TimedOrder)? {
         timed_substitutions.extend(rekey_timed_model_nodes(
             ids, nodes, source_map, &mut None, use_budget,
         )?);
@@ -14436,6 +14389,7 @@ pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, Mon
 mod request;
 #[cfg(any(test, feature = "test-support"))]
 pub use request::NodeFault;
+#[cfg(any(test, feature = "test-support"))]
 pub use request::{
     emit, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, Package, ProtocolResults,
     RegionResolver,

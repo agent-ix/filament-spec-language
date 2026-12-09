@@ -814,6 +814,7 @@ fn mutable_static_lines(
 
 /// Scan one file.
 #[implements("FR-284-AC-4")]
+#[expect(clippy::arc_with_non_send_sync, reason = "cached syntax trees are clone-shared among single-threaded source guards")]
 fn scan_file(
     path: &Path,
     compiled: &[(Ambient, Vec<CallPattern>)],
@@ -860,6 +861,7 @@ fn scan_file(
 /// FR-284's ambient-input scan over the shipped source of every core crate
 /// under `fsl_root`.
 #[implements("FR-284-AC-4")]
+#[expect(clippy::arc_with_non_send_sync, reason = "cached syntax trees are clone-shared among single-threaded source guards")]
 pub(crate) fn scan_ambient(fsl_root: &Path, policy: &Policy) -> Result<Vec<AmbientFinding>> {
     let compiled: Vec<(Ambient, Vec<CallPattern>)> = AMBIENT
         .iter()

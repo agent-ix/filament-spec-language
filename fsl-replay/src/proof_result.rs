@@ -7397,13 +7397,13 @@ mod diagnostic_transport_tests {
     #[test]
     fn empty_incomplete_original_cause_payload_cannot_bypass_input_bound() {
         let make = |value: String| {
-            source(with_stop(DiagnosticStop::Refused(
+            source(with_stop(DiagnosticStop::Refused(Box::new(
                 fsl_foundation::diagnostic::RefusalRecord::new(
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
                     std::collections::BTreeMap::from([("path", value)]),
                     None,
                 ),
-            )))
+            ))))
         };
         let baseline = make(String::new());
         let oversized = make("x".repeat(8192));

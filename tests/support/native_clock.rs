@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Authenticated Clock declarations and original allocator controls.
+#![allow(
+    dead_code,
+    reason = "the shared fixture exposes builders used by separate integration test binaries"
+)]
 
 #[path = "ring_queue.rs"]
 mod ring_queue;
 
+#[allow(
+    unused_imports,
+    reason = "the fsl-eval integration fixture uses the shared declaration-key helper"
+)]
 pub(crate) use ring_queue::{key, node, CLOCKS};
 
 /// Build actual checked Clock places over the shared imported model fixture.

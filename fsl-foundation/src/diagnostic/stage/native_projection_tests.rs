@@ -17,6 +17,6 @@ fn original_stage_counter_keeps_wide_value_and_native_fields() {
             .unwrap();
     assert_eq!(native.len(), expected.len());
     for (key, value) in &expected {
-        assert_eq!(native.get(*key), Some(value.as_str()));
+        assert_eq!(native.get(key), Some(value.as_str()));
     }
 }

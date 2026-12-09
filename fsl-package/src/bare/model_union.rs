@@ -73,7 +73,7 @@ impl ModelUnionJson {
                             node: case.original_case.node().to_owned(),
                         },
                         member: OriginalNodeKey::of(case.member.declaration())
-                            .map_err(|error| malformed(IdentityMember::ModelUnions))?,
+                            .map_err(|_| malformed(IdentityMember::ModelUnions))?,
                         payload: match &case.payload {
                             SelectedModelUnionPayload::None => PayloadJson::None,
                             SelectedModelUnionPayload::Clock { payload_type } => {
@@ -87,7 +87,7 @@ impl ModelUnionJson {
                             } => PayloadJson::Data {
                                 node: node.clone(),
                                 original_type: OriginalValueType::of(original_type)
-                                    .map_err(|error| malformed(IdentityMember::ModelUnions))?,
+                                    .map_err(|_| malformed(IdentityMember::ModelUnions))?,
                             },
                         },
                     })
@@ -118,10 +118,10 @@ impl ModelUnionJson {
                         member: UnionMember::from_admitted(
                             case.member
                                 .key()
-                                .map_err(|error| malformed(IdentityMember::ModelUnions))?,
+                                .map_err(|_| malformed(IdentityMember::ModelUnions))?,
                             case.name.clone(),
                         )
-                        .map_err(|error| malformed(IdentityMember::ModelUnions))?,
+                        .map_err(|_| malformed(IdentityMember::ModelUnions))?,
                         name: case.name.into(),
                         original_case: OriginalDeclarationKey::new(
                             case.original_case.package,
@@ -141,7 +141,7 @@ impl ModelUnionJson {
                                 node,
                                 original_type: original_type
                                     .value()
-                                    .map_err(|error| malformed(IdentityMember::ModelUnions))?,
+                                    .map_err(|_| malformed(IdentityMember::ModelUnions))?,
                             },
                         },
                     })

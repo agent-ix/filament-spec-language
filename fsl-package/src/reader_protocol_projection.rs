@@ -26,9 +26,11 @@ use filament_checked::node::{
     NodeKind, OrderedKind, RecordField, RecordSlot, Visit,
 };
 use filament_contract_model::{
-    CheckedBodyLocationOrigin, CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
     OperationModeKind,
 };
+#[cfg(test)]
+use filament_contract_model::CheckedBodyLocationOrigin;
 use filament_exact::{
     admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, ScalarLimits, TextPayload,
     Timestamp, Uuid, Value, ValueType,
@@ -698,6 +700,7 @@ impl ReaderProtocolProjection {
     /// Original root-context locations, with caller admission before each
     /// worklist slot, owner-text copy and actual native parent-chain link.
     #[implements("FR-226-AC-13")]
+    #[cfg(test)]
     fn locate_under_with(
         &mut self,
         owner: Origin,
@@ -2094,13 +2097,6 @@ impl<'wire> BareWalker<'wire> {
         &self.index.graph
     }
     #[implements("FR-226-AC-13")]
-    pub(crate) fn types_with<'a>(&'a self, caller: &'a dyn ReaderProvision) -> TypeReader<'a> {
-        let mut types = self.index.types();
-        types.preparation = Some(caller);
-        types
-    }
-
-    #[implements("FR-226-AC-13")]
     fn request_with(
         &self,
         root: &NodeKey,
@@ -3058,18 +3054,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .key(&self.index.graph, id)
                 .map_err(|_| BuildError::Preparation),
             None => self.index.key(id).map_err(BuildError::Fault),
-        }
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn same_id(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Result<bool, BuildError> {
-        self.work(1)?;
-        match self.preparation {
-            Some(caller) => caller
-                .compare_ids(left, right)
-                .map(|order| order.is_eq())
-                .map_err(|_| BuildError::Preparation),
-            None => Ok(left == right),
         }
     }
 
@@ -6419,22 +6403,22 @@ pub(crate) fn node_value_type(
         && error.form.as_deref() == Some("bounded_domain/decimal_range")
     {
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-        return Ok(crate::checked_v2::decimal_range_type_using(
+        return crate::checked_v2::decimal_range_type_using(
             index.admitted,
             declaration,
             index.preparation,
-        )?);
+        );
     }
     if unresolved && error.form.as_deref() == Some("bounded_domain/float_rounding") {
         // Only the requested node's own float type is typed here; a float
         // nested in an option, collection, tuple, record or map is refused
         // like the sibling scalar forms.
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-        return Ok(crate::checked_v2::float_rounding_type_using(
+        return crate::checked_v2::float_rounding_type_using(
             index.admitted,
             declaration,
             index.preparation,
-        )?);
+        );
     }
     match error.form.as_deref().and_then(split_tag_form) {
         Some((WireTag::ScalarType, WireForm::Text)) if unresolved => {
@@ -7193,9 +7177,9 @@ impl UnionMembers<'_> {
 /// Reconstruct through the admitted lending cursor. An exhausted cursor or an
 /// unrepresentable coordinate fails the whole function before any projection
 /// node receives a location.
+#[cfg(test)]
 struct CapturedBodyLocation {
     location: Location,
-    occurrence: filament_contract_model::CheckedOccurrence,
 }
 
 #[cfg(test)]
@@ -7216,13 +7200,9 @@ fn reconstructed_body_locations(
         let location = body_location(&view.row.location, &previous)
             .ok_or_else(|| fault("body-location-coordinates-fit"))?;
         previous = location.clone();
-        let occurrence = view.row.occurrence.clone();
         rows.entry(view.row.application.clone())
             .or_default()
-            .push(CapturedBodyLocation {
-                location,
-                occurrence,
-            });
+            .push(CapturedBodyLocation { location });
     }
     Ok(rows)
 }
@@ -7627,7 +7607,7 @@ fn literal_text_outcome(
             Some(source) => Err(DiagnosticStop::Budget(BudgetStop::Cancelled(source))),
             None => Err(DiagnosticStop::KernelAccounting {
                 configured_limit: diagnostic_configured_limit(meter, &record),
-                record,
+                record: Box::new(record),
             }),
         },
     }

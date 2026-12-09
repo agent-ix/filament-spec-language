@@ -21,6 +21,10 @@ use serde_json::{json, Value};
     reason = "a test binary also loads the K2 builder directly"
 )]
 mod base;
+#[allow(
+    unused_imports,
+    reason = "the shared fixture is imported by fsl-package's integration tests"
+)]
 pub(crate) use base::{clause, id, PACKAGE};
 
 const NATIVE: &str = "ix://filament/native";
