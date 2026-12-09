@@ -16,10 +16,10 @@ use filament_eval::{CallAdmissionFailure, CallFailure};
 use filament_exact::Meter;
 use fsl_eval::temporal::evidence::{
     ActivationState, CaptureFact, CapturedValue, ClauseFormula, ClauseWork, CompletenessRecord,
-    Evicted, EvidenceCounter, EvidenceIncomplete, EvidencePackage, EvidencePosition, EvidenceRef,
-    EvidenceRequest, EvidenceResult, ExecutionDisposition, ExecutionOrigin, FaultKind,
-    FaultSubject, InstanceState, PackageRows, Payload, Relation, SemanticTriggerIdentity,
-    TemporalEvidenceLimits, TraceBinding, TriggerEvidence,
+    EvaluatedEvidence, Evicted, EvidenceCounter, EvidenceIncomplete, EvidencePackage,
+    EvidencePosition, EvidenceRef, EvidenceRequest, ExecutionDisposition, ExecutionOrigin,
+    FaultKind, FaultSubject, InstanceState, PackageRows, Payload, Relation,
+    SemanticTriggerIdentity, TemporalEvidenceLimits, TraceBinding, TriggerEvidence,
 };
 use fsl_eval::temporal::{ClockCover, ProgressClosure, ProgressCompleteness, Valuation};
 use fsl_foundation::SourceIdentity;
@@ -607,16 +607,14 @@ pub(super) fn run(
     package: &EvidencePackage<'_>,
     clause: &CheckedNodeId,
     asked: &EvidenceRequest,
-) -> (Result<EvidenceResult, CallFailure>, Vec<String>) {
+) -> (Result<EvaluatedEvidence, CallFailure>, Vec<String>) {
     let mut meter = unlimited();
-    let result = package
-        .evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            clause,
-            asked,
-            &mut meter,
-        )
-        .map(|issued| issued.result().clone());
+    let result = package.evaluate_temporal_evidence(
+        &crate::support::observation_producer(),
+        clause,
+        asked,
+        &mut meter,
+    );
     (result, charges(&meter))
 }
 
@@ -683,15 +681,19 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
             }
             let (overflow, _) = run(&package, &clause, &overflow);
             let overflow = overflow.expect("overflow is a typed incomplete result");
-            let Some(EvidenceIncomplete::Limit(reached)) = &overflow.incomplete else {
+            let Some(EvidenceIncomplete::Limit(reached)) = &overflow.result().incomplete else {
                 panic!(
                     "{kind}: expected history-span stop, got {:?}",
-                    overflow.incomplete
+                    overflow.result().incomplete
                 );
             };
             assert_eq!(reached.counter, EvidenceCounter::HistorySpan, "{kind}");
-            assert_eq!(overflow.activation, ActivationState::Unavailable, "{kind}");
-            assert!(overflow.truth.is_none(), "{kind}");
+            assert_eq!(
+                overflow.result().activation,
+                ActivationState::Unavailable,
+                "{kind}"
+            );
+            assert!(overflow.result().truth.is_none(), "{kind}");
         }
 
         let mut evicted = request(&package, &clause, None, 3);
@@ -702,15 +704,16 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
         }];
         let (evicted, _) = run(&package, &clause, &evicted);
         let evicted = evicted.expect("eviction is a typed incomplete result");
-        let Some(EvidenceIncomplete::EvictedValuation { position, atom, .. }) = &evicted.incomplete
+        let Some(EvidenceIncomplete::EvictedValuation { position, atom, .. }) =
+            &evicted.result().incomplete
         else {
             panic!(
                 "{kind}: expected named valuation eviction, got {:?}",
-                evicted.incomplete
+                evicted.result().incomplete
             );
         };
         assert_eq!((*position, *atom), (0, 0), "{kind}");
-        assert!(evicted.truth.is_none(), "{kind}");
+        assert!(evicted.result().truth.is_none(), "{kind}");
 
         let captured = boundary_clause(
             kind,
@@ -737,18 +740,18 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
         }];
         let (funded_capture, _) = run(&captured_package, &captured_clause, &captured_request);
         let funded_capture = funded_capture.expect("the supplied capture is admitted");
-        let captures_used = funded_capture.usage.get(EvidenceCounter::Captures);
+        let captures_used = funded_capture.result().usage.get(EvidenceCounter::Captures);
         assert!(captures_used > 0, "{kind}: the origin capture is charged");
         let mut capture_denied = captured_request.clone();
         capture_denied.limits = TemporalEvidenceLimits::default()
             .with_ceiling(EvidenceCounter::Captures, captures_used - 1);
         let (capture_denied, _) = run(&captured_package, &captured_clause, &capture_denied);
         let capture_denied = capture_denied.expect("capture exhaustion is typed incompleteness");
-        let Some(EvidenceIncomplete::Limit(reached)) = &capture_denied.incomplete else {
+        let Some(EvidenceIncomplete::Limit(reached)) = &capture_denied.result().incomplete else {
             panic!("{kind}: expected capture limit stop");
         };
         assert_eq!(reached.counter, EvidenceCounter::Captures, "{kind}");
-        assert!(capture_denied.truth.is_none(), "{kind}");
+        assert!(capture_denied.result().truth.is_none(), "{kind}");
 
         captured_request.evicted = vec![Evicted::Capture {
             instance: id("o1"),
@@ -756,9 +759,13 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
         }];
         let (captured, _) = run(&captured_package, &captured_clause, &captured_request);
         let captured = captured.expect("capture eviction is an incomplete assessment");
-        assert_eq!(captured.activation, ActivationState::Unavailable, "{kind}");
-        assert!(captured.truth.is_none(), "{kind}");
-        let [instance] = captured.instances.as_slice() else {
+        assert_eq!(
+            captured.result().activation,
+            ActivationState::Unavailable,
+            "{kind}"
+        );
+        assert!(captured.result().truth.is_none(), "{kind}");
+        let [instance] = captured.result().instances.as_slice() else {
             panic!("{kind}: exactly one origin instance");
         };
         let InstanceState::Unavailable(fault) = &instance.state else {
@@ -869,11 +876,11 @@ fn temporal_declared_bound_population_returns_only_well_formed_assessments() {
                             let result = result.unwrap_or_else(|failure| {
                                 panic!("{kind} case {cases}: {failure:?}")
                             });
-                            if result.truth.is_none() {
+                            if result.result().truth.is_none() {
                                 assert!(
-                                    result.incomplete.is_some()
-                                        || result.non_value.is_some()
-                                        || result.indeterminate.is_some(),
+                                    result.result().incomplete.is_some()
+                                        || result.result().non_value.is_some()
+                                        || result.result().indeterminate.is_some(),
                                     "{kind} case {cases}: no typed state: {result:?}"
                                 );
                             }
@@ -904,7 +911,7 @@ fn temporal_declared_bound_population_returns_only_well_formed_assessments() {
 }
 
 /// The result of an `Ok` call; the sibling check of every refusal test.
-fn evaluated(result: Result<EvidenceResult, CallFailure>) -> EvidenceResult {
+fn evaluated(result: Result<EvaluatedEvidence, CallFailure>) -> EvaluatedEvidence {
     result.unwrap_or_else(|failure| panic!("a result, not {failure:?}"))
 }
 
@@ -1136,13 +1143,16 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             let (right, right_charges) = run(&back, &clause, &asked);
             let (left, right) = (evaluated(left), evaluated(right));
             assert_eq!(
-                left.activation,
+                left.result().activation,
                 ActivationState::Active,
                 "{}",
                 subject.facts.name()
             );
             assert_eq!(format!("{left:?}"), format!("{right:?}"));
-            assert_eq!(left.result_identity, right.result_identity);
+            assert_eq!(
+                left.result().result_identity,
+                right.result().result_identity
+            );
             assert_eq!(left_charges, right_charges);
             assert!(!left_charges.is_empty());
 
@@ -1154,8 +1164,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
                     changed,
                     &asked,
                     &mut meter,
-                )
-                .map(|issued| issued.result().clone());
+                );
                 (result, charges(&meter))
             };
             // One `CheckedNodeId`.
@@ -1164,7 +1173,10 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             let mut changed = emitted.subject(&clause, None).expect("reads");
             changed.declaration = &other;
             let moved = evaluated(call(&changed).0);
-            assert_ne!(moved.result_identity, right.result_identity);
+            assert_ne!(
+                moved.result().result_identity,
+                right.result().result_identity
+            );
             // One instance-bound atom.
             let atom = 0_u64;
             let mut changed = back.subject(&clause, None).expect("reads");
@@ -1177,7 +1189,10 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
                 .with_ceiling(EvidenceCounter::Positions, u64::MAX);
             let (changed_limits, _) = run(&emitted, &clause, &changed_limits);
             let changed_limits = evaluated(changed_limits);
-            assert_ne!(left.result_identity, changed_limits.result_identity);
+            assert_ne!(
+                left.result().result_identity,
+                changed_limits.result().result_identity
+            );
             for counter in [
                 EvidenceCounter::Positions,
                 EvidenceCounter::Valuations,
@@ -1194,7 +1209,8 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
                 let (changed_limits, _) = run(&emitted, &clause, &changed_limits);
                 let changed_limits = evaluated(changed_limits);
                 assert_ne!(
-                    left.result_identity, changed_limits.result_identity,
+                    left.result().result_identity,
+                    changed_limits.result().result_identity,
                     "changing {counter:?} above its default changes result identity"
                 );
             }
@@ -1205,7 +1221,10 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             changed.occurrences[0].clock = Some(&replaced);
             match call(&changed).0 {
                 Err(failure) => assert_eq!(cause(&failure), "binding-mismatch"),
-                Ok(result) => assert_ne!(result.result_identity, right.result_identity),
+                Ok(result) => assert_ne!(
+                    result.result().result_identity,
+                    right.result().result_identity
+                ),
             }
         }
     }
@@ -1241,19 +1260,20 @@ fn each_clause_pairs_with_its_own_clock_row() {
         for clause in &ids {
             let own = request(package, clause, None, 3);
             let (result, _) = run(package, clause, &own);
-            assert_eq!(evaluated(result).activation, ActivationState::Active);
+            assert_eq!(
+                evaluated(result).result().activation,
+                ActivationState::Active
+            );
             let other = ids.iter().find(|other| *other != clause).expect("another");
             let mut foreign = request(package, other, None, 3);
             foreign.occurrence = None;
             let mut meter = unlimited();
-            let refused = package
-                .evaluate_temporal_evidence(
-                    &crate::support::observation_producer(),
-                    clause,
-                    &foreign,
-                    &mut meter,
-                )
-                .map(|issued| issued.result().clone());
+            let refused = package.evaluate_temporal_evidence(
+                &crate::support::observation_producer(),
+                clause,
+                &foreign,
+                &mut meter,
+            );
             assert_eq!(
                 cause(&refused.expect_err("another clause's row")),
                 "binding-mismatch"
@@ -1454,19 +1474,17 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
         assert_eq!(chosen.progress.occurrence, ordinal);
         let mut asked = request(&back, &node, Some(ordinal), 3);
         let result = evaluated(run(&back, &node, &asked).0);
-        assert_eq!(result.activation, ActivationState::Active);
+        assert_eq!(result.result().activation, ActivationState::Active);
         asked.binding.parameters = ClockConfiguration::EventPosition {
             sequence_authority: other.into(),
         };
         let mut meter = unlimited();
-        let refused = back
-            .evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                &node,
-                &asked,
-                &mut meter,
-            )
-            .map(|issued| issued.result().clone());
+        let refused = back.evaluate_temporal_evidence(
+            &crate::support::observation_producer(),
+            &node,
+            &asked,
+            &mut meter,
+        );
         assert_eq!(
             cause(&refused.expect_err("the other row")),
             "binding-mismatch"
@@ -1481,14 +1499,12 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
     let mut asked = request(&back, &node, Some(3), 3);
     asked.occurrence = None;
     let mut meter = unlimited();
-    let refused = back
-        .evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &node,
-            &asked,
-            &mut meter,
-        )
-        .map(|issued| issued.result().clone());
+    let refused = back.evaluate_temporal_evidence(
+        &crate::support::observation_producer(),
+        &node,
+        &asked,
+        &mut meter,
+    );
     assert_eq!(
         cause(&refused.expect_err("no selector")),
         "occurrence-required"
@@ -1496,14 +1512,12 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
     assert!(meter.admitted_charges().is_empty());
     asked.occurrence = Some(claim(5));
     let mut meter = unlimited();
-    let refused = back
-        .evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &node,
-            &asked,
-            &mut meter,
-        )
-        .map(|issued| issued.result().clone());
+    let refused = back.evaluate_temporal_evidence(
+        &crate::support::observation_producer(),
+        &node,
+        &asked,
+        &mut meter,
+    );
     assert_eq!(cause(&refused.expect_err("unknown")), "occurrence-unknown");
     assert!(meter.admitted_charges().is_empty());
 
@@ -1702,19 +1716,17 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
         assert_eq!(chosen.progress.occurrence, ordinal);
         let mut asked = request(&back, &node, Some(ordinal), 3);
         let result = evaluated(run(&back, &node, &asked).0);
-        assert_eq!(result.activation, ActivationState::Active);
+        assert_eq!(result.result().activation, ActivationState::Active);
         asked.binding.parameters = ClockConfiguration::EventPosition {
             sequence_authority: other.into(),
         };
         let mut meter = unlimited();
-        let refused = back
-            .evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                &node,
-                &asked,
-                &mut meter,
-            )
-            .map(|issued| issued.result().clone());
+        let refused = back.evaluate_temporal_evidence(
+            &crate::support::observation_producer(),
+            &node,
+            &asked,
+            &mut meter,
+        );
         assert_eq!(
             cause(&refused.expect_err("the other row")),
             "binding-mismatch"
@@ -1729,14 +1741,12 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
     let mut asked = request(&back, &node, Some(3), 3);
     asked.occurrence = None;
     let mut meter = unlimited();
-    let refused = back
-        .evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &node,
-            &asked,
-            &mut meter,
-        )
-        .map(|issued| issued.result().clone());
+    let refused = back.evaluate_temporal_evidence(
+        &crate::support::observation_producer(),
+        &node,
+        &asked,
+        &mut meter,
+    );
     assert_eq!(
         cause(&refused.expect_err("no selector")),
         "occurrence-required"
@@ -1744,14 +1754,12 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
     assert!(meter.admitted_charges().is_empty());
     asked.occurrence = Some(claim(5));
     let mut meter = unlimited();
-    let refused = back
-        .evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &node,
-            &asked,
-            &mut meter,
-        )
-        .map(|issued| issued.result().clone());
+    let refused = back.evaluate_temporal_evidence(
+        &crate::support::observation_producer(),
+        &node,
+        &asked,
+        &mut meter,
+    );
     assert_eq!(cause(&refused.expect_err("unknown")), "occurrence-unknown");
     assert!(meter.admitted_charges().is_empty());
 
@@ -1802,19 +1810,20 @@ fn each_clause_pairs_with_its_own_clock_row_over_the_bytes_only_route() {
         for clause in &ids {
             let own = request(package, clause, None, 3);
             let (result, _) = run(package, clause, &own);
-            assert_eq!(evaluated(result).activation, ActivationState::Active);
+            assert_eq!(
+                evaluated(result).result().activation,
+                ActivationState::Active
+            );
             let other = ids.iter().find(|other| *other != clause).expect("another");
             let mut foreign = request(package, other, None, 3);
             foreign.occurrence = None;
             let mut meter = unlimited();
-            let refused = package
-                .evaluate_temporal_evidence(
-                    &crate::support::observation_producer(),
-                    clause,
-                    &foreign,
-                    &mut meter,
-                )
-                .map(|issued| issued.result().clone());
+            let refused = package.evaluate_temporal_evidence(
+                &crate::support::observation_producer(),
+                clause,
+                &foreign,
+                &mut meter,
+            );
             assert_eq!(
                 cause(&refused.expect_err("another clause's row")),
                 "binding-mismatch"

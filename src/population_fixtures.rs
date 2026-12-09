@@ -59,6 +59,12 @@ pub const DOMAIN_PACKAGE_FILE: &str = "spine-model.semantic-ir.json";
 /// distinct bounds.
 pub const CASES: [&[u64]; 4] = [&[0], &[1], &[3], &[2, 5]];
 
+/// The canonical byte ceiling one population package is emitted under.
+const PACKAGE_OUTPUT_BYTES: u64 = 1 << 32;
+
+/// The native-join storage ceiling, in logical units, of the read-back.
+const NATIVE_JOIN_STORAGE: u64 = 1 << 24;
+
 /// A TC-453 variant: a package beyond [`CASES`] that Contract IR's
 /// population-binding selection reads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -340,7 +346,7 @@ fn emit_and_read(package: &CheckedPackage) -> Result<EmittedRead, Error> {
     let length = u64::try_from(spine_model::unit().len()).unwrap_or(u64::MAX);
     let emission = fsl_package::emit(
         package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(PACKAGE_OUTPUT_BYTES))
             .regions(&|_| SourceRegion::new(source.clone(), 0, length).ok()),
     )
     .map_err(|refusal| Error::Emit(format!("{refusal:?}")))?;
@@ -360,8 +366,8 @@ fn emit_and_read(package: &CheckedPackage) -> Result<EmittedRead, Error> {
         library.clone(),
         &domain_packages,
         &mut admitted,
-        V2ReadLimits::fixture(),
-        fsl_package::EmitLimits::fixture(),
+        V2ReadLimits::bounded(NATIVE_JOIN_STORAGE),
+        fsl_package::EmitLimits::new(PACKAGE_OUTPUT_BYTES),
     )
     .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
     let admitted = admitted
@@ -371,7 +377,7 @@ fn emit_and_read(package: &CheckedPackage) -> Result<EmittedRead, Error> {
     let mut evidence = emission.evidence().clone();
     for (identity, document) in &domain_packages {
         evidence
-            .insert_domain_package_document(identity.as_str(), document.as_slice())
+            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
             .map_err(|conflict| Error::Admission(format!("{conflict:?}")))?;
     }
     Ok(EmittedRead {

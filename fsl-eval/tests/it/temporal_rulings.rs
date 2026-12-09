@@ -1626,7 +1626,7 @@ fn a_withdrawn_completeness_record_or_valuation_is_a_missing_non_value_beside_th
     );
     assert_ne!(
         result.result().settlement,
-        Some(fsl_eval::temporal::evidence::Settlement::ClosedScope)
+        Some(fsl_eval::temporal::evidence::TemporalEvidenceSettlement::ClosedScope)
     );
     // A support fact: the valuation at a position the verdict does not rest
     // on is withdrawn, the verdict is the remaining evidence's.
@@ -1874,7 +1874,7 @@ fn the_spec_vector_of_silent_samples_measures_its_exact_usage() {
 #[trace("FR-327-AC-8", "FR-523-AC-21", "FR-043-AC-1", "TC-1311")]
 #[test]
 fn a_closed_scope_separates_an_atom_from_a_constant_in_both_false_extension_profiles() {
-    use fsl_eval::temporal::evidence::Settlement;
+    use fsl_eval::temporal::evidence::TemporalEvidenceSettlement;
     type Build = fn(&str, &str) -> Env;
     let profiles: [(&str, Build); 2] = [("event-position", event_env), ("fixed-sample", fixed_env)];
     for (profile, build) in profiles {
@@ -1898,7 +1898,7 @@ fn a_closed_scope_separates_an_atom_from_a_constant_in_both_false_extension_prof
             assert_eq!(result.result().truth, Some(expected), "{profile} {body}");
             assert_eq!(
                 result.result().settlement,
-                Some(Settlement::ClosedScope),
+                Some(TemporalEvidenceSettlement::ClosedScope),
                 "{profile} {body}: settled by the closed scope"
             );
         }

@@ -291,6 +291,7 @@ pub(super) fn project(
             assessed_root: Some(assessed_root()),
             budget: RunBudget::default(),
         },
+        &filament_exact::Cancel::new(),
     )
     .expect("well-formed source projection request")
 }

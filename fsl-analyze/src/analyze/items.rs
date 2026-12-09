@@ -2185,7 +2185,6 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         // clause over an `ra` `parallel`.
         ModelCheckRefusal::ProtocolRefinement
         | ModelCheckRefusal::FormNotDecided { form: Some(_) }
-        | ModelCheckRefusal::WeakLiveness
         | ModelCheckRefusal::ProtocolAbstractSide
         | ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
             form: Some(fsl_semantics::check::HyperForm::Other { .. }),
@@ -2588,6 +2587,7 @@ mod tests {
             | Refusal::DeclinedWithAdmissionDiagnostic(_, _, code, _, _)
             | Refusal::DeclinedWithOutcomeDiagnostic(_, _, code, _)
             | Refusal::Unsupported(code)
+            | Refusal::InvalidRequest(code)
             | Refusal::UnsupportedWithDetail(code, _)
             | Refusal::FailedWithDetail(code, _)
             | Refusal::Failed(code) => Some(code.to_string()),
@@ -2820,7 +2820,6 @@ mod tests {
         // The forms the spec defines and EN-1 does not build stay unbuilt.
         for unbuilt in [
             ModelCheckRefusal::ProtocolRefinement,
-            ModelCheckRefusal::WeakLiveness,
             ModelCheckRefusal::ProtocolAbstractSide,
             ModelCheckRefusal::FormNotDecided {
                 form: Some(filament_semantic_value::fairness::PropertyForm::Liveness),
