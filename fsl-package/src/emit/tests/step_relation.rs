@@ -5,6 +5,7 @@
 use super::admission_corpus::config_version_unit;
 use super::*;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationKey;
 use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::{

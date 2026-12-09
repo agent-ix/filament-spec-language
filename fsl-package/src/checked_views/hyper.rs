@@ -6,8 +6,8 @@ mod projection;
 
 pub use projection::BareHyperTerm;
 
-use filament_checked::model::hyper::StepRead;
 use filament_checked::model::temporal::UnaryTemporal;
+use filament_checked::model::hyper::StepRead;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

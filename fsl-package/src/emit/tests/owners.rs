@@ -5,6 +5,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{EffectiveId, Integer};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::ObjectTypeDeclaration;

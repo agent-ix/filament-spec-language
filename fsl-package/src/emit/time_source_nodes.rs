@@ -157,10 +157,22 @@ pub(super) fn append_time_source_nodes(
                     filament_checked::model::timed::CheckedUrgency::When { .. } => {
                         CheckedUrgency::When {
                             metadata,
-                            model: model.model.clone(),
-                            operation_name: operation_name.clone(),
+                            predicate: timed
+                                .urgency_predicate_node(at)
+                                .map(|key| node_id(ids, key))
+                                .ok_or(EmitRefusal::TimedModelWriterInvariant(
+                                    "an emitted `urgent when` has a lowered predicate",
+                                ))?,
                         }
                     }
+                    filament_checked::model::timed::CheckedUrgency::Operation {
+                        operation_name,
+                        ..
+                    } => CheckedUrgency::Operation {
+                        metadata,
+                        model: model.model.clone(),
+                        operation_name: operation_name.clone(),
+                    },
                 };
                 let span = timed.urgency_facts()[at].span();
                 declared.push(((span.start as u64, span.end as u64), node));

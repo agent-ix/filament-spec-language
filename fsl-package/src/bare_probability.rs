@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact probability claims and predicates read from admitted package nodes.
 
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
