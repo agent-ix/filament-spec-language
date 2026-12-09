@@ -11,8 +11,8 @@ mod monitor_plan
 mod monitor_root
 mod monitor_session
 mod plan
-mod plan_search
 mod plan_adapter
+mod plan_search
 mod plan_source
 mod protocol_analysis
 mod provider
@@ -20,10 +20,10 @@ mod schedulability
 mod statistical
 mod step_simulation
 mod task_admission
+mod tie_rule
 mod tl_adapter
 mod tl_lowering_result
 mod transfer_adapter
-mod tie_rule
 mod value_check
 mod zone_check
 use read_package_refinement

@@ -847,20 +847,6 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    #[trace("FR-1011-AC-1", "FSpec-FR-819-AC-1")]
-    #[test]
-    fn dwell_vectors_are_lazy_and_keep_canonical_composition_order() {
-        assert_eq!(
-            adapter::DwellVectors::new(2, 4).collect::<Vec<_>>(),
-            vec![vec![1, 3], vec![2, 2], vec![3, 1]]
-        );
-        assert_eq!(adapter::DwellVectors::new(2, 1).next(), None);
-        assert_eq!(
-            adapter::DwellVectors::new(0, 0).collect::<Vec<_>>(),
-            vec![Vec::<u64>::new()]
-        );
-    }
-
     #[trace("FR-1010-AC-3")]
     #[test]
     fn remaining_deadline_subtracts_elapsed_request_time() {

@@ -522,7 +522,7 @@ pub fn one_step_schedule(
 
 /// Derive the target mode and equality direction of a checked final-mode goal.
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2")]
-pub fn goal_mode(goal: &HybridPlanGoal) -> Option<(usize, bool)> {
+pub(crate) fn goal_mode(goal: &HybridPlanGoal) -> Option<(usize, bool)> {
     match goal {
         HybridPlanGoal::FinalMode { mode, equal } => Some((mode.get(), *equal)),
         HybridPlanGoal::Continuous(_) => None,
@@ -531,14 +531,14 @@ pub fn goal_mode(goal: &HybridPlanGoal) -> Option<(usize, bool)> {
 
 /// Check whether a mode satisfies the checked final-mode goal.
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2")]
-pub fn goal_matches(target: Option<(usize, bool)>, mode: usize) -> bool {
+pub(crate) fn goal_matches(target: Option<(usize, bool)>, mode: usize) -> bool {
     target.is_some_and(|(target_mode, equal)| (target_mode == mode) == equal)
 }
 
 /// Derive a finite dwell horizon from a single transition and exact checked
 /// initial value, rate, and invariant bound.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn path_dwell_horizon(
+fn path_dwell_horizon(
     source: &str,
     model: &HybridForm,
     initial_mode: usize,
@@ -601,13 +601,13 @@ pub fn initial_entries<'a>(
 
 /// Resolve a checked hybrid mode name to its stable model position.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn mode_index(model: &HybridForm, name: &str) -> Option<usize> {
+pub(crate) fn mode_index(model: &HybridForm, name: &str) -> Option<usize> {
     model.modes.iter().position(|mode| mode.name.name == name)
 }
 
 /// Produce a collision-free sequence of generated hybrid identifiers.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn fresh_names(source: &str) -> (String, String, String, String, String) {
+pub(crate) fn fresh_names(source: &str) -> (String, String, String, String, String) {
     for suffix in 0_u64.. {
         let names = (
             format!("fslPlanClock{suffix}"),
@@ -640,7 +640,7 @@ pub fn fresh_claim_name(source: &str, synthesis_name: &str) -> String {
 
 /// Render an exact rational as a canonical source literal.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn rational_text(value: &Rational) -> String {
+pub(crate) fn rational_text(value: &Rational) -> String {
     if value.denominator().to_string() == "1" {
         value.numerator().to_string()
     } else {
@@ -650,7 +650,7 @@ pub fn rational_text(value: &Rational) -> String {
 
 /// Render a rational as the temporal interval bound used by generated plans.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn temporal_interval_bounds(value: &Rational) -> String {
+pub(crate) fn temporal_interval_bounds(value: &Rational) -> String {
     if value.denominator().to_string() == "1" {
         format!("0, {}", rational_text(value))
     } else {
@@ -660,21 +660,24 @@ pub fn temporal_interval_bounds(value: &Rational) -> String {
 
 /// Return the source text corresponding to a checked expression.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn source_expression<'a>(source: &'a str, expression: &ExpressionForm) -> Option<&'a str> {
+pub(crate) fn source_expression<'a>(
+    source: &'a str,
+    expression: &ExpressionForm,
+) -> Option<&'a str> {
     let span = expression.spans.span(expression.spans.root())?;
     source.get(span.start..span.end)
 }
 
 /// Return the source text corresponding to a checked source span.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn source_slice(source: &str, span: fsl_foundation::Span) -> Option<&str> {
+pub(crate) fn source_slice(source: &str, span: fsl_foundation::Span) -> Option<&str> {
     source.get(span.start..span.end)
 }
 
 /// Replace the checked model span with generated source while retaining both
 /// surrounding source sections.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn replace_model(source: &str, model: &HybridForm, generated: &str) -> Option<String> {
+pub(crate) fn replace_model(source: &str, model: &HybridForm, generated: &str) -> Option<String> {
     let span = model.span;
     let mut output = String::with_capacity(source.len().saturating_add(generated.len()));
     output.push_str(source.get(..span.start)?);
@@ -684,7 +687,7 @@ pub fn replace_model(source: &str, model: &HybridForm, generated: &str) -> Optio
 }
 
 /// Enumerate positive dwell vectors in stable lexicographic order.
-pub struct DwellVectors {
+struct DwellVectors {
     values: Vec<u64>,
     total: u64,
     empty_pending: bool,
@@ -694,7 +697,7 @@ pub struct DwellVectors {
 impl DwellVectors {
     /// Start enumerating positive vectors of `length` summing to `total`.
     #[implements("FR-1011-AC-1")]
-    pub fn new(length: usize, total: u64) -> Self {
+    fn new(length: usize, total: u64) -> Self {
         if length == 0 {
             return Self {
                 values: Vec::new(),
@@ -724,7 +727,7 @@ impl DwellVectors {
 
     /// Whether one or more vectors remain to be read.
     #[implements("FR-1011-AC-1")]
-    pub fn has_next(&self) -> bool {
+    fn has_next(&self) -> bool {
         self.empty_pending || !self.done
     }
 
