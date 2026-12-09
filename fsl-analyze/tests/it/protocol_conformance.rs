@@ -80,7 +80,7 @@ fn conformance(name: &str, unit: &str, members: Value, documents: &[(&str, Value
                     crate::recording_fixture::workflow_instance(),
                     &[],
                 )
-                .unwrap_or_else(|| {
+                .unwrap_or_else(|_| {
                     crate::recording_fixture::complete_origin_document(
                         document.clone(),
                         crate::recording_fixture::workflow_instance(),

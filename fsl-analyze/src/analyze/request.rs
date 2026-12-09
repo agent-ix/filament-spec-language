@@ -939,7 +939,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 record
                     .protocol_conformance
                     .take()
-                    .map(|output| (record.request_index, output))
+                    .map(|output| (record.request_index, *output))
             })
             .collect();
         let closed_form = settled
@@ -962,7 +962,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 record
                     .provider_diagnostic
                     .clone()
-                    .map(|d| (record.request_index, d))
+                    .map(|d| (record.request_index, *d))
             })
             .collect();
         let diagnostic_items = if limits.diagnostics.is_some() {

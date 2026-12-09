@@ -28,8 +28,8 @@ pub(super) fn finish(
     engine: &Engine,
     output_owner: &mut OutputAdmission,
 ) {
-    let previous = std::mem::replace(&mut record.accounting, Err(AccountingError::Identity));
-    record.accounting = capture(record, engine, previous, output_owner);
+    let previous = std::mem::replace(&mut *record.accounting, Err(AccountingError::Identity));
+    *record.accounting = capture(record, engine, previous, output_owner);
 }
 
 #[implements("FR-621-AC-37")]

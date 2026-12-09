@@ -245,7 +245,7 @@ pub(super) fn hybrid_item<'a>(
                                         settled.value = original;
                                         return Err(
                                             super::AnalyzeRefusal::HybridCertificationPhase(
-                                                settled,
+                                                Box::new(settled),
                                             ),
                                         );
                                     }

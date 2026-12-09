@@ -295,7 +295,10 @@ fn run_with_accounting(
                         None => Refusal::NativeGraphConstruction { original, stop },
                     }))
                 }
-                refusal => Err(super::AnalyzeRefusal::StateGraphAdmission { original, refusal }),
+                refusal => Err(super::AnalyzeRefusal::StateGraphAdmission {
+                    original: Box::new(original),
+                    refusal,
+                }),
             };
         }
         Err(StateGraphPipelineRefusal::ReplayAllocation { original, record }) => {

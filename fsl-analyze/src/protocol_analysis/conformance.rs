@@ -3023,7 +3023,7 @@ fn every_behavior_result(
             )
         {
             return Err(crate::analyze::AnalyzeRefusal::ProtocolCertificationPhase(
-                record,
+                Box::new(record),
             ));
         }
         if let fsl_replay::TerminalValue::Proved { certification, .. } = &mut record.value {
