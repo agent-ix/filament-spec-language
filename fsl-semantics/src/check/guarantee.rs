@@ -43,9 +43,9 @@ use super::node_key::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
 use super::rust_syntax::path_defect;
-use super::temporal_clause::{CheckedFormula, FormulaNode};
+use filament_checked::model::temporal::{CheckedFormula, FormulaNode};
 use super::FslCheckedGraph;
-use super::TemporalClauseNode;
+use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::temporal::TemporalProfile;
@@ -625,7 +625,7 @@ impl CheckedImplementationGuarantee {
     /// unbounded one, spelled `operator[lower,upper]`. The checked formula
     /// has no previous operator, so none is named.
     pub fn fragment_operator(&self) -> Option<String> {
-        use super::temporal_clause::UnaryTemporal;
+        use filament_checked::model::temporal::UnaryTemporal;
         use filament_checked::model::temporal::BinaryTemporal;
         use filament_checked::model::temporal::CheckedInterval;
         use filament_semantic_value::bound::TemporalUpper;
@@ -1307,7 +1307,7 @@ impl FslCheckedGraph {
             });
         }
         Some(GuaranteeClause {
-            node: node.identity(),
+            node: node.identity().clone(),
             name: checked.name().to_owned(),
             form,
             fairness,
@@ -1430,7 +1430,7 @@ impl FslCheckedGraph {
         relation: &CheckedAbstractionRelation,
     ) -> Option<GuaranteeItemRefusal> {
         let occurrence = OccurrenceKey::new(
-            super::claims::wire(clause.identity()),
+            super::claims::wire(clause.identity().clone()),
             clause.claim().clone(),
         );
         let mut elements: BTreeSet<AbstractionKey> = self
@@ -1544,7 +1544,7 @@ impl FslCheckedGraph {
         let Some(clause_node) = self
             .temporal_clauses
             .iter()
-            .find(|node| node.identity() == read.clause)
+            .find(|node| *node.identity() == read.clause)
         else {
             return Err(
                 if self.semantic_graph().node(read.clause.clone()).is_some() {

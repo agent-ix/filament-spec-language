@@ -48,9 +48,10 @@ use super::check::{HyperTyping, Signatures, Typer};
 use super::refusal::{CheckCause, Obligation, SemanticCheckRefusal, TemporalCause};
 use super::state_clause::{populations_overlapping, PopulationDomain};
 use super::temporal_clause::{
-    build_formula, checked_constraint, checked_operators, in_safety_fragment, CheckedFormula,
-    CheckedOperator, IntervalReading, TemporalClaim, TemporalDeclarations,
+    self, build_formula, checked_constraint, checked_operators, in_safety_fragment, CheckedOperator,
+    IntervalReading, TemporalDeclarations,
 };
+use filament_checked::model::temporal::{CheckedFormula, TemporalClaim};
 use super::AdmittedModel;
 use super::Scope;
 use crate::family::requirements::{classify_domains, ClaimExtent, ClassifyFailure, Requirements};
@@ -872,7 +873,7 @@ impl CheckedHyperClause {
             quantifiers,
             parameters,
             align_skip,
-            self.body.evaluator_view(),
+            self.body.clone(),
             form,
             copy_group,
             predicates(&self.mu_universal),
@@ -888,7 +889,7 @@ impl CheckedHyperClause {
                     occurrence.origin().clone(),
                 )
             }),
-            self.claim.evaluator_view(),
+            self.claim.clone(),
         )
     }
 
@@ -974,7 +975,7 @@ impl CheckedHyperClause {
         }) {
             return Err(Shape);
         }
-        let (body, operators) = CheckedFormula::of_package_nodes(&form.formula)?;
+        let (body, operators) = super::temporal_clause::package::package_formula(&form.formula)?;
         // FR-173 over the package facts, as S3 classifies them: a form with a
         // fairness set has no package form read yet, so only HP-2, HP-3, HP-5
         // and HP-6 are rebuilt.
@@ -1050,7 +1051,7 @@ impl CheckedHyperClause {
         for (index, node, slots) in form.atoms {
             if !matches!(
                 body.nodes().get(index),
-                Some(super::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds)
             ) || slots != form.atom_slots.len()
                 || package_atoms.insert(index, (node, slots)).is_some()
             {
@@ -1058,7 +1059,7 @@ impl CheckedHyperClause {
             }
         }
         if body.nodes().iter().enumerate().any(|(index, node)| {
-            matches!(node, super::FormulaNode::Holds { .. }) && !package_atoms.contains_key(&index)
+            matches!(node, filament_checked::model::temporal::FormulaNode::Holds) && !package_atoms.contains_key(&index)
         }) {
             return Err(Shape);
         }
@@ -1156,7 +1157,7 @@ impl CheckedHyperClause {
             body,
             form: Some(hyper_form),
             copy_group,
-            claim: TemporalClaim::new(
+            claim: temporal_clause::view::claim_of(
                 domains,
                 form.profile == TemporalProfile::InfiniteTrace,
                 true,
@@ -1659,7 +1660,7 @@ impl FamilyContract for HyperTraceFamily {
     fn requirements(checked: &CheckedHyper) -> Vec<TemporalClaim> {
         match checked {
             CheckedHyper::Behaviours(clause) => vec![clause.claim.clone()],
-            CheckedHyper::Finite(_) => vec![TemporalClaim::new(BTreeMap::new(), false, false)],
+            CheckedHyper::Finite(_) => vec![temporal_clause::view::claim_of(BTreeMap::new(), false, false)],
             CheckedHyper::Relation(relation) => vec![relation.claim.clone()],
         }
     }
@@ -2571,7 +2572,7 @@ fn check_behaviours<'a>(
         body,
         form: form_class,
         copy_group,
-        claim: TemporalClaim::new(
+        claim: temporal_clause::view::claim_of(
             parameter_domains,
             profile == TemporalProfile::InfiniteTrace,
             true,
@@ -4618,7 +4619,7 @@ fn check_relation(
         typed_body,
         body_parameters,
         component_reads,
-        claim: TemporalClaim::new(BTreeMap::new(), true, true),
+        claim: temporal_clause::view::claim_of(BTreeMap::new(), true, true),
         code_domains,
         identity: None,
         occurrence: None,

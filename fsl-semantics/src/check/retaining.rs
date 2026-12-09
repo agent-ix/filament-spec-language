@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::check::node_walk::NodeWalk;
-use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::{TemporalProfile, TimeSourceKind};
 
 mod cx;
 use crate::check::timed_model::TimedDrafts;
@@ -3014,7 +3014,7 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
                 match temporal_clause::condition::check_conditions(
                     index,
                     &clause.form,
-                    &checked,
+                    &checked.0,
                     &condition_declarations,
                     &step_targets,
                     &mut condition_cx.reborrow(&scope),
@@ -3657,10 +3657,10 @@ pub(super) fn stage_lower_in_order(
                         .filter_map(|source| protocol_places.get(source).copied().flatten()),
                 );
             }
-            for (fairness, _) in checked.protocol_fairness() {
+            for fairness in checked.0.protocol_fairness() {
                 if let Some(index) = protocol_list
                     .iter()
-                    .position(|protocol| protocol.form.name.name == fairness.protocol)
+                    .position(|protocol| protocol.form.name.name == fairness.protocol())
                 {
                     protocols.push(index);
                 }
@@ -3705,11 +3705,13 @@ pub(super) fn stage_lower_in_order(
                 return Some(dense);
             }
             checked
+                .0
                 .protocol_fairness()
-                .any(|(fairness, _)| {
+                .iter()
+                .any(|fairness| {
                     protocol_list
                         .iter()
-                        .find(|protocol| protocol.form.name.name == fairness.protocol)
+                        .find(|protocol| protocol.form.name.name == fairness.protocol())
                         .is_some_and(|protocol| {
                             protocol
                                 .checked
@@ -3898,7 +3900,7 @@ pub(super) fn lower_temporal(
     refusals: &mut Vec<SemanticCheckRefusal>,
     checked_temporal: &[(
         usize,
-        temporal_clause::CheckedTemporalClause,
+        temporal_clause::ClauseCheck,
         temporal_clause::condition::TypedConditions,
     )],
     dense: usize,
@@ -3909,7 +3911,8 @@ pub(super) fn lower_temporal(
     };
     match lowering.temporal_clause(&lowering::TemporalClauseInput {
         index: *index,
-        clause: checked,
+        clause: &checked.0,
+        facts: &checked.1,
         conditions,
     }) {
         Ok(lowered) => {
@@ -4604,8 +4607,9 @@ pub(super) fn stage_lower_clauses_and_attempts(
                         return;
                     };
                     let ready = checked_temporal.get(dense).is_some_and(|(_, c, _)| {
-                        c.protocol_fairness()
-                            .all(|(fairness, _)| lowering.has_protocol_members(&fairness.protocol))
+                        c.0.protocol_fairness()
+                            .iter()
+                            .all(|fairness| lowering.has_protocol_members(fairness.protocol()))
                     });
                     if ready && deferred_protocol_fairness.contains(&dense) && hooked.insert(dense)
                     {
@@ -5927,7 +5931,7 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
         .into_iter()
         .zip(lowered_temporal)
         .zip(settled_temporal_keys)
-        .map(|(((index, checked, conditions), lowered), temporal_key)| {
+        .map(|(((index, (checked, facts), conditions), lowered), temporal_key)| {
             let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
             let unkeyable = || {
                 vec![SemanticCheckRefusal {
@@ -5965,16 +5969,22 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                     .map(|domain| population_domain_key(&object_types, &object_nodes, domain))
                     .collect::<Result<Vec<_>, _>>()
             };
-            for claimed in temporal_clause::TemporalTraceFamily::requirements(&checked) {
+            for claimed in [checked.claim().clone()] {
                 let extent = claimed
                     .populations()
                     .iter()
                     .map(|domain| {
-                        population_domain_key(&object_types, &object_nodes, domain.clone())
+                        population_domain_key(
+                            &object_types,
+                            &object_nodes,
+                            temporal_clause::view::fsl_population(domain),
+                        )
                     })
                     .collect::<Result<Vec<_>, _>>()
                     .and_then(|populations| {
-                        claimed.requirements(
+                        temporal_clause::claim_requirements(
+                            &claimed,
+                            facts.unsupported_punctual(),
                             claims::wire(temporal_key.clone()),
                             &lowered
                                 .parameters
@@ -5997,7 +6007,7 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                 // FR-243: a clause over a timed subject, `dense` or
                 // `tick`, is EN-6's item.
                 let record = claims::RequirementRecord::unguarded(
-                    if checked.timed() {
+                    if facts.timed() {
                         extent.over_timed()
                     } else {
                         extent
@@ -6022,51 +6032,53 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                 .skip(1 + usize::from(checked.trigger().is_some()))
                 .cloned()
                 .collect();
-            Ok(TemporalClauseNode {
-                clause: checked,
-                identity: temporal_key,
+            let node = filament_checked::construct::checked_temporal_clause_node(
+                checked,
+                temporal_key,
                 claim,
-                over: lowered.over,
-                capture_parameters,
-                formula_nodes: lowered.formula_nodes,
-                guard: conditions
-                    .guard
-                    .map(|condition| (condition.body, condition.slots)),
-                captures: conditions
-                    .captures
-                    .into_iter()
-                    .map(|condition| (condition.body, condition.slots))
-                    .collect(),
-                conditions: conditions
+                lowered.over,
+                lowered.formula_nodes,
+                conditions
                     .holds
                     .into_iter()
                     .map(|(atom, condition)| (atom, (condition.body, condition.slots)))
                     .collect(),
-                aggregates: conditions
+                conditions
                     .aggregates
                     .into_iter()
                     .map(|(atom, aggregate)| {
                         (
                             atom,
-                            CheckedAggregateConditions {
-                                value: aggregate
+                            filament_checked::construct::checked_aggregate_conditions(
+                                aggregate
                                     .value
                                     .map(|condition| (condition.body, condition.slots)),
-                                filter: aggregate
+                                aggregate
                                     .filter
                                     .map(|condition| (condition.body, condition.slots)),
-                                predicate: aggregate
+                                aggregate
                                     .predicate
                                     .map(|condition| (condition.body, condition.slots)),
-                                threshold: (aggregate.threshold.body, aggregate.threshold.slots),
-                            },
+                                (aggregate.threshold.body, aggregate.threshold.slots),
+                            ),
                         )
                     })
                     .collect(),
-            })
+                conditions
+                    .guard
+                    .map(|condition| (condition.body, condition.slots)),
+                conditions
+                    .captures
+                    .into_iter()
+                    .map(|condition| (condition.body, condition.slots))
+                    .collect(),
+            );
+            Ok((node, facts.with_capture_parameters(capture_parameters)))
         })
         .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
-    checkin!(cx; binders,checked_protocols,checked_relations,checked_syntheses,limits,lowered_clause_keys,lowered_finite_hyper,lowered_hyper,lowered_relations,lowered_state_graph,lowered_syntheses,lowered_terminals,models,object_nodes,object_types,occurrences,probabilistic_model,protocol_bindings,protocol_places,scope,self_protocols,self_source_owners,semantic_graph,site_spans,terminals,type_spans,clause_populations,contract_populations,finite_hyper_nodes,hyper_nodes,requirements,state_clauses,state_graph_nodes,temporal_clauses);
+    let (temporal_clauses, temporal_clause_facts): (Vec<_>, Vec<_>) =
+        temporal_clauses.into_iter().unzip();
+    checkin!(cx; binders,checked_protocols,checked_relations,checked_syntheses,limits,lowered_clause_keys,lowered_finite_hyper,lowered_hyper,lowered_relations,lowered_state_graph,lowered_syntheses,lowered_terminals,models,object_nodes,object_types,occurrences,probabilistic_model,protocol_bindings,protocol_places,scope,self_protocols,self_source_owners,semantic_graph,site_spans,terminals,type_spans,clause_populations,contract_populations,finite_hyper_nodes,hyper_nodes,requirements,state_clauses,state_graph_nodes,temporal_clauses,temporal_clause_facts);
     Ok(())
 }
 
@@ -6396,7 +6408,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
 pub(super) fn stage_assemble_graph(
     cx: &mut Cx<'_>,
 ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
-    checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_inductions,self_profile_selections,self_protocols,self_refinements,self_selected_exact_identity_rows,self_selected_tuple_declaration_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
+    checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_inductions,self_profile_selections,self_protocols,self_refinements,self_selected_exact_identity_rows,self_selected_tuple_declaration_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_clause_facts,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
     let state_clause_facts = scope.facts.take_state_clause_facts();
     let operation_clause_facts = scope.facts.take_operation_clause_facts();
     let functions = CheckedFunctions::new(
@@ -6601,7 +6613,7 @@ pub(super) fn stage_assemble_graph(
                 temporal_clauses
                     .get(bound.temporal)
                     .filter(|temporal| temporal.clause().name() == requirement.temporal.name)
-                    .map(TemporalClauseNode::identity)
+                    .map(|temporal| temporal.identity().clone())
             });
             if let Some(target) = target {
                 dependency_references.push(CheckedDependencyReference {
@@ -6842,6 +6854,7 @@ pub(super) fn stage_assemble_graph(
             })
             .collect(),
         temporal_clauses,
+        temporal_clause_facts: std::sync::Arc::new(temporal_clause_facts),
         hyper_nodes,
         finite_hyper_nodes,
         step_relations: Vec::new(),

@@ -71,10 +71,10 @@
 use crate::check::node_walk::NodeWalk;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::timed::ClockPlaceStep;
+#[cfg(any(test, feature = "test-support"))]
 use filament_checked::node::NodeKind;
-use filament_checked::node::{CollectionLoss, NodeId};
+use filament_checked::node::CollectionLoss;
 use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 mod abstraction;
@@ -813,11 +813,12 @@ pub use lowering::{
     SourceClockMembers,
 };
 pub use temporal_clause::{
-    AggregateWindow, CheckedAggregate, CheckedFormula, CheckedOperator, CheckedProtocolFairness,
-    CheckedProtocolTarget, CheckedTemporalClause, ClockUnitSelection, DurationWindow, FormulaNode,
-    ModelTimeBinding, ModelTimeSource, TemporalClaim, TemporalDeclaration, TemporalDeclarations,
-    TemporalSelection, TemporalTraceFamily, TimeNominalForm, TimeNominalNode, TimeNominalOrigin,
-    TimeSourceKind, UnaryTemporal, DEFAULT_CLOCK_ROLE,
+    claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
+    duration_window_model_nodes, duration_window_units, interval_key, model_time_binding,
+    package_clause, package_model_time_clause, package_run_clause, position_counting_operator,
+    reads_at_activation, timed_interval_key, CheckedOperator, ClauseCheck, ClockUnitSelection,
+    ModelTimeSource, TemporalDeclaration, TemporalDeclarations, TemporalSelection,
+    TemporalTraceFamily, TimeNominalForm, TimeNominalNode, TimeNominalOrigin, DEFAULT_CLOCK_ROLE,
 };
 pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFairnessMember, PackageFormulaNode,
@@ -1366,7 +1367,9 @@ pub struct FslCheckedGraph {
     /// checked protocol declaration and slot rows.
     protocol_node_keys: BTreeMap<String, CheckedProtocolNodeKeys>,
     /// FR-337: every emitted temporal clause, in declaration order.
-    temporal_clauses: Vec<TemporalClauseNode>,
+    temporal_clauses: Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>,
+    /// What the checker keeps beside each temporal clause, by its position.
+    temporal_clause_facts: std::sync::Arc<Vec<source_facts::TemporalClauseFacts>>,
     /// FR-488: every emitted hyper clause over `behaviours`, in declaration
     /// order, each carrying its `claim` occurrence.
     hyper_nodes: Vec<hyper_clause::CheckedHyperClause>,
@@ -1558,6 +1561,7 @@ impl DebugWith for FslCheckedGraph {
             protocol_classes,
             protocol_node_keys,
             temporal_clauses,
+            temporal_clause_facts: _,
             hyper_nodes,
             finite_hyper_nodes,
             step_relations,
@@ -1761,87 +1765,6 @@ impl fmt::Debug for FslCheckedGraph {
     }
 }
 
-/// One emitted temporal clause (FR-337 "Outputs"): the checked clause, its
-/// `temporal`/`temporal_clause` node, the `claim` occurrence of this
-/// declaration and its `over` parameter's node. Two structurally equal
-/// declarations share one node and differ in their `claim` occurrence.
-#[derive(Clone, PartialEq)]
-pub struct TemporalClauseNode {
-    clause: CheckedTemporalClause,
-    identity: filament_exact::NodeKey,
-    claim: filament_exact::Origin,
-    over: filament_exact::NodeKey,
-    /// The producer-assigned identity of every formula arena node.
-    formula_nodes: Vec<filament_exact::NodeKey>,
-    /// Each `holds` atom's checked condition and its slot count, by the
-    /// atom's formula node index.
-    conditions: BTreeMap<usize, (filament_checked::CheckedBody, usize)>,
-    /// Each aggregate atom's checked expressions and slot counts.
-    aggregates: BTreeMap<usize, CheckedAggregateConditions>,
-    /// An `on each ... when (g)` activation's checked guard and its slot
-    /// count.
-    guard: Option<(filament_checked::CheckedBody, usize)>,
-    /// Each capture's checked initializer and its slot count, in source
-    /// order.
-    captures: Vec<(filament_checked::CheckedBody, usize)>,
-    /// Actual lowered identities of the capture parameter nodes.
-    capture_parameters: Vec<filament_exact::NodeKey>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct CheckedAggregateConditions {
-    value: Option<(filament_checked::CheckedBody, usize)>,
-    filter: Option<(filament_checked::CheckedBody, usize)>,
-    predicate: Option<(filament_checked::CheckedBody, usize)>,
-    threshold: (filament_checked::CheckedBody, usize),
-}
-
-/// Borrowed checked expressions of one temporal aggregate.
-#[derive(Clone, Copy)]
-pub struct CheckedAggregateConditionsRef<'a> {
-    /// Numeric value expression, when the aggregate has one.
-    pub value: Option<(CheckedNode<'a>, usize)>,
-    /// Optional window filter.
-    pub filter: Option<(CheckedNode<'a>, usize)>,
-    /// Fraction predicate, when applicable.
-    pub predicate: Option<(CheckedNode<'a>, usize)>,
-    /// Comparison threshold expression.
-    pub threshold: (CheckedNode<'a>, usize),
-}
-
-impl DebugWith for TemporalClauseNode {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        let Self {
-            clause,
-            identity,
-            claim,
-            over,
-            formula_nodes: _,
-            conditions,
-            aggregates,
-            guard,
-            captures,
-            capture_parameters: _,
-        } = self;
-        f.debug_struct("TemporalClauseNode")
-            .field("clause", &With(clause, table))
-            .field("identity", &NodeKeyDebug(identity, table))
-            .field("claim", &claim)
-            .field("over", &NodeKeyDebug(over, table))
-            .field("conditions", &conditions)
-            .field("aggregates", &aggregates)
-            .field("guard", &guard)
-            .field("captures", &captures)
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for TemporalClauseNode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
-    }
-}
-
 /// A clause node with the `claim` occurrence one source declaration of it
 /// owns and the name that declaration wrote.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1873,279 +1796,6 @@ pub struct ClauseStepReads {
     pub effect: BTreeSet<ProtocolNodeId>,
 }
 
-impl TemporalClauseNode {
-    /// The capture parameter nodes, in declaration order, including unread
-    /// captures retained by S3.
-    #[implements("FR-338-AC-27")]
-    pub fn capture_parameters(&self) -> &[filament_exact::NodeKey] {
-        &self.capture_parameters
-    }
-    /// The producer-assigned key of a formula node. Distinct source uses of
-    /// equal checked atoms share this key even when their spans differ.
-    pub fn formula_node_key(&self, atom: FormulaNodeId) -> Option<&filament_exact::NodeKey> {
-        self.formula_nodes.get(atom.index())
-    }
-    /// The checked clause.
-    pub fn clause(&self) -> &CheckedTemporalClause {
-        &self.clause
-    }
-
-    /// The clause's `temporal`/`temporal_clause` node.
-    pub fn identity(&self) -> filament_exact::NodeKey {
-        self.identity.clone()
-    }
-
-    /// The `claim` occurrence of this declaration of the clause node.
-    pub fn claim(&self) -> &filament_exact::Origin {
-        &self.claim
-    }
-
-    /// The `value`/`parameter` node of the clause's `over` parameter.
-    pub fn over(&self) -> filament_exact::NodeKey {
-        self.over.clone()
-    }
-
-    /// The checked Boolean condition of the `holds` atom `atom` and its
-    /// evaluation slot count (FR-337). The condition reads the `over`
-    /// parameter at slot 0 and nothing else of the clause. `None` for a node
-    /// that is no `holds` atom of this clause.
-    pub fn condition(&self, atom: FormulaNodeId) -> Option<(CheckedNode<'_>, usize)> {
-        self.conditions
-            .get(&atom.index())
-            .map(|(body, slots)| (body.root(), *slots))
-    }
-
-    /// The protocol step identities the clause reads, by protocol control
-    /// node and identity field (FSpec FR-828). A step read is legal only in a
-    /// temporal clause's own expressions, so the clause's conditions,
-    /// aggregate expressions, guard and capture initializers hold every one.
-    #[implements("FR-205-AC-17", "FSpec-FR-828-AC-6")]
-    pub fn step_reads(&self) -> ClauseStepReads {
-        // Every field is named so that a new expression root fails to
-        // compile here until it is walked or set aside.
-        let Self {
-            clause: _,
-            identity: _,
-            claim: _,
-            over: _,
-            formula_nodes: _,
-            capture_parameters: _,
-            conditions,
-            aggregates,
-            guard,
-            captures,
-        } = self;
-        let aggregate_bodies = aggregates.values().flat_map(|aggregate| {
-            let CheckedAggregateConditions {
-                value,
-                filter,
-                predicate,
-                threshold,
-            } = aggregate;
-            [
-                value.as_ref(),
-                filter.as_ref(),
-                predicate.as_ref(),
-                Some(threshold),
-            ]
-            .into_iter()
-            .flatten()
-            .map(|(body, _)| body)
-        });
-        let mut reads = ClauseStepReads::default();
-        for body in conditions
-            .values()
-            .map(|(body, _)| body)
-            .chain(aggregate_bodies)
-            .chain(guard.iter().map(|(body, _)| body))
-            .chain(captures.iter().map(|(body, _)| body))
-        {
-            for read in body.step_reads() {
-                reads.protocols.insert(read.protocol);
-                let set = match read.field {
-                    filament_checked::node::StepIdentityField::Message => &mut reads.message,
-                    filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,
-                    filament_checked::node::StepIdentityField::Effect => &mut reads.effect,
-                };
-                set.insert(ProtocolNodeId::new(read.node.index()));
-            }
-        }
-        reads
-    }
-
-    /// Whether the `holds` or aggregate atom `atom` reads one of the clause's
-    /// captures (FR-337 "Captures at S3": the captures take the slots after
-    /// `over` and the trigger binder), so that its value depends on the
-    /// activation it is read for (FR-860).
-    pub fn atom_reads_captures(&self, atom: FormulaNodeId) -> bool {
-        let clause = self.clause();
-        let first = 1 + usize::from(clause.trigger().is_some());
-        let captures = first..first + clause.captures().len();
-        if captures.is_empty() {
-            return false;
-        }
-        let reads = |root: CheckedNode<'_>| {
-            root.descendants()
-                .into_iter()
-                .any(|node| matches!(node.kind(), NodeKind::Local(slot) if captures.contains(slot)))
-        };
-        if let Some((condition, _)) = self.condition(atom) {
-            return reads(condition);
-        }
-        self.aggregate_conditions(atom).is_some_and(|aggregate| {
-            [aggregate.value, aggregate.filter, aggregate.predicate]
-                .into_iter()
-                .flatten()
-                .chain([aggregate.threshold])
-                .any(|(root, _)| reads(root))
-        })
-    }
-
-    /// The aggregate atom's typed expressions and their evaluation slots.
-    pub fn aggregate_conditions(
-        &self,
-        atom: FormulaNodeId,
-    ) -> Option<CheckedAggregateConditionsRef<'_>> {
-        let aggregate = self.aggregates.get(&atom.index())?;
-        Some(CheckedAggregateConditionsRef {
-            value: aggregate
-                .value
-                .as_ref()
-                .map(|(body, slots)| (body.root(), *slots)),
-            filter: aggregate
-                .filter
-                .as_ref()
-                .map(|(body, slots)| (body.root(), *slots)),
-            predicate: aggregate
-                .predicate
-                .as_ref()
-                .map(|(body, slots)| (body.root(), *slots)),
-            threshold: (aggregate.threshold.0.root(), aggregate.threshold.1),
-        })
-    }
-
-    /// The checked Boolean guard of an `on each ... when (g)` activation and
-    /// its evaluation slot count (FR-337). The guard reads the `over`
-    /// parameter at slot 0 and the trigger binder at slot 1, each a model
-    /// read of the activation position's current state. `None` when the
-    /// activation is `on origin` or writes no `when`.
-    pub fn guard(&self) -> Option<(CheckedNode<'_>, usize)> {
-        self.guard
-            .as_ref()
-            .map(|(body, slots)| (body.root(), *slots))
-    }
-
-    /// The checked initializer of the clause's `index`th capture and its
-    /// evaluation slot count (FR-337 "Captures at S3"): the number of
-    /// binders in scope for it, `over`, the trigger binder of an `on each`
-    /// activation and the earlier captures. `None` past the last capture.
-    pub fn capture(&self, index: usize) -> Option<(CheckedNode<'_>, usize)> {
-        self.captures
-            .get(index)
-            .map(|(body, slots)| (body.root(), *slots))
-    }
-
-    /// The first capture, in source order, that a `holds` condition of the
-    /// clause reads (FR-337 "Capture observation"): its index among the
-    /// captures. A condition binds the `over` parameter, the trigger binder
-    /// of an `on each` activation and then the captures, so a read of the
-    /// local at slot `first + j` is a read of capture `j`; the locals a
-    /// condition binds itself follow them.
-    pub fn captured_read(&self) -> Option<usize> {
-        self.captured_reads().into_iter().next()
-    }
-
-    /// Every capture a `holds` condition of the clause reads, ascending and
-    /// each once (QSL-4251): the capture vector keyed for the clause holds
-    /// exactly these.
-    pub fn captured_reads(&self) -> Vec<usize> {
-        let first = 1 + usize::from(self.clause.trigger().is_some());
-        let count = self.clause.captures().len();
-        let reads: std::collections::BTreeSet<usize> = self
-            .conditions
-            .values()
-            .flat_map(|(body, _)| body.root().descendants())
-            .filter_map(|node| match node.kind() {
-                NodeKind::Local(slot) => slot.checked_sub(first).filter(|capture| *capture < count),
-                _ => None,
-            })
-            .collect();
-        reads.into_iter().collect()
-    }
-
-    /// The captures among [`Self::captured_reads`] that are DEAD once the
-    /// protocol instance an obligation is bound to is removed (FR-338 "Dead
-    /// captures"): every read of the capture is a direct operand of an `=` or
-    /// `!=` whose other operand reads a step identity and no capture. Every
-    /// read of the obligation is then `none`, so no comparison can depend on
-    /// the captured value. A capture compared with another capture, or used in
-    /// any other way, is not dead (a `some(..)` or `project` operand is
-    /// conservatively not dead too). This scans every condition and counts
-    /// every occurrence, so one unshielded use keeps the capture live even
-    /// when another condition compares it only with a step read. The rule
-    /// deliberately recognizes a subset of the spec's dead forms; retaining
-    /// an identity under a wrapper costs states but never merges futures.
-    #[implements("FR-338-AC-27")]
-    pub fn dead_capture_reads(&self) -> Vec<usize> {
-        let first = 1 + usize::from(self.clause.trigger().is_some());
-        let count = self.clause.captures().len();
-        let capture = |kind: &NodeKind<NodeId>| match kind {
-            NodeKind::Local(slot) => slot.checked_sub(first).filter(|capture| *capture < count),
-            _ => None,
-        };
-        let mut total = vec![0_usize; count];
-        let mut shielded = vec![0_usize; count];
-        for (body, _) in self.conditions.values() {
-            for node in body.root().descendants() {
-                if let Some(index) = capture(node.kind()) {
-                    total[index] += 1;
-                }
-                if let NodeKind::Equality(_, _, left, right) = node.kind() {
-                    for (operand, other) in [(*left, *right), (*right, *left)] {
-                        let other = node.at(other);
-                        let reads_step = other
-                            .descendants()
-                            .iter()
-                            .any(|inner| matches!(inner.kind(), NodeKind::StepRead { .. }));
-                        let reads_capture = other
-                            .descendants()
-                            .iter()
-                            .any(|inner| capture(inner.kind()).is_some());
-                        if let Some(index) = capture(node.at(operand).kind()) {
-                            if reads_step && !reads_capture {
-                                shielded[index] += 1;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        (0..count)
-            .filter(|index| total[*index] > 0 && total[*index] == shielded[*index])
-            .collect()
-    }
-
-    /// The declaration identities of the populations the clause's `holds`
-    /// atoms, guard and captures name (FR-391), ascending and each once: each is required
-    /// (FR-106 check 7) in every snapshot of the trace the clause is read
-    /// over.
-    pub fn named_populations(&self) -> Vec<String> {
-        let mut named: Vec<String> = self
-            .conditions
-            .values()
-            .chain(self.guard.as_ref())
-            .chain(&self.captures)
-            .flat_map(|(body, _)| body.root().descendants())
-            .filter_map(|node| match node.kind() {
-                NodeKind::NamedPopulation { population, .. } => Some(population.node.clone()),
-                _ => None,
-            })
-            .collect();
-        named.sort();
-        named.dedup();
-        named
-    }
-}
 
 /// A checked standalone expression over named parameters, with the checker
 /// facts around the provider's term: the graph that established its typing
@@ -3120,9 +2770,14 @@ fn finish_step_relations(
                 .occurrences
                 .record(key.clone(), family::OccurrenceRole::Claim, location.clone());
         let occurrence = OccurrenceKey::new(claims::wire(key.clone()), claim_origin);
-        let requirements = relation
-            .model_claim()
-            .requirements(claims::wire(key.clone()), &[], &[], &[])
+        let requirements = temporal_clause::claim_requirements(
+            relation.model_claim(),
+            None,
+            claims::wire(key.clone()),
+            &[],
+            &[],
+            &[],
+        )
             .map_err(|_| {
                 vec![SemanticCheckRefusal {
                     location: root(Origin::Expression),
@@ -3959,7 +3614,7 @@ impl FslCheckedGraph {
         let over = self
             .temporal_clauses()
             .iter()
-            .find(|clause| clause.identity() == *claim)
+            .find(|clause| clause.identity() == claim)
             .and_then(|clause| match &clause.clause().over().1 {
                 ValueType::Reference(object_type) => Some(object_type.original().package()),
                 _ => None,
@@ -4853,8 +4508,14 @@ impl FslCheckedGraph {
     }
 
     /// FR-337: every emitted temporal clause, in declaration order.
-    pub fn temporal_clauses(&self) -> &[TemporalClauseNode] {
+    pub fn temporal_clauses(&self) -> &[filament_checked::model::temporal::CheckedTemporalClauseNode] {
         &self.temporal_clauses
+    }
+
+    /// What the checker keeps beside each emitted temporal clause, in the
+    /// order of [`Self::temporal_clauses`].
+    pub fn temporal_clause_facts(&self) -> &[source_facts::TemporalClauseFacts] {
+        &self.temporal_clause_facts
     }
 
     /// Replace, after S3, the guard `a and b` of temporal clause `clause` by
@@ -4868,16 +4529,25 @@ impl FslCheckedGraph {
     /// conjunction.
     #[cfg(any(test, feature = "test-support"))]
     pub fn drop_temporal_guard_left_conjunct_after_s3(&mut self, clause: usize) {
-        let (guard, _) = self.temporal_clauses[clause]
-            .guard
-            .as_mut()
-            .expect("a guarded clause");
+        let node = &self.temporal_clauses[clause];
+        let (guard, slots) = node.guard().expect("a guarded clause");
         let NodeKind::Connective(filament_checked::node::Connective::And, _, _, right) =
             *guard.root().kind()
         else {
             panic!("the guard is a conjunction");
         };
-        *guard = self.scope.facts.cut_back_to(guard, right);
+        let cut = self.scope.facts.cut_back_to(guard, right);
+        self.temporal_clauses[clause] = filament_checked::construct::checked_temporal_clause_node(
+            node.clause().clone(),
+            node.identity().clone(),
+            node.claim().clone(),
+            node.over().clone(),
+            node.formula_nodes().to_vec(),
+            node.conditions().clone(),
+            node.aggregates().clone(),
+            Some((cut, slots)),
+            node.captures().to_vec(),
+        );
     }
 
     /// FR-113: the checked protocol declared `name`, or `None`.

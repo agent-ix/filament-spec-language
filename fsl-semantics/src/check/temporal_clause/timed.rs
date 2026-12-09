@@ -28,7 +28,7 @@
 //! holding a punctual interval records that interval's span: the request
 //! writer disposes its item `Unsupported`, `PunctualInterval` (DF-5).
 
-use filament_checked::model::temporal::TimedPropertyForm;
+use filament_checked::model::temporal::{ModelTimeBinding, TimeSourceKind, TimedPropertyForm};
 use filament_contract_model::ClockConfiguration;
 use filament_exact::{Integer, Rational, ValueType};
 use filament_semantic_value::bound::TimedInterval;
@@ -39,39 +39,19 @@ use fsl_forms::{QuantityForm, TimedIntervalForm, TimedUpper};
 use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
 use fsl_foundation::{Setting, Span};
 
-use super::{
-    in_safety_fragment, is_temporal_node, located, CheckedFormula, FormulaNode,
-    TemporalDeclarations, UnaryTemporal,
-};
+use super::{located, TemporalDeclarations};
 use crate::check::lowering::AdmittedModel;
 use crate::check::probabilistic::{exact_value, ExactFault};
 use crate::check::refusal::{
     ClockSelectionFault, SemanticCheckRefusal, TemporalCause, TimeUnitCause,
 };
 use crate::check::time_units::TimeScale;
-use filament_checked::model::temporal::Activation;
-use filament_checked::model::temporal::CheckedInterval;
 
 /// The clock role that binds `model-time` (ADR-026 CB-1).
 pub(crate) const MODEL_TIME: &str = "model-time";
 
 /// The clock role that binds a model's steps (FR-233).
 const MODEL_STEPS: &str = "model-steps";
-
-/// The kind of a timed model's time source (FR-230 `TimeSource`, FR-233
-/// `TimeSourceKind`).
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum TimeSourceKind {
-    /// `time dense unit u`.
-    Dense,
-    /// `time tick O period p unit u`.
-    Tick {
-        /// The tick operation `O`, as resolved.
-        operation: String,
-        /// The period `p`, an exact positive rational in the unit.
-        period: Rational,
-    },
-}
 
 /// The checked time source of one timed model (FR-230's `TimedModel`, as
 /// far as a `model-time` binding reads it).
@@ -288,18 +268,6 @@ impl TimeNominalNode {
     }
 }
 
-/// A clause's `model-time` binding (FR-233's `ModelClockBinding::ModelTime`):
-/// the model, its time source kind and its unit.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct ModelTimeBinding {
-    /// The model the clause's subject belongs to.
-    pub model: String,
-    /// The model's time source kind.
-    pub source: TimeSourceKind,
-    /// The unit every interval bound converts to.
-    pub unit: String,
-}
-
 /// What the timed check reads of the package beyond the clause.
 pub(crate) struct TimedReader<'a> {
     pub(crate) declarations: Option<&'a TemporalDeclarations<'a>>,
@@ -364,7 +332,7 @@ impl TimedBinding {
     /// The binding unit every interval bound converts to.
     pub(crate) fn unit(&self) -> &str {
         match self {
-            Self::Model(binding) => &binding.unit,
+            Self::Model(binding) => binding.unit(),
             Self::Role { unit } => unit,
         }
     }
@@ -387,11 +355,11 @@ pub(crate) fn binding(
         return Err(TemporalCause::TimedTraceSubject { span: clause });
     };
     match (clock.text.as_str(), source) {
-        (MODEL_TIME, Some(source)) => Ok(TimedBinding::Model(ModelTimeBinding {
+        (MODEL_TIME, Some(source)) => Ok(TimedBinding::Model(filament_checked::construct::model_time_binding(
             model,
-            source: source.source.clone(),
-            unit: source.unit.clone(),
-        })),
+            source.source.clone(),
+            source.unit.clone(),
+        ))),
         (MODEL_TIME, None) => Err(TemporalCause::ModelTimeOnUntimedModel {
             model,
             span: clock.span,
@@ -563,65 +531,6 @@ impl TimedReader<'_> {
                 })
             },
         )
-    }
-}
-
-/// The timed interval a node of `formula` carries, if any.
-fn timed(node: &FormulaNode) -> Option<&TimedInterval> {
-    match node {
-        FormulaNode::Unary {
-            interval: Some(CheckedInterval::Timed(interval)),
-            ..
-        }
-        | FormulaNode::Binary {
-            interval: Some(CheckedInterval::Timed(interval)),
-            ..
-        } => Some(interval),
-        FormulaNode::Unary { .. }
-        | FormulaNode::Binary { .. }
-        | FormulaNode::Constant(_)
-        | FormulaNode::Holds { .. }
-        | FormulaNode::Aggregate { .. }
-        | FormulaNode::Not(_)
-        | FormulaNode::And(..)
-        | FormulaNode::Or(..)
-        | FormulaNode::Implies(..) => None,
-    }
-}
-
-/// The clause's timed property form (FR-234 "Forms"), in the order FR-234
-/// states.
-pub(crate) fn property_form(formula: &CheckedFormula, activation: Activation) -> TimedPropertyForm {
-    let nodes = formula.nodes();
-    let invariant = match nodes.get(formula.root().index()) {
-        Some(FormulaNode::Unary {
-            operator: UnaryTemporal::Always,
-            interval: None,
-            operand,
-        }) => matches!(nodes.get(operand.index()), Some(FormulaNode::Holds { .. })),
-        _ => false,
-    };
-    if invariant {
-        return TimedPropertyForm::TimedInvariant;
-    }
-    let only_interval_operators = nodes
-        .iter()
-        .filter(|node| is_temporal_node(node))
-        .all(|node| timed(node).is_some_and(TimedInterval::is_bounded));
-    if activation == Activation::Origin && only_interval_operators {
-        let horizon = nodes
-            .iter()
-            .filter_map(timed)
-            .filter_map(TimedInterval::upper)
-            .fold(Rational::from_integer(Integer::zero()), |sum, upper| {
-                sum.add(upper)
-            });
-        return TimedPropertyForm::BoundedWindow { horizon };
-    }
-    if in_safety_fragment(formula) {
-        TimedPropertyForm::TimedSafety
-    } else {
-        TimedPropertyForm::TimedLiveness
     }
 }
 

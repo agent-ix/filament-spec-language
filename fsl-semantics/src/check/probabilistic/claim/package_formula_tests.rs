@@ -2,7 +2,8 @@
 //! Source-free formula facts use the shared arena and retain predicate owners.
 
 use super::*;
-use crate::check::{PackageClauseRefusal, PackageFormulaNode, UnaryTemporal};
+use crate::check::{PackageClauseRefusal, PackageFormulaNode};
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Origin, PathSegment, Role};
 use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
 use ix_trace_rs::trace;

@@ -49,14 +49,23 @@
 //! v2 temporal clause node.
 
 use crate::check::Edge;
+use crate::check::source_facts::TemporalClauseFacts;
+use filament_checked::model::protocol::{CheckedProtocolFairness, CheckedProtocolTarget};
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::AggregateKind;
+use filament_checked::model::temporal::AggregateWindow;
+use filament_checked::model::temporal::CheckedAggregate;
+use filament_checked::model::temporal::CheckedFormula;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::TemporalClaim;
+use filament_checked::model::temporal::UnaryTemporal;
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TimedPropertyForm;
-use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::fault::temporal_clause as fault;
@@ -98,17 +107,22 @@ use super::Scope;
 use crate::family::requirements::{classify_domains, ClassifyFailure};
 use crate::family::requirements::{ClaimExtent, Requirements, UnsupportedItem};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract};
-use filament_checked::model::capability::Capability;
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::temporal::TemporalProfile;
 
 pub(crate) mod condition;
-mod evaluator_view;
+pub(crate) mod package;
 pub(crate) mod timed;
+pub(crate) mod view;
 
-pub use timed::{
-    ModelTimeBinding, ModelTimeSource, TimeNominalForm, TimeNominalNode, TimeNominalOrigin,
-    TimeSourceKind,
+pub use package::{
+    model_time_binding, package_clause, package_model_time_clause, package_run_clause,
+};
+pub use timed::{ModelTimeSource, TimeNominalForm, TimeNominalNode, TimeNominalOrigin};
+pub use view::{
+    claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
+    duration_window_model_nodes, duration_window_units, interval_key, position_counting_operator,
+    reads_at_activation, timed_interval_key,
 };
 
 /// The stage name this module's faults report.
@@ -237,54 +251,9 @@ pub(crate) struct TimedContext<'a> {
 /// §15.2, FR-326).
 pub struct TemporalTraceFamily;
 
-fn evaluator_interval(
-    interval: &CheckedInterval,
-) -> filament_checked::model::temporal::CheckedInterval {
-    use filament_semantic_value::bound::{
-        TemporalUpper as EvaluatorUpper, TimedInterval as EvaluatorTimedInterval,
-    };
-
-    match interval {
-        CheckedInterval::Steps(steps) => {
-            let upper = match steps.upper() {
-                TemporalUpper::Finite(value) => EvaluatorUpper::Finite(value),
-                TemporalUpper::Open => EvaluatorUpper::Open,
-            };
-            let steps = filament_semantic_value::bound::TemporalInterval::new(steps.lower(), upper)
-                .expect("checked FSL temporal interval remains valid in evaluator representation");
-            filament_checked::model::temporal::CheckedInterval::Steps(steps)
-        }
-        CheckedInterval::Timed(timed) => {
-            let timed = match timed.upper() {
-                Some(upper) => EvaluatorTimedInterval::new(
-                    timed.lower().clone(),
-                    timed.lower_closed(),
-                    upper.clone(),
-                    timed.upper_closed(),
-                ),
-                None => {
-                    EvaluatorTimedInterval::unbounded(timed.lower().clone(), timed.lower_closed())
-                }
-            }
-            .expect("checked FSL timed interval remains valid in evaluator representation");
-            filament_checked::model::temporal::CheckedInterval::Timed(timed)
-        }
-    }
-}
-
-fn evaluator_domain_kind(kind: DomainKind) -> filament_semantic_value::bound::DomainKind {
-    use filament_semantic_value::bound::DomainKind as EvaluatorDomainKind;
-
-    match kind {
-        DomainKind::Collection => EvaluatorDomainKind::Collection,
-        DomainKind::Population => EvaluatorDomainKind::Population,
-        DomainKind::Integer => EvaluatorDomainKind::Integer,
-        DomainKind::Recursive => EvaluatorDomainKind::Recursive,
-        DomainKind::Loop => EvaluatorDomainKind::Loop,
-        DomainKind::InfiniteTrace => EvaluatorDomainKind::InfiniteTrace,
-        DomainKind::Quantity => EvaluatorDomainKind::Quantity,
-    }
-}
+/// A checked temporal clause with its FSL-only facts (FR-400): the
+/// provider's record, and the facts the checker keeps beside it.
+pub type ClauseCheck = (CheckedTemporalClause, TemporalClauseFacts);
 
 /// One temporal operator of a checked formula.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -303,66 +272,6 @@ pub struct CheckedOperator {
     pub written_interval: bool,
 }
 
-/// A unary temporal operator (ADR-014 TR-3).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UnaryTemporal {
-    /// `eventually`.
-    Eventually,
-    /// `always`.
-    Always,
-    /// `once`.
-    Once,
-    /// `historically`.
-    Historically,
-}
-
-/// One node of a [`CheckedFormula`].
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum FormulaNode {
-    /// `true` or `false`.
-    Constant(bool),
-    /// A `holds(e)` atom; its condition is FR-123's, so the node keeps the
-    /// span of the whole `holds(e)`.
-    Holds {
-        /// The span of the whole `holds(e)`.
-        span: Span,
-    },
-    /// A window aggregate atom (FR-194); its checked term is the clause's
-    /// aggregate at this node's arena index.
-    Aggregate {
-        /// The complete aggregate atom's source span.
-        span: Span,
-    },
-    /// `not`.
-    Not(FormulaNodeId),
-    /// `and`.
-    And(FormulaNodeId, FormulaNodeId),
-    /// `or`.
-    Or(FormulaNodeId, FormulaNodeId),
-    /// `implies`.
-    Implies(FormulaNodeId, FormulaNodeId),
-    /// A unary temporal operator.
-    Unary {
-        /// Which operator.
-        operator: UnaryTemporal,
-        /// Its interval; `None` on an unbounded operator.
-        interval: Option<CheckedInterval>,
-        /// Its operand.
-        operand: FormulaNodeId,
-    },
-    /// A binary temporal operator.
-    Binary {
-        /// Which operator.
-        operator: BinaryTemporal,
-        /// Its interval; `None` on an unbounded operator.
-        interval: Option<CheckedInterval>,
-        /// Its left operand.
-        left: FormulaNodeId,
-        /// Its right operand.
-        right: FormulaNodeId,
-    },
-}
-
 /// The kind's FR-337 wire spelling.
 pub(crate) const fn aggregate_spelling(kind: &AggregateKind) -> &'static str {
     match kind {
@@ -372,497 +281,6 @@ pub(crate) const fn aggregate_spelling(kind: &AggregateKind) -> &'static str {
         AggregateKind::Max => "max",
         AggregateKind::Fraction => "fraction",
         AggregateKind::Quantile(_) => "quantile",
-    }
-}
-
-/// A checked `past[a, b]` window (FR-194 "Outputs").
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AggregateWindow {
-    /// Position offsets, under the event-position profile.
-    Positions {
-        /// The nearest offset `a`.
-        lower: u64,
-        /// The farthest offset `b`.
-        upper: u64,
-    },
-    /// Durations, under the timestamped-event profile.
-    Duration(Box<DurationWindow>),
-}
-
-/// A checked `duration` window: both bounds converted exactly to the
-/// clause's selected clock unit, or to the lower bound's written time unit
-/// when S3 was given no clock for the clause; the emitter requires the unit
-/// to be the clause's clock unit (FR-337 "Aggregate formula emission").
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DurationWindow {
-    /// The nearest age `a`.
-    pub lower: Rational,
-    /// The farthest age `b`.
-    pub upper: Rational,
-    /// The node of the time unit both bounds are expressed in.
-    pub(crate) unit: NodeKey,
-    /// The unit's nominal dimension and unit nodes, its dependency closure:
-    /// a model-owned unit's nodes are written by the emitter.
-    pub(crate) nominal_nodes: Vec<TimeNominalNode>,
-}
-
-impl DurationWindow {
-    /// A window read from a package: its bounds and the unit node they are
-    /// written in. The model-owned nominal closure is the emitter's, so a
-    /// read window holds none.
-    pub fn of_package(lower: Rational, upper: Rational, unit: NodeKey) -> Self {
-        Self {
-            lower,
-            upper,
-            unit,
-            nominal_nodes: Vec::new(),
-        }
-    }
-
-    /// The actual selected clock unit to which both bounds were normalized.
-    pub fn unit(&self) -> &NodeKey {
-        &self.unit
-    }
-}
-
-/// The checked term of one window aggregate atom, beside its typed value,
-/// filter, predicate and threshold expressions (FR-194, FR-337-AC-15).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedAggregate {
-    /// The aggregate kind.
-    pub kind: AggregateKind,
-    /// The past window.
-    pub window: AggregateWindow,
-    /// The normalized `min_count`: 1 when the source omits it.
-    pub min_count: u64,
-    /// The comparison with the threshold.
-    pub comparison: fsl_forms::AggregateComparison,
-}
-
-impl FormulaNode {
-    /// The node's operands in source order.
-    pub fn operands(&self) -> impl Iterator<Item = FormulaNodeId> {
-        let (first, second) = match self {
-            Self::Constant(_) | Self::Holds { .. } | Self::Aggregate { .. } => (None, None),
-            Self::Not(only) | Self::Unary { operand: only, .. } => (Some(*only), None),
-            Self::And(left, right)
-            | Self::Or(left, right)
-            | Self::Implies(left, right)
-            | Self::Binary { left, right, .. } => (Some(*left), Some(*right)),
-        };
-        first.into_iter().chain(second)
-    }
-}
-
-/// A checked temporal formula: an arena in which an operator precedes its
-/// operands, so no walk of it recurses (ADR-030 D-4.2).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedFormula {
-    nodes: Vec<FormulaNode>,
-    root: FormulaNodeId,
-}
-
-impl CheckedFormula {
-    /// Build the source-free formula consumed by evaluator model views.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::temporal::CheckedFormula {
-        use filament_checked::model::temporal::FormulaNode as EvaluatorFormulaNode;
-
-        let id = |node: FormulaNodeId| {
-            filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
-        };
-        let nodes = self
-            .nodes
-            .iter()
-            .map(|node| match node {
-                FormulaNode::Constant(value) => EvaluatorFormulaNode::Constant(*value),
-                FormulaNode::Holds { .. } => EvaluatorFormulaNode::Holds,
-                FormulaNode::Aggregate { .. } => EvaluatorFormulaNode::Aggregate,
-                FormulaNode::Not(operand) => EvaluatorFormulaNode::Not(id(*operand)),
-                FormulaNode::And(left, right) => EvaluatorFormulaNode::And(id(*left), id(*right)),
-                FormulaNode::Or(left, right) => EvaluatorFormulaNode::Or(id(*left), id(*right)),
-                FormulaNode::Implies(left, right) => {
-                    EvaluatorFormulaNode::Implies(id(*left), id(*right))
-                }
-                FormulaNode::Unary {
-                    operator,
-                    interval,
-                    operand,
-                } => EvaluatorFormulaNode::Unary {
-                    operator: match operator {
-                        UnaryTemporal::Eventually => {
-                            filament_checked::model::temporal::UnaryTemporal::Eventually
-                        }
-                        UnaryTemporal::Always => {
-                            filament_checked::model::temporal::UnaryTemporal::Always
-                        }
-                        UnaryTemporal::Once => {
-                            filament_checked::model::temporal::UnaryTemporal::Once
-                        }
-                        UnaryTemporal::Historically => {
-                            filament_checked::model::temporal::UnaryTemporal::Historically
-                        }
-                    },
-                    interval: interval.as_ref().map(evaluator_interval),
-                    operand: id(*operand),
-                },
-                FormulaNode::Binary {
-                    operator,
-                    interval,
-                    left,
-                    right,
-                } => EvaluatorFormulaNode::Binary {
-                    operator: match operator {
-                        BinaryTemporal::Until => {
-                            filament_checked::model::temporal::BinaryTemporal::Until
-                        }
-                        BinaryTemporal::Release => {
-                            filament_checked::model::temporal::BinaryTemporal::Release
-                        }
-                        BinaryTemporal::Since => {
-                            filament_checked::model::temporal::BinaryTemporal::Since
-                        }
-                        BinaryTemporal::Triggered => {
-                            filament_checked::model::temporal::BinaryTemporal::Triggered
-                        }
-                    },
-                    interval: interval.as_ref().map(evaluator_interval),
-                    left: id(*left),
-                    right: id(*right),
-                },
-            })
-            .collect();
-        filament_checked::construct::checked_formula(nodes, id(self.root))
-    }
-
-    /// Whether the formula is in the safety fragment (ADR-018 SM-6), whose
-    /// violations a finite prefix shows.
-    pub fn is_safety(&self) -> bool {
-        in_safety_fragment(self)
-    }
-
-    /// The formula's root node.
-    pub fn root(&self) -> FormulaNodeId {
-        self.root
-    }
-
-    /// Every node, in arena order.
-    pub fn nodes(&self) -> &[FormulaNode] {
-        &self.nodes
-    }
-
-    /// The id of the node at arena `index`, when the arena has one.
-    pub fn node_id(&self, index: usize) -> Option<FormulaNodeId> {
-        (index < self.nodes.len()).then_some(FormulaNodeId::from_arena_index(index))
-    }
-}
-
-/// The `temporal-satisfaction` claim of a clause (ADR-014 §4), before the
-/// checked nodes it is keyed by exist.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TemporalClaim {
-    kind: Capability,
-    /// The unbounded type positions of the clause's parameters, by the
-    /// parameter's index (`over` first) and the child-index path.
-    parameter_domains: BTreeMap<(usize, Vec<u32>), DomainKind>,
-    /// Whether the formula is itself an infinite-trace domain.
-    infinite_trace: bool,
-    /// The population of the `over` object type when the unit declares no
-    /// maximum for it: an unbounded domain of the record (FR-336-AC-1).
-    populations: Vec<PopulationDomain>,
-    /// The fairness kinds the clause's fairness set uses (FR-134): the
-    /// backend must decide each of them.
-    fairness: BTreeSet<FairnessKind>,
-    /// The span of the punctual interval of a timed clause DF-5 does not
-    /// admit over a timed subject (FR-234 "Punctuality"): the request writer
-    /// disposes its item `Unsupported`, `PunctualInterval`.
-    punctual: Option<Span>,
-    /// Whether the clause is over a model subject: its `over` binding is a
-    /// model reference (FR-331, FR-368).
-    model_subject: bool,
-}
-
-impl TemporalClaim {
-    /// Build the span-free claim consumed by evaluator model views.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::temporal::TemporalClaim {
-        let populations = self
-            .populations
-            .iter()
-            .map(|population| {
-                filament_checked::construct::population_domain(
-                    population.object(),
-                    population.ordinal,
-                    population.maximum(),
-                )
-            })
-            .collect();
-        let parameter_domains = self
-            .parameter_domains
-            .iter()
-            .map(|(key, kind)| (key.clone(), evaluator_domain_kind(*kind)))
-            .collect();
-        filament_checked::construct::temporal_claim(
-            parameter_domains,
-            self.infinite_trace,
-            populations,
-            self.fairness.clone(),
-            self.model_subject,
-        )
-    }
-
-    /// A `temporal-satisfaction` claim over the unbounded type positions
-    /// `parameter_domains` of its parameters, and over its formula when
-    /// `infinite_trace`.
-    pub(crate) fn new(
-        parameter_domains: BTreeMap<(usize, Vec<u32>), DomainKind>,
-        infinite_trace: bool,
-        model_subject: bool,
-    ) -> Self {
-        Self {
-            kind: Capability::TemporalSatisfaction,
-            parameter_domains,
-            infinite_trace,
-            populations: Vec::new(),
-            fairness: BTreeSet::new(),
-            punctual: None,
-            model_subject,
-        }
-    }
-
-    /// The capability kind the claim requests.
-    pub fn kind(&self) -> Capability {
-        self.kind
-    }
-
-    /// The unbounded populations the clause ranges over: each population that
-    /// covers the `over` object type and for which the unit declares no
-    /// maximum, in ascending declaration order (FR-125 Instancing: several may
-    /// cover the type). The key of each is
-    /// [`FslCheckedGraph::population_key`](crate::check::FslCheckedGraph::population_key).
-    ///
-    /// A population whose member type is a subtype of the `over` type
-    /// overlaps it but is not listed here (QSL-1051 owns that gap).
-    pub fn populations(&self) -> &[PopulationDomain] {
-        &self.populations
-    }
-
-    /// The claim's requirement record (FR-326 "Requirement record"), keyed
-    /// by the clause's checked node and each parameter's, in the order the
-    /// clause declares them. `populations` are the keys of
-    /// [`Self::populations`], in its order; the record takes no universe (FR-336-AC-1).
-    ///
-    /// `named` are the keys of the unbounded populations the clause's
-    /// `holds` atoms name (FR-391 "Requirements"), each a population domain
-    /// of the record.
-    pub fn requirements(
-        &self,
-        clause: NodeKey,
-        parameters: &[NodeKey],
-        populations: &[DomainKey],
-        named: &[DomainKey],
-    ) -> Result<Requirements, InternalFault> {
-        let mut domains = BTreeMap::new();
-        for ((index, path), kind) in &self.parameter_domains {
-            let node = parameters
-                .get(*index)
-                .ok_or_else(|| InternalFault::new(STAGE, "parameter-node-keyed"))?;
-            domains.insert(
-                DomainKey::Node {
-                    node: node.clone(),
-                    path: path.clone(),
-                },
-                *kind,
-            );
-        }
-        if self.infinite_trace {
-            domains.insert(
-                DomainKey::Node {
-                    node: clause,
-                    path: Vec::new(),
-                },
-                DomainKind::InfiniteTrace,
-            );
-        }
-        if populations.len() != self.populations.len() {
-            return Err(InternalFault::new(STAGE, "population-domain-keyed"));
-        }
-        for key in populations {
-            domains.insert(key.clone(), DomainKind::Population);
-        }
-        for key in named {
-            domains.insert(key.clone(), DomainKind::Population);
-        }
-        Ok(self.requirements_over(ClaimExtent::from_domains(domains)))
-    }
-
-    /// The claim's requirements over `extent`: its kind, fairness kinds,
-    /// model subject and punctual disposition, as [`Self::requirements`]
-    /// writes them around the extent it keys.
-    pub fn requirements_over(&self, extent: ClaimExtent) -> Requirements {
-        let requirements =
-            Requirements::new(self.kind, extent).with_fairness(self.fairness.iter().copied());
-        let requirements = if self.model_subject {
-            requirements.over_model_subject()
-        } else {
-            requirements
-        };
-        match self.punctual {
-            Some(span) => requirements.with_unsupported(UnsupportedItem::PunctualInterval { span }),
-            None => requirements,
-        }
-    }
-
-    /// The kinds of the domains [`Self::requirements`] keys before the
-    /// populations its `holds` atoms name: each parameter's unbounded type
-    /// position, the formula's infinite trace and each unbounded population
-    /// of the `over` type (FR-290 reads an extent's classification from these
-    /// kinds alone).
-    pub fn domain_kinds(&self) -> Vec<DomainKind> {
-        let mut kinds: Vec<DomainKind> = self.parameter_domains.values().copied().collect();
-        if self.infinite_trace {
-            kinds.push(DomainKind::InfiniteTrace);
-        }
-        kinds.extend(self.populations.iter().map(|_| DomainKind::Population));
-        kinds
-    }
-}
-
-/// The source positions of a clause's written parts that a package keeps none
-/// of: the span of each formula node, in arena order, and of the first `fair`
-/// constraint. The digital-clock route names the part it declines with them
-/// (FR-243). They say where the form was written and are no part of it, so
-/// two clauses that differ only here are equal: a clause rebuilt from a
-/// package equals its source form.
-#[derive(Clone, Default)]
-struct SourceParts {
-    formula_spans: Vec<Span>,
-    first_fairness_span: Option<Span>,
-}
-
-impl PartialEq for SourceParts {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for SourceParts {}
-
-/// A temporal clause checked by [`TemporalTraceFamily::check`] (FR-326
-/// "Outputs").
-#[derive(Clone, Eq, PartialEq)]
-pub struct CheckedTemporalClause {
-    name: String,
-    span: Span,
-    profile: TemporalProfile,
-    profile_ref: DefinitionRef,
-    /// The `over` parameter's name and resolved type.
-    over: (String, ValueType),
-    /// The clock role, as written.
-    clock: String,
-    clock_binding: NodeKey,
-    operators: Vec<CheckedOperator>,
-    horizon: Option<u64>,
-    claim: TemporalClaim,
-    formula: CheckedFormula,
-    source_parts: SourceParts,
-    activation: Activation,
-    /// An `on each` activation's trigger binder: its name and resolved type,
-    /// which is the `over` parameter's type (FR-337).
-    trigger: Option<(String, ValueType)>,
-    /// The clause's captures in source order: each name and resolved
-    /// declared type (FR-337 "Captures at S3").
-    captures: Vec<(String, ValueType)>,
-    fairness: Vec<FairnessConstraint>,
-    /// The index among written constraints of each operation fairness
-    /// member's first occurrence, in operation-set order.
-    fairness_sources: Vec<usize>,
-    /// The unified first-occurrence order of operation and protocol-target
-    /// fairness members, expressed as indices into their respective sets.
-    fairness_order: Vec<CheckedFairnessMember>,
-    /// The constraints that name a protocol target, each once, in source
-    /// order of first occurrence (FR-212 "Targets at S3"), each with the
-    /// span of its first occurrence's name.
-    protocol_fairness: Vec<(CheckedProtocolFairness, Span)>,
-    /// The checked term of each window aggregate atom, by its formula
-    /// node's arena index (FR-337-AC-15).
-    aggregates: BTreeMap<usize, CheckedAggregate>,
-    property_form: Option<PropertyForm>,
-    /// Under the timed profile: the clause's `model-time` binding.
-    time_binding: Option<ModelTimeBinding>,
-    /// Under the timed profile over a record trace subject: the declared
-    /// unit its clock role's `timed` configuration names, the binding unit
-    /// of every interval (FR-933).
-    role_unit: Option<String>,
-    /// Under the timed profile: the clause's timed property form.
-    timed_form: Option<TimedPropertyForm>,
-    /// Whether the clause's subject is a model that is timed (dense or tick)
-    /// (FR-243).
-    timed: bool,
-}
-
-impl DebugWith for CheckedTemporalClause {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        let Self {
-            name,
-            span,
-            profile,
-            profile_ref,
-            over,
-            clock,
-            clock_binding,
-            operators,
-            horizon,
-            claim,
-            formula,
-            // Not part of the form: see [`SourceParts`].
-            source_parts: _,
-            activation,
-            trigger,
-            captures,
-            fairness,
-            fairness_sources,
-            fairness_order,
-            protocol_fairness,
-            aggregates,
-            property_form,
-            time_binding,
-            role_unit,
-            timed_form,
-            timed,
-        } = self;
-        f.debug_struct("CheckedTemporalClause")
-            .field("name", &name)
-            .field("span", &span)
-            .field("profile", &profile)
-            .field("profile_ref", &profile_ref)
-            .field("over", &over)
-            .field("clock", &clock)
-            .field("clock_binding", &NodeKeyDebug(clock_binding, table))
-            .field("operators", &operators)
-            .field("horizon", &horizon)
-            .field("claim", &claim)
-            .field("formula", &formula)
-            .field("activation", &activation)
-            .field("trigger", &trigger)
-            .field("captures", &captures)
-            .field("fairness", &fairness)
-            .field("fairness_sources", &fairness_sources)
-            .field("fairness_order", &fairness_order)
-            .field("protocol_fairness", &protocol_fairness)
-            .field("aggregates", &aggregates)
-            .field("property_form", &property_form)
-            .field("time_binding", &time_binding)
-            .field("role_unit", &role_unit)
-            .field("timed_form", &timed_form)
-            .field("timed", &timed)
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for CheckedTemporalClause {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
     }
 }
 
@@ -888,325 +306,9 @@ struct CheckedFairness {
     order: Vec<CheckedFairnessMember>,
 }
 
-/// What a fairness constraint over a protocol names beside an operation
-/// (FR-212 "Targets at S3", ADR-027 PA-1), in FSpec FR-430's spelling:
-/// `<protocol>::<node>` an attempt or compensation template,
-/// `<protocol>::<parallel>::<branch>` a branch, and `<protocol>` the root.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum CheckedProtocolTarget {
-    /// An attempt node, by its checked control identity.
-    AttemptNode {
-        /// The node's checked declaration identity.
-        node: filament_checked::model::protocol::ProtocolNodeId,
-    },
-    /// The protocol's root thread.
-    Root,
-    /// A branch of a `parallel`.
-    Branch {
-        /// The `parallel` node's checked declaration identity.
-        parallel: filament_checked::model::protocol::ProtocolNodeId,
-        /// The branch label.
-        branch: String,
-    },
-    /// A compensation template, by its declaration index.
-    CompensationTemplate {
-        /// The template's checked declaration index.
-        index: usize,
-    },
-}
-
-/// A checked fairness constraint whose target is a protocol's (FR-212).
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct CheckedProtocolFairness {
-    /// The constraint's strength.
-    pub kind: FairnessKind,
-    /// The protocol whose target it names.
-    pub protocol: String,
-    /// The target.
-    pub target: CheckedProtocolTarget,
-    /// The constraint's granularity.
-    pub granularity: FairnessGranularity,
-}
-
-impl CheckedTemporalClause {
-    /// The declared clause name.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The span of the clause's declaration.
-    pub fn span(&self) -> Span {
-        self.span
-    }
-
-    /// The one profile the clause was checked under.
-    pub fn profile(&self) -> TemporalProfile {
-        self.profile
-    }
-
-    /// The `over` parameter's name and resolved type.
-    pub fn over(&self) -> &(String, ValueType) {
-        &self.over
-    }
-
-    /// The clock role, as written (`clock "model-steps"` is `model-steps`).
-    pub fn clock(&self) -> &str {
-        &self.clock
-    }
-
-    /// The index among written constraints of each operation fairness
-    /// member's first occurrence, in operation-set order.
-    pub(crate) fn fairness_sources(&self) -> &[usize] {
-        &self.fairness_sources
-    }
-
-    /// The first-occurrence order shared by operation and protocol targets.
-    pub(crate) fn fairness_order(&self) -> &[CheckedFairnessMember] {
-        &self.fairness_order
-    }
-
-    /// Every operator node of the formula (connectives included), in arena
-    /// order, each with its interval when it is a temporal operator.
-    pub fn operators(&self) -> &[CheckedOperator] {
-        &self.operators
-    }
-
-    /// The first operator that counts trace positions, in formula order, as
-    /// the source spells its operator and bounds: `previous` and every
-    /// interval that is not the whole future (`[0,*]`). `None` means every
-    /// temporal operator preserves the positions of an infinite trace, so an
-    /// unbounded `once` or `historically` is not named.
-    pub fn position_counting_operator(&self) -> Option<String> {
-        use filament_semantic_value::bound::TemporalUpper;
-
-        self.operators.iter().find_map(|operator| {
-            let interval = match &operator.interval {
-                Some(CheckedInterval::Steps(interval)) => {
-                    match (interval.lower(), interval.upper()) {
-                        (0, TemporalUpper::Open) => None,
-                        (lower, TemporalUpper::Finite(upper)) => Some(format!("[{lower},{upper}]")),
-                        (lower, TemporalUpper::Open) => Some(format!("[{lower},*]")),
-                    }
-                }
-                Some(CheckedInterval::Timed(_)) => Some("[time]".to_owned()),
-                None => None,
-            }?;
-            let name = match operator.operator {
-                TemporalOperator::Eventually => "eventually",
-                TemporalOperator::Always => "always",
-                TemporalOperator::Once => "once",
-                TemporalOperator::Historically => "historically",
-                TemporalOperator::Until => "until",
-                TemporalOperator::Release => "release",
-                TemporalOperator::Since => "since",
-                TemporalOperator::Triggered => "triggered",
-                TemporalOperator::Not
-                | TemporalOperator::And
-                | TemporalOperator::Or
-                | TemporalOperator::Implies => "",
-            };
-            Some(format!("{name}{interval}"))
-        })
-    }
-
-    /// The formula's horizon (ADR-014 TR-4): `Some` under a bounded
-    /// profile, `None` under infinite-trace.
-    pub fn horizon(&self) -> Option<u64> {
-        self.horizon
-    }
-
-    /// The checked formula: its nodes in arena order (an operator precedes
-    /// its operands), each temporal operator holding its validated interval.
-    pub fn formula(&self) -> &CheckedFormula {
-        &self.formula
-    }
-
-    /// The checked term of each window aggregate atom, by its formula
-    /// node's arena index.
-    pub fn aggregates(&self) -> &BTreeMap<usize, CheckedAggregate> {
-        &self.aggregates
-    }
-
-    /// The time unit node of each `duration` window of the clause's window
-    /// aggregate atoms, which FSpec FR-370 requires to be the clause's clock
-    /// unit (FR-337 "Aggregate formula emission").
-    pub fn duration_window_units(&self) -> impl Iterator<Item = &NodeKey> {
-        self.aggregates
-            .values()
-            .filter_map(|aggregate| match &aggregate.window {
-                AggregateWindow::Duration(window) => Some(&window.unit),
-                AggregateWindow::Positions { .. } => None,
-            })
-    }
-
-    /// The model-owned nominal nodes the clause's `duration` windows are
-    /// typed by, each window's dimension and unit closure in dependency
-    /// order. S3 does not lower them; the emitter writes them (FR-322
-    /// "Model-owned members").
-    pub fn duration_window_model_nodes(&self) -> impl Iterator<Item = &TimeNominalNode> {
-        self.aggregates
-            .values()
-            .filter_map(|aggregate| match &aggregate.window {
-                AggregateWindow::Duration(window) => Some(&window.nominal_nodes),
-                AggregateWindow::Positions { .. } => None,
-            })
-            .flatten()
-            .filter(|node| matches!(node.origin, TimeNominalOrigin::Model(_)))
-    }
-
-    /// How the clause activates (FR-325 "Outputs").
-    pub fn activation(&self) -> Activation {
-        self.activation
-    }
-
-    /// An `on each` activation's trigger binder, by name and type (FR-337).
-    /// `None` for an `on origin` clause.
-    pub fn trigger(&self) -> Option<(&str, &ValueType)> {
-        self.trigger
-            .as_ref()
-            .map(|(name, value_type)| (name.as_str(), value_type))
-    }
-
-    /// The clause's captures in source order, each by name and declared type
-    /// (FR-337 "Captures at S3").
-    pub fn captures(&self) -> impl ExactSizeIterator<Item = (&str, &ValueType)> {
-        self.captures
-            .iter()
-            .map(|(name, value_type)| (name.as_str(), value_type))
-    }
-
-    /// Where the clause fixes its captures (FR-337 "Capture observation").
-    pub fn capture_site(&self) -> CaptureSite {
-        if self.captures.is_empty() {
-            CaptureSite::Never
-        } else if matches!(self.activation, Activation::Origin) {
-            CaptureSite::Origin
-        } else {
-            CaptureSite::Activations
-        }
-    }
-
-    /// Whether the activation reads the state beyond the trigger: it has a
-    /// `when` guard or the clause declares a capture (FR-337).
-    pub fn reads_at_activation(&self) -> bool {
-        matches!(self.activation, Activation::Each { guarded: true }) || !self.captures.is_empty()
-    }
-
-    /// The source span of the formula node `id`, `None` for a clause rebuilt
-    /// from a package.
-    pub fn formula_span(&self, id: FormulaNodeId) -> Option<Span> {
-        self.source_parts.formula_spans.get(id.index()).copied()
-    }
-
-    /// The source span of the first `fair` constraint the clause writes,
-    /// `None` when it writes none or was rebuilt from a package.
-    pub fn first_fairness_span(&self) -> Option<Span> {
-        self.source_parts.first_fairness_span
-    }
-
-    /// The clause's fairness set, each constraint once, in source order of
-    /// first occurrence (FR-123).
-    pub fn fairness(&self) -> &[FairnessConstraint] {
-        &self.fairness
-    }
-
-    /// The clause's constraints whose targets are a protocol's (FR-212),
-    /// each once, in source order of first occurrence.
-    pub fn protocol_fairness(&self) -> impl Iterator<Item = (&CheckedProtocolFairness, Span)> {
-        self.protocol_fairness
-            .iter()
-            .map(|(constraint, span)| (constraint, *span))
-    }
-
-    /// The clause's property form (FR-123 "Property form"); `None` for a
-    /// clause that is not over a model subject, or that selects the
-    /// fixed-sample or timestamped-event profile.
-    pub fn property_form(&self) -> Option<PropertyForm> {
-        self.property_form
-    }
-
-    /// The FSpec FR-255 key of the step interval `node` carries, under the
-    /// clause's profile and clock binding; `None` when `node` carries no
-    /// finite step interval.
-    pub fn interval_key(&self, node: TemporalNodeId) -> Option<IntervalKey> {
-        match self.interval_of(node)? {
-            CheckedInterval::Steps(interval) => fsl_foundation::bound::IntervalKey::of(
-                interval,
-                self.profile_ref.clone(),
-                self.clock_binding.clone(),
-            ),
-            CheckedInterval::Timed(_) => None,
-        }
-    }
-
-    /// The FSpec FR-255 key of the timed interval `node` carries, under the
-    /// clause's profile and clock binding, with each end's openness
-    /// (FR-234-AC-2); `None` when `node` carries no timed interval.
-    pub fn timed_interval_key(&self, node: TemporalNodeId) -> Option<TimedIntervalKey> {
-        match self.interval_of(node)? {
-            CheckedInterval::Timed(interval) => Some(fsl_foundation::bound::TimedIntervalKey::new(
-                interval.clone(),
-                self.profile_ref.clone(),
-                self.clock_binding.clone(),
-            )),
-            CheckedInterval::Steps(_) => None,
-        }
-    }
-
-    fn interval_of(&self, node: TemporalNodeId) -> Option<&CheckedInterval> {
-        self.operators
-            .iter()
-            .find(|operator| operator.node == node)?
-            .interval
-            .as_ref()
-    }
-
-    /// The clause's `model-time` binding (FR-233), under the timed profile
-    /// only.
-    pub fn time_binding(&self) -> Option<&ModelTimeBinding> {
-        self.time_binding.as_ref()
-    }
-
-    /// The clause's binding unit under the timed profile (FR-933): the
-    /// `model-time` binding's unit over a model, or the unit of the clock
-    /// role's `timed` configuration over a record trace subject. Every timed
-    /// interval's bounds are magnitudes in it.
-    pub fn binding_unit(&self) -> Option<&str> {
-        self.time_binding
-            .as_ref()
-            .map(|binding| binding.unit.as_str())
-            .or(self.role_unit.as_deref())
-    }
-
-    /// FR-243: whether the clause's subject is a timed model, of a `dense`
-    /// or a `tick` source, under any profile, so its item routes to EN-6.
-    pub fn timed(&self) -> bool {
-        self.timed
-    }
-
-    /// The clause's timed property form (FR-234 "Forms"), under the timed
-    /// profile only.
-    pub fn timed_form(&self) -> Option<&TimedPropertyForm> {
-        self.timed_form.as_ref()
-    }
-
-    /// The span of the punctual interval for which the request writer
-    /// disposes the clause's item `Unsupported`, `PunctualInterval`
-    /// (FR-234 "Punctuality"); `None` when the clause holds none, or is a
-    /// `BoundedWindow`, which admits punctual intervals.
-    pub fn unsupported_punctual(&self) -> Option<Span> {
-        self.claim.punctual
-    }
-
-    /// The clause's `temporal-satisfaction` claim (ADR-014 §4).
-    pub fn claim(&self) -> &TemporalClaim {
-        &self.claim
-    }
-}
-
 impl FamilyContract for TemporalTraceFamily {
     type Form = TemporalDeclaration;
-    type Checked = CheckedTemporalClause;
+    type Checked = ClauseCheck;
     type Cause = SemanticCheckRefusal;
     type Declarations<'a> = TemporalDeclarations<'a>;
     type Claim = TemporalClaim;
@@ -1214,12 +316,12 @@ impl FamilyContract for TemporalTraceFamily {
     fn check<'a>(
         form: &TemporalDeclaration,
         cx: &mut CheckContext<'a, TemporalDeclarations<'a>>,
-    ) -> CheckOutcome<CheckedTemporalClause, SemanticCheckRefusal> {
+    ) -> CheckOutcome<ClauseCheck, SemanticCheckRefusal> {
         check_clause(form, cx.declarations()).map(Staged::new)
     }
 
-    fn requirements(checked: &CheckedTemporalClause) -> Vec<TemporalClaim> {
-        vec![checked.claim.clone()]
+    fn requirements(checked: &ClauseCheck) -> Vec<TemporalClaim> {
+        vec![checked.0.claim().clone()]
     }
 }
 
@@ -1540,7 +642,7 @@ pub(crate) fn clause_profile(
 fn check_clause(
     declaration: &TemporalDeclaration,
     declarations: &TemporalDeclarations<'_>,
-) -> Result<CheckedTemporalClause, StageFailure<SemanticCheckRefusal>> {
+) -> Result<ClauseCheck, StageFailure<SemanticCheckRefusal>> {
     let form = &declaration.form;
     let profile =
         clause_profile(declarations.selections, &form.profile, declaration.span).map_err(refuse)?;
@@ -1684,11 +786,13 @@ fn check_clause(
     let (operators, punctual) = checked_operators(&form.formula, &reading, &mut refusals)?;
     let model_subject = matches!(types.first(), Some(ValueType::Reference(_)));
     let mut aggregates = BTreeMap::new();
+    let mut window_nominal_nodes = BTreeMap::new();
     for (id, node) in form.formula.iter() {
         let TemporalNodeForm::AggregateAtom(atom) = node else {
             continue;
         };
         let mut window = None;
+        let mut nominal_nodes = None;
         if model_subject {
             refusals.push(TemporalCause::AggregateModelSubject {
                 span: atom.term.span,
@@ -1785,12 +889,14 @@ fn check_clause(
                                 span: atom.term.window.span,
                             });
                         } else {
-                            window = Some(AggregateWindow::Duration(Box::new(DurationWindow {
-                                lower: lower_value,
-                                upper: upper_value,
-                                unit: target.unit(),
-                                nominal_nodes: target.nominal_nodes().to_vec(),
-                            })));
+                            nominal_nodes = Some(target.nominal_nodes().to_vec());
+                            window = Some(AggregateWindow::Duration(Box::new(
+                                filament_checked::construct::duration_window(
+                                    lower_value,
+                                    upper_value,
+                                    target.unit(),
+                                ),
+                            )));
                         }
                     }
                 }
@@ -1854,14 +960,17 @@ fn check_clause(
         };
         // FR-194: an omitted `min_count` is the term written `min_count 1`.
         if let (Some(kind), Some(window)) = (kind, window) {
+            if let Some(nodes) = nominal_nodes {
+                window_nominal_nodes.insert(id.index(), nodes);
+            }
             aggregates.insert(
                 id.index(),
-                CheckedAggregate {
+                filament_checked::construct::checked_aggregate(
                     kind,
                     window,
-                    min_count: atom.term.min_count.as_ref().map_or(1, |count| count.value),
-                    comparison: atom.comparison,
-                },
+                    atom.term.min_count.as_ref().map_or(1, |count| count.value),
+                    view::clock_op(atom.comparison),
+                ),
             );
         }
     }
@@ -1926,7 +1035,7 @@ fn check_clause(
         },
     };
     let timed_form = (time_binding.is_some() || role_unit.is_some())
-        .then(|| timed::property_form(&formula, activation));
+        .then(|| TimedPropertyForm::of(&formula, activation));
     let unsupported_punctual = timed_form
         .as_ref()
         .and_then(|form| timed::unsupported_punctual(form, &punctual));
@@ -1936,59 +1045,93 @@ fn check_clause(
         .ok_or_else(|| fault("over-type-resolved"))?;
 
     let (time_binding_form, binding_unit) = match (&time_binding, &role_unit) {
-        (Some(binding), _) => (timed::MODEL_TIME, Some(binding.unit.as_str())),
+        (Some(binding), _) => (timed::MODEL_TIME, Some(binding.unit())),
         (None, Some(unit)) => ("role-clock", Some(unit.as_str())),
         (None, None) => (MODEL_STEPS, None),
     };
-    Ok(CheckedTemporalClause {
-        name: form.name.name.clone(),
+    let clock_binding = clock_binding(
+        declarations.package_name,
+        &clock.text,
+        time_binding_form,
+        binding_unit,
+    )
+    .map_err(|_| fault("clock-binding-keyed"))?;
+    let claim = filament_checked::construct::temporal_claim(
+        view::domain_kinds_to_provider(parameter_domains),
+        !bounded,
+        populations.iter().map(view::provider_population).collect(),
+        fairness.iter().map(FairnessConstraint::kind).collect(),
+        model_subject,
+    );
+    let facts = TemporalClauseFacts {
         span: declaration.span,
-        profile,
         profile_ref,
-        over: (form.over.name.name.clone(), over_type),
-        clock_binding: clock_binding(
-            declarations.package_name,
-            &clock.text,
-            time_binding_form,
-            binding_unit,
-        )
-        .map_err(|_| fault("clock-binding-keyed"))?,
-        clock: clock.text,
         operators,
+        formula_spans: form
+            .formula
+            .nodes()
+            .iter()
+            .map(TemporalNodeForm::span)
+            .collect(),
+        atom_spans: atom_spans(&form.formula),
+        first_fairness_span: form.fairness.first().map(|constraint| constraint.span),
+        fairness_sources,
+        fairness_order,
+        protocol_fairness_spans: protocol_fairness.iter().map(|(_, span)| *span).collect(),
+        time_binding,
+        role_unit,
+        timed,
+        punctual: unsupported_punctual,
+        window_nominal_nodes,
+        capture_parameters: Vec::new(),
+    };
+    let clause = filament_checked::construct::checked_temporal_clause(
+        form.name.name.clone(),
+        profile,
+        (form.over.name.name.clone(), over_type),
+        clock.text,
+        clock_binding,
         horizon,
-        claim: TemporalClaim {
-            kind: Capability::TemporalSatisfaction,
-            parameter_domains,
-            infinite_trace: !bounded,
-            populations,
-            fairness: fairness.iter().map(FairnessConstraint::kind).collect(),
-            punctual: unsupported_punctual,
-            model_subject,
-        },
         formula,
-        source_parts: SourceParts {
-            formula_spans: form
-                .formula
-                .nodes()
-                .iter()
-                .map(TemporalNodeForm::span)
-                .collect(),
-            first_fairness_span: form.fairness.first().map(|constraint| constraint.span),
-        },
         activation,
         trigger,
         captures,
         fairness,
-        fairness_sources,
-        fairness_order,
-        protocol_fairness,
+        protocol_fairness
+            .into_iter()
+            .map(|(constraint, _)| constraint)
+            .collect(),
+        claim,
+        capture_site(activation, form.captures.len()),
         aggregates,
         property_form,
-        time_binding,
-        role_unit,
-        timed_form,
-        timed,
-    })
+        facts.time_binding.is_some() || facts.role_unit.is_some(),
+    );
+    Ok((clause, facts))
+}
+
+/// The span of each `holds` and aggregate atom of `formula`, by arena index.
+fn atom_spans(formula: &TemporalFormulaForm) -> BTreeMap<usize, Span> {
+    formula
+        .iter()
+        .filter_map(|(id, node)| match node {
+            TemporalNodeForm::Holds { span, .. } => Some((id.index(), *span)),
+            TemporalNodeForm::AggregateAtom(atom) => Some((id.index(), atom.span)),
+            TemporalNodeForm::Constant { .. } | TemporalNodeForm::Operator(_) => None,
+        })
+        .collect()
+}
+
+/// Where a clause with `captures` captures under `activation` fixes them
+/// (FR-337 "Capture observation").
+pub(crate) fn capture_site(activation: Activation, captures: usize) -> CaptureSite {
+    if captures == 0 {
+        CaptureSite::Never
+    } else if matches!(activation, Activation::Origin) {
+        CaptureSite::Origin
+    } else {
+        CaptureSite::Activations
+    }
 }
 
 /// The clock role a trace-subject clause reads when it writes no `clock`
@@ -2112,12 +1255,12 @@ fn checked_fairness(
                 let span = *span;
                 match resolve_protocol_target(&name, declarations.protocols) {
                     TargetLookup::Found(protocol, target) => {
-                        let constraint = CheckedProtocolFairness {
-                            kind: checked_kind(written),
+                        let constraint = filament_checked::construct::checked_protocol_fairness(
                             protocol,
                             target,
-                            granularity: checked_granularity(written),
-                        };
+                            checked_kind(written),
+                            checked_granularity(written),
+                        );
                         if !protocol_set.iter().any(|(known, _)| *known == constraint) {
                             order.push(CheckedFairnessMember::Protocol {
                                 member: protocol_set.len(),
@@ -2375,20 +1518,6 @@ fn is_closed(interval: Option<&CheckedInterval>) -> bool {
     }
 }
 
-/// Whether `node` is a temporal operator rather than a connective or atom.
-fn is_temporal_node(node: &FormulaNode) -> bool {
-    match node {
-        FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => true,
-        FormulaNode::Constant(_)
-        | FormulaNode::Holds { .. }
-        | FormulaNode::Aggregate { .. }
-        | FormulaNode::Not(_)
-        | FormulaNode::And(..)
-        | FormulaNode::Or(..)
-        | FormulaNode::Implies(..) => false,
-    }
-}
-
 /// Whether the formula, in negation normal form, is in ADR-014 A-4's safety
 /// fragment as ADR-018 IV-4 amends it (TP-3): atoms, `and`, `or`, `always`,
 /// `release`, the past operators, and `eventually` and `until` only with a
@@ -2465,8 +1594,8 @@ pub(crate) fn build_formula(
     for (id, written) in form.iter() {
         let checked = match written {
             TemporalNodeForm::Constant { value, .. } => FormulaNode::Constant(*value),
-            TemporalNodeForm::Holds { span, .. } => FormulaNode::Holds { span: *span },
-            TemporalNodeForm::AggregateAtom(atom) => FormulaNode::Aggregate { span: atom.span },
+            TemporalNodeForm::Holds { .. } => FormulaNode::Holds,
+            TemporalNodeForm::AggregateAtom(_) => FormulaNode::Aggregate,
             TemporalNodeForm::Operator(operator) => {
                 let interval = intervals
                     .get(&id)
@@ -2539,7 +1668,7 @@ pub(crate) fn build_formula(
     if root.index() >= nodes.len() {
         return Err(fault("root-in-arena"));
     }
-    Ok(CheckedFormula { nodes, root })
+    Ok(filament_checked::construct::checked_formula(nodes, root))
 }
 
 fn unary(
@@ -2726,32 +1855,13 @@ pub(crate) fn refuses_after_activation(
     cause.span().start > parameter.name.span.end
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl CheckedTemporalClause {
-    /// The clause with its profile replaced after S3 (test-support only): a
-    /// clause no well-formed request carries.
-    #[must_use]
-    pub fn with_profile_after_s3(mut self, profile: TemporalProfile) -> Self {
-        self.profile = profile;
-        self
-    }
-
-    /// The clause with its property form replaced after S3 (test-support
-    /// only): a clause no well-formed request carries.
-    #[must_use]
-    pub fn with_property_form_after_s3(mut self, form: Option<PropertyForm>) -> Self {
-        self.property_form = form;
-        self
-    }
-}
-
 /// Every `temporal` clause of `package`, checked by the family alone, as
 /// the package check runs it before its `holds` conditions are typed
 /// (test-support only).
 #[cfg(any(test, feature = "test-support"))]
 pub fn check_clauses(
     package: &crate::check::PackageDeclarations,
-) -> Vec<Result<CheckedTemporalClause, StageFailure<SemanticCheckRefusal>>> {
+) -> Vec<Result<ClauseCheck, StageFailure<SemanticCheckRefusal>>> {
     let scope = Scope::new(
         package.types.clone(),
         package.operations.clone(),
@@ -2864,7 +1974,7 @@ pub enum PackageFormulaNode {
 }
 
 /// What a checked package carries of one temporal clause (FR-940): the
-/// facts [`CheckedTemporalClause::of_package_form`] rebuilds the clause's
+/// facts [`package_clause`] rebuilds the clause's
 /// model-check form from, each read from the package's admitted nodes,
 /// source map and identity rows.
 #[derive(Clone, Debug)]
@@ -2990,7 +2100,7 @@ impl PackageClauseForm {
         provision.work(None)?;
         check_package_fairness(self.profile, &self.fairness)?;
         let (formula, _) =
-            CheckedFormula::of_package_nodes_with_provision(&self.formula, &mut provision)?;
+            package::package_formula_with_provision(&self.formula, &mut provision)?;
         property_form_with_provision(
             self.profile,
             matches!(self.over.1, ValueType::Reference(_)),
@@ -3132,121 +2242,6 @@ impl PropertyProvision for MeteredProperty<'_> {
     }
 }
 
-impl CheckedFormula {
-    /// Rebuild the shared package formula arena without retaining source bodies.
-    pub(crate) fn of_package_nodes(
-        formula: &[PackageFormulaNode],
-    ) -> Result<(Self, Vec<CheckedOperator>), PackageClauseRefusal> {
-        Self::of_package_nodes_with_provision(formula, &mut UnmeteredProperty)
-    }
-
-    #[implements("FR-531-AC-76")]
-    fn of_package_nodes_with_provision<P: PropertyProvision>(
-        formula: &[PackageFormulaNode],
-        provision: &mut P,
-    ) -> Result<(Self, Vec<CheckedOperator>), P::Error> {
-        // Preserve an earlier denial even for an empty formula, before reserving.
-        provision.work(None)?;
-        let mut nodes = Vec::new();
-        provision.room(&mut nodes, formula.len(), None)?;
-        let mut operators = Vec::new();
-        for (index, node) in formula.iter().enumerate() {
-            provision.work(Some(index))?;
-            let id = |operand: &usize| FormulaNodeId::from_arena_index(*operand);
-            let (checked, operator) = match node {
-                PackageFormulaNode::Constant(value) => (FormulaNode::Constant(*value), None),
-                PackageFormulaNode::Holds { span } => (FormulaNode::Holds { span: *span }, None),
-                PackageFormulaNode::Aggregate { span, .. } => {
-                    (FormulaNode::Aggregate { span: *span }, None)
-                }
-                PackageFormulaNode::Not(only) => {
-                    (FormulaNode::Not(id(only)), Some(TemporalOperator::Not))
-                }
-                PackageFormulaNode::And(left, right) => (
-                    FormulaNode::And(id(left), id(right)),
-                    Some(TemporalOperator::And),
-                ),
-                PackageFormulaNode::Or(left, right) => (
-                    FormulaNode::Or(id(left), id(right)),
-                    Some(TemporalOperator::Or),
-                ),
-                PackageFormulaNode::Implies(left, right) => (
-                    FormulaNode::Implies(id(left), id(right)),
-                    Some(TemporalOperator::Implies),
-                ),
-                PackageFormulaNode::Unary {
-                    operator,
-                    interval,
-                    operand,
-                } => (
-                    FormulaNode::Unary {
-                        operator: *operator,
-                        interval: provision.interval(interval, index)?,
-                        operand: id(operand),
-                    },
-                    Some(match operator {
-                        UnaryTemporal::Eventually => TemporalOperator::Eventually,
-                        UnaryTemporal::Always => TemporalOperator::Always,
-                        UnaryTemporal::Once => TemporalOperator::Once,
-                        UnaryTemporal::Historically => TemporalOperator::Historically,
-                    }),
-                ),
-                PackageFormulaNode::Binary {
-                    operator,
-                    interval,
-                    left,
-                    right,
-                } => (
-                    FormulaNode::Binary {
-                        operator: *operator,
-                        interval: provision.interval(interval, index)?,
-                        left: id(left),
-                        right: id(right),
-                    },
-                    Some(match operator {
-                        BinaryTemporal::Until => TemporalOperator::Until,
-                        BinaryTemporal::Release => TemporalOperator::Release,
-                        BinaryTemporal::Since => TemporalOperator::Since,
-                        BinaryTemporal::Triggered => TemporalOperator::Triggered,
-                    }),
-                ),
-            };
-            for operand in checked.operands() {
-                provision.work(Some(index))?;
-                if operand.index() <= index || operand.index() >= formula.len() {
-                    return Err(PackageClauseRefusal::Arena.into());
-                }
-            }
-            if let Some(operator) = operator {
-                provision.room(&mut operators, 1, Some(index))?;
-                let interval = match &checked {
-                    FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
-                        provision.interval(interval, index)?
-                    }
-                    _ => None,
-                };
-                operators.push(CheckedOperator {
-                    node: TemporalNodeId::from_index(index),
-                    operator,
-                    written_interval: interval.is_some(),
-                    interval,
-                });
-            }
-            nodes.push(checked);
-        }
-        if nodes.is_empty() {
-            return Err(PackageClauseRefusal::Arena.into());
-        }
-        Ok((
-            Self {
-                nodes,
-                root: FormulaNodeId::from_arena_index(0),
-            },
-            operators,
-        ))
-    }
-}
-
 /// A bounded package formula's horizon, as [`horizon`] reads it from the
 /// source form. Each operator precedes its operands in the arena; a sum past
 /// `u64` is the work-budget stage limit the source form raises.
@@ -3294,201 +2289,6 @@ pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClaus
         }
         ReachFault::Broken(_) => PackageClauseRefusal::Arena,
     })
-}
-
-impl CheckedTemporalClause {
-    /// Rebuild a timed model clause using its admitted model-time binding.
-    /// Trace-run forms remain independent of the model's clock selection.
-    ///
-    /// # Errors
-    /// Returns the ordinary package-form refusal for malformed facts, a
-    /// mismatched profile or clock, or an unavailable punctual source span.
-    #[implements("FR-234-AC-1", "FR-234-AC-3", "FR-940-AC-6", "FSpec-FR-322-AC-664")]
-    pub fn of_package_model_time_form(
-        form: PackageClauseForm,
-        types: &filament_semantic_value::declaration::TypeEnvironment,
-        position_limit: u64,
-        binding: ModelTimeBinding,
-    ) -> Result<Self, PackageClauseRefusal> {
-        if form.profile != TemporalProfile::Timed {
-            return Err(PackageClauseRefusal::Profile(form.profile));
-        }
-        if form.clock != timed::MODEL_TIME || !matches!(form.over.1, ValueType::Reference(_)) {
-            return Err(PackageClauseRefusal::ClockBinding);
-        }
-        let mut first_punctual = None;
-        for (position, node) in form.formula.iter().enumerate() {
-            let interval = match node {
-                PackageFormulaNode::Unary { interval, .. }
-                | PackageFormulaNode::Binary { interval, .. } => interval.as_ref(),
-                _ => None,
-            };
-            if matches!(interval, Some(CheckedInterval::Timed(interval)) if interval.is_punctual())
-            {
-                let source = form
-                    .temporal_intervals
-                    .get(position)
-                    .and_then(Option::as_ref)
-                    .ok_or(PackageClauseRefusal::Shape)?;
-                if first_punctual
-                    .as_ref()
-                    .is_none_or(|(ordinal, _)| source.source_ordinal < *ordinal)
-                {
-                    let span = Span {
-                        start: usize::try_from(source.region.start)
-                            .map_err(|_| PackageClauseRefusal::Shape)?,
-                        end: usize::try_from(source.region.end)
-                            .map_err(|_| PackageClauseRefusal::Shape)?,
-                    };
-                    first_punctual = Some((source.source_ordinal, span));
-                }
-            }
-        }
-        let mut clause = Self::of_package_run_form(form, types, position_limit)?;
-        let property = timed::property_form(&clause.formula, clause.activation);
-        let punctual = clause.operators.iter().any(|operator| {
-            matches!(&operator.interval, Some(CheckedInterval::Timed(interval)) if interval.is_punctual())
-        });
-        if punctual && !matches!(property, TimedPropertyForm::BoundedWindow { .. }) {
-            clause.claim.punctual = first_punctual.map(|(_, span)| span);
-        }
-        clause.clock_binding = clock_binding(
-            clause.clock_binding.package(),
-            &clause.clock,
-            timed::MODEL_TIME,
-            Some(&binding.unit),
-        )
-        .map_err(|_| PackageClauseRefusal::ClockBinding)?;
-        clause.time_binding = Some(binding);
-        clause.timed_form = Some(property);
-        clause.timed = true;
-        Ok(clause)
-    }
-
-    /// FR-940: the model-check form of a temporal clause a checked package
-    /// carries, rebuilt from `form` as S3 builds it from source: the same
-    /// operators, formula, claim, property form and clock binding, so the
-    /// model checker reads an equal clause on both routes. `types` is the
-    /// package's type environment and `position_limit` S3's domain limit.
-    ///
-    /// Untimed formulas retain their step intervals and bounded horizon.
-    /// Record-trace aggregate atoms retain their formula uses; their admitted
-    /// arguments are read by the existing package window evaluator.
-    ///
-    /// # Errors
-    ///
-    /// [`PackageClauseRefusal`] as above.
-    pub fn of_package_form(
-        form: PackageClauseForm,
-        types: &filament_semantic_value::declaration::TypeEnvironment,
-        position_limit: u64,
-    ) -> Result<Self, PackageClauseRefusal> {
-        if form.profile == TemporalProfile::Timed {
-            return Err(PackageClauseRefusal::Profile(form.profile));
-        }
-        Self::of_package_run_form(form, types, position_limit)
-    }
-
-    /// Rebuild a clause for reference evaluation over supplied traces.
-    /// Timed intervals are admitted here; lowering keeps its untimed restriction.
-    ///
-    /// # Errors
-    ///
-    /// Returns the same malformed-arena and domain refusals as [`Self::of_package_form`].
-    #[implements("FR-531-AC-76", "FR-212-AC-3")]
-    pub fn of_package_run_form(
-        form: PackageClauseForm,
-        types: &filament_semantic_value::declaration::TypeEnvironment,
-        position_limit: u64,
-    ) -> Result<Self, PackageClauseRefusal> {
-        let bounded = form.profile.is_bounded();
-        check_package_fairness(form.profile, &form.fairness)?;
-        let (formula, operators) = CheckedFormula::of_package_nodes(&form.formula)?;
-        let aggregates = form
-            .formula
-            .into_iter()
-            .enumerate()
-            .filter_map(|(position, node)| match node {
-                PackageFormulaNode::Aggregate { aggregate, .. } => Some((position, *aggregate)),
-                _ => None,
-            })
-            .collect();
-        let horizon = bounded
-            .then(|| package_horizon(&formula.nodes))
-            .transpose()?;
-        let mut roots: Vec<&ValueType> = vec![&form.over.1];
-        roots.extend(form.trigger.iter().map(|(_, value_type)| value_type));
-        roots.extend(form.captures.iter().map(|(_, value_type)| value_type));
-        let parameter_domains = classify_domains(&roots, types, position_limit)
-            .map_err(PackageClauseRefusal::Domains)?;
-        let model_subject = matches!(form.over.1, ValueType::Reference(_));
-        if model_subject
-            && formula
-                .nodes()
-                .iter()
-                .any(|node| matches!(node, FormulaNode::Aggregate { .. }))
-        {
-            return Err(PackageClauseRefusal::Shape);
-        }
-        let property_form = property_form(form.profile, model_subject, &formula);
-        let clock_binding = clock_binding(&form.package_name, &form.clock, MODEL_STEPS, None)
-            .map_err(|_| PackageClauseRefusal::ClockBinding)?;
-        let profile_ref = DefinitionRef::new(
-            super::profile::CLAUSE_PROFILE_AUTHORITY,
-            form.profile.identity(),
-        )
-        .map_err(|_| PackageClauseRefusal::Profile(form.profile))?;
-        Ok(Self {
-            name: form.name,
-            span: form.span,
-            profile: form.profile,
-            profile_ref,
-            over: form.over,
-            clock: form.clock,
-            clock_binding,
-            operators,
-            horizon,
-            claim: TemporalClaim {
-                kind: Capability::TemporalSatisfaction,
-                parameter_domains,
-                infinite_trace: !bounded,
-                populations: form
-                    .populations
-                    .into_iter()
-                    .filter(|domain| domain.maximum.is_none())
-                    .collect(),
-                fairness: form.fairness.iter().map(FairnessConstraint::kind).collect(),
-                punctual: None,
-                model_subject,
-            },
-            formula,
-            source_parts: SourceParts::default(),
-            activation: form.activation,
-            trigger: form.trigger,
-            captures: form.captures,
-            fairness_order: form
-                .fairness_order
-                .into_iter()
-                .map(|member| match member {
-                    PackageFairnessMember::Operation(member) => {
-                        CheckedFairnessMember::Operation(member)
-                    }
-                    PackageFairnessMember::Protocol { member, source } => {
-                        CheckedFairnessMember::Protocol { member, source }
-                    }
-                })
-                .collect(),
-            fairness: form.fairness,
-            fairness_sources: Vec::new(),
-            protocol_fairness: form.protocol_fairness,
-            aggregates,
-            property_form,
-            time_binding: None,
-            role_unit: None,
-            timed_form: None,
-            timed: false,
-        })
-    }
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -3562,9 +2362,8 @@ mod package_property_budget_tests {
     /// Trace: FR-123-AC-4, FR-1044-AC-1
     #[test]
     fn property_budget_matches_source_classifier_and_independent_property_forms() {
-        let source = CheckedFormula {
-            root: FormulaNodeId::from_arena_index(0),
-            nodes: vec![
+        let source = filament_checked::construct::checked_formula(
+            vec![
                 FormulaNode::Unary {
                     operator: UnaryTemporal::Always,
                     interval: None,
@@ -3574,25 +2373,22 @@ mod package_property_budget_tests {
                     FormulaNodeId::from_arena_index(2),
                     FormulaNodeId::from_arena_index(3),
                 ),
-                FormulaNode::Holds {
-                    span: Span { start: 0, end: 1 },
-                },
+                FormulaNode::Holds,
                 FormulaNode::Unary {
                     operator: UnaryTemporal::Eventually,
                     interval: Some(closed()),
                     operand: FormulaNodeId::from_arena_index(4),
                 },
-                FormulaNode::Holds {
-                    span: Span { start: 0, end: 1 },
-                },
+                FormulaNode::Holds,
             ],
-        };
+            FormulaNodeId::from_arena_index(0),
+        );
         assert_eq!(
             property_form(TemporalProfile::InfiniteTrace, true, &source),
             Some(PropertyForm::Safety)
         );
         assert_eq!(
-            CheckedFormula::of_package_nodes(&nested().formula)
+            package::package_formula(&nested().formula)
                 .unwrap()
                 .0,
             source
@@ -3670,7 +2466,7 @@ mod package_property_budget_tests {
                 form.property_form_with_budget(&mut budget).unwrap(),
                 Some(expected)
             );
-            let (checked, _) = CheckedFormula::of_package_nodes(&form.formula).unwrap();
+            let (checked, _) = package::package_formula(&form.formula).unwrap();
             assert_eq!(property_form(form.profile, true, &checked), Some(expected));
         }
     }
@@ -3690,13 +2486,13 @@ mod package_property_budget_tests {
                     .unwrap(),
                 None
             );
-            let (checked, _) = CheckedFormula::of_package_nodes(&form.formula).unwrap();
+            let (checked, _) = package::package_formula(&form.formula).unwrap();
             assert_eq!(property_form(profile, true, &checked), None);
             if profile == TemporalProfile::Timed {
                 let types =
                     filament_semantic_value::declaration::TypeEnvironment::new([], []).unwrap();
                 assert_eq!(
-                    CheckedTemporalClause::of_package_form(form, &types, 10_000),
+                    package_clause(form, &types, 10_000),
                     Err(PackageClauseRefusal::Profile(TemporalProfile::Timed))
                 );
             }
@@ -3727,7 +2523,7 @@ mod package_property_budget_tests {
             let mut form = form(formula);
             form.profile = TemporalProfile::Timed;
             assert_eq!(
-                CheckedFormula::of_package_nodes(&form.formula),
+                package::package_formula(&form.formula),
                 Err(PackageClauseRefusal::Arena)
             );
             assert!(matches!(
@@ -3764,7 +2560,7 @@ mod package_property_budget_tests {
                 Err(PackagePropertyRefusal::Form(PackageClauseRefusal::Profile(actual))) if actual == profile)
             );
             assert_eq!(
-                CheckedTemporalClause::of_package_run_form(form.clone(), &types, 10_000),
+                package_run_clause(form.clone(), &types, 10_000),
                 Err(PackageClauseRefusal::Profile(profile))
             );
         }
@@ -3774,7 +2570,7 @@ mod package_property_budget_tests {
             Err(PackagePropertyRefusal::Form(PackageClauseRefusal::Arena))
         ));
         assert_eq!(
-            CheckedTemporalClause::of_package_run_form(form.clone(), &types, 10_000),
+            package_run_clause(form.clone(), &types, 10_000),
             Err(PackageClauseRefusal::Arena)
         );
         form.formula = nested().formula;
@@ -3892,7 +2688,7 @@ mod package_property_budget_tests {
             4 * (1 + bytes)
         );
         assert_eq!(big.consumed().work, small.consumed().work);
-        let (checked, operators) = CheckedFormula::of_package_nodes(&large_form.formula).unwrap();
+        let (checked, operators) = package::package_formula(&large_form.formula).unwrap();
         assert_eq!(
             operators[0].interval,
             match &checked.nodes()[0] {
@@ -3968,58 +2764,3 @@ mod package_property_budget_tests {
     }
 }
 
-#[cfg(all(test, not(feature = "test-heavy")))]
-mod evaluator_projection_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-400-AC-2")]
-    fn evaluator_interval_and_domain_projection_preserves_checked_fields() {
-        use filament_semantic_value::bound::{
-            DomainKind as EvaluatorDomainKind, TemporalInterval as EvaluatorTemporalInterval,
-            TemporalUpper as EvaluatorUpper, TimedInterval as EvaluatorTimedInterval,
-        };
-
-        let steps = TemporalInterval::new(3, TemporalUpper::Finite(8)).unwrap();
-        assert_eq!(
-            evaluator_interval(&CheckedInterval::Steps(steps)),
-            filament_checked::model::temporal::CheckedInterval::Steps(
-                EvaluatorTemporalInterval::new(3, EvaluatorUpper::Finite(8)).unwrap()
-            )
-        );
-
-        let lower = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap();
-        let upper = Rational::new(Integer::from(7_i64), Integer::from(3_i64)).unwrap();
-        let bounded = TimedInterval::new(lower.clone(), false, upper.clone(), true).unwrap();
-        assert_eq!(
-            evaluator_interval(&CheckedInterval::Timed(bounded)),
-            filament_checked::model::temporal::CheckedInterval::Timed(
-                EvaluatorTimedInterval::new(lower.clone(), false, upper.clone(), true).unwrap()
-            )
-        );
-
-        let open = TimedInterval::unbounded(lower.clone(), false).unwrap();
-        assert_eq!(
-            evaluator_interval(&CheckedInterval::Timed(open)),
-            filament_checked::model::temporal::CheckedInterval::Timed(
-                EvaluatorTimedInterval::unbounded(lower, false).unwrap()
-            )
-        );
-
-        for (fsl, evaluator) in [
-            (DomainKind::Collection, EvaluatorDomainKind::Collection),
-            (DomainKind::Population, EvaluatorDomainKind::Population),
-            (DomainKind::Integer, EvaluatorDomainKind::Integer),
-            (DomainKind::Recursive, EvaluatorDomainKind::Recursive),
-            (DomainKind::Loop, EvaluatorDomainKind::Loop),
-            (
-                DomainKind::InfiniteTrace,
-                EvaluatorDomainKind::InfiniteTrace,
-            ),
-            (DomainKind::Quantity, EvaluatorDomainKind::Quantity),
-        ] {
-            assert_eq!(evaluator_domain_kind(fsl), evaluator);
-        }
-    }
-}

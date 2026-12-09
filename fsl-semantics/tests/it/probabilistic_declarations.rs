@@ -1394,7 +1394,7 @@ fn the_adr_024_claims_check_and_record_their_forms() {
         .formula()
         .nodes()
         .iter()
-        .any(|node| matches!(node, fsl_semantics::check::FormulaNode::Unary { .. })));
+        .any(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Unary { .. })));
     assert_eq!(
         no_fault.confidence,
         Some(confidence("1/100", "1/100", "1/2000"))
@@ -2087,7 +2087,7 @@ fn an_unbounded_event_is_refused_and_a_windowed_one_has_its_horizon() {
         .formula()
         .nodes()
         .iter()
-        .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+        .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds { .. }))
         .expect("one holds atom");
     assert!(
         formula.condition(atom).is_some(),

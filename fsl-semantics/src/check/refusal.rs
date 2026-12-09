@@ -1884,7 +1884,7 @@ pub enum TemporalCause {
     /// Located at the constraint's name.
     ProtocolFairnessNotEmitted {
         /// The resolved constraint.
-        constraint: Box<super::temporal_clause::CheckedProtocolFairness>,
+        constraint: Box<filament_checked::model::protocol::CheckedProtocolFairness>,
         /// The constraint name's span.
         span: Span,
     },

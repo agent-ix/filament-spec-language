@@ -12,7 +12,7 @@ pub use crate::check::source_facts::SourceFactsCell;
 pub use crate::check::source_facts::{
     guard_constraints, invariant_bounds, part_constraints, ClockFieldFacts, GuardFacts,
     InvariantFacts, PartFacts, PredicateFacts, ResetFacts, ResetsFacts, SelectionFacts,
-    TaskSetFacts, TimedModelFacts, TimedSite, UrgencyFacts,
+    TaskSetFacts, TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
 };
 pub use crate::check::{
     guard_covered, package_alternative, package_constraint, package_guard, package_invariant,
@@ -28,19 +28,25 @@ pub use crate::check::step_read::identity_value_type as step_identity_value_type
 pub use crate::check::AbstractionKey;
 pub use crate::check::{operation_clause_member, operation_clause_origin};
 pub use crate::check::{
-    AggregateComparison, AggregateWindow, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound,
-    CheckedActivation, CheckedAggregate, CheckedAggregateConditionsRef, CheckedCommit,
-    CheckedFormula, CheckedHyperClause, CheckedJoinPolicy, CheckedLifetime, CheckedLoopProof,
+    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound,
+    CheckedActivation, CheckedCommit,
+    CheckedHyperClause, CheckedJoinPolicy, CheckedLifetime, CheckedLoopProof,
     CheckedModelRelation, CheckedOrdering, CheckedOutstanding, CheckedPlan, CheckedPredicateBody,
     CheckedProbabilisticModel, CheckedProtocol, CheckedProtocolNodeKeys, CheckedRefinement,
     CheckedRow, CheckedScheduling, CheckedStateGraphClaim, CheckedStatePredicate,
-    CheckedTemporalClause, CheckedTerminalMember, ClauseStepReads,
-    ControlStep, EdgeKind, EnumBinding, ExpressionRecord, FormulaNode, ModelTimeBinding, ModelTimeSource, Operator,
+    CheckedTerminalMember, ClauseStepReads,
+    ControlStep, EdgeKind, EnumBinding, ExpressionRecord, ModelTimeSource, Operator,
     PackageStateGraphForm, Port, PredicateRole, ProbForm, ReachTarget,
-    ReadReward, RefinementV2EncodingError, Reward, Scope, StateGraphForm, StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode,
-    TerminalKeys, TimeSourceKind, TimeUnitCause, UnaryTemporal, VariantTypeDeclaration, };
+    ReadReward, RefinementV2EncodingError, Reward, Scope, StateGraphForm, StatePredicate, StepClass, StepRow, StepTarget, 
+    TerminalKeys, TimeUnitCause, VariantTypeDeclaration, };
 pub use crate::check::{CheckedPredicate, ModelSubjectRef, NodeTag};
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
+pub use crate::check::{
+    claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
+    duration_window_model_nodes, duration_window_units, interval_key, model_time_binding,
+    package_clause, package_model_time_clause, package_run_clause, position_counting_operator,
+    reads_at_activation, timed_interval_key, CheckedOperator, ClauseCheck,
+};
 use filament_checked::CheckedNode;
 pub use filament_semantic_value::protocol::ProtocolNodeKind;
 pub use filament_semantic_value::temporal::StateClauseKind;
@@ -89,7 +95,7 @@ pub fn hyper_clause_metadata(
     HyperClauseMetadata {
         occurrence: clause.assembled_occurrence().cloned(),
         subject_models: clause.package_subject_models().cloned(),
-        requirements: clause.claim().requirements(node.clone(), &[], &[], &[]),
+        requirements: crate::check::claim_requirements(clause.claim(), None, node.clone(), &[], &[], &[]),
     }
 }
 
@@ -102,51 +108,6 @@ pub fn step_relation<'a>(
         .step_relations()
         .iter()
         .find(|relation| relation.occurrence() == Some(occurrence))
-}
-
-/// Resolve a temporal condition by its arena index while keeping FSL's
-/// source-bearing node and region map on the graph side of the boundary.
-pub fn temporal_condition(
-    clause: &TemporalClauseNode,
-    formula_index: usize,
-) -> Option<(CheckedNode<'_>, usize)> {
-    clause.condition(
-        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
-    )
-}
-
-/// Resolve one temporal aggregate's checked source expressions by the
-/// provider formula arena index.
-pub fn temporal_aggregate_conditions(
-    clause: &TemporalClauseNode,
-    formula_index: usize,
-) -> Option<CheckedAggregateConditionsRef<'_>> {
-    clause.aggregate_conditions(
-        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
-    )
-}
-
-/// Resolve the source-owned aggregate window for a provider formula index.
-pub fn temporal_aggregate(
-    clause: &TemporalClauseNode,
-    formula_index: usize,
-) -> Option<&CheckedAggregate> {
-    clause.clause().aggregates().get(&formula_index)
-}
-
-/// Whether a source atom reads one of the clause's captures.
-pub fn temporal_atom_reads_captures(clause: &TemporalClauseNode, formula_index: usize) -> bool {
-    clause.atom_reads_captures(
-        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
-    )
-}
-
-/// The source-owned property classification paired with a temporal clause's
-/// provider evaluator value.
-pub fn temporal_property_form(
-    clause: &TemporalClauseNode,
-) -> Option<filament_semantic_value::fairness::PropertyForm> {
-    clause.clause().property_form()
 }
 
 /// Resolve one source hyper atom's condition without moving its component
@@ -199,7 +160,7 @@ pub fn hyper_node_component_reads(
 pub fn hyper_formula_nodes<'a>(
     graph: &'a crate::check::FslCheckedGraph,
     clause_name: &str,
-) -> Option<&'a [crate::check::FormulaNode]> {
+) -> Option<&'a [filament_checked::model::temporal::FormulaNode]> {
     graph
         .hyper_clauses()
         .iter()

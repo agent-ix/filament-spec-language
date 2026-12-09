@@ -269,7 +269,8 @@ pub(in crate::check) struct Cx<'a> {
     >,
     pub(in crate::check) state_clauses: Late<Vec<crate::check::CheckedStateClause>>,
     pub(in crate::check) state_graph_nodes: Late<Vec<crate::check::CheckedStateGraphClaim>>,
-    pub(in crate::check) temporal_clauses: Late<Vec<crate::check::TemporalClauseNode>>,
+    pub(in crate::check) temporal_clauses: Late<Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>>,
+    pub(in crate::check) temporal_clause_facts: Late<Vec<crate::check::source_facts::TemporalClauseFacts>>,
     pub(in crate::check) settled_clause_keys: Late<Option<Vec<NodeKey>>>,
     pub(in crate::check) temporal_positions: Late<BTreeMap<usize, usize>>,
     pub(in crate::check) settled_temporal_keys: Late<Option<Vec<NodeKey>>>,
@@ -333,7 +334,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) checked_temporal: Late<
         Vec<(
             usize,
-            temporal_clause::CheckedTemporalClause,
+            temporal_clause::ClauseCheck,
             temporal_clause::condition::TypedConditions,
         )>,
     >,

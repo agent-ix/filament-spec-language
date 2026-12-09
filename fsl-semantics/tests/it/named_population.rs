@@ -399,7 +399,7 @@ fn a_population_is_the_domain_of_a_quantifier_a_count_and_a_holds_atom() {
     let [clause] = graph.temporal_clauses() else {
         panic!("one temporal clause");
     };
-    let found = domains(&graph, clause.identity(), clause.claim());
+    let found = domains(&graph, clause.identity().clone(), clause.claim());
     let counters = population(&graph, "counters");
     assert!(
         found

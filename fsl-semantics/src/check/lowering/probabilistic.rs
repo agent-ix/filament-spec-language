@@ -945,10 +945,10 @@ impl Lowering<'_> {
                     let written = formula.formula().nodes().get(node).is_some_and(|node| {
                         matches!(
                             node,
-                            crate::check::FormulaNode::Unary {
+                            filament_checked::model::temporal::FormulaNode::Unary {
                                 interval: Some(_),
                                 ..
-                            } | crate::check::FormulaNode::Binary {
+                            } | filament_checked::model::temporal::FormulaNode::Binary {
                                 interval: Some(_),
                                 ..
                             }

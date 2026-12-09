@@ -322,7 +322,7 @@ pub fn probabilistic_claim(
                 .collect();
             evaluator::Event::Formula {
                 formula: construct::checked_probabilistic_temporal_formula(
-                    formula.formula().evaluator_view(),
+                    formula.formula().clone(),
                     conditions,
                 ),
                 horizon: *horizon,

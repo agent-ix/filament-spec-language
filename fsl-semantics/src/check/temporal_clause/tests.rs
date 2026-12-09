@@ -14,6 +14,11 @@ use ix_trace_rs::trace;
 
 use super::*;
 use crate::check::PackageDeclarations;
+use filament_checked::model::capability::Capability;
+use crate::family::requirements::Requirements;
+use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::temporal::TemporalNodeId;
+use fsl_foundation::bound::IntervalKey;
 use crate::family::{DiagnosticSink, ScopeStack, StageLimits};
 
 const VALUE: &str = "filament.value.complete/v1";
@@ -71,7 +76,53 @@ fn assemble(text: &str) -> PackageDeclarations {
     .expect("the unit assembles")
 }
 
-type Outcome = Result<CheckedTemporalClause, StageFailure<SemanticCheckRefusal>>;
+type Outcome = Result<Checked, StageFailure<SemanticCheckRefusal>>;
+
+/// A checked clause beside its facts, as the free functions read them.
+#[derive(Debug)]
+struct Checked {
+    clause: CheckedTemporalClause,
+    facts: TemporalClauseFacts,
+}
+
+impl std::ops::Deref for Checked {
+    type Target = CheckedTemporalClause;
+    fn deref(&self) -> &CheckedTemporalClause {
+        &self.clause
+    }
+}
+
+impl Checked {
+    fn operators(&self) -> &[CheckedOperator] {
+        self.facts.operators()
+    }
+    fn position_counting_operator(&self) -> Option<String> {
+        position_counting_operator(&self.facts)
+    }
+    fn interval_key(&self, node: TemporalNodeId) -> Option<IntervalKey> {
+        interval_key(&self.clause, &self.facts, node)
+    }
+    fn claims(&self) -> Vec<TemporalClaim> {
+        vec![self.clause.claim().clone()]
+    }
+    fn requirements(
+        &self,
+        claim: &TemporalClaim,
+        clause: NodeKey,
+        parameters: &[NodeKey],
+        populations: &[DomainKey],
+        named: &[DomainKey],
+    ) -> Result<Requirements, InternalFault> {
+        claim_requirements(
+            claim,
+            self.facts.unsupported_punctual(),
+            clause,
+            parameters,
+            populations,
+            named,
+        )
+    }
+}
 
 /// The unit's one clause, checked by the family.
 fn check(package: &PackageDeclarations) -> Outcome {
@@ -124,10 +175,13 @@ fn check(package: &PackageDeclarations) -> Outcome {
     let [clause] = package.temporal_clauses.as_slice() else {
         panic!("one clause: {:?}", package.temporal_clauses);
     };
-    TemporalTraceFamily::check(clause, &mut cx).map(fsl_foundation::diagnostic::Staged::into_value)
+    TemporalTraceFamily::check(clause, &mut cx).map(|staged| {
+        let (clause, facts) = staged.into_value();
+        Checked { clause, facts }
+    })
 }
 
-fn checked(temporal: &[&str], formula: &str) -> (String, CheckedTemporalClause) {
+fn checked(temporal: &[&str], formula: &str) -> (String, Checked) {
     let text = source(temporal, "Counter", formula);
     match check(&assemble(&text)) {
         Ok(clause) => (text, clause),
@@ -221,11 +275,10 @@ fn a_bare_operator_is_unbounded_under_infinite_trace_and_refused_under_a_bounded
     assert_eq!(eventually.operator, TemporalOperator::Eventually);
     assert_eq!(eventually.interval, None);
 
-    let [claim] = TemporalTraceFamily::requirements(&clause)
+    let [claim] = clause.claims()
         .try_into()
         .expect("one claim");
-    let record = claim
-        .requirements(node(1), &[node(2)], &[], &[])
+    let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
         .expect("the record is keyed");
     assert_eq!(record.kind(), Capability::TemporalSatisfaction);
     let ClaimExtent::Unbounded(domains) = record.extent() else {
@@ -381,12 +434,11 @@ fn a_bounded_clause_over_a_bounded_type_is_bounded_and_keys_carry_the_profile() 
     let formula = "eventually[0,2] holds(c.level = 3)";
     let key = |profile| {
         let (_, clause) = checked(&[profile], formula);
-        let [claim] = TemporalTraceFamily::requirements(&clause)
+        let [claim] = clause.claims()
             .try_into()
             .expect("one claim");
         if profile != INFINITE {
-            let record = claim
-                .requirements(node(1), &[node(2)], &[], &[])
+            let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
                 .expect("keyed");
             assert_eq!(record.kind(), Capability::TemporalSatisfaction);
             assert_eq!(record.extent(), &ClaimExtent::Bounded);
@@ -409,11 +461,10 @@ fn a_bounded_clause_over_a_bounded_type_is_bounded_and_keys_carry_the_profile() 
 fn the_over_parameters_unbounded_positions_join_the_record() {
     let text = source(&[INFINITE], "Loose", "eventually holds(c.n = 3)");
     let clause = check(&assemble(&text)).expect("the clause checks");
-    let [claim] = TemporalTraceFamily::requirements(&clause)
+    let [claim] = clause.claims()
         .try_into()
         .expect("one claim");
-    let record = claim
-        .requirements(node(1), &[node(2)], &[], &[])
+    let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
         .expect("keyed");
     let ClaimExtent::Unbounded(domains) = record.extent() else {
         panic!("unbounded: {:?}", record.extent());
@@ -422,17 +473,16 @@ fn the_over_parameters_unbounded_positions_join_the_record() {
     kinds.sort();
     assert_eq!(kinds, [DomainKind::Integer, DomainKind::InfiniteTrace]);
     assert_eq!(
-        claim.requirements(node(1), &[], &[], &[]),
+        clause.requirements(&claim, node(1), &[], &[], &[]),
         Err(InternalFault::new(STAGE, "parameter-node-keyed"))
     );
 
     let bounded = source(&[EVENT], "Loose", "eventually[0,1] holds(c.n = 3)");
     let clause = check(&assemble(&bounded)).expect("the clause checks");
-    let [claim] = TemporalTraceFamily::requirements(&clause)
+    let [claim] = clause.claims()
         .try_into()
         .expect("one claim");
-    let record = claim
-        .requirements(node(1), &[node(2)], &[], &[])
+    let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
         .expect("keyed");
     let ClaimExtent::Unbounded(domains) = record.extent() else {
         panic!("a bounded profile over an unbounded type is unbounded");
@@ -963,7 +1013,7 @@ fn a_duration_window_lowers_to_quantities_of_its_unit() {
     let [clause] = graph.temporal_clauses() else {
         panic!("one clause");
     };
-    let [unit] = clause.clause().duration_window_units().collect::<Vec<_>>()[..] else {
+    let [unit] = duration_window_units(clause.clause()).collect::<Vec<_>>()[..] else {
         panic!("one duration window");
     };
     let arguments = graph

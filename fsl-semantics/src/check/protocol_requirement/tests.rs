@@ -419,7 +419,7 @@ fn one_package_checks_three_families_and_binds_the_requirement() {
     };
     assert_eq!(earlier.clause().name(), "Earlier");
     assert_eq!(clause.clause().name(), "Due");
-    assert_eq!(clause.captures.len(), 1);
+    assert_eq!(clause.captures().len(), 1);
     let flow = graph.protocol("Flow").expect("the protocol checks");
     let [due] = flow.requirements.as_slice() else {
         panic!("one requirement, got {:?}", flow.requirements);
@@ -462,7 +462,7 @@ fn a_model_type_in_a_clause_binder_resolves_to_the_models_own_type() {
         panic!("one temporal clause");
     };
     let clause = node.clause();
-    let captures: Vec<_> = clause.captures().collect();
+    let captures: Vec<_> = clause.captures().iter().map(|(name, ty)| (name.as_str(), ty)).collect();
     assert_eq!(
         captures,
         vec![("saved", &interval(0, 1000)), ("level", &interval(0, 3))]

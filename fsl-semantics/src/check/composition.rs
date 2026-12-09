@@ -2092,7 +2092,7 @@ impl FslCheckedGraph {
                 let node = graph
                     .temporal_clauses
                     .iter()
-                    .find(|node| node.identity() == entry.clause)
+                    .find(|node| *node.identity() == entry.clause)
                     .ok_or_else(absent)?;
                 let name = node.clause().name().to_owned();
                 if graph.temporal_subject_aliases.get(&name) != Some(&component.alias) {

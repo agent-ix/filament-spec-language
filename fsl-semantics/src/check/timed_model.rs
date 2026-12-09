@@ -72,7 +72,8 @@ use super::state_clause::{
     PopulationDomain, StateClauseDeclaration,
 };
 use super::state_graph_claim::StatePredicate;
-use super::temporal_clause::{ModelTimeSource, TimeSourceKind};
+use super::temporal_clause::ModelTimeSource;
+use filament_checked::model::temporal::TimeSourceKind;
 use super::time_units::{TimeScale, TimeUnits};
 use crate::family::CheckContext;
 use crate::value::member::AcceptedPoint;

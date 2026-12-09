@@ -38,7 +38,7 @@ impl CheckedModelRelation {
                     (location.clone(), (*execution, observation))
                 })
                 .collect(),
-            self.claim.evaluator_view(),
+            self.claim.clone(),
             self.identity.clone(),
             self.occurrence.as_ref().map(|occurrence| {
                 filament_semantic_value::provenance::OccurrenceKey::new(

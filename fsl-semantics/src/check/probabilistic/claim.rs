@@ -66,9 +66,9 @@ use super::super::profile::CLAUSE_PROFILE_AUTHORITY;
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
 use super::super::state_graph_claim::StatePredicate;
 use super::super::temporal_clause::{
-    build_formula, checked_constraint, checked_operators, horizon, CheckedFormula, FormulaNode,
-    HorizonFault, IntervalReading,
+    build_formula, checked_constraint, checked_operators, horizon, HorizonFault, IntervalReading,
 };
+use filament_checked::model::temporal::{CheckedFormula, FormulaNode};
 use super::super::timed_model::{claim_clock_parts, ClaimClockInput, ClaimPartDraft};
 use super::model::{literal, site_location, Pass, Site};
 use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchReason};
@@ -479,7 +479,7 @@ impl CheckedTemporalFormula {
         conditions: BTreeMap<usize, CheckedPredicate>,
     ) -> Result<(Self, u64), super::super::temporal_clause::PackageClauseRefusal> {
         use super::super::temporal_clause::{package_horizon, PackageClauseRefusal};
-        let (formula, _) = CheckedFormula::of_package_nodes(nodes)?;
+        let (formula, _) = super::super::temporal_clause::package::package_formula(nodes)?;
         let atoms = formula
             .nodes()
             .iter()
