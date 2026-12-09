@@ -51,7 +51,7 @@ pub(super) fn emit_checked_with_limits(
 
 pub(super) fn protocol_results(
     package: &CheckedPackage,
-) -> Result<ProtocolEmission<'_>, EmitRefusal> {
+) -> Result<crate::Emission<ProtocolOutcome<'_>>, EmitRefusal> {
     crate::emit(
         package,
         &crate::EmitRequest::new(ceiling())

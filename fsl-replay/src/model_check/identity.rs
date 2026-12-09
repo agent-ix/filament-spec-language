@@ -21,7 +21,7 @@ use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
     read_import_view, resolve_clause_root, resolve_hyper_root, resolve_state_graph_root,
-    AdmittedPackageRead, AdmittedPackages, AnalysisEmission, CheckedPackage, CheckedPackageV2,
+    AdmittedPackageRead, AdmittedPackages, AnalysisOutcome, CheckedPackage, CheckedPackageV2,
     ClauseRootUnresolved, EmissionGraph, EmissionIdentity, EmissionIdentityKind, EmitRefusal,
     ImportViewRefusal, TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
 };
@@ -331,7 +331,7 @@ fn read_back<'a>(
                 }
                 .analysis(),
             ),
-            Err(refusal) => AnalysisEmission::Refused(refusal),
+            Err(refusal) => fsl_package::Emission::new(AnalysisOutcome::Refused(refusal)),
         };
         emitted
     } else {
@@ -345,15 +345,15 @@ fn read_back<'a>(
             .analysis(),
         )
     };
-    let emission = match analysis {
-        AnalysisEmission::Complete(emission) => emission,
-        AnalysisEmission::GraphOnly { graph, .. } => {
+    let emission = match analysis.into_outcome() {
+        AnalysisOutcome::Complete(emission) => emission,
+        AnalysisOutcome::GraphOnly { graph, .. } => {
             return Ok(IdentityRead::Retained(Box::new(graph)))
         }
-        AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
+        AnalysisOutcome::Refused(EmitRefusal::Cancelled { cause }) => {
             return Err(ClauseRootRefusal::Cancelled(cause))
         }
-        AnalysisEmission::Refused(other) => {
+        AnalysisOutcome::Refused(other) => {
             return Err(ClauseRootRefusal::Package(other.to_string()))
         }
     };

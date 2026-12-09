@@ -23,7 +23,7 @@ use crate::{Emission, EmitRefusal};
     clippy::large_enum_variant,
     reason = "keep successful emission on its existing allocation path"
 )]
-pub enum AnalysisEmission {
+pub enum AnalysisOutcome {
     /// Complete package bytes, eligible for ordinary strict read-back.
     Complete(Emission),
     /// The complete canonical node graph is available, but one or more

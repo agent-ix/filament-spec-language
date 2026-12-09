@@ -9,9 +9,9 @@ use filament_exact::Cancel;
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
-    compile_admitted, compile_package, AdmittedCompilation, AdmittedLookupRefusal, AdmittedRefusal,
-    AdmittedResource, Code, DependencyInput, Identifier, NodeKey, ReplayLimits, ReplayRefusal,
-    SourceIdentity, StageLimits, SuppliedLibrary,
+    compile_admitted, compile_package, AdmittedContext, AdmittedLookupRefusal, AdmittedRefusal,
+    AdmittedResource, Code, DependencyInput, EmittedUnit, Identifier, NodeKey, ReplayLimits,
+    ReplayRefusal, SourceIdentity, StageLimits, SuppliedLibrary,
 };
 use fsl_semantics::value::enumeration::EnumMemberPreimage;
 use fsl_semantics::value::nominal_payload::NominalPayload;
@@ -65,7 +65,7 @@ fn admit(
     dependencies: &DependencyInput,
     stages: StageLimits,
     replay: ReplayLimits,
-) -> Result<AdmittedCompilation, AdmittedRefusal> {
+) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: unit_identity(),
@@ -80,7 +80,7 @@ fn admit(
     ))
 }
 
-fn admit_ok(text: &str) -> AdmittedCompilation {
+fn admit_ok(text: &str) -> EmittedUnit<AdmittedContext> {
     admit(
         text,
         &DependencyInput::default(),
@@ -165,17 +165,25 @@ fn the_context_holds_every_case_with_the_keys_the_check_minted() {
     ))
     .expect("compile_package compiles the unit");
     assert_eq!(admitted.package().bytes(), plain.bytes());
-    assert_eq!(
-        admitted.context().package_bytes(),
-        admitted.package().bytes()
-    );
     assert_eq!(admitted.context().package_name().as_str(), "fixture");
+    assert_eq!(
+        admitted
+            .context()
+            .expect("admitted context")
+            .package_name()
+            .as_str(),
+        "fixture"
+    );
 
     let expected = spine_enums(&text);
     let [(declaration, cases)] = expected.as_slice() else {
         panic!("one enum declared");
     };
-    let table: Vec<_> = admitted.context().enums().collect();
+    let table: Vec<_> = admitted
+        .context()
+        .expect("admitted context")
+        .enums()
+        .collect();
     let [color] = table.as_slice() else {
         panic!("one enum admitted");
     };
@@ -191,23 +199,18 @@ fn the_context_holds_every_case_with_the_keys_the_check_minted() {
     assert_eq!(&keys, cases);
 }
 
-/// A context binds the entire emitted package, so equal names cannot make
-/// different checked bodies interchangeable before a consumer looks up nodes.
+/// The emitted unit keeps its exact bytes once while its type carries the
+/// lookup context admitted from those bytes.
 #[trace("FR-394-AC-6")]
 #[test]
-fn admitted_context_exposes_exact_package_bytes() {
+fn admitted_unit_keeps_exact_package_bytes_once() {
     let colors = admit_ok(&format!("{HEADER}{COLORS}"));
     let shades = admit_ok(&format!("{HEADER}{SHADES}"));
     assert_eq!(
         colors.context().package_name(),
         shades.context().package_name()
     );
-    assert_eq!(colors.context().package_bytes(), colors.package().bytes());
-    assert_eq!(shades.context().package_bytes(), shades.package().bytes());
-    assert_ne!(
-        colors.context().package_bytes(),
-        shades.context().package_bytes()
-    );
+    assert_ne!(colors.bytes(), shades.bytes());
 }
 
 /// A declaration and a case are found by wire node id; an id nobody admitted
@@ -246,7 +249,10 @@ fn lookups_find_admitted_keys_and_refuse_unknown_ones() {
 
 /// A library compiled alone: its context names the package id and
 /// the wire id of its one enum.
-fn alone(library: &SuppliedLibrary, dependencies: &DependencyInput) -> AdmittedCompilation {
+fn alone(
+    library: &SuppliedLibrary,
+    dependencies: &DependencyInput,
+) -> EmittedUnit<AdmittedContext> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: library.source.clone(),
@@ -271,7 +277,12 @@ fn alone(library: &SuppliedLibrary, dependencies: &DependencyInput) -> AdmittedC
 fn a_dependencys_enum_is_foreign() {
     let shades = library("test/shades", "shades", SHADES);
     let alone_shades = alone(&shades, &DependencyInput::default());
-    let shade = alone_shades.context().enums().next().expect("an enum");
+    let shade = alone_shades
+        .context()
+        .expect("admitted context")
+        .enums()
+        .next()
+        .expect("an enum");
     let shade_id = wire(shade.key().clone());
 
     let text = format!("{HEADER}import \"test/shades\" as s;\n{COLORS}");
@@ -287,7 +298,11 @@ fn a_dependencys_enum_is_foreign() {
         context.enum_declaration(&shade_id),
         Err(AdmittedLookupRefusal::Foreign {
             declaration: shade_id,
-            package: alone_shades.context().package_name().clone(),
+            package: alone_shades
+                .context()
+                .expect("admitted context")
+                .package_name()
+                .clone(),
         })
     );
     let color = context.enums().next().expect("the unit's enum");
@@ -305,6 +320,7 @@ fn a_transitive_dependencys_enum_is_foreign() {
     let shade_id = wire(
         alone_shades
             .context()
+            .expect("admitted context")
             .enums()
             .next()
             .expect("an enum")
@@ -326,10 +342,17 @@ fn a_transitive_dependencys_enum_is_foreign() {
     )
     .expect("the unit compiles against the libraries");
     assert_eq!(
-        admitted.context().enum_declaration(&shade_id),
+        admitted
+            .context()
+            .expect("admitted context")
+            .enum_declaration(&shade_id),
         Err(AdmittedLookupRefusal::Foreign {
             declaration: shade_id,
-            package: alone_shades.context().package_name().clone(),
+            package: alone_shades
+                .context()
+                .expect("admitted context")
+                .package_name()
+                .clone(),
         })
     );
 }

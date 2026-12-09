@@ -239,10 +239,9 @@ pub(crate) fn test_invocation_ref() -> InvocationDocumentRef {
 }
 
 pub use admitted::{
-    compile_admitted, AdmittedCompilation, AdmittedComposite, AdmittedCompositeForm,
-    AdmittedContext, AdmittedDimension, AdmittedDimensionEquivalence, AdmittedEnum,
-    AdmittedEnumCase, AdmittedLookupRefusal, AdmittedRefusal, AdmittedResource,
-    AdmittedUnionMember, AdmittedUnit,
+    compile_admitted, AdmittedComposite, AdmittedCompositeForm, AdmittedContext, AdmittedDimension,
+    AdmittedDimensionEquivalence, AdmittedEnum, AdmittedEnumCase, AdmittedLookupRefusal,
+    AdmittedRefusal, AdmittedResource, AdmittedUnionMember, AdmittedUnit,
 };
 pub use application::{
     acquire_checked_closure, acquire_checked_closure_with_integer_division,
@@ -348,7 +347,7 @@ pub use filament_checked::integer_division::AdmittedIntegerDivision;
 /// The semantic owner's division-definition admission and closed definition references.
 pub use fsl_semantics::value::{admit_integer_division, DefinitionReference, DefinitionRole};
 
-pub use compile::{compile_package, CompileRequest, CompileUnit, CompiledPackage};
+pub use compile::{compile_package, CompileRequest, CompileUnit};
 pub use composite::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, CompositeParityReport,
     CompositeParityResult, EqualityOutcome, FalsifiedParity, IncompleteStage, NativeCause,
@@ -447,6 +446,7 @@ pub use model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult, SmtMet
 pub use model_check::hyper_smt_query::{
     encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest,
 };
+pub use spine::EmittedUnit;
 /// The SMT replay API for HP-2 products, kept together as the replay module's
 /// narrow downstream surface (FR-315).
 pub mod replay {

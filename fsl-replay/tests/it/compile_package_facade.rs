@@ -71,7 +71,7 @@ fn spine_run(
     Ok(emitted.package().bytes().to_vec())
 }
 
-fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::CompiledPackage, ReplayRefusal> {
+fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::EmittedUnit, ReplayRefusal> {
     compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),

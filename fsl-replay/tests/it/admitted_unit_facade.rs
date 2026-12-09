@@ -8,8 +8,8 @@
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
-    compile_admitted, AdmittedCompilation, AdmittedLookupRefusal, DependencyInput, NodeKey,
-    ReplayLimits, SourceIdentity, StageLimits, SuppliedLibrary,
+    compile_admitted, AdmittedContext, AdmittedLookupRefusal, DependencyInput, EmittedUnit,
+    NodeKey, ReplayLimits, SourceIdentity, StageLimits, SuppliedLibrary,
 };
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
@@ -89,7 +89,7 @@ fn wire(key: NodeKey) -> NodeKey {
     key.clone()
 }
 
-fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
+fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedContext> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: unit_identity(),
@@ -193,9 +193,13 @@ fn spine_expected(graph: &CheckedGraph) -> Expected {
     }
 }
 
-fn unit_named<'a>(admitted: &'a AdmittedCompilation, name: &str) -> &'a fsl_replay::AdmittedUnit {
+fn unit_named<'a>(
+    admitted: &'a EmittedUnit<AdmittedContext>,
+    name: &str,
+) -> &'a fsl_replay::AdmittedUnit {
     admitted
         .context()
+        .expect("admitted context")
         .units()
         .find(|unit| unit.qualified_name().last().map(|n| n.as_str()) == Some(name))
         .expect("the unit is admitted")
@@ -297,7 +301,12 @@ fn unit_ids_are_the_spines_distinct_and_stable() {
     }
     let recompiled = admit(&text, &DependencyInput::default());
     assert_eq!(
-        recompiled.context().units().cloned().collect::<Vec<_>>(),
+        recompiled
+            .context()
+            .expect("admitted context")
+            .units()
+            .cloned()
+            .collect::<Vec<_>>(),
         context.units().cloned().collect::<Vec<_>>()
     );
 }
@@ -397,18 +406,28 @@ fn a_dependencys_unit_is_foreign() {
         ReplayLimits::default(),
     ))
     .expect("the library compiles");
-    let kg = alone.context().units().next().expect("the unit");
+    let kg = alone
+        .context()
+        .expect("admitted context")
+        .units()
+        .next()
+        .expect("the unit");
     let kg_id = wire(kg.node().clone());
     let mass_dimension = wire(
         alone
             .context()
+            .expect("admitted context")
             .dimensions()
             .next()
             .expect("dimension")
             .node()
             .clone(),
     );
-    let package = alone.context().package_name().clone();
+    let package = alone
+        .context()
+        .expect("admitted context")
+        .package_name()
+        .clone();
     let mid = library(
         "test/mid",
         "mid",
@@ -446,7 +465,7 @@ fn a_dependencys_unit_is_foreign() {
     }
 }
 
-fn find_unit<'a>(admitted: &'a AdmittedCompilation, name: &str) -> &'a AdmittedUnit {
+fn find_unit<'a>(admitted: &'a EmittedUnit<AdmittedContext>, name: &str) -> &'a AdmittedUnit {
     unit_named(admitted, name)
 }
 

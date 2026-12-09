@@ -84,13 +84,13 @@ pub struct Linked<'a> {
 /// An analysis emission, which retains a complete canonical node graph when
 /// only configured temporal clock selections are missing (FR-621). The
 /// retained graph supports identity conversion and supplies no byte facts.
-/// [`emit`] returns [`crate::AnalysisEmission`].
+/// [`emit`] returns [`Emission<AnalysisOutcome>`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Analysis;
 
 /// Each checked protocol's own result, retained when another protocol was
 /// refused by S3 (FR-383 AC-18, AC-28, AC-29). [`emit`] returns
-/// `Result<ProtocolEmission, EmitRefusal>`.
+/// `Result<Emission<ProtocolOutcome>, EmitRefusal>`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ProtocolResults;
 
@@ -485,7 +485,7 @@ impl purpose::Run for Linked<'_> {
 }
 
 impl purpose::Run for Analysis {
-    type Output<'p> = crate::AnalysisEmission;
+    type Output<'p> = crate::Emission<crate::AnalysisOutcome>;
 
     #[implements("FR-621-AC-31", "FR-277-AC-16")]
     fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
@@ -497,7 +497,9 @@ impl purpose::Run for Analysis {
                     own = created;
                     &own
                 }
-                Err(refusal) => return crate::AnalysisEmission::Refused(refusal),
+                Err(refusal) => {
+                    return crate::Emission::new(crate::AnalysisOutcome::Refused(refusal));
+                }
             },
         };
         emit_checked_for_analysis_impl(
@@ -527,7 +529,7 @@ impl purpose::Run for Analysis {
 
     #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
-        crate::AnalysisEmission::Refused(refusal)
+        crate::Emission::new(crate::AnalysisOutcome::Refused(refusal))
     }
 }
 
@@ -537,7 +539,7 @@ fn emit_protocol_pass<'p>(
     request: &EmitRequest<'_, ProtocolResults>,
     cancel: &Cancel,
     source_owner: Option<&mut UseEmissionBudget>,
-) -> Result<ProtocolEmission<'p>, EmitRefusal> {
+) -> Result<crate::Emission<ProtocolOutcome<'p>>, EmitRefusal> {
     let mut noop = NoopEmitProbe;
     #[cfg(any(test, feature = "test-support"))]
     let mut observer = request.probe.map(std::cell::RefCell::borrow_mut);
@@ -559,7 +561,7 @@ fn emit_protocol_pass<'p>(
 }
 
 impl purpose::Run for ProtocolResults {
-    type Output<'p> = Result<ProtocolEmission<'p>, EmitRefusal>;
+    type Output<'p> = Result<crate::Emission<ProtocolOutcome<'p>>, EmitRefusal>;
 
     fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
         let own;

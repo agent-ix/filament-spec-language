@@ -6,8 +6,8 @@
 //! it stops compiling if the capability needs one.
 
 use fsl_replay::{
-    compile_admitted, AdmittedCompilation, AdmittedRefusal, AdmittedResource, DependencyInput,
-    ReplayLimits, SourceIdentity, StageLimitNameRefusal, StageLimits,
+    compile_admitted, AdmittedContext, AdmittedRefusal, AdmittedResource, DependencyInput,
+    EmittedUnit, ReplayLimits, SourceIdentity, StageLimitNameRefusal, StageLimits,
 };
 use ix_trace_rs::trace;
 
@@ -46,7 +46,7 @@ fn admit(
     text: &str,
     stages: StageLimits,
     replay: ReplayLimits,
-) -> Result<AdmittedCompilation, AdmittedRefusal> {
+) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
@@ -62,7 +62,7 @@ fn admit(
 }
 
 /// The text of the stage-limit refusal a compile returned.
-fn fired(result: Result<AdmittedCompilation, AdmittedRefusal>) -> String {
+fn fired(result: Result<EmittedUnit<AdmittedContext>, AdmittedRefusal>) -> String {
     match result {
         Err(AdmittedRefusal::Resource(AdmittedResource::StageLimit(refusal))) => {
             refusal.to_string()
@@ -113,7 +113,15 @@ fn a_raised_s1_input_limit_and_reader_limit_admit_a_comment_padded_source() {
         ReplayLimits::default().with_input_bytes(BOUND),
     )
     .expect("the raised limits admit the source");
-    assert_eq!(admitted.into_parts().1.enums().count(), 1);
+    assert_eq!(
+        admitted
+            .into_parts()
+            .expect("admitted context")
+            .1
+            .enums()
+            .count(),
+        1
+    );
 }
 
 #[trace("TC-1093", "FR-399-AC-4")]
@@ -147,7 +155,15 @@ fn a_source_of_declarations_needs_s1_tokens_and_s1_nodes_raised_as_well() {
         .with_named("emit.output_bytes", 1 << 30)
         .expect("a request carries the emit limit");
     let admitted = admit(&text, all, replay).expect("all required limits raised admit the source");
-    assert!(admitted.into_parts().1.enums().count() > 10_000);
+    assert!(
+        admitted
+            .into_parts()
+            .expect("admitted context")
+            .1
+            .enums()
+            .count()
+            > 10_000
+    );
 }
 
 #[trace("TC-1093", "FR-399-AC-5")]

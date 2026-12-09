@@ -285,7 +285,7 @@ fn emit_analysis(
     package: &CheckedPackage,
     selections: &[crate::emit::TemporalClockSelection],
     limits: EmitLimits,
-) -> crate::AnalysisEmission {
+) -> crate::Emission<crate::AnalysisOutcome> {
     match package.original_source_operation() {
         Ok(mut operation) => operation.emit(
             &crate::EmitRequest {
@@ -294,7 +294,7 @@ fn emit_analysis(
             }
             .analysis(),
         ),
-        Err(refusal) => crate::AnalysisEmission::Refused(refusal),
+        Err(refusal) => crate::Emission::new(crate::AnalysisOutcome::Refused(refusal)),
     }
 }
 
@@ -716,8 +716,8 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let ordinary_refusal = emit_selected(&package, &[], crate::EmitLimits::fixture())
         .expect_err("ordinary emission still requires every configured clock selection");
-    let partial = match emit_analysis(&package, &[], crate::EmitLimits::fixture()) {
-        crate::AnalysisEmission::GraphOnly { graph, refusal } => {
+    let partial = match emit_analysis(&package, &[], crate::EmitLimits::fixture()).into_outcome() {
+        crate::AnalysisOutcome::GraphOnly { graph, refusal } => {
             assert_eq!(
                 refusal, ordinary_refusal,
                 "the original cause, declaration and source span are retained"
@@ -810,25 +810,26 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     let cancelled_package = prepared_package(&source_text, EmitLimits::fixture(), &cancelled)
         .expect("the source preparation is admitted before cancellation");
     cancelled.cancel(filament_exact::CancelCause::Requested);
+    let cancelled_outcome = match cancelled_package.original_source_operation() {
+        Ok(mut operation) => operation.emit(
+            &crate::EmitRequest {
+                temporal_selections: Some(&[]),
+                cancel: Some(&cancelled),
+                ..crate::EmitRequest::new(crate::EmitLimits::fixture())
+            }
+            .analysis(),
+        ),
+        Err(refusal) => crate::Emission::new(crate::AnalysisOutcome::Refused(refusal)),
+    };
     assert!(matches!(
-        match cancelled_package.original_source_operation() {
-            Ok(mut operation) => operation.emit(
-                &crate::EmitRequest {
-                    temporal_selections: Some(&[]),
-                    cancel: Some(&cancelled),
-                    ..crate::EmitRequest::new(crate::EmitLimits::fixture())
-                }
-                .analysis()
-            ),
-            Err(refusal) => crate::AnalysisEmission::Refused(refusal),
-        },
-        crate::AnalysisEmission::Refused(crate::EmitRefusal::Cancelled {
+        cancelled_outcome.into_outcome(),
+        crate::AnalysisOutcome::Refused(crate::EmitRefusal::Cancelled {
             cause: filament_exact::CancelCause::Requested
         })
     ));
     assert!(matches!(
-        emit_analysis(&package, &[], crate::EmitLimits::new(1)),
-        crate::AnalysisEmission::Refused(crate::EmitRefusal::OutputLimit(_))
+        emit_analysis(&package, &[], crate::EmitLimits::new(1)).into_outcome(),
+        crate::AnalysisOutcome::Refused(crate::EmitRefusal::OutputLimit(_))
     ));
     assert_graph_only_identity_budget(&source_text, &partial);
 }
@@ -2930,9 +2931,11 @@ fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::Emissi
             }
         ));
         let package = package.expect("the denial occurs after original source preparation");
-        assert!(matches!(emit_analysis(&package, &[], limits),
-            crate::AnalysisEmission::Refused(EmitRefusal::UseLocationLimit { limit, .. })
-                if limit.setting() == setting && limit.configured_bound() == bound));
+        assert!(
+            matches!(emit_analysis(&package, &[], limits).into_outcome(),
+            crate::AnalysisOutcome::Refused(EmitRefusal::UseLocationLimit { limit, .. })
+                if limit.setting() == setting && limit.configured_bound() == bound)
+        );
     }
     for (work, storage) in [(0, total.1), (total.0, 0)] {
         let limits = EmitLimits::fixture().with_use_location_limits(work, storage);

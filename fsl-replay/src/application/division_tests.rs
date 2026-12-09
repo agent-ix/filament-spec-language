@@ -28,7 +28,7 @@ fn unit(source: &str) -> CompileUnit<'_> {
 fn selection(role: DefinitionRole) -> AdmittedIntegerDivision {
     admit_integer_division(&[role.reference()], None).expect("owner admits its own closed law")
 }
-fn compile(source: &str, law: &AdmittedIntegerDivision) -> CompiledPackage {
+fn compile(source: &str, law: &AdmittedIntegerDivision) -> EmittedUnit {
     compile_package(crate::CompileRequest {
         integer_division: Some(law),
         ..crate::CompileRequest::new(
@@ -301,7 +301,7 @@ fn independent_reader_refuses_an_emitted_law_binding_not_selected_by_the_package
     );
 }
 
-fn compile_without_law(source: &str) -> Result<CompiledPackage, crate::ReplayRefusal> {
+fn compile_without_law(source: &str) -> Result<EmittedUnit, crate::ReplayRefusal> {
     compile_package(crate::CompileRequest::new(
         unit(source),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
@@ -350,7 +350,7 @@ fn a_law_header_without_div_or_rem_leaves_the_package_identity_unchanged() {
         "{HEADER}profile d = \"filament.value.integer-division.floor/v1\";\n{body}"
     ))
     .expect("an inert law header is admitted");
-    let read = |package: &CompiledPackage| {
+    let read = |package: &EmittedUnit| {
         let mut evidence = CheckedPackageEvidence::new();
         evidence.support_feature("filament.value.complete/v1");
         match CheckedPackageV2::read(

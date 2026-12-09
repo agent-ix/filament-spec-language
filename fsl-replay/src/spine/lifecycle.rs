@@ -1357,21 +1357,33 @@ fn protocol_check_sites(
 }
 
 /// A checked package emitted as `filament.checked-package/v2` bytes, with the
-/// sources another party needs to import or replay it.
+/// sources another party needs to import or replay it. The context parameter
+/// is `()` for an ordinary compile and [`crate::AdmittedContext`] for an
+/// admitted compile.
 #[derive(Clone, Debug)]
-pub struct EmittedUnit {
+pub struct EmittedUnit<C = ()> {
     emission: pkg::Emission,
     sources: Vec<Source>,
-    evidence: filament_contract_model::CheckedPackageEvidence,
     static_subject: Result<StaticSubject, SubjectUnavailable>,
     build_provenance: BuildProvenance,
-    temporal_binding_rows: pkg::TemporalBindingRows,
+    admitted_context: C,
 }
 
-impl EmittedUnit {
+impl<C> EmittedUnit<C> {
     /// The v2 wire bytes for the compiled package.
     pub fn package(&self) -> &pkg::EmittedPackage {
         self.emission.package()
+    }
+
+    /// The emitted `filament.checked-package/v2` bytes.
+    pub fn bytes(&self) -> &[u8] {
+        self.package().bytes()
+    }
+
+    /// The checked package's identity and document-type contract version.
+    #[implements("FR-404-AC-1")]
+    pub fn package_id(&self) -> crate::PackageId {
+        crate::PackageId::from_identity(self.package().name())
     }
 
     /// The same final producer emission as the package bytes, retaining its
@@ -1389,7 +1401,7 @@ impl EmittedUnit {
     /// The evidence Contract IR's reader needs to read [`Self::package`]'s
     /// bytes back.
     pub fn evidence(&self) -> &filament_contract_model::CheckedPackageEvidence {
-        &self.evidence
+        self.emission.evidence()
     }
 
     /// The static subject of the checked unit that produced these bytes.
@@ -1405,7 +1417,57 @@ impl EmittedUnit {
     /// The `temporal_bindings` rows the package wrote, keyed by the checked
     /// graph's clause identity (FR-522 "Authentication").
     pub fn temporal_binding_rows(&self) -> &pkg::TemporalBindingRows {
-        &self.temporal_binding_rows
+        self.emission.temporal_binding_rows()
+    }
+}
+
+impl EmittedUnit<()> {
+    pub(crate) fn with_context(
+        self,
+        context: crate::AdmittedContext,
+    ) -> EmittedUnit<crate::AdmittedContext> {
+        let Self {
+            emission,
+            sources,
+            static_subject,
+            build_provenance,
+            ..
+        } = self;
+        EmittedUnit {
+            emission,
+            sources,
+            static_subject,
+            build_provenance,
+            admitted_context: context,
+        }
+    }
+}
+
+impl EmittedUnit<crate::AdmittedContext> {
+    /// The admitted lookup context produced by `compile_admitted`.
+    pub fn context(&self) -> &crate::AdmittedContext {
+        &self.admitted_context
+    }
+
+    /// Separate an admitted unit from its context.
+    pub fn into_parts(self) -> (EmittedUnit<()>, crate::AdmittedContext) {
+        let Self {
+            emission,
+            sources,
+            static_subject,
+            build_provenance,
+            admitted_context,
+        } = self;
+        (
+            EmittedUnit {
+                emission,
+                sources,
+                static_subject,
+                build_provenance,
+                admitted_context: (),
+            },
+            admitted_context,
+        )
     }
 }
 
@@ -2553,10 +2615,9 @@ fn package_with_temporal_selections_impl(
             Ok(EmittedUnit {
                 emission: emission.clone(),
                 sources,
-                evidence: emission.evidence().clone(),
                 static_subject: checked.static_subject.clone(),
                 build_provenance: checked.build_provenance,
-                temporal_binding_rows: emission.temporal_binding_rows().clone(),
+                admitted_context: (),
             })
         },
     )
@@ -2600,7 +2661,7 @@ fn merge_emission_results(
 }
 
 fn lifecycle_emission_results(
-    emission: &fsl_package::ProtocolEmission,
+    emission: &fsl_package::Emission<fsl_package::ProtocolOutcome<'_>>,
     source: &Source,
 ) -> Vec<super::ProtocolResult> {
     emission

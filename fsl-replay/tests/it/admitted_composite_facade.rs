@@ -8,8 +8,9 @@
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
-    compile_admitted, AdmittedCompilation, AdmittedCompositeForm, AdmittedLookupRefusal,
-    DependencyInput, NodeKey, ReplayLimits, SourceIdentity, StageLimits, SuppliedLibrary,
+    compile_admitted, AdmittedCompositeForm, AdmittedContext, AdmittedLookupRefusal,
+    DependencyInput, EmittedUnit, NodeKey, ReplayLimits, SourceIdentity, StageLimits,
+    SuppliedLibrary,
 };
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
@@ -60,7 +61,7 @@ fn wire(key: NodeKey) -> NodeKey {
     key.clone()
 }
 
-fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
+fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedContext> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: unit_identity(),
@@ -230,7 +231,12 @@ fn composite_keys_are_the_spines_distinct_and_stable() {
         assert_eq!(first, again);
     }
     let recompiled = admit(&text, &DependencyInput::default());
-    let again: Vec<_> = recompiled.context().composites().cloned().collect();
+    let again: Vec<_> = recompiled
+        .context()
+        .expect("admitted context")
+        .composites()
+        .cloned()
+        .collect();
     let first: Vec<_> = context.composites().cloned().collect();
     assert_eq!(again, first);
 }
@@ -324,6 +330,7 @@ fn emitted_union_rows_carry_the_admitted_composites_sealed_members_and_payloads(
     });
     let unions: Vec<_> = admitted
         .context()
+        .expect("admitted context")
         .composites()
         .filter(|composite| composite.form() == AdmittedCompositeForm::Union)
         .collect();
@@ -440,7 +447,12 @@ fn union_members_are_the_producers_minted_variants_in_declared_order() {
     // Recompiling returns the same union declarations.
     let again = admit(&text, &DependencyInput::default());
     assert_eq!(
-        again.context().composites().cloned().collect::<Vec<_>>(),
+        again
+            .context()
+            .expect("admitted context")
+            .composites()
+            .cloned()
+            .collect::<Vec<_>>(),
         context.composites().cloned().collect::<Vec<_>>()
     );
 }
@@ -469,6 +481,7 @@ fn a_dependencys_composite_is_foreign() {
         wire(
             alone
                 .context()
+                .expect("admitted context")
                 .composites()
                 .find(|composite| {
                     composite.qualified_name().last().map(|n| n.as_str()) == Some(name)
@@ -479,7 +492,11 @@ fn a_dependencys_composite_is_foreign() {
         )
     };
     let (point_id, pick_id) = (found("Point"), found("Pick"));
-    let package = alone.context().package_name().clone();
+    let package = alone
+        .context()
+        .expect("admitted context")
+        .package_name()
+        .clone();
     let mid = library(
         "test/mid",
         "mid",

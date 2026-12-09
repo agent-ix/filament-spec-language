@@ -40,6 +40,7 @@ fn context() -> AdmittedContext {
     ))
     .expect("the unit compiles")
     .into_parts()
+    .expect("admitted context")
     .1
 }
 

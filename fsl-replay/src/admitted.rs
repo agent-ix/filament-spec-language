@@ -30,9 +30,10 @@ use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::CheckedGraph;
 
-use crate::compile::{recompile_request, CompileRequest, CompiledPackage};
+use crate::compile::{recompile_request, CompileRequest};
 use crate::execute::{LimitAboveReader, ReplayRefusal};
 use crate::spine::CompileRefusal;
+use crate::spine::EmittedUnit;
 
 /// One case of an admitted enum: its identifier and the key the checker
 /// minted for its member node.
@@ -406,7 +407,6 @@ fn unknown_what(declaration: &NodeKey, case: &Option<Identifier>) -> String {
 #[derive(Clone, Debug)]
 pub struct AdmittedContext {
     package: LibraryName,
-    package_bytes: Box<[u8]>,
     enums: BTreeMap<NodeKey, AdmittedEnum>,
     foreign: BTreeMap<NodeKey, LibraryName>,
     composites: BTreeMap<NodeKey, AdmittedComposite>,
@@ -437,13 +437,6 @@ impl AdmittedContext {
     /// each key, its operands written as index segments into this graph.
     pub fn wire_graph(&self) -> &WireGraph {
         &self.graph
-    }
-
-    /// The exact emitted checked-package bytes admitted by this context,
-    /// including its source lock and checked body. A consumer can compare
-    /// these with the original package before using any admitted lookup.
-    pub fn package_bytes(&self) -> &[u8] {
-        &self.package_bytes
     }
 
     /// Every enum declaration this package admitted, ascending by key.
@@ -602,30 +595,6 @@ impl AdmittedContext {
     }
 }
 
-/// A unit compiled and emitted, with the context its check admitted.
-#[derive(Clone, Debug)]
-pub struct AdmittedCompilation {
-    package: CompiledPackage,
-    context: AdmittedContext,
-}
-
-impl AdmittedCompilation {
-    /// The emitted package.
-    pub fn package(&self) -> &CompiledPackage {
-        &self.package
-    }
-
-    /// The context the unit's check admitted.
-    pub fn context(&self) -> &AdmittedContext {
-        &self.context
-    }
-
-    /// The emitted package and the admitted context.
-    pub fn into_parts(self) -> (CompiledPackage, AdmittedContext) {
-        (self.package, self.context)
-    }
-}
-
 /// A bound that stopped [`compile_admitted`].
 #[derive(Debug, thiserror::Error)]
 pub enum AdmittedResource {
@@ -772,7 +741,7 @@ fn classify(refusal: CompileRefusal) -> AdmittedRefusal {
 /// a broken FSL invariant.
 pub fn compile_admitted(
     request: CompileRequest<'_>,
-) -> Result<AdmittedCompilation, AdmittedRefusal> {
+) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
     let compiled = recompile_request(request)?;
     let context = context_of(
         compiled.checked.package(),
@@ -780,10 +749,7 @@ pub fn compile_admitted(
         compiled.emitted.package().bytes(),
     )
     .map_err(AdmittedRefusal::Fault)?;
-    Ok(AdmittedCompilation {
-        package: CompiledPackage::new(compiled.emitted),
-        context,
-    })
+    Ok(compiled.emitted.with_context(context))
 }
 
 pub(crate) fn context_of(
@@ -845,7 +811,6 @@ pub(crate) fn context_of(
     Ok(AdmittedContext {
         package: name.clone(),
         graph,
-        package_bytes: package_bytes.into(),
         enums,
         foreign,
         composites,

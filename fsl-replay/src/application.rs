@@ -27,9 +27,10 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use crate::admitted::{context_of, AdmittedContext, AdmittedRefusal};
 use crate::bounds::ReplayLimits;
-use crate::compile::{recompile_request, CompileRequest, CompileUnit, CompiledPackage};
+use crate::compile::{recompile_request, CompileRequest, CompileUnit};
 use crate::request::StageLimits;
 use crate::spine::DependencyInput;
+use crate::spine::EmittedUnit;
 
 /// The checked form of a nominal declaration available through the closure facade.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -169,14 +170,14 @@ type Adapter = PackageClosure<Arc<CheckedPackage>, Arc<CheckedExpression>>;
 
 /// An emitted package, its admitted tables, and its retained checked closure.
 pub struct CheckedClosureCompilation {
-    package: CompiledPackage,
+    package: EmittedUnit,
     context: AdmittedContext,
     handle: CheckedClosureHandle,
 }
 
 impl CheckedClosureCompilation {
     /// The same emitted package that `compile_admitted` returns.
-    pub fn package(&self) -> &CompiledPackage {
+    pub fn package(&self) -> &EmittedUnit {
         &self.package
     }
 
@@ -197,7 +198,7 @@ impl CheckedClosureCompilation {
     }
 
     /// Separate the three independently owned results.
-    pub fn into_parts(self) -> (CompiledPackage, AdmittedContext, CheckedClosureHandle) {
+    pub fn into_parts(self) -> (EmittedUnit, AdmittedContext, CheckedClosureHandle) {
         (self.package, self.context, self.handle)
     }
 }
@@ -838,7 +839,7 @@ fn retain_compiled_closure(
     )
     .map_err(AdmittedRefusal::Fault)?;
     Ok(CheckedClosureCompilation {
-        package: CompiledPackage::new(compiled.emitted),
+        package: compiled.emitted,
         context,
         handle: CheckedClosureHandle {
             package: Arc::clone(compiled.checked.shared_package()),

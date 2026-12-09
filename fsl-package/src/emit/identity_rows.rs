@@ -11,7 +11,7 @@ use filament_exact::{EffectiveId, MemberId, MemberOwner, PathSegmentView};
 use crate::native_row as charge;
 use crate::{IdentityFileRefusal, NativeRowError, ReadIdentityRows};
 
-use super::{CheckedSemanticNodeV2, Emission};
+use super::{CheckedSemanticNodeV2, CompleteEmission};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct IdentityRowSelection {
@@ -19,7 +19,7 @@ pub(super) struct IdentityRowSelection {
     pub(super) fields: Vec<usize>,
 }
 
-impl Emission {
+impl CompleteEmission {
     /// Derive producer membership again after every final carry/rekey. These
     /// flags avoid allocating structural comparisons in the budgeted adapter;
     /// they do not replace the subsequent native validation of the rows.

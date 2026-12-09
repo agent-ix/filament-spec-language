@@ -8,9 +8,9 @@ use filament_contract_model::{
 use crate::native_row as charge;
 use crate::NativeRowError;
 
-use super::Emission;
+use super::CompleteEmission;
 
-impl Emission {
+impl CompleteEmission {
     /// Materialize complete source enum rows in canonical variant order under
     /// the caller's shared native allowance.
     ///

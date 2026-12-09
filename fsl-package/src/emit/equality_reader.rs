@@ -9,7 +9,7 @@ use filament_contract_model::{
 };
 use filament_semantic_value::declaration::AdmittedEqualityDecision;
 
-use super::{Emission, EqualityFactWitness, EqualityOperandTypeRole, EqualityUnitRole};
+use super::{CompleteEmission, EqualityFactWitness, EqualityOperandTypeRole, EqualityUnitRole};
 
 /// The producer's equality rows of one emission rejoined to IR's row types,
 /// built once and shared by every equality application read from it.
@@ -18,7 +18,7 @@ pub(crate) struct EqualityRows {
     fact_rows: Vec<SelectedEqualityFactRow>,
 }
 
-impl Emission {
+impl CompleteEmission {
     /// Read the admitted equality decision for one exact emitted application.
     /// The producer rows supply only identity correspondence; IR validates
     /// them against this package's admitted decision before returning it.

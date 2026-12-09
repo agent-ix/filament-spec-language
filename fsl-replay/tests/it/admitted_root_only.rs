@@ -24,7 +24,7 @@ fn limits(source_bytes: u64) -> StageLimits {
 fn admit(
     bytes: &[u8],
     stages: StageLimits,
-) -> Result<fsl_replay::AdmittedCompilation, AdmittedRefusal> {
+) -> Result<fsl_replay::EmittedUnit<fsl_replay::AdmittedContext>, AdmittedRefusal> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),

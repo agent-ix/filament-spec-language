@@ -58,7 +58,7 @@ mod analysis_emission;
 mod analysis_view;
 #[cfg(feature = "std")]
 pub use analysis_emission::{
-    AnalysisEmission, EmissionGraph, EmissionIdentity, EmissionIdentityKind,
+    AnalysisOutcome, EmissionGraph, EmissionIdentity, EmissionIdentityKind,
 };
 #[cfg(feature = "std")]
 mod composition_context;
@@ -235,13 +235,13 @@ pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
     declaration_less_function_id, emit, emit_monitor_plan_over, emit_timed_models,
     hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind, Analysis,
-    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Dependency, Emission,
-    EmitPurpose, EmitRefusal, EmitRequest, Linked, MonitorPlanWire, OmissionCause, OmittedNode,
-    Package, ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults,
-    RegionResolver, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow, SourceEmissionOperation, SourceObjectMemberFacts,
-    SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef, TemporalClockSelection,
-    TemporalRows, TimedOrderFault, UseEmissionBudget,
+    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, CompleteEmission,
+    Dependency, Emission, EmitPurpose, EmitRefusal, EmitRequest, Linked, MonitorPlanWire,
+    OmissionCause, OmittedNode, Package, ProtocolEmissionAggregate, ProtocolEmissionResult,
+    ProtocolOutcome, ProtocolResults, RegionResolver, SelectedSourceCollectionRow,
+    SelectedSourceRecordMemberRow, SelectedSourceRecordRow, SourceEmissionOperation,
+    SourceObjectMemberFacts, SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef,
+    TemporalClockSelection, TemporalRows, TimedOrderFault, UseEmissionBudget,
 };
 #[cfg(feature = "std")]
 pub use equality_file::{

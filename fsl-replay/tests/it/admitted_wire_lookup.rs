@@ -7,7 +7,7 @@ use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_exact::{InvalidNodeKey, PathSegment};
 use fsl_foundation::Setting;
 use fsl_replay::{
-    compile_admitted, AdmittedCompilation, AdmittedContext, AdmittedLookupRefusal, DependencyInput,
+    compile_admitted, AdmittedContext, AdmittedLookupRefusal, DependencyInput, EmittedUnit,
     Identifier, NodeKey, ReplayLimits, SourceIdentity, StageLimits, SuppliedLibrary, WireIdError,
 };
 use ix_trace_rs::trace;
@@ -47,7 +47,7 @@ fn library() -> SuppliedLibrary {
     }
 }
 
-fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
+fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedContext> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
@@ -63,12 +63,12 @@ fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
     .expect("the unit compiles")
 }
 
-fn own() -> AdmittedCompilation {
+fn own() -> EmittedUnit<AdmittedContext> {
     admit(&format!("{HEADER}{UNIT}"), &DependencyInput::default())
 }
 
 /// A unit importing the library, and the library's own context.
-fn importing() -> (AdmittedCompilation, AdmittedCompilation) {
+fn importing() -> (EmittedUnit<AdmittedContext>, EmittedUnit<AdmittedContext>) {
     let lib = library();
     let alone = compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
@@ -113,11 +113,20 @@ fn enum_by_wire_is_found() {
 #[test]
 fn enum_by_wire_refuses_foreign() {
     let (unit, lib) = importing();
-    let shade = lib.context().enums().next().expect("the library enum");
+    let shade = lib
+        .context()
+        .expect("admitted context")
+        .enums()
+        .next()
+        .expect("the library enum");
     let declaration = shade.key().clone();
     let foreign = Err(AdmittedLookupRefusal::Foreign {
         declaration,
-        package: lib.context().package_name().clone(),
+        package: lib
+            .context()
+            .expect("admitted context")
+            .package_name()
+            .clone(),
     });
     let context = unit.context();
     let key = resolve(context, &wire(shade.key()));
@@ -184,6 +193,7 @@ fn composite_by_wire_refuses_foreign() {
     let (unit, lib) = importing();
     let point = lib
         .context()
+        .expect("admitted context")
         .composites()
         .next()
         .expect("the library record");
@@ -192,7 +202,11 @@ fn composite_by_wire_refuses_foreign() {
         context.composite_declaration(&resolve(context, &wire(point.node()))),
         Err(AdmittedLookupRefusal::Foreign {
             declaration: point.node().clone(),
-            package: lib.context().package_name().clone(),
+            package: lib
+                .context()
+                .expect("admitted context")
+                .package_name()
+                .clone(),
         })
     );
 }
