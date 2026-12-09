@@ -547,7 +547,11 @@ fn non_plan_declaration_form(
             .iter()
             .any(|claim| claim.name() == name)
         || graph.refinements().iter().any(|claim| claim.name() == name)
-        || graph.probabilistic_model().claim(name).is_some();
+        || graph
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .any(|claim| claim.name() == name);
     if is_claim {
         return Some("claim");
     }

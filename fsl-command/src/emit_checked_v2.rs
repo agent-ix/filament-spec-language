@@ -683,19 +683,34 @@ pub(crate) fn clock_selections(
                 graph
                     .protocols()
                     .iter()
-                    .flat_map(|protocol| &protocol.obligations.compensations)
-                    .filter(|template| template.name == selection.clause)
-                    .map(|template| template.span),
+                    .zip(graph.protocol_facts())
+                    .flat_map(|(protocol, facts)| {
+                        protocol
+                            .obligations()
+                            .compensations()
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, template)| template.name() == selection.clause)
+                            .filter_map(move |(index, _)| facts.compensation_span(index))
+                    }),
             )
-            .chain(graph.protocols().iter().flat_map(|protocol| {
-                protocol
-                    .awaits
+            .chain(
+                graph
+                    .protocols()
                     .iter()
-                    .filter(move |awaited| {
-                        format!("await {}::{}", protocol.name, awaited.name) == selection.clause
-                    })
-                    .map(|awaited| awaited.span)
-            }));
+                    .zip(graph.protocol_facts())
+                    .flat_map(|(protocol, facts)| {
+                        protocol
+                            .awaits()
+                            .iter()
+                            .enumerate()
+                            .filter(move |(_, awaited)| {
+                                format!("await {}::{}", protocol.name(), awaited.name())
+                                    == selection.clause
+                            })
+                            .filter_map(move |(index, _)| facts.await_span(index))
+                    }),
+            );
         let span = spans.next().ok_or_else(|| Error::UnknownClause {
             clause: selection.clause.clone(),
         })?;
