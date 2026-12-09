@@ -5,6 +5,18 @@
 //! model's guards, zero resets and invariants over its clocks. Every construct
 //! the system cannot state with the model's meaning is refused by name.
 
+use filament_checked::model::state_clause::CheckedStateClause;
+use filament_checked::model::timed::CheckedTimedPredicate;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::CheckedStatePredicate;
+use filament_checked::model::state_graph::CheckedStatePredicateView;
+use filament_checked::model::state_graph::StateGraphFormView;
+use filament_checked::model::state_graph::StatePredicate;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
+use filament_checked::model::timed::CheckedClockConstraint;
+use filament_checked::model::timed::CheckedTimedModel;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -12,11 +24,7 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::node::NodeKind;
 use filament_exact::Value;
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_semantics::check::{
-    CheckedStateClause, CheckedStateGraphClaim, CheckedStatePredicate, CheckedTimedPredicate,
-    ClockConstraint, FormulaNode, StateGraphForm, StatePredicate, TemporalClauseNode, TimedModel,
-    UnaryTemporal,
-};
+
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -43,7 +51,7 @@ fn refuse(construct: impl Into<String>) -> ReferenceRefusal {
 pub enum ReferenceTimedClaim<'claim> {
     /// A clause safety `always holds(P)`: the claim is false exactly when a
     /// state where `P` is false is reachable.
-    Safety(&'claim TemporalClauseNode),
+    Safety(&'claim CheckedTemporalClauseNode),
     /// `possible P`: the claim is true exactly when a state where `P` holds is
     /// reachable.
     Possible(&'claim CheckedStateGraphClaim),
@@ -63,8 +71,8 @@ pub struct ReferenceTcheckerExport {
 }
 
 /// Whether the body reads a clock place of `model`.
-fn reads_clock(model: &TimedModel, clause: &CheckedStateClause) -> bool {
-    let mut pending = vec![clause.body()];
+fn reads_clock(model: &CheckedTimedModel, clause: &CheckedStateClause) -> bool {
+    let mut pending = vec![clause.body().root()];
     while let Some(node) = pending.pop() {
         if matches!(
             node.kind(),
@@ -80,8 +88,8 @@ fn reads_clock(model: &TimedModel, clause: &CheckedStateClause) -> bool {
 
 /// A clock's name and the constraint on it, as the system writes it.
 fn constraint(
-    model: &TimedModel,
-    constraint: &ClockConstraint,
+    model: &CheckedTimedModel,
+    constraint: &CheckedClockConstraint,
 ) -> Result<String, ReferenceRefusal> {
     if !constraint.via().is_empty()
         || !constraint.slots().is_empty()
@@ -129,7 +137,7 @@ struct Operation<'graph> {
 
 fn operation<'graph>(
     graph: &'graph CheckedGraph,
-    model: &'graph TimedModel,
+    model: &'graph CheckedTimedModel,
     object: &ReferenceObject,
     operation: &'graph ReferenceOperation,
 ) -> Result<Operation<'graph>, ReferenceRefusal> {
@@ -143,7 +151,7 @@ fn operation<'graph>(
         .filter(|clause| {
             clause
                 .operation()
-                .is_some_and(|item| item.declaration.name() == name)
+                .is_some_and(|item| item.declaration().name() == name)
         })
         .collect();
     if clauses.is_empty() {
@@ -152,7 +160,7 @@ fn operation<'graph>(
     if clauses.iter().any(|clause| {
         clause
             .operation()
-            .is_some_and(|item| !item.declaration.parameters().is_empty())
+            .is_some_and(|item| !item.declaration().parameters().is_empty())
     }) {
         return Err(refuse("operation parameter"));
     }
@@ -168,7 +176,7 @@ fn operation<'graph>(
     for declared in model
         .guards()
         .iter()
-        .filter(|guard| guard.operation().declaration.name() == name)
+        .filter(|guard| guard.operation().declaration().name() == name)
     {
         let [part] = declared.parts() else {
             return Err(refuse("disjunctive timed guard"));
@@ -191,7 +199,7 @@ fn operation<'graph>(
     for reset in model
         .resets()
         .iter()
-        .filter(|reset| reset.operation().declaration.name() == name)
+        .filter(|reset| reset.operation().declaration().name() == name)
         .flat_map(|declared| declared.resets())
     {
         if !reset.value().is_zero() || reset.parameter().is_some() || reset.selection().is_some() {
@@ -227,10 +235,13 @@ fn is_target(
 ) -> Result<bool, ReferenceRefusal> {
     let locals = std::slice::from_ref(instance);
     match claim {
-        ReferenceTimedClaim::Possible(claim) => match claim.form() {
-            StateGraphForm::Possible {
-                target: CheckedStatePredicate::Checked(body),
-            } => evaluate_boolean(graph, body.body(), locals, state, state),
+        ReferenceTimedClaim::Possible(claim) => match claim.form().view() {
+            StateGraphFormView::Possible { target } => match target.view() {
+                CheckedStatePredicateView::Checked(body) => {
+                    evaluate_boolean(graph, body.body(), locals, state, state)
+                }
+                _ => Err(refuse("state-graph claim other than possible")),
+            },
             _ => Err(refuse("state-graph claim other than possible")),
         },
         ReferenceTimedClaim::Safety(clause) => {
@@ -244,8 +255,11 @@ fn is_target(
             else {
                 return Err(refuse(SHAPE));
             };
-            let (condition, _) = clause.condition(*operand).ok_or_else(|| refuse(SHAPE))?;
-            Ok(!evaluate_boolean(graph, condition, locals, state, state)?)
+            let (condition, _) = clause
+                .conditions()
+                .get(&operand.index())
+                .ok_or_else(|| refuse(SHAPE))?;
+            Ok(!evaluate_boolean(graph, condition.root(), locals, state, state)?)
         }
     }
 }
@@ -253,7 +267,7 @@ fn is_target(
 /// The invariant constraints that apply at the data valuation `state`.
 fn invariants(
     graph: &CheckedGraph,
-    model: &TimedModel,
+    model: &CheckedTimedModel,
     receiver: &Value,
     state: &ReferenceFiniteState,
 ) -> Result<Vec<String>, ReferenceRefusal> {
@@ -271,7 +285,8 @@ fn invariants(
         let when = alternative
             .predicate()
             .body()
-            .ok_or_else(|| refuse("time invariant without a source predicate"))?;
+            .ok_or_else(|| refuse("time invariant without a source predicate"))?
+            .root();
         if !evaluate_boolean(graph, when, std::slice::from_ref(receiver), state, state)? {
             continue;
         }
@@ -329,12 +344,13 @@ pub fn export_tchecker(
             let locals = std::slice::from_ref(&operation.receiver);
             let mut enabled = true;
             for clause in &operation.preconditions {
-                enabled &= evaluate_boolean(graph, clause.body(), locals, source, source)?;
+                enabled &= evaluate_boolean(graph, clause.body().root(), locals, source, source)?;
             }
             for predicate in &operation.data_guards {
                 let body = predicate
                     .body()
-                    .ok_or_else(|| refuse("timed guard without a source predicate"))?;
+                    .ok_or_else(|| refuse("timed guard without a source predicate"))?
+                    .root();
                 enabled &= evaluate_boolean(graph, body, locals, source, source)?;
             }
             if !enabled {
@@ -343,7 +359,7 @@ pub fn export_tchecker(
             for (target, after) in valuations.iter().enumerate() {
                 let mut accepted = operation.written || after.same_valuation(source);
                 for clause in &operation.postconditions {
-                    accepted &= evaluate_boolean(graph, clause.body(), locals, source, after)?;
+                    accepted &= evaluate_boolean(graph, clause.body().root(), locals, source, after)?;
                 }
                 accepted = accepted
                     && operation_frame_allows_transition(

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1051's checked-expression interpreter for finite untimed state clauses.
 
+use filament_checked::model::state_graph::StatePredicate;
+use filament_checked::model::timed::CheckedTimedModel;
 use std::collections::BTreeMap;
 
 use filament_checked::node::{Arithmetic, Connective, NodeKind, OrderedKind};
 use filament_contract_model::{CheckedFieldScope, CheckedFrameModification};
 use filament_exact::{Rational, Value};
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_semantics::check::{StatePredicate, TimedModel};
+
 use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 
@@ -140,7 +142,7 @@ pub fn checked_random_operation_mdp(
         .filter(|clause| {
             clause
                 .operation()
-                .is_some_and(|item| item.declaration.name() == operation)
+                .is_some_and(|item| item.declaration().name() == operation)
         })
         .collect();
     let preconditions: Vec<_> = clauses
@@ -166,7 +168,7 @@ pub fn checked_random_operation_mdp(
             bound[slot] = support.value.0.clone();
             let mut enabled = true;
             for clause in &preconditions {
-                enabled &= evaluate_boolean(graph, clause.body(), &bound, source, source)?;
+                enabled &= evaluate_boolean(graph, clause.body().root(), &bound, source, source)?;
             }
             if !enabled {
                 continue;
@@ -175,7 +177,7 @@ pub fn checked_random_operation_mdp(
             for (target_index, target) in states.iter().enumerate() {
                 let mut accepted = true;
                 for clause in &postconditions {
-                    accepted &= evaluate_boolean(graph, clause.body(), &bound, source, target)?;
+                    accepted &= evaluate_boolean(graph, clause.body().root(), &bound, source, target)?;
                 }
                 accepted &=
                     operation_frame_allows_transition(graph, operation, &bound, source, target)?;
@@ -239,7 +241,7 @@ impl ReferenceTransitionGraph {
             .filter(|clause| {
                 clause
                     .operation()
-                    .is_some_and(|item| item.declaration.name() == operation)
+                    .is_some_and(|item| item.declaration().name() == operation)
             })
             .collect();
         if clauses.is_empty() {
@@ -259,7 +261,7 @@ impl ReferenceTransitionGraph {
         for (source_index, source) in states.iter().enumerate() {
             let mut enabled = true;
             for clause in &preconditions {
-                enabled &= evaluate_boolean(graph, clause.body(), locals, source, source)?;
+                enabled &= evaluate_boolean(graph, clause.body().root(), locals, source, source)?;
             }
             if !enabled {
                 continue;
@@ -270,7 +272,7 @@ impl ReferenceTransitionGraph {
                 } else {
                     let mut accepted = true;
                     for clause in &postconditions {
-                        accepted &= evaluate_boolean(graph, clause.body(), locals, source, target)?;
+                        accepted &= evaluate_boolean(graph, clause.body().root(), locals, source, target)?;
                     }
                     accepted
                 };
@@ -506,7 +508,7 @@ pub struct ReferenceClockState {
 
 impl ReferenceClockState {
     /// Creates a nonnegative rational valuation with one value per clock.
-    pub fn new(model: &TimedModel, clocks: Vec<Rational>) -> Result<Self, ReferenceRefusal> {
+    pub fn new(model: &CheckedTimedModel, clocks: Vec<Rational>) -> Result<Self, ReferenceRefusal> {
         let zero = Rational::from_integer(filament_exact::Integer::zero());
         if clocks.len() != model.clocks().len() || clocks.iter().any(|value| value < &zero) {
             return Err(unsupported(
@@ -525,7 +527,7 @@ impl ReferenceClockState {
     /// conjunction. Any other guard feature is refused by name.
     pub fn satisfies_guard(
         &self,
-        model: &TimedModel,
+        model: &CheckedTimedModel,
         guard_index: usize,
     ) -> Result<bool, ReferenceRefusal> {
         let guard = model
@@ -566,7 +568,7 @@ impl ReferenceClockState {
     /// Evaluates one checked conjunction of clock bounds from a time invariant.
     pub fn satisfies_invariant(
         &self,
-        model: &TimedModel,
+        model: &CheckedTimedModel,
         invariant_index: usize,
     ) -> Result<bool, ReferenceRefusal> {
         let invariant = model
@@ -577,7 +579,7 @@ impl ReferenceClockState {
             !alternative.presences().is_empty()
                 || !matches!(
                     alternative.predicate().body(),
-                    Some(node) if matches!(node.kind(), NodeKind::Literal(literal) if matches!(literal.0, Value::Boolean(true)))
+                    Some(node) if matches!(node.root().kind(), NodeKind::Literal(literal) if matches!(literal.0, Value::Boolean(true)))
                 )
         }) {
             return Err(unsupported("time invariant with a non-constant data predicate"));
@@ -602,7 +604,7 @@ impl ReferenceClockState {
     /// Applies the indexed checked reset clause when all its resets are to zero.
     pub fn apply_zero_resets(
         &self,
-        model: &TimedModel,
+        model: &CheckedTimedModel,
         reset_index: usize,
     ) -> Result<Self, ReferenceRefusal> {
         let resets = model
@@ -645,7 +647,7 @@ impl ReferenceClockState {
     /// covers every instant of it.
     pub fn fire(
         &self,
-        model: &TimedModel,
+        model: &CheckedTimedModel,
         delay: &Rational,
         operation: &str,
     ) -> Result<Option<Self>, ReferenceRefusal> {
@@ -655,7 +657,7 @@ impl ReferenceClockState {
         }
         let mut seen = false;
         for (index, guard) in model.guards().iter().enumerate() {
-            if guard.operation().declaration.name() == operation {
+            if guard.operation().declaration().name() == operation {
                 seen = true;
                 if !waited.satisfies_guard(model, index)? {
                     return Ok(None);
@@ -666,13 +668,13 @@ impl ReferenceClockState {
             && !model
                 .resets()
                 .iter()
-                .any(|reset| reset.operation().declaration.name() == operation)
+                .any(|reset| reset.operation().declaration().name() == operation)
         {
             return Err(unsupported("operation without checked clock clauses"));
         }
         let mut after = waited;
         for (index, reset) in model.resets().iter().enumerate() {
-            if reset.operation().declaration.name() == operation {
+            if reset.operation().declaration().name() == operation {
                 after = after.apply_zero_resets(model, index)?;
             }
         }
@@ -692,7 +694,7 @@ impl ReferenceClockState {
     /// for it, so the method refuses by name instead of answering.
     pub fn can_enable_eventually(
         &self,
-        model: &TimedModel,
+        model: &CheckedTimedModel,
         operations: &[&str],
         targets: &[&str],
         max_constant: u32,
@@ -811,7 +813,7 @@ impl ReferenceClockState {
         (parts, ranks)
     }
 
-    fn holds_every_invariant(&self, model: &TimedModel) -> Result<bool, ReferenceRefusal> {
+    fn holds_every_invariant(&self, model: &CheckedTimedModel) -> Result<bool, ReferenceRefusal> {
         for index in 0..model.invariants().len() {
             if !self.satisfies_invariant(model, index)? {
                 return Ok(false);
