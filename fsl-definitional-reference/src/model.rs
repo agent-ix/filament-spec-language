@@ -515,7 +515,7 @@ fn formula_holds(
                 .ok_or_else(|| refuse("claim predicate without a source body"))?;
             evaluate_boolean(
                 graph,
-                body.root(),
+                body,
                 std::slice::from_ref(instance),
                 trace[at],
                 trace[at],

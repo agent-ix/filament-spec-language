@@ -324,7 +324,7 @@ fn probabilistic(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
                 .body()
                 .map(|body| body.root())
                 .ok_or_else(|| refuse("claim predicate without a source body"))?;
-            expression(body.root(), Position::Combination)?;
+            expression(body, Position::Combination)?;
         }
     }
     Ok(())

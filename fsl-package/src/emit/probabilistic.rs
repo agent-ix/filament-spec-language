@@ -19,6 +19,7 @@ use filament_contract_model::{
 use fsl_semantics::check::BuiltinScalar;
 
 use filament_checked::model::probabilistic::{
+    CheckedDelay, CheckedRandomParameter, CheckedReward,
     CheckedDelay as Delay, CheckedRandomParameter as RandomParameter, CheckedReward as Reward,
     DelayDistribution, ProbScheduler,
 };

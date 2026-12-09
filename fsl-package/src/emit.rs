@@ -5864,19 +5864,6 @@ fn checked_term_data(
     .then_some(term_data))
 }
 
-/// The mode the reward function `function` was checked under; the provider
-/// model has no such lookup, so the rewards are read directly.
-fn reward_function_check_mode(
-    model: &CheckedProbabilisticModel,
-    function: &NodeKey,
-) -> Option<filament_semantic_value::checking::CheckMode> {
-    model
-        .rewards()
-        .iter()
-        .find(|reward| reward.function() == Some(function))
-        .and_then(|reward| reward.function_mode())
-}
-
 /// FR-498: one `{declaration, occurrence}` row per checked probabilistic
 /// claim, naming the node and `claim` occurrence lowering keyed it at, in
 /// ascending structural `NodeRef` order, then occurrence order. Nothing is
@@ -10008,7 +9995,7 @@ fn lock_profile_selections(
             );
         }
     }
-    for (_, facts) in emitted_refinements {
+    for facts in emitted_refinements {
         push_selection(
             &mut profile_selections,
             agent_ix_selection(

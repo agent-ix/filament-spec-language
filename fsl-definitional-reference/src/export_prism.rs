@@ -178,7 +178,7 @@ pub fn export_prism(
     for (index, state) in states.iter().enumerate() {
         if evaluate_boolean(
             graph,
-            body.root(),
+            body,
             std::slice::from_ref(instance),
             state,
             state,

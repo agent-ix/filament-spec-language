@@ -20,9 +20,7 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use filament_checked::construct;
-use filament_checked::model::probabilistic::{
-    Bound, CheckedTemporalFormula, ModelSubjectRef, ProbScheduler,
-};
+use filament_checked::model::probabilistic::ModelSubjectRef;
 use fsl_semantics::check::{
     PackageFormulaNode, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
 };
