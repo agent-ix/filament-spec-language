@@ -59,7 +59,7 @@ fn checked_implications(
     .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"));
     let graph = composed.package.graph();
     let clause = graph.state_clause("NoCycle").expect("NoCycle is declared");
-    let mut pending = vec![clause.body()];
+    let mut pending = vec![clause.body().root()];
     let mut found = Vec::new();
     while let Some(node) = pending.pop() {
         if let NodeKind::Connective(Connective::Implies, _, _, consequent) = node.kind() {
@@ -291,9 +291,9 @@ fn native_observation(
     .package;
     let clause = package.graph().state_clause("NoCycle").unwrap();
     let observations = no_cycle_observations(
-        clause.identity(),
-        node_environment(package.graph().scope().types(), clause.context(), &["a"]),
-        node_reference(clause.context(), "a"),
+        clause.identity().clone(),
+        node_environment(package.graph().scope().types(), clause.context().clone(), &["a"]),
+        node_reference(clause.context().clone(), "a"),
     );
     let mut evaluation = package
         .evaluate_clause_observed(
@@ -819,9 +819,9 @@ fn observed_source_and_admitted_package_share_native_recording() {
     let package = &compiled.package;
     let clause = package.graph().state_clause("NoCycle").expect("clause");
     let observations = no_cycle_observations(
-        clause.identity(),
-        node_environment(package.graph().scope().types(), clause.context(), &["a"]),
-        node_reference(clause.context(), "a"),
+        clause.identity().clone(),
+        node_environment(package.graph().scope().types(), clause.context().clone(), &["a"]),
+        node_reference(clause.context().clone(), "a"),
     );
     let name = QualifiedName::unqualified("NoCycle").unwrap();
     let mut native_meter = Meter::new(default_accounting(100_000));

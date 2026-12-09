@@ -89,7 +89,7 @@ fn function_node(source: &str, function: &str) -> NodeKey {
         .graph()
         .callable(function)
         .unwrap()
-        .identity
+        .identity()
         .clone()
 }
 

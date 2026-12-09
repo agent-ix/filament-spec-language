@@ -44,7 +44,7 @@ fn formula(body: &str) -> CheckedFormula {
     let [Ok(clause)] = clauses.as_slice() else {
         panic!("{clauses:?}")
     };
-    clause.formula().clone()
+    clause.0.formula().clone()
 }
 
 fn context() -> StateContext {

@@ -403,7 +403,7 @@ fn assert_generated_frame(unit: &str, document: &[u8], site: &OperationSite, own
         .expect("the compiled graph holds an operation frame for the node");
     assert_eq!(
         graph
-            .declaring_object(&identifier("Config"), checked.operation().declaring.clone())
+            .declaring_object(&identifier("Config"), checked.operation().declaring().clone())
             .map(filament_exact::Identifier::as_str),
         Some(owner)
     );
@@ -582,7 +582,7 @@ fn a_call_site_frame_operation_resolves_as_a_replay_frame_target() {
         let (context, frame) = resolve_target(graph, &site.site.frame_operation, &package_name)
             .unwrap_or_else(|refusal| panic!("{owner}::{name}: {refusal:?}"));
         assert_eq!(frame.frame().clone(), site.site.frame);
-        assert_eq!(frame.operation().declaring, context);
+        assert_eq!(*frame.operation().declaring(), context);
         assert_eq!(
             graph
                 .declaring_object(&identifier("Config"), context)

@@ -419,7 +419,7 @@ fn check_item_with_options(
     .map_err(|refusal| fail("check_model", refusal))
 }
 
-fn first_clause(world: &World) -> Result<&fsl_semantics::check::CheckedTemporalClause, AxisError> {
+fn first_clause(world: &World) -> Result<&filament_checked::model::temporal::CheckedTemporalClause, AxisError> {
     world
         .package
         .graph()

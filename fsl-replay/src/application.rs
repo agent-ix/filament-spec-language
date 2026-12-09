@@ -1669,7 +1669,7 @@ mod tests {
             .graph()
             .function_by_identity(selection.key().clone())
             .expect("own checked function")
-            .body
+            .body()
             .location()
             .clone();
         let (imported_id, imported_package) = handle
@@ -1685,7 +1685,7 @@ mod tests {
             .graph()
             .function_by_identity(imported.key().clone())
             .expect("imported checked function")
-            .body
+            .body()
             .location()
             .clone();
         assert_ne!(own_location, imported_location);
@@ -2029,7 +2029,7 @@ mod tests {
                 .graph()
                 .function_by_identity(callable.key().clone())
                 .expect("checked caller")
-                .body,
+                .body(),
         ];
         let mut locations = Vec::new();
         while let Some(node) = pending.pop() {
@@ -2178,7 +2178,7 @@ mod tests {
             .graph()
             .function_by_identity(twice.key().clone())
             .expect("twice")
-            .body
+            .body()
             .location()
             .clone();
         assert!(sites.iter().all(|(_, site)| site.location() != &root));

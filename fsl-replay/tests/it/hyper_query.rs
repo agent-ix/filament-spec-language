@@ -366,14 +366,14 @@ fn binding(world: &World) -> fsl_eval::hyper::ParameterBinding {
     let parameter = &world.clause().parameters()[0];
     let instance = system
         .instances(&filament_exact::ValueType::Reference(
-            parameter.object.clone(),
+            parameter.object().clone(),
         ))
         .expect("lists")
         .into_iter()
         .next()
         .expect("the universe holds one vault");
     fsl_eval::hyper::ParameterBinding {
-        parameter: parameter.name.clone(),
+        parameter: parameter.name().to_owned(),
         instance,
     }
 }
@@ -921,7 +921,7 @@ fn a_subject_that_fr_120_does_not_admit_is_refused_at_its_alias() {
 #[test]
 fn an_unknown_alias_is_the_same_fault_in_both_calls() {
     let world = secure(EQUAL_INPUTS);
-    let altered = world.clause().clone().with_parameter_alias_after_s3("Z");
+    let altered = world.clause().clone().with_parameter_alias_after_s3("Z"); // gap: the provider record has no after-S3 mutator
     let (identity, query, _) = both(&altered, &[world.subject()], &instance("v"));
     let fault = identity.expect_err("a fault");
     assert!(matches!(fault, SmtEncodingRefusal::Fault(_)), "{fault:?}");
