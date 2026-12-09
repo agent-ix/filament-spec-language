@@ -101,11 +101,15 @@ pub(crate) fn with_routes<'c>(
     let clocks = graph
         .protocols()
         .iter()
-        .flat_map(|protocol| &protocol.obligations().compensations())
-        .map(|template| {
+        .zip(graph.protocol_facts())
+        .flat_map(|(protocol, facts)| {
+            (0..protocol.obligations().compensations().len())
+                .map(move |index| facts.compensation_span(index))
+        })
+        .map(|span| {
             fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
-                template.span,
+                span.expect("the checker keeps the span of each template"),
                 fsl_package::ClockConfiguration::Timed { unit: "s".into() },
             )
         })

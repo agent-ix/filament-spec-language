@@ -162,7 +162,7 @@ fn certificate(
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: &refinement,
+            refinement,
             concrete: ModelSubject {
                 simulation: concrete(world, input),
                 proof_bounds: Vec::new(),

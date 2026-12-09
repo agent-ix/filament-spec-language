@@ -1554,7 +1554,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
     let request = RefinementCheckRequest {
         fingerprint: None,
         spill_memory_ceiling_bytes: None,
-        &refinement,
+        refinement: &refinement,
         concrete,
         abstract_package: &checked,
         abstract_initial: abstract_initial.clone().into(),

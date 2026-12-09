@@ -228,7 +228,7 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
     let name = "Likely";
     let work = WorkScope::new(prob_world::UNLIMITED);
     world.on_both_routes(|route, subject, claims| {
-        let item = route_item(world.claim.claim()(name));
+        let item = route_item(world.claim(name));
         let item = &item;
         let cancel = Cancel::new();
         assert!(
@@ -353,7 +353,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
     let bytes = produce(&world, "Lower");
     let name = "Lower";
     world.on_both_routes(|route, subject, claims| {
-        let item = route_item(world.claim.claim()(name));
+        let item = route_item(world.claim(name));
         let item = &item;
         assert!(
             matches!(
@@ -449,7 +449,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     world.on_both_routes(|route, subject, claims| {
-        let item = route_item(world.claim.claim()(name));
+        let item = route_item(world.claim(name));
         let item = &item;
         assert!(
             matches!(
@@ -515,7 +515,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     world.on_both_routes(|route, subject, claims| {
-        let item = route_item(world.claim.claim()(name));
+        let item = route_item(world.claim(name));
         let item = &item;
         assert!(
             matches!(
@@ -622,7 +622,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
     let bytes = produce(&world, "Cost");
     let name = "Cost";
     world.on_both_routes(|route, subject, claims| {
-        let item = route_item(world.claim.claim()(name));
+        let item = route_item(world.claim(name));
         let item = &item;
         assert!(
             matches!(

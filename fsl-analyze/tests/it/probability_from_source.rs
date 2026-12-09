@@ -228,7 +228,7 @@ fn native_not_markov_preserves_actual_zero_two_and_four_post_payloads() {
         let workload = world
             .package
             .graph()
-            .evaluator_probabilistic_model()
+            .probabilistic_model()
             .workload("Steady")
             .unwrap();
         let Err(Unsteppable::NotMarkov(actual)) = system
@@ -1895,11 +1895,11 @@ fn exact_fair_scheduler_from_source() {
     reset_exact_work_checkpoints();
     let checked_source = crate::prob_world::World::new(&crate::prob_world::link(FAIR_DELIVER));
     let claim = crate::claims::claim_ref(checked_source.package.graph(), "DeliverFair");
-    assert_eq!(claim.scheduler, filament_checked::model::probabilistic::ProbScheduler::Every);
-    assert!(!claim.fairness.is_empty(), "the fairness set is checked");
+    assert_eq!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every);
+    assert!(!claim.fairness().is_empty(), "the fairness set is checked");
     assert!(
         matches!(
-            &claim.form,
+            &claim.form(),
             filament_checked::model::probabilistic::ProbForm::Probability {
                 event: filament_checked::model::probabilistic::Event::Formula {
                     timed_horizon: None,
@@ -1909,7 +1909,7 @@ fn exact_fair_scheduler_from_source() {
             }
         ),
         "FR-200 bounded fair event form: {:?}",
-        claim.form
+        claim.form()
     );
     let document = run(
         "fair-scheduler",
@@ -2179,7 +2179,7 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .unwrap();
     let first = system.weighted_steps(&start, workload).unwrap().unwrap();

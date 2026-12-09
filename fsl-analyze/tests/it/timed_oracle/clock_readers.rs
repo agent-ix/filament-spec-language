@@ -144,8 +144,8 @@ fn wake() -> World {
     )
 }
 
-fn template<'w>(world: &'w World, name: &str) -> &'w CheckedProbabilisticClaim {
-    crate::claims::claim_ref(world.package.graph(), name)
+fn template<'w>(world: &'w World, name: &str) -> fsl_replay::ClaimRef<'w> {
+    crate.claim()::claims::claim_ref(world.package.graph(), name)
 }
 
 /// The checked `phase = 0` and `phase = 1` predicates of the `Ge` template.
@@ -317,7 +317,7 @@ fn sampler() -> DefinitionRef {
 /// one witness. A decided run here draws 46,052 samples; the draw limit
 /// stops a run whose samples are never counted (a quantile that no sample
 /// activates) after about twice that, instead of FR-191's default 2^26.
-pub(super) fn settle(world: &World, claim: &CheckedProbabilisticClaim) -> StatisticalOutcome {
+pub(super) fn settle(world: &World, claim: fsl_replay::ClaimRef<'_>) -> StatisticalOutcome {
     check_statistical(
         StatisticalRequest {
             workers: 1,
@@ -350,7 +350,7 @@ pub(super) fn verdict(outcome: StatisticalOutcome) -> StatisticalVerdict {
 }
 
 /// The estimate and decision of a completed run.
-fn decided(world: &World, claim: &CheckedProbabilisticClaim) -> (Option<Rational>, Decision) {
+fn decided(world: &World, claim: fsl_replay::ClaimRef<'_>) -> (Option<Rational>, Decision) {
     let verdict = verdict(settle(world, claim));
     (verdict.estimate, verdict.decision)
 }
@@ -371,7 +371,7 @@ pub(super) fn after_go(world: &World) -> StateKey {
     timed.state_key(&after).expect("the state encodes")
 }
 
-fn assert_not_stochastic(world: &World, claim: &CheckedProbabilisticClaim, case: &str) {
+fn assert_not_stochastic(world: &World, claim: fsl_replay::ClaimRef<'_>, case: &str) {
     match settle(world, claim) {
         StatisticalOutcome::Unsupported {
             cause: StatisticalUnsupported::NotStochasticIdleTail { state },
@@ -381,7 +381,7 @@ fn assert_not_stochastic(world: &World, claim: &CheckedProbabilisticClaim, case:
     }
 }
 
-fn assert_undecided(world: &World, claim: &CheckedProbabilisticClaim, case: &str) {
+fn assert_undecided(world: &World, claim: fsl_replay::ClaimRef<'_>, case: &str) {
     match settle(world, claim) {
         StatisticalOutcome::Stopped {
             stop: StatisticalStop::IdleTailUndecided(stopped),
@@ -539,7 +539,7 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("W")
         .expect("the workload checks");
     let cancel = Cancel::new();

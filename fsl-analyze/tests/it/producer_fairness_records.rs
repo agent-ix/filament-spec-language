@@ -100,7 +100,7 @@ fn bounded_fair_records_equal_the_checker_documents() {
         .collect();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     assert_eq!(
-        derive(&system, world.claim.claim()("Likely"), &Cancel::new()).unwrap(),
+        derive(&system, world.claim("Likely"), &Cancel::new()).unwrap(),
         checker
     );
 }

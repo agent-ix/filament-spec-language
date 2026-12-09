@@ -1988,14 +1988,14 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
     );
     assert_eq!(witness.steps.len(), 1);
     assert_eq!(witness.steps[0].delay.as_ref(), Some(&ratio(1, 1)));
-    let workload_name = match &claim.scheduler {
+    let workload_name = match &claim.scheduler() {
         ProbScheduler::Workload(name) => name,
         ProbScheduler::Every => panic!("the claim names its workload"),
     };
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload(workload_name)
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -2098,14 +2098,14 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
     let system = quantized_world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let claim = crate::claims::claim_ref(quantized_world.package.graph(), "RareLate");
-    let workload_name = match &claim.scheduler {
+    let workload_name = match &claim.scheduler() {
         ProbScheduler::Workload(name) => name,
         ProbScheduler::Every => panic!("the claim names its workload"),
     };
     let workload = quantized_world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload(workload_name)
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -2169,7 +2169,7 @@ fn branching_timed_formula_stops_at_the_longest_path_horizon() {
             ..
         },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         panic!("the claim has a timed formula horizon: {claim:?}");
     };
@@ -2502,7 +2502,7 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -4796,7 +4796,7 @@ fn first_race(
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let at = fsl_eval::simulation::ChoicePoint {
@@ -4995,7 +4995,7 @@ fn a_witness_over_two_point_laws_replays() {
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -5074,7 +5074,7 @@ fn replay_recorded(
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -5514,7 +5514,7 @@ fn tie_run(
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let initial = timed
@@ -5549,7 +5549,7 @@ fn tie_replay(
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let initial = timed
@@ -5718,7 +5718,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let initial = timed

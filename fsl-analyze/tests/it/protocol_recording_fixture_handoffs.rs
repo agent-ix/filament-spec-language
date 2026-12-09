@@ -151,7 +151,7 @@ impl FixtureDocuments {
             .roles()
             .iter()
             .map(|role| fsl_eval::model_subject::RoleBinding {
-                role: role.name().clone(),
+                role: role.name().to_owned(),
                 model: model.to_owned(),
             })
             .collect();

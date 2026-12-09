@@ -156,10 +156,10 @@ fn checked_dispatch(
         sequence_authority: "protocol-projection-events".into(),
     };
     let mut selections = Vec::new();
-    for protocol in graph.protocols() {
-        for template in &protocol.obligations().compensations() {
+    for (protocol, facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+        for (index, template) in protocol.obligations().compensations().iter().enumerate() {
             if matches!(
-                template.temporal_profile,
+                template.temporal_profile(),
                 Some(
                     filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
                         | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
@@ -168,14 +168,16 @@ fn checked_dispatch(
             ) {
                 selections.push(fsl_package::TemporalClockSelection::new(
                     graph.source().clone(),
-                    template.span,
+                    facts
+                        .compensation_span(index)
+                        .expect("the checker keeps the span of each template"),
                     clock.clone(),
                 ));
             }
         }
-        for awaited in &protocol.awaits() {
+        for (index, awaited) in protocol.awaits().iter().enumerate() {
             if matches!(
-                awaited.profile,
+                awaited.profile(),
                 Some(
                     filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
                         | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
@@ -184,7 +186,9 @@ fn checked_dispatch(
             ) {
                 selections.push(fsl_package::TemporalClockSelection::new(
                     graph.source().clone(),
-                    awaited.span,
+                    facts
+                        .await_span(index)
+                        .expect("the checker keeps the span of each await"),
                     clock.clone(),
                 ));
             }

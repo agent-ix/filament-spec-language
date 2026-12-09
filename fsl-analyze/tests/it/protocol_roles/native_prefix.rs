@@ -730,7 +730,7 @@ fn native_prefix_getters_keep_original_template_record_and_finished_instance() {
                 StepKind::CAttempt => {
                     assert_eq!(
                         system.recording_record_type(transition),
-                        Some(&declared.attempt_type())
+                        Some(declared.attempt_type())
                     );
                     assert!(
                         transition.binder_record().is_none(),
@@ -741,7 +741,7 @@ fn native_prefix_getters_keep_original_template_record_and_finished_instance() {
                 StepKind::CEnd => {
                     assert_eq!(
                         system.recording_record_type(transition),
-                        Some(&declared.recover().binder().value_type())
+                        Some(declared.recover().binder().value_type())
                     );
                     if transition.binder_record().is_none() {
                         unread_recovery = true;

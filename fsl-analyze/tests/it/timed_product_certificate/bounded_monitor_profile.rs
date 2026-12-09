@@ -191,7 +191,7 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
     let world = timed_world::world(&package_document, super::PROFILES, &body);
     let checked_claim = crate::claims::claim_ref(world.package.graph(), "ZeroCycle");
     assert!(matches!(
-        &checked_claim.form,
+        &checked_claim.form(),
         filament_checked::model::probabilistic::ProbForm::Probability {
             event: filament_checked::model::probabilistic::Event::Formula {
                 timed_horizon: Some(_),
@@ -1542,7 +1542,7 @@ fn nested_timed_window_checks_with_horizon_110() {
     let checked = crate::claims::claim_ref(world.package.graph(), "Holds");
     assert!(
         matches!(
-            &checked.form,
+            &checked.form(),
             filament_checked::model::probabilistic::ProbForm::Probability {
                 event: filament_checked::model::probabilistic::Event::Formula {
                     timed_horizon: Some(horizon),
@@ -1552,7 +1552,7 @@ fn nested_timed_window_checks_with_horizon_110() {
             } if *horizon == ratio(110, 1)
         ),
         "the nested claim's time horizon is 110 ms: {:#?}",
-        checked.form
+        checked.form()
     );
 }
 

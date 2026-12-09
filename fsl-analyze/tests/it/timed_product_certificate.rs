@@ -1466,7 +1466,7 @@ fn a_timed_digital_key_retains_every_clock_and_the_deadline_fact() {
     assert_eq!(doc["objective"]["timed"]["route"], "digital");
     let claim = crate::claims::claim_ref(world.package.graph(), "Deadline");
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias)
+    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject().alias)
         .expect("a timed subject");
     let places: Vec<String> = timed
         .places()
@@ -4396,7 +4396,7 @@ fn certificate_route(
     claim: &str,
 ) -> Result<fsl_replay::TimedProbabilityRoute, ProbabilityDocumentError> {
     world.checker().timed_certificate_route(
-        crate::claims::claim_ref(world.package.graph(), claim),
+        crate.claim()::claims::claim_ref(world.package.graph(), claim),
         fsl_replay::ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 16_000_000,

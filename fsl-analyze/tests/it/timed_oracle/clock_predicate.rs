@@ -147,8 +147,8 @@ fn admitted() -> crate::timed_world::World {
     timed_world::world(&document(), PROFILES, &body(&claims))
 }
 
-fn checked<'w>(world: &'w crate::timed_world::World, name: &str) -> &'w CheckedProbabilisticClaim {
-    crate::claims::claim_ref(world.package.graph(), name)
+fn checked<'w>(world: &'w crate::timed_world::World, name: &str) -> fsl_replay::ClaimRef<'w> {
+    crate.claim()::claims::claim_ref(world.package.graph(), name)
 }
 
 /// FSpec FR-420-AC-20: each claim of FR-254-AC-11, checked from source,
@@ -1017,9 +1017,9 @@ fn phase_zero(world: &crate::timed_world::World) -> &CheckedPredicate {
                 ..
             },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
-        panic!("an elapsed comparison: {:?}", claim.form);
+        panic!("an elapsed comparison: {:?}", claim.form());
     };
     from
 }
@@ -1038,7 +1038,7 @@ fn run_and_replay(
     let workload = world
         .package
         .graph()
-        .evaluator_probabilistic_model()
+        .probabilistic_model()
         .workload("W")
         .expect("the workload checks");
     let object = match &world

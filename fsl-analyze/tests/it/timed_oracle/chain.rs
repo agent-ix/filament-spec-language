@@ -131,7 +131,7 @@ fn chain_document(
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let route = world
         .checker()
-        .timed_certificate_route(claim, limits(), &Cancel::new())
+        .timed_certificate_route(claim.claim(), limits(), &Cancel::new())
         .expect("the table admits the claim");
     let mut document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
@@ -425,7 +425,7 @@ fn a_chain_document_is_not_a_value_certificate() {
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let route = world
         .checker()
-        .timed_certificate_route(claim, limits(), &Cancel::new())
+        .timed_certificate_route(claim.claim(), limits(), &Cancel::new())
         .expect("admitted");
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,

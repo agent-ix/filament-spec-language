@@ -56,6 +56,24 @@ use crate::model_settle_support::{envelope_at, protocol_anchor, request};
 use crate::protocol_compensation::{pay_run, refund, REFUND};
 use crate::protocol_system::touch;
 
+
+/// The checked protocol `name` of `graph` with the facts the checker keeps
+/// beside it.
+fn protocol_of<'g>(
+    graph: &'g fsl_semantics::CheckedGraph,
+    name: &str,
+) -> (
+    &'g filament_checked::model::protocol::CheckedProtocol,
+    &'g fsl_semantics::source::ProtocolFacts,
+) {
+    graph
+        .protocols()
+        .iter()
+        .zip(graph.protocol_facts())
+        .find(|(protocol, _)| protocol.name() == name)
+        .unwrap_or_else(|| panic!("the graph has a protocol named {name}"))
+}
+
 /// `activation on origin`.
 pub(crate) const ORIGIN: &str = "on origin";
 
@@ -1754,9 +1772,9 @@ fn an_each_fairness_member_over_a_role_owned_node_emits_as_over_any_node() {
     assert!(matches!(
         clause
             .protocol_fairness()
-            .next() // 4e
-            .map(|(constraint, _)| &constraint.target),
-        Some(filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { .. }) // 4e
+            .first()
+            .map(|constraint| constraint.target()),
+        Some(filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { .. })
     ));
 }
 
@@ -2036,7 +2054,8 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
             &[ProtocolTemporalItem {
                 occurrence: &clause,
                 subject: &subject.protocol,
-                protocol: graph.protocol("R").expect("R"),
+                protocol: protocol_of(graph, "R").0,
+                facts: protocol_of(graph, "R").1,
                 models: &models,
                 non_atomic_access: false,
             }],
