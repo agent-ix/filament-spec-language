@@ -256,6 +256,47 @@ fn a_later_snapshot_admission_failure_precedes_an_unbound_over_refusal() {
     );
 }
 
+/// FR-644-AC-6: a record the stream does not take is a `refusal` event,
+/// `invalid-request`, naming the member, with its reason; a repeated member
+/// is named however its second spelling escapes it.
+#[test]
+#[trace("FR-644-AC-6")]
+fn a_refused_record_names_its_member_and_reason() {
+    let document = batch(
+        "current",
+        "c1",
+        &[
+            r#"{"end":"closed"}"#,
+            r#"{"observation":"s0","\u006fbservation":"s1"}"#,
+        ],
+    );
+    let refused: Vec<(&Value, &Value, &Value)> = document["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| &event["disposition"])
+        .filter(|disposition| disposition["category"] == "refusal")
+        .map(|disposition| {
+            (
+                &disposition["cause"],
+                &disposition["member"],
+                &disposition["message"],
+            )
+        })
+        .collect();
+    let invalid = json!("invalid-request");
+    let end = (json!("end"), json!("is not a member of this record"));
+    let repeated = (json!("observation"), json!("duplicate JSON member"));
+    assert_eq!(
+        refused,
+        [
+            (&invalid, &end.0, &end.1),
+            (&invalid, &repeated.0, &repeated.1)
+        ],
+        "{document}"
+    );
+}
+
 const LOAD: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile t = \"filament.temporal.infinite-trace/v1\";\n\
     record Load { bins: Int[0, 15]; }\n\

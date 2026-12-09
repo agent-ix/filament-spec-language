@@ -1546,8 +1546,8 @@ mod intake_proofs {
             CheckedTerm::literal_text(text_type.clone(), "other"),
         );
         assert_eq!(
-            project_reset(&reset),
-            Err(TimedModelError::UnknownClockResetKind)
+            project_reset(&reset).map_err(TimedModelError::invariant),
+            Err("unknown clock reset kind")
         );
         let mut constraint = timed
             .iter()
@@ -1560,8 +1560,8 @@ mod intake_proofs {
             CheckedTerm::literal_text(text_type.clone(), "ne"),
         );
         assert_eq!(
-            project_constraint(&constraint),
-            Err(TimedModelError::UnknownClockComparison)
+            project_constraint(&constraint).map_err(TimedModelError::invariant),
+            Err("unknown clock comparison")
         );
         replace_binding(
             &mut constraint.body,
@@ -1569,8 +1569,8 @@ mod intake_proofs {
             CheckedTerm::literal_text(text_type, "other"),
         );
         assert_eq!(
-            project_constraint(&constraint),
-            Err(TimedModelError::UnknownClockConstraintKind)
+            project_constraint(&constraint).map_err(TimedModelError::invariant),
+            Err("unknown clock constraint kind")
         );
     }
 
@@ -1605,8 +1605,8 @@ mod intake_proofs {
             CheckedTerm::literal_text(text_type.clone(), "other"),
         );
         assert_eq!(
-            project_source(&unknown),
-            Err(TimedModelError::UnknownTimedSourceKind)
+            project_source(&unknown).map_err(TimedModelError::invariant),
+            Err("unknown timed source kind")
         );
         replace_binding(
             &mut unknown.body,
@@ -1614,16 +1614,16 @@ mod intake_proofs {
             CheckedTerm::literal_integer(text_type, 0),
         );
         assert_eq!(
-            project_source(&unknown),
-            Err(TimedModelError::AdmittedTimedModelTermIsNotText)
+            project_source(&unknown).map_err(TimedModelError::invariant),
+            Err("admitted timed-model term is not text")
         );
         let CheckedTerm::Aggregate { members, .. } = &mut unknown.body else {
             panic!("fixture body is aggregate")
         };
         members.retain(|member| !matches!(member, CheckedTerm::Binding { name, .. } if name.as_ref() == "unit"));
         assert_eq!(
-            project_source(&unknown),
-            Err(TimedModelError::AdmittedTimedModelTermIsNotText),
+            project_source(&unknown).map_err(TimedModelError::invariant),
+            Err("admitted timed-model term is not text"),
             "kind decoding still precedes the unit lookup"
         );
     }
@@ -1688,12 +1688,14 @@ mod intake_proofs {
             );
         }
         assert_eq!(
-            project_path_step(&step("other", "name", text("clock"))),
-            Err(TimedModelError::UnknownClockPathStep)
+            project_path_step(&step("other", "name", text("clock")))
+                .map_err(TimedModelError::invariant),
+            Err("unknown clock path step")
         );
         assert_eq!(
-            project_path_step(&step("tuple", "index", text("2"))),
-            Err(TimedModelError::AdmittedTimedModelTermIsNotAnInteger)
+            project_path_step(&step("tuple", "index", text("2")))
+                .map_err(TimedModelError::invariant),
+            Err("admitted timed-model term is not an integer")
         );
     }
 
@@ -1721,8 +1723,8 @@ mod intake_proofs {
         );
         replace_binding(&mut node.body, "kind", text("other"));
         assert_eq!(
-            project_urgency(&node),
-            Err(TimedModelError::UnknownUrgencyKind)
+            project_urgency(&node).map_err(TimedModelError::invariant),
+            Err("unknown urgency kind")
         );
         replace_binding(
             &mut node.body,
@@ -1730,8 +1732,8 @@ mod intake_proofs {
             CheckedTerm::literal_integer(type_id, 0),
         );
         assert_eq!(
-            project_urgency(&node),
-            Err(TimedModelError::AdmittedTimedModelTermIsNotText)
+            project_urgency(&node).map_err(TimedModelError::invariant),
+            Err("admitted timed-model term is not text")
         );
     }
 }
